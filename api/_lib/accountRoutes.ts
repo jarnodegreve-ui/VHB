@@ -20,6 +20,7 @@ import { getDeviceCached } from "./deviceCache.js";
 import { invalidateUsersCache } from "./userCache.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { meldingenGelezenBodySchema, meldingenVerwijderBodySchema } from "../../shared/schemas/meldingen.js";
+import { MELDINGEN_IN_LIJST } from "../../shared/meldingenLijst.js";
 import { meVoorkeurenBodySchema, pasVoorkeurenPatchToe } from "../../shared/schemas/dashboardVoorkeuren.js";
 import { valideerRecord } from "./valideer.js";
 import { afwezigOp } from "./helpers.js";
@@ -394,7 +395,7 @@ export function mountAccountRoutes(app: express.Express) {
   app.get("/api/meldingen", authenticate, async (req: AuthenticatedRequest, res) => {
     try {
       const userId = String(req.appUser!.id);
-      const [meldingen, ongelezen] = await Promise.all([getMeldingen(userId, 100), telOngelezenMeldingen(userId)]);
+      const [meldingen, ongelezen] = await Promise.all([getMeldingen(userId, MELDINGEN_IN_LIJST), telOngelezenMeldingen(userId)]);
       res.json({ meldingen, ongelezen });
     } catch (err) {
       if (isMissingTableError(err)) return res.json({ meldingen: [], ongelezen: 0, migratie: "2026-09-06_meldingen.sql" });
@@ -420,8 +421,9 @@ export function mountAccountRoutes(app: express.Express) {
   });
 
   // Verwijderen: { ids: [...] }. Altijd op de eigen rijen gescoped (user_id in
-  // de query), dus andermans ids doen niets. Bewust geen "alles wissen": een
-  // melding weg is weg, dus gaat het per stuk (met ongedaan maken in de app).
+  // de query), dus andermans ids doen niets. Per stuk (het kruisje, met
+  // ongedaan maken in de app) of "Alles wissen" (29-11, na een vraag vooraf):
+  // dan stuurt de app de ids van haar lijst, hoogstens MELDINGEN_IN_LIJST.
   app.delete("/api/meldingen", authenticate, async (req: AuthenticatedRequest, res) => {
     const body = valideerRecord(res, meldingenVerwijderBodySchema, isPlainRecord(req.body) ? req.body : {});
     if (!body) return;

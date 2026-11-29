@@ -39,7 +39,7 @@ const ICOON_PER_SOORT: Record<MeldingSoort, ReturnType<typeof Bell>> = {
 const IN_PANEEL = 6;
 
 /** Een kopactie: zelfde maat en tint als de titel ernaast. */
-const KOPACTIE = 'inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors duration-fast hover:bg-surface-soft-hover hover:text-slate-800';
+const KOPACTIE = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors duration-fast hover:bg-surface-soft-hover hover:text-slate-800';
 
 export function MeldingenPaneel({ onNavigate, onSluit, onWisAlles }: {
   onNavigate: (view: View) => void;
@@ -62,11 +62,15 @@ export function MeldingenPaneel({ onNavigate, onSluit, onWisAlles }: {
   return (
     // Alleen gemount terwijl het paneel open is (lazy vanuit MeldingenBel),
     // dus `open` staat vast; mobielVol = losgekoppeld van de bel op de telefoon.
-    <Popover open rol="menu" label="Meldingen" laag="menu" breedte="xl" mobielVol className="meldingen-menu">
+    // Vanaf sm 24rem i.p.v. 20rem (29-11): titel plus "Alles gelezen" en
+    // "Alles wissen" passen dan op één regel. Op een smal toestel schuift het
+    // knoppenpaar als geheel naar een tweede regel, een label loopt nooit om.
+    <Popover open rol="menu" label="Meldingen" laag="menu" breedte="xl" mobielVol className="meldingen-menu sm:w-96">
         <PopoverKop
+          className="flex-wrap gap-y-1"
           titel="Meldingen"
           aside={(ongelezenMeldingen > 0 || meldingen.length > 0) && (
-            <div className="flex items-center gap-1">
+            <div className="ml-auto flex items-center gap-1">
               {ongelezenMeldingen > 0 && (
                 /* rauw: kopactie in een popover, moet dezelfde maat en tint houden
                    als de titel ernaast, een Button vult de kop. */

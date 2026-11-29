@@ -6,8 +6,9 @@ import { CHAUFFEUR, historiekOpgeruimd, seed } from './helpers';
  * topbar opent een paneel met de laatste meldingen; van daaruit naar het doel,
  * naar het volledige scherm, of een melding weg met het kruisje. Op het scherm
  * zelf: lijst per dag met filterchips, tik = gelezen + navigatie, "Markeer
- * alles als gelezen" en hetzelfde kruisje. API gemockt; de body's van POST en
- * DELETE worden vastgelegd.
+ * alles als gelezen" en hetzelfde kruisje. "Alles wissen" (29-11) in het
+ * paneel en op het scherm, telkens na de vraag "Alle meldingen wissen?". API
+ * gemockt; de body's van POST en DELETE worden vastgelegd.
  */
 const nu = Date.now();
 const iso = (msTerug: number) => new Date(nu - msTerug).toISOString();
@@ -265,6 +266,18 @@ test.describe('meldingencentrum', () => {
     expect(deletes).toEqual([{ ids: ['m1', 'm2', 'm3'] }]);
     await expect(page.getByRole('button', { name: 'Alles wissen' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Markeer alles als gelezen' })).toHaveCount(0);
+  });
+
+  test('alles wissen bij een volle lijst van 100: de vraag zegt dat er oudere kunnen volgen', async ({ page }) => {
+    const VOL = Array.from({ length: 100 }, (_, i) => ({ id: `v${i}`, titel: `Melding ${i}`, soort: 'planning', doel: 'rooster', createdAt: iso((i + 1) * 60e3) }));
+    await seed(page, { user: CHAUFFEUR, view: 'meldingen', extra: (pad) => (pad.endsWith('/api/meldingen') ? { meldingen: VOL, ongelezen: 100 } : undefined) });
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Meldingen', level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Alles wissen' }).click();
+    const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+    await expect(vraag).toContainText('De 100 nieuwste meldingen gaan weg');
+    await expect(vraag).toContainText('Heb je er meer, dan komen de oudere daarna in de lijst.');
   });
 
   test('alles wissen dat mislukt: de lijst blijft staan en de reden komt in beeld', async ({ page }) => {

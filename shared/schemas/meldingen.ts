@@ -19,8 +19,10 @@ export const meldingenGelezenBodySchema = z.object({
   ids: optioneel(z.array(z.string().trim().min(1).max(64)).max(500)),
 });
 
-/** Verwijderen: de gegeven ids (eigen rijen, server-side gescoped). Minstens
- *  één id — "alles wissen" bestaat bewust niet, verwijderen gaat per stuk. */
+/** Verwijderen: de gegeven ids (eigen rijen, server-side gescoped), minstens
+ *  één. Per stuk (het kruisje) of "Alles wissen" (29-11): dan de ids van de
+ *  lijst in de app, hoogstens MELDINGEN_IN_LIJST (shared/meldingenLijst.ts). Een wis zonder ids bestaat
+ *  niet: de server wist nooit iets wat de gebruiker niet in zijn lijst zag. */
 export const meldingenVerwijderBodySchema = z.object({
   ids: z.array(z.string().trim().min(1).max(64)).min(1).max(500),
 });

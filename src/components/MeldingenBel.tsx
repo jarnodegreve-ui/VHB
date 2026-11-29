@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { useAppDataContext } from '../app/AppDataContext';
 import { lazyWithRetry } from '../lib/lazyRetry';
@@ -38,6 +38,11 @@ export function MeldingenBel({ onNavigate, actief = false, plannerweergave = fal
   const { ongelezenMeldingen } = useAppDataContext();
   const { open, setOpen, wortel } = useDropdown({ mobielVol: true, terugBijVouwen: plannerweergave });
   const [wisVraag, setWisVraag] = useState(false);
+  // De vraag blijft gemount zodra het paneel één keer open was: zo staat ze
+  // klaar vóór de klik op "Alles wissen" (zie hieronder) en speelt haar
+  // uitgang ook na het sluiten nog af.
+  const [vraagKlaar, setVraagKlaar] = useState(false);
+  useEffect(() => { if (open) setVraagKlaar(true); }, [open]);
 
   return (
     <div ref={wortel} className="relative">
@@ -81,12 +86,12 @@ export function MeldingenBel({ onNavigate, actief = false, plannerweergave = fal
           />
         </Suspense>
       )}
-      {/* Gemount zolang het paneel open is, dicht: zo opent de vraag in
+      {/* Al gemount (dicht) terwijl het paneel open is: zo opent de vraag in
           dezelfde commit waarin het paneel sluit en neemt ze op de telefoon
           zijn plaats in de historiek over (lagen.ts), zonder een luie
           tussenstap waarin het paneel zijn terugstap al opruimt. Een eigen
           Suspense, anders verborg een laadpauze van de vraag het paneel. */}
-      {(open || wisVraag) && (
+      {vraagKlaar && (
         <Suspense fallback={null}>
           <LazyWissenVraag open={wisVraag} onClose={() => setWisVraag(false)} />
         </Suspense>
