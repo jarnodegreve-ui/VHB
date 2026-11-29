@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Bell, Calendar, CheckCheck, FolderOpen, Info, MapPin, Plane, RotateCcw, Wrench, X } from 'lucide-react';
+import { Bell, Calendar, CheckCheck, FolderOpen, Info, MapPin, Plane, RotateCcw, Trash2, Wrench, X } from 'lucide-react';
 import { useAppDataContext } from '../app/AppDataContext';
 import { openDoel } from '../app/openDoel';
 import { MELDING_SOORT_LABEL } from '../../shared/meldingSoorten';
@@ -10,6 +10,7 @@ import { cn } from '../lib/ui';
 import type { Melding, MeldingSoort, View } from '../types';
 import { Card } from '../components/Card';
 import { LijstAnimatie, LijstRij } from '../components/LijstRij';
+import { MeldingenWissenVraag } from '../components/MeldingenWissen';
 import { Button, FilterChip, IconButton } from '../components/primitives';
 import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { useCollectieStaat } from '../app/collectieStaat';
@@ -21,7 +22,9 @@ import { useCollectieStaat } from '../app/collectieStaat';
  * brengt je naar het scherm waar het over gaat (`doel`). "Markeer alles als
  * gelezen" is bewust een stille secundaire actie: dit scherm is een overzicht,
  * geen werklijst. Het kruisje rechts doet een melding weg, met een
- * ongedaan-toast (src/lib/meldingVerwijderen.ts).
+ * ongedaan-toast (src/lib/meldingVerwijderen.ts). "Alles wissen" (29-11)
+ * wist de hele lijst, ook onder een filter, na een vraag vooraf
+ * (src/components/MeldingenWissen.tsx, gedeeld met het paneel onder de bel).
  */
 
 const ICOON_PER_SOORT: Record<MeldingSoort, ReactNode> = {
@@ -40,6 +43,7 @@ export function MeldingenView({ onNavigate }: { onNavigate?: (view: View) => voi
   // Voor een chauffeur laden de meldingen ná de poort (poort.ts, 15-10).
   const laad = useCollectieStaat('meldingen');
   const [filter, setFilter] = useState<MeldingFilter>('alles');
+  const [wisVraag, setWisVraag] = useState(false);
   const vandaag = isoDate(new Date());
 
   const soorten = useMemo(() => soortenIn(meldingen), [meldingen]);
@@ -60,12 +64,20 @@ export function MeldingenView({ onNavigate }: { onNavigate?: (view: View) => voi
       <PageHeader
         title="Meldingen"
         description="Wat er voor jou binnenkwam: planning, verlof, ruil en updates."
-        actions={ongelezenMeldingen > 0 ? (
-          <Button variant="secondary" size="sm" icon={<CheckCheck size={14} />} onClick={() => void markeerMeldingenGelezen()}>
-            Markeer alles als gelezen
-          </Button>
+        actions={meldingen.length > 0 ? (
+          <>
+            {ongelezenMeldingen > 0 && (
+              <Button variant="secondary" size="sm" icon={<CheckCheck size={14} />} onClick={() => void markeerMeldingenGelezen()}>
+                Markeer alles als gelezen
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" icon={<Trash2 size={14} />} onClick={() => setWisVraag(true)}>
+              Alles wissen
+            </Button>
+          </>
         ) : undefined}
       />
+      <MeldingenWissenVraag open={wisVraag} onClose={() => setWisVraag(false)} />
 
       {meldingen.length > 0 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter meldingen">

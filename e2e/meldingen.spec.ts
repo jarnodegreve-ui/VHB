@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import { CHAUFFEUR, seed } from './helpers';
+import { test, expect, type Page } from '@playwright/test';
+import { CHAUFFEUR, historiekOpgeruimd, seed } from './helpers';
 
 /**
  * Meldingencentrum (06-09, paneel sinds 21-09): bel met ongelezen-teller in de
@@ -21,6 +21,39 @@ const MELDINGEN = [
   { id: 'm2', titel: 'Rooster bijgewerkt', tekst: 'Je rooster is gewijzigd, bekijk je diensten.', soort: 'planning', doel: 'rooster', createdAt: iso(5 * 3600e3) },
   { id: 'm3', titel: 'Nieuwe update', tekst: 'Nieuwe zomeruniformen beschikbaar', soort: 'update', doel: 'updates', createdAt: iso(3 * 864e5), gelezenOp: iso(2 * 864e5) },
 ];
+
+/**
+ * Mock voor "Alles wissen" (29-11): de server onthoudt wat gewist is, zodat de
+ * refetch na het wissen de lege lijst geeft en niet de oude. `faalt` = de
+ * DELETE geeft een 500 en er verdwijnt niets.
+ */
+async function seedMetWissen(page: Page, view?: string, opties: { faalt?: boolean } = {}) {
+  const deletes: unknown[] = [];
+  let opServer = [...MELDINGEN];
+  await seed(page, {
+    user: CHAUFFEUR,
+    ...(view ? { view } : {}),
+    extra: (pad, request) => {
+      if (pad.endsWith('/api/meldingen') && request.method() === 'DELETE') {
+        const body = request.postDataJSON() as { ids: string[] };
+        deletes.push(body);
+        opServer = opServer.filter((m) => !body.ids.includes(m.id));
+        return { success: true, verwijderd: body.ids.length };
+      }
+      if (pad.endsWith('/api/meldingen')) return { meldingen: opServer, ongelezen: opServer.filter((m) => !m.gelezenOp).length };
+      return undefined;
+    },
+  });
+  // De mock van seed antwoordt altijd 200: een latere route gaat voor.
+  if (opties.faalt) {
+    await page.route('**/api/meldingen', (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      deletes.push(route.request().postDataJSON());
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Meldingen verwijderen is mislukt.' }) });
+    });
+  }
+  return { deletes };
+}
 
 test.describe('meldingencentrum', () => {
   test('paneel onder de bel: lijst, doel, alles gelezen en de weg naar het scherm', async ({ page }) => {
@@ -129,6 +162,123 @@ test.describe('meldingencentrum', () => {
     await page.getByRole('button', { name: 'Melding verwijderen' }).nth(1).click();
     await expect(rij).toHaveCount(0);
     await expect.poll(() => deletes, { timeout: 25_000 }).toEqual([{ ids: ['m2'] }]);
+  });
+
+  test('alles wissen vanuit het paneel: eerst de vraag, Annuleren wist niets, bevestigen wel', async ({ page }) => {
+    const { deletes } = await seedMetWissen(page);
+    await page.goto('/');
+
+    const bel = page.getByRole('button', { name: 'Meldingen (2 ongelezen)' });
+    await expect(bel).toBeVisible({ timeout: 15_000 });
+    await bel.click();
+    await page.getByRole('menu', { name: 'Meldingen' }).getByRole('button', { name: 'Alles wissen' }).click();
+
+    // Het paneel gaat dicht, de vraag staat er (en blijft staan: een klik in
+    // de vraag is voor het paneel een klik erbuiten).
+    const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+    await expect(vraag).toBeVisible();
+    await expect(page.getByRole('menu', { name: 'Meldingen' })).toHaveCount(0);
+    await expect(vraag).toContainText('De 3 meldingen in je lijst gaan weg');
+
+    // Annuleren: niets gewist, de focus terug op de bel.
+    await vraag.getByRole('button', { name: 'Annuleren' }).click();
+    await expect(vraag).toHaveCount(0);
+    await expect(bel).toBeFocused();
+    expect(deletes).toEqual([]);
+
+    // Bevestigen: één DELETE met de ids van de lijst, toast, bel zonder teller.
+    await bel.click();
+    await page.getByRole('menu', { name: 'Meldingen' }).getByRole('button', { name: 'Alles wissen' }).click();
+    await vraag.getByRole('button', { name: 'Alles wissen' }).click();
+    await expect(vraag).toHaveCount(0);
+    expect(deletes).toEqual([{ ids: ['m1', 'm2', 'm3'] }]);
+    await expect(page.getByText('3 meldingen gewist.')).toBeVisible();
+    const lege = page.locator('header').getByRole('button', { name: 'Meldingen', exact: true });
+    await expect(lege).toBeVisible();
+    await lege.click();
+    const paneel = page.getByRole('menu', { name: 'Meldingen' });
+    await expect(paneel.getByText('Geen meldingen')).toBeVisible();
+    await expect(paneel.getByRole('button', { name: 'Alles wissen' })).toHaveCount(0);
+  });
+
+  test('alles wissen op de telefoon: de terugknop sluit de vraag, de pagina blijft', async ({ page }) => {
+    const { deletes } = await seedMetWissen(page);
+    await page.goto('/');
+
+    const bel = page.getByRole('button', { name: 'Meldingen (2 ongelezen)' });
+    await expect(bel).toBeVisible({ timeout: 15_000 });
+    await bel.click();
+    await page.getByRole('menu', { name: 'Meldingen' }).getByRole('button', { name: 'Alles wissen' }).click();
+    const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+    await expect(vraag).toBeVisible();
+
+    // De vraag nam de terugstap van het paneel over: één keer terug sluit
+    // haar en laat de pagina staan, zonder dode stap eronder.
+    await page.goBack();
+    await expect(vraag).toHaveCount(0);
+    await historiekOpgeruimd(page);
+    await expect(bel).toBeVisible();
+    expect(deletes).toEqual([]);
+  });
+
+  test.describe('op desktopbreedte', () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test('alles wissen vanuit het paneel werkt ook zonder terugstap van het paneel', async ({ page }) => {
+      const { deletes } = await seedMetWissen(page);
+      await page.goto('/');
+
+      const bel = page.locator('header').getByRole('button', { name: 'Meldingen (2 ongelezen)' });
+      await expect(bel).toBeVisible({ timeout: 15_000 });
+      await bel.click();
+      await page.getByRole('menu', { name: 'Meldingen' }).getByRole('button', { name: 'Alles wissen' }).click();
+      const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+      await expect(vraag).toBeVisible();
+
+      // Escape sluit precies de vraag; daarna nog eens en dan bevestigen.
+      await page.keyboard.press('Escape');
+      await expect(vraag).toHaveCount(0);
+      expect(deletes).toEqual([]);
+
+      await bel.click();
+      await page.getByRole('menu', { name: 'Meldingen' }).getByRole('button', { name: 'Alles wissen' }).click();
+      await vraag.getByRole('button', { name: 'Alles wissen' }).click();
+      await expect(vraag).toHaveCount(0);
+      expect(deletes).toEqual([{ ids: ['m1', 'm2', 'm3'] }]);
+      await historiekOpgeruimd(page);
+    });
+  });
+
+  test('alles wissen op het scherm: vraag, één DELETE en de lege staat', async ({ page }) => {
+    const { deletes } = await seedMetWissen(page, 'meldingen');
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Meldingen', level: 1 })).toBeVisible({ timeout: 15_000 });
+    // Ook onder een filter wist de knop de hele lijst.
+    await page.getByRole('button', { name: 'Planning', exact: true }).click();
+    await page.getByRole('button', { name: 'Alles wissen' }).click();
+    const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+    await expect(vraag).toContainText('De 3 meldingen in je lijst gaan weg');
+    await vraag.getByRole('button', { name: 'Alles wissen' }).click();
+
+    await expect(page.getByText('Nog geen meldingen')).toBeVisible();
+    expect(deletes).toEqual([{ ids: ['m1', 'm2', 'm3'] }]);
+    await expect(page.getByRole('button', { name: 'Alles wissen' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Markeer alles als gelezen' })).toHaveCount(0);
+  });
+
+  test('alles wissen dat mislukt: de lijst blijft staan en de reden komt in beeld', async ({ page }) => {
+    const { deletes } = await seedMetWissen(page, 'meldingen', { faalt: true });
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Meldingen', level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Alles wissen' }).click();
+    const vraag = page.getByRole('dialog', { name: 'Alle meldingen wissen?' });
+    await vraag.getByRole('button', { name: 'Alles wissen' }).click();
+
+    await expect(page.getByText(/Wissen is mislukt\./)).toBeVisible();
+    expect(deletes).toEqual([{ ids: ['m1', 'm2', 'm3'] }]);
+    await expect(page.getByRole('button', { name: /Rooster bijgewerkt/ })).toBeVisible();
   });
 
   test('lege staat zonder meldingen', async ({ page }) => {

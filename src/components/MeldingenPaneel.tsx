@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, Calendar, CheckCheck, FolderOpen, Info, MapPin, Plane, Wrench, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Calendar, CheckCheck, FolderOpen, Info, MapPin, Plane, Trash2, Wrench, X } from 'lucide-react';
 import { RuilIcoon } from './RuilIcoon';
 import { useAppDataContext } from '../app/AppDataContext';
 import { openDoel } from '../app/openDoel';
@@ -8,11 +8,15 @@ import { cn } from '../lib/ui';
 import type { Melding, MeldingSoort, View } from '../types';
 import { IconButton } from './primitives';
 import { MenuItem, Popover, PopoverKop, PopoverVoet } from './Popover';
+// Mee in deze chunk: de bel laadt de vraag bij "Alles wissen" via dezelfde
+// import, dus ze staat er al wanneer het paneel open is.
+export { MeldingenWissenVraag } from './MeldingenWissen';
 
 /**
  * Het uitklappaneel onder de bel (puntje Jarno 21-09): de laatste meldingen,
- * elk met een kruisje om ze weg te doen, "Alles gelezen" in de kop en de weg
- * naar het volledige scherm onderaan. Zelfde vorm en gedrag als het paneel
+ * elk met een kruisje om ze weg te doen, "Alles gelezen" en "Alles wissen"
+ * (29-11, met een vraag vooraf, zie MeldingenWissen) in de kop en de weg naar
+ * het volledige scherm onderaan. Zelfde vorm en gedrag als het paneel
  * Open taken ernaast.
  *
  * Los bestand omdat het lazy geladen wordt: de bel zelf staat in de topbar en
@@ -34,7 +38,15 @@ const ICOON_PER_SOORT: Record<MeldingSoort, ReturnType<typeof Bell>> = {
 /** Hoeveel meldingen het paneel toont; de rest staat op het scherm. */
 const IN_PANEEL = 6;
 
-export function MeldingenPaneel({ onNavigate, onSluit }: { onNavigate: (view: View) => void; onSluit: () => void }) {
+/** Een kopactie: zelfde maat en tint als de titel ernaast. */
+const KOPACTIE = 'inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors duration-fast hover:bg-surface-soft-hover hover:text-slate-800';
+
+export function MeldingenPaneel({ onNavigate, onSluit, onWisAlles }: {
+  onNavigate: (view: View) => void;
+  onSluit: () => void;
+  /** Sluit het paneel en opent de vraag "Alle meldingen wissen?" bij de bel. */
+  onWisAlles: () => void;
+}) {
   const { meldingen, ongelezenMeldingen, markeerMeldingenGelezen, verwijderMelding, herstelMelding } = useAppDataContext();
   const zichtbaar = meldingen.slice(0, IN_PANEEL);
 
@@ -53,17 +65,24 @@ export function MeldingenPaneel({ onNavigate, onSluit }: { onNavigate: (view: Vi
     <Popover open rol="menu" label="Meldingen" laag="menu" breedte="xl" mobielVol className="meldingen-menu">
         <PopoverKop
           titel="Meldingen"
-          aside={ongelezenMeldingen > 0 && (
-            /* rauw: kopactie in een popover, moet dezelfde maat en tint houden
-               als de titel ernaast — een Button vult de kop. */
-            <button
-              type="button"
-              onClick={() => void markeerMeldingenGelezen()}
-              className="inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-semibold text-slate-500 transition-colors duration-fast hover:bg-surface-soft-hover hover:text-slate-800"
-            >
-              <CheckCheck size={14} aria-hidden="true" />
-              Alles gelezen
-            </button>
+          aside={(ongelezenMeldingen > 0 || meldingen.length > 0) && (
+            <div className="flex items-center gap-1">
+              {ongelezenMeldingen > 0 && (
+                /* rauw: kopactie in een popover, moet dezelfde maat en tint houden
+                   als de titel ernaast, een Button vult de kop. */
+                <button type="button" onClick={() => void markeerMeldingenGelezen()} className={KOPACTIE}>
+                  <CheckCheck size={14} aria-hidden="true" />
+                  Alles gelezen
+                </button>
+              )}
+              {meldingen.length > 0 && (
+                /* rauw: zelfde kopactie als hiernaast. */
+                <button type="button" onClick={onWisAlles} className={KOPACTIE}>
+                  <Trash2 size={14} aria-hidden="true" />
+                  Alles wissen
+                </button>
+              )}
+            </div>
           )}
         />
 
