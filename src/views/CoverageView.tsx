@@ -540,7 +540,9 @@ export function CoverageView() {
       const res = await fetchExpectationVoorstel(from, to);
       if (actueel()) setVoorstellen(Array.isArray(res?.voorstellen) ? res.voorstellen : []);
     } catch (e) {
-      if (actueel()) meldSchrijffout('Voorstel berekenen', e, () => void haalVoorstelOp());
+      // "Opnieuw proberen" draagt de maand van deze poging: na een
+      // maandwissel doet het niets meer.
+      if (actueel()) meldSchrijffout('Voorstel berekenen', e, () => { if (actueel()) void haalVoorstelOp(); });
     } finally {
       if (actueel()) setVoorstelLaden(false);
     }
