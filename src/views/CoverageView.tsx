@@ -289,6 +289,8 @@ export function CoverageView() {
     // Voorstel hoort bij de getoonde maand — bij bladeren resetten, anders
     // belooft de knop september terwijl er augustus-cijfers staan.
     setVoorstellen(null);
+    setVoorstelLaden(false);
+    voorstelVersieRef.current += 1;
     return () => { gapsVersieRef.current += 1; };
   }, [from, to]);
 
@@ -526,15 +528,21 @@ export function CoverageView() {
   const [voorstelOpen, setVoorstelOpen] = useState(false);
   const [voorstelLaden, setVoorstelLaden] = useState(false);
   const [voorstellen, setVoorstellen] = useState<VerwachtingVoorstel[] | null>(null);
+  // Versieteller (29-11): een maandwissel of een nieuwe klik maakt een
+  // lopend antwoord achterhaald, anders kwam het voorstel van december
+  // onder januari te staan.
+  const voorstelVersieRef = useRef(0);
   const haalVoorstelOp = async () => {
+    const versie = ++voorstelVersieRef.current;
+    const actueel = () => versie === voorstelVersieRef.current;
     setVoorstelLaden(true);
     try {
       const res = await fetchExpectationVoorstel(from, to);
-      setVoorstellen(Array.isArray(res?.voorstellen) ? res.voorstellen : []);
+      if (actueel()) setVoorstellen(Array.isArray(res?.voorstellen) ? res.voorstellen : []);
     } catch (e) {
-      meldSchrijffout('Voorstel berekenen', e, () => void haalVoorstelOp());
+      if (actueel()) meldSchrijffout('Voorstel berekenen', e, () => void haalVoorstelOp());
     } finally {
-      setVoorstelLaden(false);
+      if (actueel()) setVoorstelLaden(false);
     }
   };
   const pasVoorstelToe = (v: VerwachtingVoorstel) => {
@@ -961,8 +969,16 @@ export function CoverageView() {
                 <Button variant="secondary" size="sm" disabled={voorstelLaden} onClick={() => void haalVoorstelOp()}>
                   {voorstelLaden ? 'Berekenen…' : `Haal voorstel op (${MONTH_NAMES[monthIndex].toLowerCase()} ${year})`}
                 </Button>
+                {/* De server telt alleen de dagen t/m de laatste dag met
+                    planning (#851); het scherm zegt dat, en de juiste reden
+                    als de hele maand erna valt (29-11). */}
+                {voorstellen !== null && naGrens && !heleMaandNaGrens && (
+                  <p className="text-sm text-slate-500">Geteld t/m {formatDatumDMJ(planningTot!)}.</p>
+                )}
                 {voorstellen !== null && (voorstellen.length === 0 ? (
-                  <p className="text-sm text-slate-500">Geen voorstel mogelijk, te weinig dagen per dag-type in deze maand.</p>
+                  <p className="text-sm text-slate-500">{heleMaandNaGrens
+                    ? `Nog geen planning voor ${MONTH_NAMES[monthIndex].toLowerCase()} ${year}. De planning loopt tot en met ${formatDatumDMJ(planningTot!)}.`
+                    : 'Geen voorstel mogelijk, te weinig dagen per dag-type in deze maand.'}</p>
                 ) : (
                   <div className="space-y-2">
                     {voorstellen.map((v) => {
