@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Melding } from '../../types';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, foutUitAntwoord } from '../../lib/api';
 import { useCollectieState, type DataCtx } from './kern';
 
 /**
@@ -173,6 +173,26 @@ export function useMeldingenData(ctx: Pick<DataCtx, 'session' | 'noteerAntwoord'
     if (!wachtend.melding.gelezenOp) setOngelezenMeldingen((prev) => prev + 1);
   };
 
+  /**
+   * "Alles wissen" (vraag Jarno 29-11), na de bevestigingsvraag: de gegeven
+   * ids in één DELETE, en pas na een 2xx uit de lijst. Bulk krijgt geen
+   * ongedaan-toast maar een vraag vooraf (huisregel), dus wachten op de
+   * server is hier de eerlijke volgorde. Gooit bij een fout, de lijst blijft
+   * dan staan. Een melding die na de vraag binnenkwam, staat niet in `ids`
+   * en blijft. De refetch daarna zet teller en lijst op de waarheid van de
+   * server (de teller telt ook rijen voorbij de 100 die de app toont).
+   */
+  const wisMeldingen = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const response = await apiFetch('/api/meldingen', { method: 'DELETE', body: JSON.stringify({ ids }) });
+    if (!response.ok) throw await foutUitAntwoord(response);
+    const weg = new Set(ids);
+    const ongelezenWeg = meldingenRef.current.filter((m) => weg.has(m.id) && !m.gelezenOp).length;
+    setMeldingen((prev) => prev.filter((m) => !weg.has(m.id)));
+    setOngelezenMeldingen((prev) => Math.max(0, prev - ongelezenWeg));
+    void fetchMeldingen();
+  };
+
   const resetMeldingen = () => {
     setMeldingenGeladen(false);
     for (const { timer } of wachtendRef.current.values()) clearTimeout(timer);
@@ -181,5 +201,5 @@ export function useMeldingenData(ctx: Pick<DataCtx, 'session' | 'noteerAntwoord'
     setOngelezenMeldingen(0);
   };
 
-  return { meldingen, ongelezenMeldingen, meldingenGeladen, fetchMeldingen, markeerMeldingenGelezen, markeerMeldingenGelezenVoorScherm, verwijderMelding, herstelMelding, resetMeldingen };
+  return { meldingen, ongelezenMeldingen, meldingenGeladen, fetchMeldingen, markeerMeldingenGelezen, markeerMeldingenGelezenVoorScherm, verwijderMelding, herstelMelding, wisMeldingen, resetMeldingen };
 }

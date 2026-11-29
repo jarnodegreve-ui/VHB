@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { useAppDataContext } from '../app/AppDataContext';
 import { lazyWithRetry } from '../lib/lazyRetry';
@@ -26,6 +26,8 @@ const laadMeldingenPaneel = () => import('./MeldingenPaneel');
 // scherm, dus een verlopen chunk na een deploy gaf hier het crashscherm van
 // de hele app. De voorlading slikt haar fout: de klik probeert het opnieuw.
 const LazyMeldingenPaneel = lazyWithRetry(() => laadMeldingenPaneel().then((m) => ({ default: m.MeldingenPaneel })));
+// De vraag "Alle meldingen wissen?" zit in dezelfde chunk (29-11).
+const LazyWissenVraag = lazyWithRetry(() => laadMeldingenPaneel().then((m) => ({ default: m.MeldingenWissenVraag })));
 const laadVooruit = () => { void laadMeldingenPaneel().catch(() => {}); };
 
 export function MeldingenBel({ onNavigate, actief = false, plannerweergave = false }: {
@@ -35,6 +37,12 @@ export function MeldingenBel({ onNavigate, actief = false, plannerweergave = fal
 }) {
   const { ongelezenMeldingen } = useAppDataContext();
   const { open, setOpen, wortel } = useDropdown({ mobielVol: true, terugBijVouwen: plannerweergave });
+  const [wisVraag, setWisVraag] = useState(false);
+  // De vraag blijft gemount zodra het paneel één keer open was: zo staat ze
+  // klaar vóór de klik op "Alles wissen" (zie hieronder) en speelt haar
+  // uitgang ook na het sluiten nog af.
+  const [vraagKlaar, setVraagKlaar] = useState(false);
+  useEffect(() => { if (open) setVraagKlaar(true); }, [open]);
 
   return (
     <div ref={wortel} className="relative">
@@ -64,7 +72,28 @@ export function MeldingenBel({ onNavigate, actief = false, plannerweergave = fal
 
       {open && (
         <Suspense fallback={null}>
-          <LazyMeldingenPaneel onNavigate={onNavigate} onSluit={() => setOpen(false)} />
+          <LazyMeldingenPaneel
+            onNavigate={onNavigate}
+            onSluit={() => setOpen(false)}
+            onWisAlles={() => {
+              // Eerst de focus op de bel: de vraag onthoudt bij het openen
+              // waar de focus stond en zet ze daar terug bij het sluiten, en
+              // het knopje in het paneel bestaat dan niet meer.
+              wortel.current?.querySelector<HTMLElement>('[aria-expanded]')?.focus({ preventScroll: true });
+              setOpen(false);
+              setWisVraag(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {/* Al gemount (dicht) terwijl het paneel open is: zo opent de vraag in
+          dezelfde commit waarin het paneel sluit en neemt ze op de telefoon
+          zijn plaats in de historiek over (lagen.ts), zonder een luie
+          tussenstap waarin het paneel zijn terugstap al opruimt. Een eigen
+          Suspense, anders verborg een laadpauze van de vraag het paneel. */}
+      {vraagKlaar && (
+        <Suspense fallback={null}>
+          <LazyWissenVraag open={wisVraag} onClose={() => setWisVraag(false)} />
         </Suspense>
       )}
     </div>
