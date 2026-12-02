@@ -24,7 +24,7 @@ import { uitersteVerlofdag, verlofGrensFout } from "../../shared/verlofGrens.js"
 import { isIsoDag } from "../../shared/rapporten/periode.js";
 import { VERLOF_FEESTDAGEN_KEY, parseVerlofFeestdagen, sorteerExtraFeestdagen, verlofFeestdagenSchema } from "../../shared/schemas/verlofFeestdagen.js";
 import { valideerRecord } from "./valideer.js";
-import { VERLOF_DICHT_FOUT, VERLOF_TOEGANG_KEY } from "../../shared/verlofToegang.js";
+import { VERLOF_DICHT_FOUT, VERLOF_DICHT_STATUS, VERLOF_TOEGANG_KEY } from "../../shared/verlofToegang.js";
 import { verlofToegangSchema } from "../../shared/schemas/verlofToegang.js";
 import { getVerlofToegang, meldVerlofToegangWijziging, verlofDichtVoor } from "./verlofToegang.js";
 import { brusselsDay, DAG_DMJ, PERIODE_DMJ, LEAVE_TYPE_LABEL, isActieveStaf } from "./helpers.js";
@@ -364,7 +364,7 @@ export function mountVerlofRoutes(app: express.Express) {
       // Dicht voor chauffeurs en techniekers (02-12): ook de limieten zijn
       // dan inzicht in het verlof. Alleen het verlofscherm en de beoordeling
       // van staf lezen deze route, dus niemand anders merkt de weigering.
-      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(VERLOF_DICHT_STATUS).json(VERLOF_DICHT_FOUT);
       res.json(await laadVerlofLimieten());
     } catch (err) {
       console.error("Verloflimieten laden is mislukt.", err);
@@ -511,7 +511,7 @@ export function mountVerlofRoutes(app: express.Express) {
     try {
       // Dicht voor chauffeurs en techniekers (02-12): geen inzicht in de
       // bezetting, vóór elke lezing.
-      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(VERLOF_DICHT_STATUS).json(VERLOF_DICHT_FOUT);
       // Echte kalendercheck, zelfde reden als bij de ziekmelding: "2026-02-31"
       // past in de regex maar bestaat niet.
       const isoDay = (v: unknown): string | null => {
@@ -577,7 +577,7 @@ export function mountVerlofRoutes(app: express.Express) {
       // geen intrekking, vóór elke lezing of schrijfactie. Het scherm toont
       // dan alleen de melding; dit vangt een tabblad dat nog openstond en
       // wie de route rechtstreeks aanspreekt.
-      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(VERLOF_DICHT_STATUS).json(VERLOF_DICHT_FOUT);
 
       const previousLeave = await getLeaveData();
       // Planner/admin-payload is gezaghebbend ("ontbreekt = verwijderen"):

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { api, invalidateUsersCache, mem } from './harnas';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { VERLOF_DICHT_CODE, VERLOF_DICHT_TITEL, VERLOF_DICHT_UITLEG, VERLOF_TOEGANG_KEY } from '../../shared/verlofToegang';
+import { VERLOF_DICHT_CODE, VERLOF_DICHT_STATUS, VERLOF_DICHT_TITEL, VERLOF_DICHT_UITLEG, VERLOF_TOEGANG_KEY } from '../../shared/verlofToegang';
 
 /**
  * Verlof dicht voor chauffeurs en techniekers (02-12, vraag Jarno): zolang
@@ -86,7 +86,12 @@ describe('verlof dicht: wat de chauffeur en de technieker niet meer kunnen', () 
       const voor = JSON.stringify(mem.leave);
       const pushes = mem.pushesSent.length;
       const res = await api('POST', '/api/leave', { token, body: [...eigen, nieuweAanvraag(`l-nieuw-${userId}`, userId)] });
-      expect(res.status, token).toBe(403);
+      // 409 en geen 403: achter een 403 zet de app "Je hebt hiervoor geen
+      // rechten. Vraag de planning als dat niet klopt.", wat de zin
+      // tegenspreekt. Exact deze body: zonder `conflict` leest de datalaag
+      // het niet als een revisieconflict.
+      expect(VERLOF_DICHT_STATUS).toBe(409);
+      expect(res.status, token).toBe(VERLOF_DICHT_STATUS);
       expect(res.json, token).toEqual({ error: TEKST, code: VERLOF_DICHT_CODE });
       expect(JSON.stringify(mem.leave), token).toBe(voor);
       expect(mem.pushesSent.length, token).toBe(pushes);
@@ -97,16 +102,16 @@ describe('verlof dicht: wat de chauffeur en de technieker niet meer kunnen', () 
     // De chauffeur laat zijn wachtende l-a1 weg: open is dat een intrekking.
     const zonder = mem.leave.filter((l) => l.userId === '3' && l.id !== 'l-a1');
     const res = await api('POST', '/api/leave', { token: 'tok-a', body: zonder });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(VERLOF_DICHT_STATUS);
     expect(res.json.code).toBe(VERLOF_DICHT_CODE);
     expect(mem.leave.find((l) => l.id === 'l-a1')?.status).toBe('pending');
   });
 
-  it('de bezetting en de limieten zijn niet meer in te kijken (403 met dezelfde zin)', async () => {
+  it('de bezetting en de limieten zijn niet meer in te kijken (geweigerd met dezelfde zin)', async () => {
     for (const token of ['tok-a', 'tok-tech']) {
       for (const pad of [BEZETTING, '/api/verlof/limieten']) {
         const res = await api('GET', pad, { token });
-        expect(res.status, `${token} ${pad}`).toBe(403);
+        expect(res.status, `${token} ${pad}`).toBe(VERLOF_DICHT_STATUS);
         expect(res.json, `${token} ${pad}`).toEqual({ error: TEKST, code: VERLOF_DICHT_CODE });
       }
     }
@@ -124,6 +129,18 @@ describe('verlof dicht: wat de chauffeur en de technieker niet meer kunnen', () 
     for (const token of ['tok-a', 'tok-tech', 'tok-planner', 'tok-admin']) {
       const res = await api('GET', '/api/me', { token });
       expect(res.status, token).toBe(200);
+      expect(res.json.verlofDicht, token).toBe(true);
+    }
+  });
+
+  it('ook de sessiestart zegt het: na aanmelden via het formulier is dát antwoord het profiel in de app', async () => {
+    // Tegenlezing 02-12: handleLogin zet de gebruiker uit dit antwoord. Zonder
+    // het veld zag een chauffeur na het inloggen het echte verlofscherm tot
+    // de stille navraag antwoordde.
+    for (const token of ['tok-a', 'tok-tech', 'tok-planner', 'tok-admin']) {
+      const res = await api('POST', '/api/auth/session', { token, body: { action: 'start' } });
+      expect(res.status, token).toBe(200);
+      expect(res.json.id, token).toBeTruthy();
       expect(res.json.verlofDicht, token).toBe(true);
     }
   });
@@ -174,11 +191,17 @@ describe('verlof weer open: alles zoals voorheen', () => {
     const profiel = await api('GET', '/api/me', { token: 'tok-a' });
     expect(profiel.status).toBe(200);
     expect('verlofDicht' in profiel.json).toBe(false);
+    const sessie = await api('POST', '/api/auth/session', { token: 'tok-a', body: { action: 'start' } });
+    expect(sessie.status).toBe(200);
+    expect('verlofDicht' in sessie.json).toBe(false);
   });
 
-  it('zonder instelling draagt het profiel het veld niet', async () => {
+  it('zonder instelling dragen het profiel en de sessiestart het veld niet', async () => {
     for (const token of ['tok-a', 'tok-admin']) {
       expect('verlofDicht' in (await api('GET', '/api/me', { token })).json, token).toBe(false);
+      const sessie = await api('POST', '/api/auth/session', { token, body: { action: 'start' } });
+      expect(sessie.status, token).toBe(200);
+      expect('verlofDicht' in sessie.json, token).toBe(false);
     }
   });
 });
@@ -199,10 +222,13 @@ describe('verlof dicht: een leesfout is geen open deur', () => {
     expect((await api('GET', '/api/verlof/limieten', { token: 'tok-a' })).status).toBe(500);
     expect((await api('GET', '/api/verlof/toegang', { token: 'tok-a' })).status).toBe(500);
 
-    // Het profiel is informatief: het laadt, zonder het veld.
+    // Het profiel is informatief: het laadt, zonder het veld. Aanmelden ook.
     const profiel = await api('GET', '/api/me', { token: 'tok-a' });
     expect(profiel.status).toBe(200);
     expect('verlofDicht' in profiel.json).toBe(false);
+    const sessie = await api('POST', '/api/auth/session', { token: 'tok-a', body: { action: 'start' } });
+    expect(sessie.status).toBe(200);
+    expect('verlofDicht' in sessie.json).toBe(false);
 
     // Staf vraagt de instelling niet op en werkt door.
     expect((await api('GET', BEZETTING, { token: 'tok-planner' })).status).toBe(200);

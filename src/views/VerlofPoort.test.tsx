@@ -134,6 +134,22 @@ describe('Verlof dicht: chauffeur en technieker', () => {
     expect(gezien).not.toHaveBeenCalled();
   });
 
+  it('komt de app weer in beeld, dan vraagt het scherm opnieuw na en sluit het als er intussen dichtgezet is', async () => {
+    // Een verlofscherm dat openstond toen de beheerder dichtzette (een PWA
+    // die op Verlof hervat wordt): geen nieuwe mount, wel terug zichtbaar.
+    serverZegt(false);
+    toon(CHAUFFEUR);
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.getByTestId('verlofscherm')).toBeTruthy();
+
+    serverZegt(true);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(screen.getByText(VERLOF_DICHT_TITEL)).toBeTruthy());
+    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('verlofscherm')).toBeNull();
+  });
+
   it('na afmelden begint de volgende sessie weer bij haar eigen profiel', async () => {
     serverZegt(true);
     const eerste = toon(CHAUFFEUR);
@@ -154,6 +170,17 @@ describe('Verlof dicht: planner en admin', () => {
       expect(screen.queryByText(VERLOF_DICHT_TITEL)).toBeNull();
       unmount();
     }
+  });
+
+  it('staf vraagt alleen bij het openen na, niet bij terugkeer: de strook schuift niet in onder een klik', async () => {
+    serverZegt(false);
+    toon(PLANNER);
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    serverZegt(true);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await Promise.resolve(); });
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-verlof-toegang]')).toBeNull();
   });
 
   it('dicht: beiden lezen dat het dicht staat, alleen de admin krijgt Openzetten', () => {

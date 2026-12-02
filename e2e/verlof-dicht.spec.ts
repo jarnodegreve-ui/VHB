@@ -2,6 +2,7 @@ import { test, expect, type Page, type Request } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties, type Extra, type Fixture } from './helpers';
 import { TECHNIEKER } from '../scripts/audit-fixtures.mjs';
+import { logIn, zonderSessie } from './deeplinkHulp';
 
 /**
  * Verlof dicht voor chauffeurs en techniekers (02-12, vraag Jarno): zolang
@@ -106,6 +107,23 @@ test.describe('verlof dicht: chauffeur en technieker', () => {
     if (desktop) await expect(badge).toHaveCount(0);
   });
 
+  test('na aanmelden via het inlogformulier staat de melding er meteen, zonder de stille navraag', async ({ page }) => {
+    // Tegenlezing 02-12: na het formulier is het antwoord van de sessiestart
+    // het profiel in de app, niet /api/me. De navraag krijgt hier nooit
+    // antwoord: alleen het profiel kan de melding tonen.
+    const verzoeken = volgVerzoeken(page);
+    await zonderSessie(page, dicht(CHAUFFEUR));
+    await page.route('**/api/verlof/toegang', (route) => route.abort());
+    await page.goto('/verlof');
+    await logIn(page);
+
+    await expect(kop(page)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(MELDING)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Verlof aanvragen/ })).toHaveCount(0);
+    await wachtOpAnimaties(page);
+    expect(verzoeken.filter((v) => /\/api\/leave\/bezetting|\/api\/verlof\/limieten/.test(v))).toEqual([]);
+  });
+
   test('een profiel van vóór het dichtzetten: de navraag bij het openen sluit het scherm alsnog', async ({ page }) => {
     // De app stond al open toen de beheerder dichtzette: het profiel zegt nog open.
     const { extra } = toegang(true);
@@ -147,7 +165,19 @@ test.describe('verlof dicht: planner en admin', () => {
     await expect(page.getByText(MELDING)).toHaveCount(0);
   });
 
-  test('open: de planner ziet geen strook, de admin één regel met Dichtzetten boven de kop', async ({ page }) => {
+  test('open: de planner ziet geen strook', async ({ page }) => {
+    const { extra } = toegang(false);
+    const verzoeken = volgVerzoeken(page);
+    await seed(page, { user: PLANNER, extra });
+    await page.goto('/verlof');
+    await expect(page.getByRole('button', { name: 'Verlof registreren' })).toBeVisible();
+    // Pas oordelen nadat de stille navraag geantwoord heeft.
+    await expect.poll(() => verzoeken.filter((v) => v === 'GET /api/verlof/toegang').length).toBeGreaterThan(0);
+    await wachtOpAnimaties(page);
+    await expect(strook(page)).toHaveCount(0);
+  });
+
+  test('open: de admin ziet één regel met Dichtzetten boven de kop', async ({ page }) => {
     const { extra } = toegang(false);
     await seed(page, { user: ADMIN, extra });
     await page.goto('/verlof');

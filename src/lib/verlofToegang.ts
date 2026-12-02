@@ -24,7 +24,9 @@ const luisteraars = new Set<(dicht: boolean) => void>();
 
 // Afmelden of een gebruikerswissel: de volgende sessie begint bij haar profiel.
 if (typeof window !== 'undefined') {
-  window.addEventListener(WIS_PRIVE_GEBEURTENIS, () => { gekend = null; versie += 1; });
+  // Ook de lopende lezing loslaten: de eerste navraag van de volgende sessie
+  // mag niet meeliften op een verzoek van de vorige.
+  window.addEventListener(WIS_PRIVE_GEBEURTENIS, () => { gekend = null; versie += 1; onderweg = null; });
 }
 
 /** De stand zoals de beheerder ze net bewaarde, meteen voor elk open scherm. */
@@ -38,7 +40,10 @@ export function zetVerlofDichtLokaal(dicht: boolean): void {
 export function verversVerlofDicht(): Promise<void> {
   if (!onderweg) {
     const bij = versie;
-    onderweg = (async () => {
+    // `let lezing!`: de `finally` leest `lezing` pas na een `await`, wanneer
+    // de toewijzing allang gebeurd is (zelfde patroon als swrCache.ts).
+    let lezing!: Promise<void>;
+    lezing = (async () => {
       try {
         const res = await apiFetch('/api/verlof/toegang', { cache: 'no-store' });
         if (!res.ok || versie !== bij) return;
@@ -49,15 +54,22 @@ export function verversVerlofDicht(): Promise<void> {
       } catch {
         // Geen bereik of een serverfout: de laatst gekende stand blijft.
       } finally {
-        onderweg = null;
+        if (onderweg === lezing) onderweg = null;
       }
     })();
+    onderweg = lezing;
   }
   return onderweg;
 }
 
-/** De stand voor het verlofscherm: wat deze sessie al leerde, anders het profiel. */
-export function useVerlofDicht(uitProfiel: boolean): boolean {
+/**
+ * De stand voor het verlofscherm: wat deze sessie al leerde, anders het
+ * profiel. `bijTerugkeer` (voor wie geen staf is): ook navragen wanneer het
+ * tabblad of de app weer zichtbaar wordt, zodat een verlofscherm dat openstond
+ * toen de beheerder dichtzette bij het hervatten sluit. Voor staf niet: daar
+ * zou de strook boven het scherm inschuiven terwijl de planner al klikt.
+ */
+export function useVerlofDicht(uitProfiel: boolean, bijTerugkeer = false): boolean {
   const [stand, setStand] = useState<boolean | null>(gekend);
   useEffect(() => {
     luisteraars.add(setStand);
@@ -65,8 +77,13 @@ export function useVerlofDicht(uitProfiel: boolean): boolean {
     // geleerd hebben.
     if (gekend !== null) setStand(gekend);
     void verversVerlofDicht();
-    return () => { luisteraars.delete(setStand); };
-  }, []);
+    const zichtbaar = () => { if (document.visibilityState === 'visible') void verversVerlofDicht(); };
+    if (bijTerugkeer) document.addEventListener('visibilitychange', zichtbaar);
+    return () => {
+      luisteraars.delete(setStand);
+      document.removeEventListener('visibilitychange', zichtbaar);
+    };
+  }, [bijTerugkeer]);
   return stand ?? uitProfiel;
 }
 

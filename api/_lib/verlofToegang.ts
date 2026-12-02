@@ -36,6 +36,24 @@ export const getVerlofToegang = (): Promise<VerlofToegang> => cache.get();
 export const verlofDichtVoor = async (rol: string): Promise<boolean> =>
   !isStafRol(rol) && (await getVerlofToegang()).dicht;
 
+/**
+ * Het veld voor het eigen profiel: `verlofDicht: true` zolang het dicht
+ * staat, anders niets. Voor ELKE route waarvan de client het antwoord als
+ * profiel gebruikt: /api/me én de sessiestart (POST /api/auth/session), want
+ * na een aanmelding via het inlogformulier is dát antwoord het profiel
+ * (tegenlezing 02-12: zonder het veld daar zag een chauffeur het echte
+ * verlofscherm tot de stille navraag antwoordde). Informatief: een leesfout
+ * mag het profiel niet blokkeren, de verlofroutes beslissen zelf.
+ */
+export const verlofDichtVeld = async (): Promise<{ verlofDicht?: true }> => {
+  try {
+    return (await getVerlofToegang()).dicht ? { verlofDicht: true } : {};
+  } catch (err) {
+    console.error("Verloftoegang voor het profiel mislukt:", err);
+    return {};
+  }
+};
+
 /** Alleen de lokale cache wissen (tests, epoch-wissel). */
 export const invalidateVerlofToegangCache = () => { cache.invalidate(); };
 // Een epoch-wissel (elders omgezet) wist ook deze cache.

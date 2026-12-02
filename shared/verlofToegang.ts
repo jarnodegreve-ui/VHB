@@ -40,8 +40,16 @@ export const profielZegtVerlofDicht = (profiel: unknown): boolean =>
 export const VERLOF_DICHT_TITEL = 'Verlof aanvragen via het portaal is tijdelijk niet beschikbaar';
 export const VERLOF_DICHT_UITLEG = 'Vraag je verlof voorlopig aan op papier.';
 
-/** Wat de server antwoordt (403) op een aanvraag, een intrekking, de
- *  bezetting of de limieten van wie geen staf is zolang het dicht staat. */
+/**
+ * Wat de server antwoordt op een aanvraag, een intrekking, de bezetting of
+ * de limieten van wie geen staf is zolang het dicht staat. Bewust 409 en geen
+ * 403: een chauffeur met een verlofscherm dat nog openstond krijgt deze zin
+ * als toast, en achter een 403 zet de app "Je hebt hiervoor geen rechten.
+ * Vraag de planning als dat niet klopt." (src/lib/fouten.ts), wat de melding
+ * tegenspreekt. Een 409 met een reden is in deze API een regel over de stand
+ * van zaken en toont alleen die reden.
+ */
+export const VERLOF_DICHT_STATUS = 409;
 export const VERLOF_DICHT_CODE = 'verlof_dicht';
 export const VERLOF_DICHT_FOUT = {
   error: `${VERLOF_DICHT_TITEL}. ${VERLOF_DICHT_UITLEG}`,

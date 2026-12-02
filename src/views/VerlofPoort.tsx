@@ -28,8 +28,9 @@ type Props = ComponentProps<typeof LeaveManagementView>;
  */
 export function VerlofPoort(props: Props) {
   const { user } = props;
-  const dicht = useVerlofDicht(profielZegtVerlofDicht(user));
-  if (!isStaf(user.role)) {
+  const staf = isStaf(user.role);
+  const dicht = useVerlofDicht(profielZegtVerlofDicht(user), !staf);
+  if (!staf) {
     return dicht ? <VerlofDicht {...props} /> : <LeaveManagementView {...props} />;
   }
   return (
@@ -71,8 +72,10 @@ function VerlofDicht({ user, leaveRequests, lastSeenDecisionAt, onMarkDecisionsS
  * planner kan niets omzetten en hoeft de gewone toestand niet te lezen).
  * Omzetten vraagt altijd eerst een bevestiging: de knop staat op een scherm
  * dat elke dag open is, en een vergissing zet het verlof open voor iedereen.
- * De strook wisselt pas van vorm nadat de server geantwoord heeft en het
- * venster sluit, nooit onder een klik.
+ * Na een eigen wijziging wisselt de strook pas van vorm nadat de server
+ * geantwoord heeft en het venster sluit, nooit onder de klik op de knop. Zet
+ * iemand anders om, dan volgt de strook bij het eerstvolgende bezoek aan dit
+ * scherm, kort na het eerste beeld (de stille navraag).
  */
 function ToegangStrook({ dicht, admin }: { dicht: boolean; admin: boolean }) {
   const [vraag, setVraag] = useState(false);
