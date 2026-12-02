@@ -15,6 +15,7 @@ import { getVapidPublicKey, savePushSubscription, deletePushSubscriptionForUser,
 import type { AppUser, AuthenticatedRequest } from "./types.js";
 import { isStafRol, mfaStafVerplicht, authenticate, requireRole, isDeviceGateEnabled, DEVICE_TOKEN_HEADER } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
+import { verlofDichtVeld } from "./verlofToegang.js";
 import { beoordeelPushBestemming } from "./pushBestemming.js";
 import { getDeviceCached } from "./deviceCache.js";
 import { invalidateUsersCache } from "./userCache.js";
@@ -93,10 +94,16 @@ export function mountAccountRoutes(app: express.Express) {
       // blokkeren (de gate zelf heeft al beslist).
       if (!isMissingTableError(err)) console.error("Toestel-oordeel bij /api/me mislukt:", err);
     }
+    // Verlof dicht voor chauffeurs en techniekers (02-12): het profiel zegt
+    // het erbij, zodat het verlofscherm de stand kent bij zijn eerste beeld
+    // (geen extra verzoek, geen skelet, niets dat verspringt). Alleen aanwezig
+    // als het dicht staat, voor elke rol: staf leest er de strook op het
+    // verlofscherm uit. Hetzelfde veld staat op de sessiestart hieronder.
     res.json({
       ...user,
       toestel,
       ...(staf ? { beveiliging: { mfaVerplicht: mfaStafVerplicht(), aal: req.aal ?? "aal1" } } : {}),
+      ...(await verlofDichtVeld()),
     });
   });
 
@@ -227,9 +234,13 @@ export function mountAccountRoutes(app: express.Express) {
       // Tweede stap vóór alles (07-10, "niets laden vóór aal2"): op dit
       // antwoord beslist de client na het wachtwoord of eerst de code moet
       // komen, zonder tweede roundtrip; dezelfde vorm als bij /api/me.
+      // Na een aanmelding via het formulier is dit antwoord het profiel in
+      // de app (handleLogin, useSessie): het draagt daarom ook `verlofDicht`,
+      // zoals /api/me.
       res.json({
         ...nextUser,
         ...(isStafRol(currentUser.role) ? { beveiliging: { mfaVerplicht: mfaStafVerplicht(), aal: req.aal ?? "aal1" } } : {}),
+        ...(await verlofDichtVeld()),
       });
     } catch (error: any) {
       console.error("Kon sessie niet bijwerken.", error);

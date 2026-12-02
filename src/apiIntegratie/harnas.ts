@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 let resetAllRateLimiters: () => void;
 export let invalidateUsersCache: () => void;
 export let invalidateOnderhoudCache: () => void;
+export let invalidateVerlofToegangCache: () => void;
 
 // Vóór de import van de app: voorkom dat index.ts zelf op poort 3000 gaat
 // luisteren of Vite-middleware start.
@@ -1190,6 +1191,7 @@ beforeAll(async () => {
   resetAllRateLimiters = (await import('../../api/_lib/rateLimit')).resetAllRateLimiters;
   invalidateUsersCache = (await import('../../api/_lib/userCache')).invalidateUsersCache;
   invalidateOnderhoudCache = (await import('../../api/_lib/onderhoud')).invalidateOnderhoudCache;
+  invalidateVerlofToegangCache = (await import('../../api/_lib/verlofToegang')).invalidateVerlofToegangCache;
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
@@ -1266,6 +1268,7 @@ beforeEach(() => {
   resetAllRateLimiters();
   invalidateUsersCache();
   invalidateOnderhoudCache();
+  invalidateVerlofToegangCache();
   mem.supabaseAdmin = null;
   mem.koppelMislukt = false;
   mem.beeindigdeSessies = [];

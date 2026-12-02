@@ -61,7 +61,10 @@ export const LazyDevicesView = scherm<typeof import('../views/admin/DevicesView'
 export const LazyRapportenView = scherm<typeof import('../views/admin/RapportenView'), 'RapportenView'>('rapporten', 'RapportenView');
 export const LazyVandaagView = scherm<typeof import('../views/VandaagView'), 'VandaagView'>('vandaag', 'VandaagView');
 export const LazyWerkvoorraadView = scherm<typeof import('../views/WerkvoorraadView'), 'WerkvoorraadView'>('werkvoorraad', 'WerkvoorraadView');
-export const LazyLeaveManagementView = scherm<typeof import('../views/LeaveManagementView'), 'LeaveManagementView'>('verlof', 'LeaveManagementView');
+// De ingang is VerlofPoort (02-12): zij toont LeaveManagementView, of voor een
+// chauffeur of technieker de melding zolang het verlof dicht staat. De naam
+// van de export blijft, zodat SchermInhoud niet mee wijzigt.
+export const LazyLeaveManagementView = scherm<typeof import('../views/VerlofPoort'), 'VerlofPoort'>('verlof', 'VerlofPoort');
 // Ook lazy (planner/admin-only, maar stond eager in de hoofdbundel): de
 // ops-cockpit sleept ops/coverage/monthPlanning mee die een chauffeur nooit
 // nodig heeft; het dienstoverzicht idem.
