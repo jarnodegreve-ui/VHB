@@ -24,6 +24,9 @@ import { uitersteVerlofdag, verlofGrensFout } from "../../shared/verlofGrens.js"
 import { isIsoDag } from "../../shared/rapporten/periode.js";
 import { VERLOF_FEESTDAGEN_KEY, parseVerlofFeestdagen, sorteerExtraFeestdagen, verlofFeestdagenSchema } from "../../shared/schemas/verlofFeestdagen.js";
 import { valideerRecord } from "./valideer.js";
+import { VERLOF_DICHT_FOUT, VERLOF_TOEGANG_KEY } from "../../shared/verlofToegang.js";
+import { verlofToegangSchema } from "../../shared/schemas/verlofToegang.js";
+import { getVerlofToegang, meldVerlofToegangWijziging, verlofDichtVoor } from "./verlofToegang.js";
 import { brusselsDay, DAG_DMJ, PERIODE_DMJ, LEAVE_TYPE_LABEL, isActieveStaf } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { getLeaveData, getPlanningData, getUsersData, logActivity, saveLeaveData, schrijfLeaveAlsStatus, getAppSetting, setAppSetting } from "./storage.js";
@@ -356,8 +359,64 @@ export function mountVerlofRoutes(app: express.Express) {
   // mogen zijn, standaard plus uitzonderingsperiodes (zomervakantie hoger dan
   // een schoolperiode). Lezen mag elke rol: de kalenderkleuring in Verlof
   // gebruikt het ook voor chauffeurs. Schrijven is admin-werk.
-  app.get("/api/verlof/limieten", authenticate, async (_req: AuthenticatedRequest, res) => {
-    res.json(await laadVerlofLimieten());
+  app.get("/api/verlof/limieten", authenticate, async (req: AuthenticatedRequest, res) => {
+    try {
+      // Dicht voor chauffeurs en techniekers (02-12): ook de limieten zijn
+      // dan inzicht in het verlof. Alleen het verlofscherm en de beoordeling
+      // van staf lezen deze route, dus niemand anders merkt de weigering.
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
+      res.json(await laadVerlofLimieten());
+    } catch (err) {
+      console.error("Verloflimieten laden is mislukt.", err);
+      res.status(500).json({ error: "Verloflimieten laden is mislukt." });
+    }
+  });
+
+  // Verlof dicht voor chauffeurs en techniekers (02-12, vraag Jarno): zolang
+  // de beheerder nog aan het verlof werkt, zien zij op het verlofscherm
+  // alleen een melding. Lezen mag elke rol (het scherm van de chauffeur
+  // kijkt bij het openen of de stand veranderd is), omzetten is admin-werk.
+  // De weigeringen zelf staan bij de routes: aanvragen en intrekken
+  // (POST /api/leave), de bezetting en de limieten. GET /api/leave blijft
+  // bewust open: Rooster, Mijn week en de controle bij een dienstruil lezen
+  // er het eigen goedgekeurde verlof en de ziektedagen uit.
+  app.get("/api/verlof/toegang", authenticate, async (_req: AuthenticatedRequest, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await getVerlofToegang());
+    } catch (err) {
+      console.error("Verloftoegang lezen is mislukt.", err);
+      res.status(500).json({ error: "De toegang tot het verlof kon niet gelezen worden." });
+    }
+  });
+
+  app.put("/api/verlof/toegang", authenticate, requireRole("admin"), async (req: AuthenticatedRequest, res) => {
+    const body = valideerRecord(res, verlofToegangSchema, req.body ?? {});
+    if (!body) return;
+    const nieuw = { dicht: body.dicht };
+    try {
+      const vorige = await getVerlofToegang();
+      await setAppSetting(VERLOF_TOEGANG_KEY, nieuw);
+      meldVerlofToegangWijziging();
+      // Alleen een echte omslag is een gebeurtenis voor de historiek.
+      if (vorige.dicht !== nieuw.dicht) {
+        await logActivity(
+          req,
+          "leave",
+          nieuw.dicht ? "Verlof dichtgezet voor chauffeurs en techniekers" : "Verlof opengezet voor chauffeurs en techniekers",
+          nieuw.dicht
+            ? "Zij zien op het verlofscherm alleen een melding en kunnen niets aanvragen, intrekken of inkijken. Planning en beheer werken door."
+            : "Zij kunnen weer verlof aanvragen en hun aanvragen, saldo en de bezetting bekijken.",
+        );
+      }
+      res.json(nieuw);
+    } catch (err: any) {
+      if (isMissingTableError(err)) {
+        return res.status(503).json({ error: "De instellingen-tabel bestaat nog niet: draai supabase/2026-07-30_app_settings.sql in de SQL Editor." });
+      }
+      console.error("Verloftoegang opslaan is mislukt.", err);
+      res.status(500).json({ error: "De toegang tot het verlof opslaan is mislukt." });
+    }
   });
 
   app.put("/api/verlof/limieten", authenticate, requireRole("admin"), async (req: AuthenticatedRequest, res) => {
@@ -450,6 +509,9 @@ export function mountVerlofRoutes(app: express.Express) {
   // rijdend personeel zonder flexi's; alleen goedgekeurd; ziekte telt niet).
   app.get("/api/leave/bezetting", authenticate, async (req: AuthenticatedRequest, res) => {
     try {
+      // Dicht voor chauffeurs en techniekers (02-12): geen inzicht in de
+      // bezetting, vóór elke lezing.
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
       // Echte kalendercheck, zelfde reden als bij de ziekmelding: "2026-02-31"
       // past in de regex maar bestaat niet.
       const isoDay = (v: unknown): string | null => {
@@ -511,6 +573,11 @@ export function mountVerlofRoutes(app: express.Express) {
         res.status(400).json({ error: "Ongeldig formaat: lijst verwacht." });
         return;
       }
+      // Dicht voor chauffeurs en techniekers (02-12): geen nieuwe aanvraag en
+      // geen intrekking, vóór elke lezing of schrijfactie. Het scherm toont
+      // dan alleen de melding; dit vangt een tabblad dat nog openstond en
+      // wie de route rechtstreeks aanspreekt.
+      if (await verlofDichtVoor(req.appUser!.role)) return res.status(403).json(VERLOF_DICHT_FOUT);
 
       const previousLeave = await getLeaveData();
       // Planner/admin-payload is gezaghebbend ("ontbreekt = verwijderen"):

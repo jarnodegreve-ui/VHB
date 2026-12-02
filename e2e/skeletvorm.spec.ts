@@ -135,7 +135,7 @@ const SCHERMEN: Scherm[] = [
   // Dienstruil: Verwissel houdt het skelet aan tot de gegevens er zijn, daarna wacht de schil op de code.
   { naam: 'Dienstruil', pad: '/dienstruil', view: 'ruil-verzoeken', user: CHAUFFEUR, chunk: 'SwapRequestsView', fasen: ['verwissel', 'terugval'], eerstLos: 'planning', titel: 'Dienstruil', themas: ['light'] },
   // Verlof en Beheer planning: Verwissel, daarna de Suspense rond het luie scherm zelf.
-  { naam: 'Verlof', pad: '/verlof', view: 'verlof', user: CHAUFFEUR, chunk: 'LeaveManagementView', fasen: ['verwissel', 'terugval-in-scherm'], eerstLos: 'planning', titel: 'Verlof', themas: ['light'] },
+  { naam: 'Verlof', pad: '/verlof', view: 'verlof', user: CHAUFFEUR, chunk: 'VerlofPoort', fasen: ['verwissel', 'terugval-in-scherm'], eerstLos: 'planning', titel: 'Verlof', themas: ['light'] },
   { naam: 'Beheer planning (staf, met eyebrow)', pad: '/beheer/planning', view: 'beheer-roosters', user: ADMIN, chunk: 'ManageSchedulesView', fasen: ['verwissel', 'terugval-in-scherm'], eerstLos: 'planning', titel: 'Beheer planning', eyebrow: 'Beheer · Planning', themas: ['light'] },
 ];
 

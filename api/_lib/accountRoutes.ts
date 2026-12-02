@@ -15,6 +15,7 @@ import { getVapidPublicKey, savePushSubscription, deletePushSubscriptionForUser,
 import type { AppUser, AuthenticatedRequest } from "./types.js";
 import { isStafRol, mfaStafVerplicht, authenticate, requireRole, isDeviceGateEnabled, DEVICE_TOKEN_HEADER } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
+import { getVerlofToegang } from "./verlofToegang.js";
 import { beoordeelPushBestemming } from "./pushBestemming.js";
 import { getDeviceCached } from "./deviceCache.js";
 import { invalidateUsersCache } from "./userCache.js";
@@ -93,10 +94,23 @@ export function mountAccountRoutes(app: express.Express) {
       // blokkeren (de gate zelf heeft al beslist).
       if (!isMissingTableError(err)) console.error("Toestel-oordeel bij /api/me mislukt:", err);
     }
+    // Verlof dicht voor chauffeurs en techniekers (02-12): het profiel zegt
+    // het erbij, zodat het verlofscherm de stand kent bij zijn eerste beeld
+    // (geen extra verzoek, geen skelet, niets dat verspringt). Alleen aanwezig
+    // als het dicht staat, voor elke rol: staf leest er de strook op het
+    // verlofscherm uit. Informatief: een leesfout mag het profiel niet
+    // blokkeren, de verlofroutes beslissen zelf.
+    let verlofDicht = false;
+    try {
+      verlofDicht = (await getVerlofToegang()).dicht;
+    } catch (err) {
+      console.error("Verloftoegang bij /api/me mislukt:", err);
+    }
     res.json({
       ...user,
       toestel,
       ...(staf ? { beveiliging: { mfaVerplicht: mfaStafVerplicht(), aal: req.aal ?? "aal1" } } : {}),
+      ...(verlofDicht ? { verlofDicht: true } : {}),
     });
   });
 

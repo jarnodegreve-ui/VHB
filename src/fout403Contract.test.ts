@@ -26,7 +26,8 @@ describe('403-antwoorden zijn client-safe', () => {
         aantal++;
         const arg = m[1];
         const letterlijk = /^\{\s*error:\s*"[^"$`]*"(,\s*code:\s*"[a-z_]+")?\s*\}\);?/.test(arg);
-        const constante = /^SESSIE_INGETROKKEN\)/.test(arg);
+        // VERLOF_DICHT_FOUT (shared/verlofToegang.ts) is de vaste zin van het dichte verlofscherm.
+        const constante = /^(SESSIE_INGETROKKEN|VERLOF_DICHT_FOUT)\)/.test(arg);
         if (!letterlijk && !constante) fout.push(`${p}: ${arg.slice(0, 100)}`);
       }
     }
