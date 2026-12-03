@@ -108,6 +108,34 @@ describe('metTijdzone', () => {
     expect(regelsVan(gevouwen).filter((r) => r.startsWith('DTSTART;TZID='))).toEqual(['DTSTART;TZID=Europe/Brussels:20261209T051000']);
   });
 
+  it('een tweede keer toepassen verandert niets: één zoneblok, de regels van het blok blijven kaal', () => {
+    expect(metTijdzone(feed)).toBe(feed);
+    expect(regelsVan(metTijdzone(metTijdzone(kaal))).filter((r) => r === 'BEGIN:VTIMEZONE')).toHaveLength(1);
+  });
+
+  it('een losse wagenterugloop of een Unicode-regelscheiding in een notitie maakt van de tekst erna geen tijdregel', () => {
+    // De bouwer ontsnapt alleen \n; deze tekens blijven rauw in de regel staan. Voor de feed is het
+    // dan nog altijd één regel die met DESCRIPTION begint: er komt geen zone op.
+    for (const scheiding of ['\r', '\u2028', '\u2029']) {
+      const uit = metTijdzone(buildCalendar([dienst({ description: `Notitie: let op${scheiding}DTSTART:20991231T235900` })], OPTIES));
+      expect(uit).toContain(`let op${scheiding}DTSTART:20991231T235900`);
+      expect(uit).not.toContain('TZID=Europe/Brussels:20991231T235900');
+      expect(uit.split('\r\n').filter((r) => r.startsWith('DTSTART;TZID='))).toEqual(['DTSTART;TZID=Europe/Brussels:20261209T051000']);
+    }
+  });
+
+  it('de twee beginregels van het zoneblok vallen zelf op de laatste zondag van hun maand, op het uur van de wissel', () => {
+    const begin = VTIMEZONE_REGELS.filter((r) => r.startsWith('DTSTART:')).map((r) => /^DTSTART:(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})00$/.exec(r)!.slice(1).map(Number));
+    expect(begin).toHaveLength(2);
+    for (const [jaar, maand, dag] of begin) {
+      const datum = new Date(Date.UTC(jaar, maand - 1, dag));
+      expect(datum.getUTCDay()).toBe(0);
+      // Zeven dagen later is het een andere maand: het is de laatste zondag.
+      expect(new Date(Date.UTC(jaar, maand - 1, dag + 7)).getUTCMonth()).not.toBe(maand - 1);
+    }
+    expect(begin.map(([, maand, , uur, minuut]) => [maand, uur, minuut])).toEqual([[3, 2, 0], [10, 3, 0]]);
+  });
+
   /**
    * Wat het zoneblok ZEGT, getoetst aan de tijdzonedatabase van Node: een
    * agenda-app die `Europe/Brussels` niet kent, rekent met dit blok. De regels
