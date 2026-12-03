@@ -2,10 +2,13 @@
  * Pure iCalendar (.ics) helpers, gedeeld door api/ (abonnee-feed) en src/
  * (één bron in shared/, geen browser/DOM- of Node-afhankelijkheden).
  *
- * Tijden worden als "floating local time" geschreven (geen Z, geen TZID):
- * agenda-apps tonen die in de lokale tijdzone van de kijker. Voor een
- * Belgisch bedrijf met één tijdzone is dat correct én DST-proof, zonder
- * VTIMEZONE-blokken.
+ * Tijden worden als "floating local time" geschreven (geen Z, geen TZID).
+ * Apple Agenda toont die als kloktijd op het toestel. Google Agenda leest ze
+ * in een abonnement als GMT (03-12: elke dienst stond er een uur te laat),
+ * daarom zet de feed de zone er zelf bij, in api/_lib/agendaTijdzone.ts.
+ * Zonder zone dient deze uitvoer dus alleen nog voor de eenmalige download;
+ * een nieuwe weg die een kalender naar een agenda-app stuurt, gaat door
+ * `metTijdzone`.
  */
 
 export type IcsEvent = {
