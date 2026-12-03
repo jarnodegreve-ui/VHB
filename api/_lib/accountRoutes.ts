@@ -11,6 +11,7 @@
 import express from "express";
 import crypto from "node:crypto";
 import { buildCalendar, type IcsEvent } from "../../shared/ics.js";
+import { metTijdzone } from "./agendaTijdzone.js";
 import { getVapidPublicKey, savePushSubscription, deletePushSubscriptionForUser, getUsersMetPush } from "./push.js";
 import type { AppUser, AuthenticatedRequest } from "./types.js";
 import { isStafRol, mfaStafVerplicht, authenticate, requireRole, isDeviceGateEnabled, DEVICE_TOKEN_HEADER } from "./middleware.js";
@@ -332,7 +333,9 @@ export function mountAccountRoutes(app: express.Express) {
       }
       const dtstamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
       const calName = user?.name ? `VHB Diensten, ${user.name}` : "VHB Diensten";
-      const ics = buildCalendar(events, { calName, dtstamp });
+      // De zone erbij: zonder leest Google Agenda elk uur als GMT (een uur
+      // te laat in de winter, twee in de zomer). Zie agendaTijdzone.ts.
+      const ics = metTijdzone(buildCalendar(events, { calName, dtstamp }));
       res.setHeader("Content-Type", "text/calendar; charset=utf-8");
       res.setHeader("Content-Disposition", 'inline; filename="vhb-diensten.ics"');
       res.setHeader("Cache-Control", "no-cache, max-age=0");
