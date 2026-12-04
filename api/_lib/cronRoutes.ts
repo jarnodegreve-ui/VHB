@@ -349,6 +349,12 @@ export function mountCronRoutes(app: express.Express) {
           if (tekst !== null) {
             try {
               payload = JSON.parse(tekst);
+              // Geldige JSON die geen object is (null, een getal, een tekst)
+              // liep hier vroeger zonder één controle door als "geslaagd".
+              if (!payload || typeof payload !== "object") {
+                payload = undefined;
+                issues.push(`${backup.filename} bevat geen back-up (de JSON is geen object)`);
+              }
             } catch {
               issues.push(`${backup.filename} is geen geldige JSON`);
             }

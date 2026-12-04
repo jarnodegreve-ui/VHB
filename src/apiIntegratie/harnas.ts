@@ -23,6 +23,11 @@ export let invalidateVerlofToegangCache: () => void;
 process.env.VERCEL = '1';
 process.env.NODE_ENV = 'production';
 process.env.CRON_SECRET = 'test-cron-secret';
+// De integratietests gaan uit van een omgeving zonder wachtzin voor de back-up
+// (platte JSON in de bucket); een proef die de versleutelde vorm wil, zet ze
+// zelf en haalt ze weer weg. Zonder deze regel bepaalt de shell van wie de
+// tests draait de uitkomst.
+delete process.env.BACKUP_PASSPHRASE;
 // Lagere limiet zodat de 429-test snel triggert; per test resetten we de
 // telstand in beforeEach, dus geen overloop tussen testen.
 process.env.RATE_LIMIT_MAX = '50';

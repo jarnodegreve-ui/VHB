@@ -16,7 +16,10 @@ import { leesBackupTekst, verpakBackup } from '../api/_lib/backupBestand';
 // De bucket van storeBackup en getLatestBackup (api/_lib/opslag/backups.ts).
 const BACKUPS_BUCKET = 'backups';
 const ZIN = 'proefzin-alleen-voor-deze-test';
-const dag = (dagenGeleden: number) => new Date(Date.now() - dagenGeleden * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+// Eén moment voor het hele bestand: een run over middernacht (UTC) heen
+// krijgt zo geen twee verschillende "vandaag".
+const NU = Date.now();
+const dag = (dagenGeleden: number) => new Date(NU - dagenGeleden * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const backupJson = (merk: string) => JSON.stringify({ exportedAt: `${dag(0)}T01:30:00.000Z`, version: 2, merk, collections: { users: [{ id: '1', name: 'Zoë Proef', role: 'admin' }] } });
 
 const namenInBucket = async (): Promise<string[]> => {
@@ -56,9 +59,8 @@ describe('back-up in de bucket, plat en versleuteld', () => {
     expect(Buffer.isBuffer(terug!.body)).toBe(true);
     expect(Buffer.compare(terug!.body as Buffer, verpakt.inhoud as Buffer)).toBe(0);
     expect(leesBackupTekst(terug!, ZIN)).toBe(json);
-    // Zonder wachtzin of met een andere blijft het dicht.
+    // Zonder wachtzin blijft het dicht (een andere wachtzin: src/backupBestand.test.ts).
     expect(() => leesBackupTekst(terug!, undefined)).toThrow('BACKUP_PASSPHRASE ontbreekt');
-    expect(() => leesBackupTekst(terug!, 'een-andere-zin')).toThrow('ontsleutelen mislukt');
   });
 
   it('een plat bestand komt als tekst terug, letterlijk, met of zonder wachtzin in de omgeving', async () => {

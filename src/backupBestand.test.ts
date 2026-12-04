@@ -1,10 +1,25 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
+import { createCipheriv, pbkdf2Sync } from 'node:crypto';
 import { BACKUP_NAAM, isVersleuteldeBackup, leesBackupTekst, verpakBackup } from '../api/_lib/backupBestand';
 import { encryptOpensslCompatible } from '../api/_lib/backupCrypto';
 
 const JSON_TEKST = '{"exportedAt":"2026-12-04T01:30:00.000Z","collections":{"users":[{"id":"1"}]}}';
 const ZIN = 'proefzin-alleen-voor-deze-test';
+
+/**
+ * Het bestandsformaat, hier los van backupCrypto.ts nagebouwd en met een vast
+ * zout: "Salted__" + 8 bytes zout + AES-256-CBC, sleutel en IV uit
+ * PBKDF2-SHA256 met 200.000 rondes (wat `openssl enc -pbkdf2 -iter 200000`
+ * schrijft). Met een vast zout ligt elke uitkomst vast, ook die van een
+ * verkeerde wachtzin: AES-CBC gooit daar meestal, maar niet altijd.
+ */
+const vastBestand = (tekst: string, zin: string): Buffer => {
+  const zout = Buffer.from('vhbzout1', 'ascii');
+  const sleutelIv = pbkdf2Sync(zin, zout, 200_000, 48, 'sha256');
+  const cipher = createCipheriv('aes-256-cbc', sleutelIv.subarray(0, 32), sleutelIv.subarray(32, 48));
+  return Buffer.concat([Buffer.from('Salted__', 'ascii'), zout, cipher.update(tekst, 'utf8'), cipher.final()]);
+};
 
 describe('de vorm van de back-up in de bucket', () => {
   it('met wachtzin: .json.enc en bytes in het OpenSSL-formaat; zonder: de platte JSON onder de oude naam', () => {
@@ -41,12 +56,15 @@ describe('de vorm van de back-up in de bucket', () => {
   it('een andere wachtzin of een beschadigd bestand: nooit de inhoud, altijd dezelfde fout zonder wachtzin erin', () => {
     const { filename, inhoud } = verpakBackup('vhb-backup-2026-12-04.json', JSON_TEKST, ZIN);
     const fout = 'vhb-backup-2026-12-04.json.enc ontsleutelen mislukt: de wachtzin past niet of het bestand is beschadigd';
-    // Twintig keer, met telkens een ander zout: ook de keer dat AES-CBC bij
-    // een verkeerde sleutel toevallig geen opvulfout geeft, komt er een fout.
-    for (let i = 0; i < 20; i += 1) {
-      const blob = encryptOpensslCompatible(JSON_TEKST, ZIN);
-      expect(() => leesBackupTekst({ filename, body: blob }, `andere-zin-${i}`)).toThrow(fout);
-    }
+    // Een bestand in het formaat van openssl, hier zelf gebouwd: de juiste
+    // wachtzin opent het, een andere niet.
+    expect(leesBackupTekst({ filename, body: vastBestand(JSON_TEKST, ZIN) }, ZIN)).toBe(JSON_TEKST);
+    expect(() => leesBackupTekst({ filename, body: vastBestand(JSON_TEKST, ZIN) }, 'een-andere-zin')).toThrow(fout);
+    // AES-CBC heeft geen echtheidscontrole: een verkeerde wachtzin geeft soms
+    // ruis in plaats van een fout. Dat geval, zonder toeval nagespeeld: een
+    // bestand dat netjes ontsleutelt maar geen JSON-object is.
+    expect(() => leesBackupTekst({ filename, body: vastBestand('ruis, geen accolade vooraan', ZIN) }, ZIN)).toThrow(fout);
+    expect(() => leesBackupTekst({ filename, body: encryptOpensslCompatible('[1,2,3]', ZIN) }, ZIN)).toThrow(fout);
     // Geen OpenSSL-kop, en een bestand dat halverwege is afgebroken.
     expect(() => leesBackupTekst({ filename, body: Buffer.from('dit is geen versleuteld bestand') }, ZIN)).toThrow(fout);
     expect(() => leesBackupTekst({ filename, body: (inhoud as Buffer).subarray(0, 40) }, ZIN)).toThrow(fout);

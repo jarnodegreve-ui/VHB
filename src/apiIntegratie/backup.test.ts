@@ -146,6 +146,16 @@ describe('maandelijkse restore-proef (cron)', () => {
     expect(mem.hartslagen.at(-1)!.details).toMatch(/^GEFAALD: /);
   });
 
+  it('een bestand met geldige JSON die geen back-up is (null) is een alarm, geen geslaagde proef', async () => {
+    await api('GET', '/api/cron/backup', CRON);
+    mem.laatsteBackup = { filename: mem.laatsteBackup!.filename, body: 'null' };
+    mem.emailsSent = [];
+    const res = await api('GET', '/api/cron/restore-proef', CRON);
+    expect(res.json.success).toBe(false);
+    expect(res.json.issues).toEqual([`${mem.laatsteBackup!.filename} bevat geen back-up (de JSON is geen object)`]);
+    expect(mem.emailsSent.filter((e) => e.context === 'restore-proef')).toHaveLength(1);
+  });
+
   it('is alleen voor de cron (401 zonder secret)', async () => {
     expect((await api('GET', '/api/cron/restore-proef')).status).toBe(401);
   });
@@ -241,7 +251,11 @@ describe('nachtelijke back-up, versleuteld in de bucket', () => {
       mem.emailsSent = [];
       const res = await api('GET', '/api/cron/restore-proef', CRON);
       expect(res.json.success).toBe(false);
-      expect(res.json.issues).toEqual([`${mem.laatsteBackup!.filename} ontsleutelen mislukt: de wachtzin past niet of het bestand is beschadigd`]);
+      // Eén melding die het bestand noemt. Bijna altijd "ontsleutelen
+      // mislukt"; AES-CBC geeft bij een verkeerde wachtzin heel af en toe ruis
+      // die toevallig met een accolade begint, en dan is het "geen geldige JSON".
+      expect(res.json.issues).toHaveLength(1);
+      expect(res.json.issues[0]).toMatch(new RegExp(`^${mem.laatsteBackup!.filename.replaceAll('.', '\\.')} (ontsleutelen mislukt: de wachtzin past niet of het bestand is beschadigd|is geen geldige JSON)$`));
       const mail = mem.emailsSent.filter((e) => e.context === 'restore-proef');
       expect(mail).toHaveLength(1);
       expect(`${res.json.issues.join(' ')} ${mail[0].text}`).not.toMatch(/proefzin-alleen|een-andere-zin/);
