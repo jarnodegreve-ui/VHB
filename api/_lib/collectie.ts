@@ -125,6 +125,58 @@ export const newRecordId = () => crypto.randomUUID();
  *  (security-audit 07-09, bevinding 9). */
 export const RECORD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * De velden van een record uit een lijst-save die tekst horen te zijn, met hun
+ * grootste lengte. `Infinity` = geen lengtegrens hier: de route toetst de
+ * lengte zelf, met haar eigen melding (de reden van een ruil, de toelichting
+ * bij verlof), of het veld is geen invoer en staat er alleen voor de vorm
+ * (wat de server zelf zet, zoals createdAt).
+ */
+export type VeldGrenzen = Readonly<Record<string, number>>;
+
+const isTekstOfGetal = (waarde: unknown): waarde is string | number =>
+  typeof waarde === "string" || (typeof waarde === "number" && Number.isFinite(waarde));
+
+/**
+ * Vorm van de records in een lijst-save (04-12): elk item is een record, de
+ * status is tekst, en elk veld uit `grenzen` is tekst, een getal of leeg.
+ * Nooit een lijst of een object: de controles verderop vergelijken met
+ * `String(…)`, en `String(["4101"])` leest als "4101", terwijl de waarde
+ * daarna als lijst naar de database ging. Geldt voor elk item, ook voor een
+ * echo van een bestaand record: wat de server zelf gaf, is altijd tekst.
+ * Zuiver, dus te roepen vóór de eerste lezing.
+ */
+export const recordVormFout = (lijst: unknown[], grenzen: VeldGrenzen): string | null => {
+  for (const item of lijst) {
+    if (!isPlainRecord(item)) return "Ongeldig formaat: elk item in de lijst hoort een record te zijn.";
+    if (typeof item.status !== "string") return "Ongeldige waarde voor status: tekst verwacht.";
+    for (const veld of Object.keys(grenzen)) {
+      const waarde = item[veld];
+      if (waarde !== undefined && waarde !== null && !isTekstOfGetal(waarde)) return `Ongeldige waarde voor ${veld}: tekst verwacht.`;
+    }
+  }
+  return null;
+};
+
+/**
+ * Lengte van dezelfde velden, alleen voor een waarde die nieuw is of wijzigt:
+ * een staf-save stuurt de hele lijst terug, en een oud record met een lange
+ * waarde mag een andere wijziging niet tegenhouden (zelfde regel als bij de
+ * reden en de toelichting). Roep eerst `recordVormFout`.
+ */
+export const recordLengteFout = (lijst: Array<Record<string, unknown>>, vorige: ReadonlyMap<string, any>, grenzen: VeldGrenzen): string | null => {
+  for (const item of lijst) {
+    const prev = vorige.get(String(item.id));
+    for (const [veld, max] of Object.entries(grenzen)) {
+      const tekst = String(item[veld] ?? "");
+      if (tekst.length <= max) continue;
+      if (prev && String(prev[veld] ?? "") === tekst) continue;
+      return `Ongeldige waarde voor ${veld}: te lang (maximaal ${max} tekens).`;
+    }
+  }
+  return null;
+};
+
 // Delta-endpoint voor verlofbeslissingen (zie PATCH /api/swaps/:id voor het
 // waarom). Beslissen is planner/admin-werk; chauffeurs trekken in via de
 // array-route (volledige verwijdering van eigen pending).

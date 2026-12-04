@@ -31,10 +31,37 @@ import { brusselsDay, DAG_DMJ, PERIODE_DMJ, LEAVE_TYPE_LABEL, isActieveStaf } fr
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { getLeaveData, getPlanningData, getUsersData, logActivity, saveLeaveData, schrijfLeaveAlsStatus, getAppSetting, setAppSetting } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
-import { type BeslisActor, COLLECTION_REVISION_HEADER, RECORD_ID_RE, actorReq, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
+import { type BeslisActor, COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 
 /** Bovengrens van de vrije toelichting bij een aanvraag of ziekmelding. */
 const MAX_TOELICHTING = 1000;
+/** Elk veld van een verlofaanvraag in de lijst-save: vorm altijd, lengte voor
+ *  wat nieuw is of wijzigt. Toelichting en weigerreden hebben verderop hun
+ *  eigen grens. createdAt zet de server zelf en staat er alleen voor de vorm:
+ *  zo krijgt elk veld van het record dezelfde toets, ook wat geen invoer is. */
+const VERLOF_VELD_GRENZEN: VeldGrenzen = {
+  id: 64,
+  userId: 200,
+  startDate: 32,
+  endDate: 32,
+  type: 32,
+  status: 32,
+  comment: Infinity,
+  createdAt: Infinity,
+  decidedAt: 64,
+  beslisReden: Infinity,
+};
+/** De kolomnamen van de database zijn nooit invoer: `toPublicLeave` valt voor
+ *  elk veld terug op zijn kolomnaam, en zo kwam een waarde die de route op de
+ *  camelCase-naam leegmaakt (de weigerreden van een nieuwe aanvraag) langs de
+ *  kolomnaam toch in de database (zelfde regel als stripSwapAliassen). */
+const LEAVE_DB_ALIASSEN = ["userid", "startdate", "enddate", "createdat", "decidedat", "beslisreden"] as const;
+const stripLeaveAliassen = (record: Record<string, unknown>): Record<string, unknown> => {
+  if (!LEAVE_DB_ALIASSEN.some((alias) => alias in record)) return record;
+  const schoon: Record<string, unknown> = { ...record };
+  for (const alias of LEAVE_DB_ALIASSEN) delete schoon[alias];
+  return schoon;
+};
 
 /**
  * Zoveel nieuwe aanvragen mag een niet-stafgebruiker in één verzoek indienen
@@ -568,8 +595,7 @@ export function mountVerlofRoutes(app: express.Express) {
 
   app.post("/api/leave", authenticate, async (req: AuthenticatedRequest, res) => {
     try {
-      const newData = req.body;
-      if (!Array.isArray(newData)) {
+      if (!Array.isArray(req.body)) {
         res.status(400).json({ error: "Ongeldig formaat: lijst verwacht." });
         return;
       }
@@ -578,6 +604,11 @@ export function mountVerlofRoutes(app: express.Express) {
       // dan alleen de melding; dit vangt een tabblad dat nog openstond en
       // wie de route rechtstreeks aanspreekt.
       if (await verlofDichtVoor(req.appUser!.role)) return res.status(VERLOF_DICHT_STATUS).json(VERLOF_DICHT_FOUT);
+      // Vorm vóór elke inhoudelijke controle (04-12): die vergelijken met
+      // String(…) en gaan ervan uit dat een veld tekst is.
+      const vormFout = recordVormFout(req.body, VERLOF_VELD_GRENZEN);
+      if (vormFout) return res.status(400).json({ error: vormFout });
+      const newData: any[] = req.body.map(stripLeaveAliassen);
 
       const previousLeave = await getLeaveData();
       // Planner/admin-payload is gezaghebbend ("ontbreekt = verwijderen"):
@@ -588,7 +619,11 @@ export function mountVerlofRoutes(app: express.Express) {
         const leaveRemoved = detectMassDelete(previousLeave, newData);
         if (leaveRemoved !== null) return massDeleteResponse(res, leaveRemoved, previousLeave.length, "verlofaanvragen");
       }
-      const previousById = new Map(previousLeave.map((r) => [r.id, r]));
+      // Sleutel en elke opzoeking als tekst: een id dat als getal binnenkomt
+      // hoort bij hetzelfde record als zijn tekstvorm.
+      const previousById = new Map(previousLeave.map((r) => [String(r.id), r]));
+      const lengteFout = recordLengteFout(newData, previousById, VERLOF_VELD_GRENZEN);
+      if (lengteFout) return res.status(400).json({ error: lengteFout });
       const users = await getUsersData();
       const userName = (id: string) => users.find((u) => String(u.id) === String(id))?.name || `Onbekende gebruiker (${id})`;
       // Alleen eigen sleutels: `LEAVE_TYPE_LABEL["constructor"]` is een functie
@@ -661,6 +696,15 @@ export function mountVerlofRoutes(app: express.Express) {
         // een bewuste verwijdering door een vertrouwde rol.
         for (const [id] of previousById) {
           if (!payloadLeaveIds.has(String(id))) leaveIdsToDelete.push(String(id));
+        }
+        // Het id van een NIEUW record heeft voor elke rol dezelfde vaste vorm
+        // (04-12): zonder id werd het "undefined", en een id met een komma of
+        // aanhalingsteken breekt later een filter op id. Een bestaand record
+        // houdt het id dat het heeft.
+        for (const next of newData) {
+          if (!previousById.has(String(next.id)) && !RECORD_ID_RE.test(String(next.id ?? ""))) {
+            return res.status(400).json({ error: "Ongeldig aanvraag-id." });
+          }
         }
       }
 
@@ -775,7 +819,7 @@ export function mountVerlofRoutes(app: express.Express) {
 
       const actorNaam = req.appUser?.name || "Planning";
       for (const next of recordsToWrite) {
-        const prev = previousById.get(next.id);
+        const prev = previousById.get(String(next.id));
         const period = PERIODE_DMJ(next.startDate, next.endDate);
         const typeLabel = formatLeaveType(next.type);
 

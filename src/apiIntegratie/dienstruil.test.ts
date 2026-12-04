@@ -2638,6 +2638,179 @@ describe('dienstruil: reden begrensd en createdAt van de server (05-11)', () => 
   });
 });
 
+describe('dienstruil: elk veld van een aanvraag is tekst (04-12)', () => {
+  const nieuw = (over: Record<string, unknown> = {}) => ({
+    id: 's-nieuw', shiftId: 'sh-c', requesterId: '3', targetDriverId: '4', status: 'pending',
+    reason: 'even weg', createdAt: '2026-06-12T08:00:00Z', returnDate: '2026-07-09', returnCode: 'VRIJ', ...over,
+  });
+  const eigenVanA = () => mem.swaps.filter((s: any) => s.requesterId === '3' || s.targetDriverId === '3');
+  const vanB = () => mem.swaps.filter((s: any) => s.requesterId === '4' || s.targetDriverId === '4');
+  const antwoordVanB = (over: Record<string, unknown>) => vanB().map((s: any) => (s.id === 's-1' ? { ...s, ...over } : s));
+  beforeEach(() => {
+    mem.planning = [
+      { id: 'sh-a', driverId: '3', date: '2026-07-01', line: '12' },
+      { id: 'sh-c', driverId: '3', date: '2026-07-08', line: '13' },
+    ];
+    mem.swaps = [{ id: 's-1', shiftId: 'sh-a', requesterId: '3', targetDriverId: '4', status: 'pending', reason: 'graag', createdAt: '2026-06-01T08:00:00Z', shiftDate: '2026-07-01', shiftLine: '12', returnDate: '2026-07-02', returnCode: 'VRIJ' }];
+  });
+
+  it.each([
+    ['reason', { tekst: 'x'.repeat(5000) }],
+    ['reason', ['even weg']],
+    ['shiftId', ['sh-c']],
+    ['requesterId', ['3']],
+    ['targetDriverId', ['4']],
+    ['returnDate', ['2026-07-09']],
+    ['returnCode', ['VRIJ']],
+    ['id', ['s-nieuw']],
+    ['id', true],
+    // Wat de server zelf zet of afleidt, krijgt dezelfde toets.
+    ['createdAt', ['2026-06-12T08:00:00Z']],
+    ['decidedAt', { op: 'nu' }],
+    ['swapType', ['overname']],
+    ['shiftDate', ['2026-07-08']],
+    ['shiftLine', ['13']],
+    ['targetSeenAt', [true]],
+  ])('een nieuwe aanvraag met %s in een andere vorm dan tekst wordt geweigerd, voor chauffeur en planner', async (veld, waarde) => {
+    const voor = structuredClone(mem.swaps);
+    for (const [token, lijst] of [['tok-a', eigenVanA()], ['tok-planner', mem.swaps]] as const) {
+      const res = await api('POST', '/api/swaps', { token, body: [...lijst, nieuw({ [veld]: waarde })] });
+      expect(res.status, token).toBe(400);
+      expect(res.json.error, token).toBe(`Ongeldige waarde voor ${veld}: tekst verwacht.`);
+    }
+    expect(mem.swaps).toEqual(voor);
+  });
+
+  it.each([[['pending']], [{ naar: 'pending' }], [1], [null], [undefined]])('de status is altijd tekst: %j wordt geweigerd', async (status) => {
+    const res = await api('POST', '/api/swaps', { token: 'tok-a', body: [...eigenVanA(), nieuw({ status })] });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('Ongeldige waarde voor status: tekst verwacht.');
+    expect(mem.swaps.map((s: any) => s.id)).toEqual(['s-1']);
+  });
+
+  it.each([[null], ['s-1'], [['s-1']], [7]])('een item dat geen record is (%j) wordt geweigerd, voor elke rol', async (item) => {
+    for (const token of ['tok-a', 'tok-planner', 'tok-admin']) {
+      const res = await api('POST', '/api/swaps', { token, body: [...mem.swaps, item] });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toBe('Ongeldig formaat: elk item in de lijst hoort een record te zijn.');
+    }
+  });
+
+  it('een getal waar tekst verwacht wordt blijft aanvaard', async () => {
+    const res = await api('POST', '/api/swaps', { token: 'tok-a', body: [...eigenVanA(), nieuw({ targetDriverId: 4, requesterId: 3 })] });
+    expect(res.status).toBe(200);
+    expect(mem.swaps.map((s: any) => s.id)).toContain('s-nieuw');
+  });
+
+  it.each([
+    ['returnCode', 'x'.repeat(65), 64],
+    ['shiftId', 'x'.repeat(201), 200],
+    ['requesterId', '3'.repeat(201), 200],
+    ['targetDriverId', '4'.repeat(201), 200],
+    ['status', 'p'.repeat(33), 32],
+    ['returnDate', '2'.repeat(33), 32],
+    ['id', 'a'.repeat(65), 64],
+  ])('een nieuwe waarde voor %s boven de grens wordt geweigerd, voor chauffeur en planner', async (veld, waarde, max) => {
+    for (const [token, lijst] of [['tok-a', eigenVanA()], ['tok-planner', mem.swaps]] as const) {
+      const res = await api('POST', '/api/swaps', { token, body: [...lijst, nieuw({ [veld]: waarde })] });
+      expect(res.status, token).toBe(400);
+      expect(res.json.error, token).toBe(`Ongeldige waarde voor ${veld}: te lang (maximaal ${max} tekens).`);
+    }
+    expect(mem.swaps.map((s: any) => s.id)).toEqual(['s-1']);
+  });
+
+  it('precies op de grens gaat door: een id van 64 tekens', async () => {
+    const id = 'a'.repeat(64);
+    const res = await api('POST', '/api/swaps', { token: 'tok-a', body: [...eigenVanA(), nieuw({ id })] });
+    expect(res.status).toBe(200);
+    expect(mem.swaps.map((s: any) => s.id)).toContain(id);
+  });
+
+  it('een gewijzigde waarde boven de grens op een bestaande aanvraag wordt geweigerd', async () => {
+    const voor = structuredClone(mem.swaps);
+    const teLang = 'Ongeldige waarde voor returnCode: te lang (maximaal 64 tekens).';
+    const planner = await api('POST', '/api/swaps', { token: 'tok-planner', body: mem.swaps.map((s: any) => (s.id === 's-1' ? { ...s, returnCode: 'x'.repeat(65) } : s)) });
+    expect(planner.status).toBe(400);
+    expect(planner.json.error).toBe(teLang);
+    const collega = await api('POST', '/api/swaps', { token: 'tok-b', body: antwoordVanB({ status: 'accepted', returnCode: 'x'.repeat(65) }) });
+    expect(collega.status).toBe(400);
+    expect(collega.json.error).toBe(teLang);
+    expect(mem.swaps).toEqual(voor);
+  });
+
+  it.each([[undefined], [''], ['a,b"c'], ['met spatie'], ['../x']])('een nieuwe aanvraag met id %j wordt ook van de planning geweigerd', async (id) => {
+    const voor = structuredClone(mem.swaps);
+    for (const token of ['tok-planner', 'tok-admin']) {
+      const res = await api('POST', '/api/swaps', { token, body: [...mem.swaps, nieuw({ id })] });
+      expect(res.status, token).toBe(400);
+      expect(res.json.error, token).toBe('Ongeldig aanvraag-id.');
+    }
+    expect(mem.swaps).toEqual(voor);
+  });
+
+  it('een bestaande aanvraag houdt het id dat ze heeft en blijft te beslissen', async () => {
+    mem.swaps = [...mem.swaps, { id: 'oud.1', shiftId: 'sh-c', requesterId: '3', targetDriverId: '4', status: 'accepted', reason: '', createdAt: '2026-06-02T08:00:00Z', shiftDate: '2026-07-08', shiftLine: '13', swapType: 'overname' }];
+    const res = await api('POST', '/api/swaps', { token: 'tok-planner', body: mem.swaps.map((s: any) => (s.id === 'oud.1' ? { ...s, status: 'rejected' } : s)) });
+    expect(res.status).toBe(200);
+    expect(mem.swaps.find((s: any) => s.id === 'oud.1')?.status).toBe('rejected');
+  });
+
+  it('een oud record met een lange waarde houdt een andere wijziging niet tegen', async () => {
+    mem.swaps = [
+      { ...mem.swaps[0], returnCode: 'x'.repeat(120) },
+      { id: 's-2', shiftId: 'sh-c', requesterId: '3', targetDriverId: '4', status: 'accepted', reason: '', createdAt: '2026-06-02T08:00:00Z', shiftDate: '2026-07-08', shiftLine: '13', swapType: 'overname' },
+    ];
+    const res = await api('POST', '/api/swaps', { token: 'tok-planner', body: mem.swaps.map((s: any) => (s.id === 's-2' ? { ...s, status: 'rejected' } : s)) });
+    expect(res.status).toBe(200);
+    expect(mem.swaps.find((s: any) => s.id === 's-2')?.status).toBe('rejected');
+    expect(mem.swaps.find((s: any) => s.id === 's-1')?.returnCode).toBe('x'.repeat(120));
+  });
+
+  describe('het antwoord van de collega', () => {
+    it.each([
+      ['shiftId', ['sh-a']],
+      ['requesterId', ['3']],
+      ['targetDriverId', ['4']],
+      ['returnDate', ['2026-07-02']],
+      ['returnCode', ['VRIJ']],
+      ['reason', ['graag']],
+      ['createdAt', ['2026-06-01T08:00:00Z']],
+    ])('met %s als lijst wordt geweigerd en de aanvraag blijft zoals ze was', async (veld, waarde) => {
+      const voor = structuredClone(mem.swaps);
+      const res = await api('POST', '/api/swaps', { token: 'tok-b', body: antwoordVanB({ status: 'accepted', [veld]: waarde }) });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toBe(`Ongeldige waarde voor ${veld}: tekst verwacht.`);
+      expect(mem.swaps).toEqual(voor);
+    });
+
+    it('accepteren schrijft het opgeslagen record met alleen een andere status, wat het verzoek verder ook draagt', async () => {
+      const voor = structuredClone(mem.swaps[0]);
+      // Gelijk te lezen maar een ander type (getal), plus velden die geen invoer zijn.
+      const res = await api('POST', '/api/swaps', {
+        token: 'tok-b',
+        body: antwoordVanB({ status: 'accepted', requesterId: 3, targetDriverId: 4, shiftDate: '2031-01-01', shiftLine: '99', targetSeenAt: '2026-06-12T08:00:00Z', decidedAt: '2020-01-01T00:00:00Z', extra: { a: ['b'] } }),
+      });
+      expect(res.status).toBe(200);
+      expect(mem.swaps[0]).toEqual({ ...voor, status: 'accepted', swapType: 'ruil' });
+      expect(mem.swaps[0].requesterId).toBe('3');
+      expect(mem.swaps[0].targetDriverId).toBe('4');
+    });
+
+    it('weigeren schrijft het opgeslagen record met de status en het beslismoment van de server', async () => {
+      const voor = structuredClone(mem.swaps[0]);
+      const res = await api('POST', '/api/swaps', { token: 'tok-b', body: antwoordVanB({ status: 'rejected', requesterId: 3, decidedAt: '2020-01-01T00:00:00Z' }) });
+      expect(res.status).toBe(200);
+      expect(mem.swaps[0]).toEqual({ ...voor, status: 'rejected', swapType: 'ruil', decidedAt: KLOK_ISO });
+    });
+
+    it('een gewijzigde voorwaarde blijft een weigering (403)', async () => {
+      const res = await api('POST', '/api/swaps', { token: 'tok-b', body: antwoordVanB({ status: 'accepted', returnCode: '99' }) });
+      expect(res.status).toBe(403);
+      expect(mem.swaps[0].status).toBe('pending');
+    });
+  });
+});
+
 describe('de uren in Dienstruil zijn die van het bord op die dag (ronde 6, punt 12)', () => {
   // Het scherm toont bij een dienst van een collega wat GET /api/month-planning
   // in diens cel zet, gelezen door dienstUrenOpBord (src/lib/bordUren.ts). Hier
