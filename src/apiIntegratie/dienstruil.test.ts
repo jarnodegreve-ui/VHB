@@ -2811,6 +2811,85 @@ describe('dienstruil: elk veld van een aanvraag is tekst (04-12)', () => {
   });
 });
 
+describe('dienstruil: een rem op nieuwe aanvragen van een chauffeur (04-12)', () => {
+  const MAX = 15;
+  // Elke dienst op een eigen dag, de tegenprestatie de dag erna.
+  const plus = (dagen: number) => new Date(Date.UTC(2026, 7, 1 + dagen)).toISOString().slice(0, 10);
+  const dag = (i: number) => plus(2 * i);
+  const nieuw = (i: number, over: Record<string, unknown> = {}) => ({
+    id: `s-n${i}`, shiftId: `sh-n${i}`, requesterId: '3', targetDriverId: '4', status: 'pending',
+    reason: '', createdAt: '2026-06-12T08:00:00Z', returnDate: plus(2 * i + 1), returnCode: 'VRIJ', ...over,
+  });
+  const vanA = () => mem.swaps.filter((s: any) => s.requesterId === '3' || s.targetDriverId === '3');
+  const dienIn = (i: number, over: Record<string, unknown> = {}) =>
+    api('POST', '/api/swaps', { token: 'tok-a', body: [...vanA(), nieuw(i, over)] });
+  const vulBudget = async () => {
+    for (let i = 0; i < MAX; i++) expect((await dienIn(i)).status).toBe(200);
+  };
+  beforeEach(() => {
+    mem.planning = Array.from({ length: 24 }, (_, i) => ({ id: `sh-n${i}`, driverId: '3', date: dag(i), line: '12' }));
+    mem.swaps = [];
+  });
+
+  it('de zestiende aanvraag binnen het uur wordt geweigerd en nergens bewaard of gemeld', async () => {
+    await vulBudget();
+    expect(mem.swaps).toHaveLength(MAX);
+    const pushes = mem.pushesSent.length;
+    const mails = mem.emailsSent.length;
+    const res = await dienIn(MAX);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(res.json.error).toBe('Te veel opeenvolgende verzoeken. Probeer het straks opnieuw.');
+    expect(mem.swaps).toHaveLength(MAX);
+    expect(mem.swaps.find((s: any) => s.id === `s-n${MAX}`)).toBeUndefined();
+    expect(mem.pushesSent).toHaveLength(pushes);
+    expect(mem.emailsSent).toHaveLength(mails);
+  });
+
+  it('een aanvraag die om een andere reden geweigerd wordt telt niet mee', async () => {
+    // Vijf weigeringen en dan het volle budget: samen meer dan de rem toelaat.
+    for (let i = 0; i < 5; i++) {
+      const res = await dienIn(i, { targetDriverId: '3' });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toBe('Je kan geen dienstruil aan jezelf aanvragen.');
+    }
+    await vulBudget();
+    expect(mem.swaps).toHaveLength(MAX);
+  });
+
+  it('intrekken en antwoorden blijven kunnen als het uurbudget op is', async () => {
+    await vulBudget();
+    // Intrekken: de eigen open aanvraag ontbreekt in de lijst.
+    const zonderEerste = await api('POST', '/api/swaps', { token: 'tok-a', body: vanA().filter((s: any) => s.id !== 's-n0') });
+    expect(zonderEerste.status).toBe(200);
+    expect(mem.swaps.find((s: any) => s.id === 's-n0')).toBeUndefined();
+    // Antwoorden op een aanvraag van een collega.
+    mem.planning.push({ id: 'sh-b9', driverId: '4', date: '2026-11-05', line: '14' });
+    mem.swaps.push({ id: 's-b9', shiftId: 'sh-b9', requesterId: '4', targetDriverId: '3', status: 'pending', reason: '', createdAt: '2026-06-01T08:00:00Z', shiftDate: '2026-11-05', shiftLine: '14', returnDate: '2026-11-06', returnCode: 'VRIJ' });
+    const antwoord = await api('POST', '/api/swaps', { token: 'tok-a', body: vanA().map((s: any) => (s.id === 's-b9' ? { ...s, status: 'rejected' } : s)) });
+    expect(antwoord.status).toBe(200);
+    expect(mem.swaps.find((s: any) => s.id === 's-b9')?.status).toBe('rejected');
+  });
+
+  it('elke chauffeur heeft zijn eigen budget, en de planning heeft er geen', async () => {
+    await vulBudget();
+    // Een andere chauffeur dient gewoon in.
+    mem.planning.push({ id: 'sh-b1', driverId: '4', date: '2026-11-03', line: '14' });
+    const vanB = await api('POST', '/api/swaps', {
+      token: 'tok-b',
+      body: [...mem.swaps.filter((s: any) => s.requesterId === '4' || s.targetDriverId === '4'), { id: 's-b1', shiftId: 'sh-b1', requesterId: '4', targetDriverId: '3', status: 'pending', reason: '', createdAt: '2026-06-12T08:00:00Z', returnDate: '2026-11-04', returnCode: 'VRIJ' }],
+    });
+    expect(vanB.status).toBe(200);
+    // De planner maakt er in één uur meer dan het budget van een chauffeur aan.
+    mem.swaps = [];
+    for (let i = 0; i < MAX + 3; i++) {
+      const res = await api('POST', '/api/swaps', { token: 'tok-planner', body: [...mem.swaps, nieuw(i)] });
+      expect(res.status).toBe(200);
+    }
+    expect(mem.swaps).toHaveLength(MAX + 3);
+  });
+});
+
 describe('de uren in Dienstruil zijn die van het bord op die dag (ronde 6, punt 12)', () => {
   // Het scherm toont bij een dienst van een collega wat GET /api/month-planning
   // in diens cel zet, gelezen door dienstUrenOpBord (src/lib/bordUren.ts). Hier

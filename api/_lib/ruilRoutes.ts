@@ -25,6 +25,7 @@ import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapExecutions, getSwapHistories, getSwapDoorvoerRegels, getSwapVerloopRegels, type SwapVerloopLogRegel, getSwapsByIds, getSwapsOpDienstdag, getSwapsVenster, getSwapsArchief, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, markSwapTargetSeen, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
+import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
@@ -1349,6 +1350,21 @@ export function mountRuilRoutes(app: express.Express) {
           // opgeslagen waarde wint altijd (nieuw record = nog niet bevestigd).
           targetSeenAt: prev?.targetSeenAt,
         });
+      }
+
+      // Rem per aanvrager (04-12): een chauffeur dient per uur een begrensd
+      // aantal nieuwe aanvragen in, geteld per record. Elke aanvraag is een
+      // mail naar elke admin, een push naar de collega en een logregel die
+      // blijft. Hier, na alle controles en vóór de eerste schrijfactie: een
+      // aanvraag die om een andere reden geweigerd wordt kost niets, en een
+      // weigering hier laat niets half geschreven achter. Antwoorden,
+      // intrekken en alles wat de planning doet tellen niet.
+      if (!stafSave) {
+        for (const n of finalRecords) {
+          if (previousById.has(String(n.id))) continue;
+          const limiet = await ruilAanvraagRateLimit.toets(req);
+          if (!limiet.allowed) return ruilAanvraagRateLimit.weiger(res, limiet.retryAfterSec);
+        }
       }
 
       // --- Schrijven (01-10): niets gaat nog als hele lijst naar de database ---
