@@ -29,8 +29,8 @@ import { dayOffset } from '../scripts/audit-fixtures.mjs';
  * desktopproject én in WebKit (playwright.config.ts kiest op naam).
  */
 
-const ALEX = 'Alex Du Priez';
-const DIETHER = 'Diether Van Haute';
+const ALEX = 'Alex De Paepe';
+const DIMITRI = 'Dimitri Van Hecke';
 const TEST = 'Test Chauffeur';
 const ELS = { id: '45', name: 'Els Goossens', role: 'chauffeur', employeeId: 'VHB-000045', email: 'els@vhb.be', isActive: true };
 
@@ -242,19 +242,19 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
 
     // Eerste beslissing, met de aanwijzer (of de vinger) op Goedkeuren; meteen
     // erna Enter en spatie, zoals wie de knop met het toetsenbord bedient.
-    await volgWissel(page, DIETHER);
+    await volgWissel(page, DIMITRI);
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await binnenHetSlot(page, async () => { await page.keyboard.press('Enter'); await page.keyboard.press('Space'); });
     await verwachtSlot(page, ['keydown']);
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     // De focus staat op de titel, niet op een beslisknop: Enter en spatie doen niets.
-    await expect(paneelKop(page, DIETHER)).toBeFocused();
+    await expect(paneelKop(page, DIMITRI)).toBeFocused();
     expect(pad(page)).toBe('/verlof/w2');
     await expect(page.getByText(`Verlof goedgekeurd: ${ALEX}, ${periode(start[0])}.`)).toBeVisible();
     await page.waitForTimeout(400);
     expect(patches, 'geen tweede PATCH door de klik bij de wissel of door Enter en spatie').toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w1', body: { status: 'approved', ifStatus: 'pending' } });
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
 
     // Na het slot werken de knoppen gewoon (locator.click wacht daarop). Een
     // tweede klik of tik op Goedkeuren van de volgende, meteen na deze wissel,
@@ -265,7 +265,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await verwachtSlot(page, AANWIJZER);
     await expect(paneelKop(page, TEST)).toBeVisible();
     expect(pad(page)).toBe('/verlof/w3');
-    await expect(page.getByText(`Verlof goedgekeurd: ${DIETHER}, ${periode(start[1])}.`)).toBeVisible();
+    await expect(page.getByText(`Verlof goedgekeurd: ${DIMITRI}, ${periode(start[1])}.`)).toBeVisible();
     await page.waitForTimeout(400);
     expect(patches, 'geen PATCH door de tweede klik op dezelfde plek').toHaveLength(2);
     expect(patches[1]).toMatchObject({ id: 'w2', body: { status: 'approved', ifStatus: 'pending' } });
@@ -301,11 +301,11 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await page.getByRole('button', { name: 'Afwijzen' }).click();
     await page.getByLabel('Reden van afwijzing').fill('Reden voor Alex');
     // Waar Afwijzen van het formulier staat, staat straks Goedkeuren van de volgende.
-    await volgWissel(page, DIETHER);
+    await volgWissel(page, DIMITRI);
     await page.getByRole('button', { name: 'Afwijzen' }).click();
     await binnenHetSlot(page, klikOfTik(page));
     await verwachtSlot(page, AANWIJZER);
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await page.waitForTimeout(400);
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w1', body: { status: 'rejected', ifStatus: 'pending', reden: 'Reden voor Alex' } });
@@ -313,7 +313,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     // Geen tekstvak met de reden van de vorige; de gewone knoppen staan er.
     await expect(page.getByLabel('Reden van afwijzing')).toHaveCount(0);
     await expect(knopOpTekst(page, 'Goedkeuren')).toHaveCount(1);
-    await expect.poll(() => paneel(page, DIETHER).locator('.overflow-y-auto').first().evaluate((el) => el.scrollTop)).toBe(0);
+    await expect.poll(() => paneel(page, DIMITRI).locator('.overflow-y-auto').first().evaluate((el) => el.scrollTop)).toBe(0);
   });
 
   test('wie na de wissel blijft klikken beslist de volgende niet: elke poging zet het slot opnieuw, pas na een pauze werkt de knop', async ({ page }) => {
@@ -325,7 +325,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     // De planner klikt uit gewoonte door tot het paneel sluit; het sluit niet
     // meer, het toont de volgende. Drie seconden lang om de 250 ms een echte
     // klik (tik) op de plek waar Goedkeuren van de volgende staat.
-    await volgWissel(page, DIETHER);
+    await volgWissel(page, DIMITRI);
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     let plek: { x: number; y: number } | undefined;
     await expect.poll(async () => {
@@ -349,7 +349,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     expect(pogingen.filter((i) => !i.opSlot), `een klik viel op een knop die niet op slot zat: ${JSON.stringify(stand.invoer)}`).toEqual([]);
     expect(patches, 'doorklikken besliste de volgende aanvraag niet').toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w1', body: { status: 'approved' } });
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     expect(pad(page)).toBe('/verlof/w2');
 
     // Na een pauze langer dan het slot werkt dezelfde klik wel, en alleen dan.
@@ -369,7 +369,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     expect(patches).toHaveLength(1);
     await expect.poll(() => pad(page)).toBe('/verlof');
     await expect(paneelKop(page, ALEX)).toHaveCount(0);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
   });
 
   test('mislukt de beslissing (409), dan sluit het paneel zoals vroeger en schakelt het niet door', async ({ page }) => {
@@ -386,7 +386,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await expect(page.getByText('Deze aanvraag is intussen al behandeld.')).toBeVisible();
     await expect(paneel(page, ALEX)).toHaveCount(0);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     await expect(page.getByText(/^Verlof goedgekeurd/)).toHaveCount(0);
     expect(geweigerd).toBe(1);
     await expect.poll(() => pad(page)).toBe('/verlof');
@@ -410,7 +410,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await expect(page.getByText(/^Beslissing opslaan/)).toBeVisible();
     await expect(paneel(page, ALEX)).toHaveCount(0);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     await expect(page.getByText(/^Verlof goedgekeurd/)).toHaveCount(0);
     expect(pogingen).toBe(1);
     await expect.poll(() => pad(page)).toBe('/verlof');
@@ -426,12 +426,12 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await page.getByText(`Verlofaanvraag · ${ALEX}`).first().click();
     await expect(paneelKop(page, ALEX)).toBeVisible();
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     expect(pad(page)).toBe('/verlof/w2');
     await page.goBack();
     if (telefoon(page)) {
       // Telefoon: de eerste keer terug sluit het paneel (zoals elke overlay)…
-      await expect(paneel(page, DIETHER)).toHaveCount(0);
+      await expect(paneel(page, DIMITRI)).toHaveCount(0);
       await expect.poll(() => pad(page)).toBe('/verlof');
       await kanScrollen(page);
       await historiekOpgeruimd(page);
@@ -439,7 +439,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     }
     // …en dan sta je weer waar je vandaan kwam.
     await expect.poll(() => pad(page)).toBe('/');
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
   });
 
   test('sluiten na het doorschakelen brengt je naar de lijst en laat geen stap achter', async ({ page }) => {
@@ -448,16 +448,16 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     await page.getByText(`Verlofaanvraag · ${ALEX}`).first().click();
     await expect(paneelKop(page, ALEX)).toBeVisible();
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
-    await paneel(page, DIETHER).getByRole('button', { name: 'Sluiten', exact: true }).click();
-    await expect(paneel(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
+    await paneel(page, DIMITRI).getByRole('button', { name: 'Sluiten', exact: true }).click();
+    await expect(paneel(page, DIMITRI)).toHaveCount(0);
     await expect.poll(() => pad(page)).toBe('/verlof');
     await kanScrollen(page);
     await historiekOpgeruimd(page);
     // Eén keer terug = waar je vandaan kwam, niet de aanvraag van daarnet.
     await page.goBack();
     await expect.poll(() => pad(page)).toBe('/');
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     await expect(paneelKop(page, ALEX)).toHaveCount(0);
   });
 });
@@ -480,30 +480,30 @@ test.describe('verlof beslissen: wie nog meer', () => {
     const regels = blok.getByRole('button');
     // De oudste aanvraag eerst; wat de periode niet raakt staat er niet.
     await expect(regels).toHaveCount(2);
-    await expect(regels.nth(0)).toContainText(DIETHER);
+    await expect(regels.nth(0)).toContainText(DIMITRI);
     await expect(regels.nth(0)).toContainText(periode(start[2]));
     await expect(regels.nth(1)).toContainText(TEST);
     await expect(blok).not.toContainText(ELS.name);
 
     const lengteVoor = await page.evaluate(() => history.length);
     // Meteen na de wissel een klik of tik op Goedkeuren van de nieuwe aanvraag.
-    await volgWissel(page, DIETHER);
+    await volgWissel(page, DIMITRI);
     await regels.nth(0).click();
     await binnenHetSlot(page, klikOfTik(page));
     await verwachtSlot(page, AANWIJZER);
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     expect(pad(page)).toBe('/verlof/w2');
     expect(await page.evaluate(() => history.length)).toBe(lengteVoor);
     await page.waitForTimeout(400);
     expect(patches, 'de klikken bij de wissel beslisten niets').toEqual([]);
-    // In het paneel van Diether staat alleen wie zíjn periode raakt.
-    const blok2 = paneel(page, DIETHER).getByText('Ook aangevraagd voor deze periode').locator('xpath=..');
+    // In het paneel van Dimitri staat alleen wie zíjn periode raakt.
+    const blok2 = paneel(page, DIMITRI).getByText('Ook aangevraagd voor deze periode').locator('xpath=..');
     await expect(blok2.getByRole('button')).toHaveCount(1);
     await expect(blok2.getByRole('button')).toContainText(ALEX);
 
     // Sluiten brengt je naar de lijst, daarna is de historiek schoon.
-    await paneel(page, DIETHER).getByRole('button', { name: 'Sluiten', exact: true }).click();
-    await expect(paneel(page, DIETHER)).toHaveCount(0);
+    await paneel(page, DIMITRI).getByRole('button', { name: 'Sluiten', exact: true }).click();
+    await expect(paneel(page, DIMITRI)).toHaveCount(0);
     await expect.poll(() => pad(page)).toBe('/verlof');
     await kanScrollen(page);
     await historiekOpgeruimd(page);
@@ -514,8 +514,8 @@ test.describe('verlof beslissen: wie nog meer', () => {
     await page.goto('/verlof/w1');
     await expect(paneelKop(page, ALEX)).toBeVisible({ timeout: 15_000 });
     await paneel(page, ALEX).getByText('Ook aangevraagd voor deze periode').locator('xpath=..').getByRole('button').first().click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
-    await expect(paneelKop(page, DIETHER)).toBeFocused();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeFocused();
   });
 
   test('geen andere wachtenden voor de periode: het blok staat er niet', async ({ page }) => {
@@ -539,7 +539,7 @@ test.describe('verlof beslissen: wie nog meer', () => {
     await expect(kaart).toContainText('Er zijn al 8 andere chauffeurs met goedgekeurd verlof in deze periode');
     await expect(kaart.getByRole('listitem')).toHaveCount(6);
     // De vroegste periode eerst.
-    await expect(kaart.getByRole('listitem').first()).toContainText(DIETHER);
+    await expect(kaart.getByRole('listitem').first()).toContainText(DIMITRI);
     await expect(kaart.getByRole('listitem').first()).toContainText(periode(start[1]));
     await expect(kaart).toContainText('+ 2 anderen');
   });
@@ -622,7 +622,7 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
       await page.getByRole('button', { name: 'Goedkeuren' }).click();
       await expect.poll(() => patches.length).toBe(1);
       await expect(paneel(page, ALEX)).toHaveCount(0);
-      await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+      await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
       await expect(page.getByText('Verloflimiet op deze dag')).toBeVisible();
       // Het dagoverzicht is geen beoordeling: daar groeit het paneel weer vrij.
       expect(await page.locator('section[aria-label]').first().evaluate((el) => (el as HTMLElement).style.maxHeight)).toBe('');
@@ -731,7 +731,7 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
     await expect(page.getByText(`Verlof goedgekeurd: ${ALEX}, ${periode(start[0])}.`)).toBeVisible();
     await page.waitForTimeout(400);
     expect(pad(page)).toBe('/verlof');
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Goedkeuren' })).toHaveCount(0);
     // Ronde 6, punt 1: het scherm van de klik bestaat niet meer, dus ook geen vastgehouden rij in het nieuwe.
     expect(await standen(page)).toEqual([]);
@@ -760,10 +760,10 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
 
     // Na Goedkeuren toont het paneel de volgende: ook haar naam staat vrij in beeld.
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await expect.poll(() => patches.length).toBe(1);
     await paginaRust(page);
-    await expect.poll(() => titelOnderTopbar(page, DIETHER), 'de naam van de volgende aanvraag ligt achter de topbar').toBeGreaterThanOrEqual(0);
+    await expect.poll(() => titelOnderTopbar(page, DIMITRI), 'de naam van de volgende aanvraag ligt achter de topbar').toBeGreaterThanOrEqual(0);
     await expect(page.getByRole('button', { name: 'Goedkeuren' })).toBeInViewport({ ratio: 1 });
   });
 });
@@ -844,11 +844,11 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
     await expect.poll(() => pad(page)).toBe('/verlof');
     // De volgende opent niet vanzelf, ook niet even later; de twee anderen wachten nog.
     await page.waitForTimeout(600);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Goedkeuren' })).toHaveCount(0);
     expect(patches, 'precies één PATCH').toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w1', body: { status: 'approved', ifStatus: 'pending' } });
-    await expect(page.getByRole('button', { name: new RegExp(`^${DIETHER}`) })).toBeVisible();
+    await expect(page.getByRole('button', { name: new RegExp(`^${DIMITRI}`) })).toBeVisible();
     await expect(page.getByRole('button', { name: new RegExp(`^${TEST}`) })).toBeVisible();
     await kanScrollen(page);
     await historiekOpgeruimd(page);
@@ -868,7 +868,7 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
     await expect(page.getByText(`Verlof afgewezen: ${ALEX}, ${periode(start[0])}.`)).toBeVisible();
     await expect.poll(() => pad(page)).toBe('/verlof');
     await page.waitForTimeout(400);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w1', body: { status: 'rejected', ifStatus: 'pending', reden: 'Te veel collega\'s al vrij.' } });
   });
@@ -881,16 +881,16 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
     await expect(page.getByRole('dialog', { name: ALEX })).toBeVisible({ timeout: 15_000 });
     // De planner kiest hier zelf een naam: er komt geen toast over de kop.
     await paneel(page, ALEX).getByText('Ook aangevraagd voor deze periode').locator('xpath=..').getByRole('button').first().click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
-    await expect(paneelKop(page, DIETHER)).toBeFocused();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeFocused();
     expect(pad(page)).toBe('/verlof/w2');
     await page.waitForTimeout(300);
     await expect(page.getByText(/Verlof (goedgekeurd|afgewezen)/)).toHaveCount(0);
     expect(patches).toEqual([]);
-    // Na het slot (locator.click wacht daarop) beslist Goedkeuren over Diether, en dan sluit het paneel.
+    // Na het slot (locator.click wacht daarop) beslist Goedkeuren over Dimitri, en dan sluit het paneel.
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(toastVan(page, DIETHER, start[1])).toBeVisible();
+    await expect(toastVan(page, DIMITRI, start[1])).toBeVisible();
     await expect.poll(() => pad(page)).toBe('/verlof');
     expect(patches).toHaveLength(1);
     expect(patches[0]).toMatchObject({ id: 'w2', body: { status: 'approved', ifStatus: 'pending' } });
@@ -915,14 +915,14 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
       await page.getByRole('button', { name: 'Goedkeuren' }).click();
       await expect(toastVan(page, ALEX, start[0])).toBeVisible();
       if (door) {
-        await expect(paneelKop(page, DIETHER)).toBeVisible();
+        await expect(paneelKop(page, DIMITRI)).toBeVisible();
         expect(pad(page)).toBe('/verlof/w2');
-        await verwachtKopVrij(page, DIETHER, breedte >= 768);
+        await verwachtKopVrij(page, DIMITRI, breedte >= 768);
       } else {
         await expect(paneel(page, ALEX)).toHaveCount(0);
         await expect.poll(() => pad(page)).toBe('/verlof');
         await page.waitForTimeout(400);
-        await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+        await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Goedkeuren' })).toHaveCount(0);
       }
       expect(patches).toHaveLength(1);
@@ -948,14 +948,14 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
       expect(await page.locator('[data-scroll-root]').evaluate((el) => el.scrollTop), 'de pagina is gescrold').toBeGreaterThan(0);
 
       await page.getByRole('button', { name: 'Goedkeuren' }).click();
-      await expect(paneelKop(page, DIETHER)).toBeVisible();
+      await expect(paneelKop(page, DIMITRI)).toBeVisible();
       await expect(toastVan(page, ALEX, start[0])).toBeVisible();
-      await verwachtKopVrij(page, DIETHER, true);
+      await verwachtKopVrij(page, DIMITRI, true);
       expect(await page.locator('[data-scroll-root]').evaluate((el) => el.scrollTop), 'de pagina is nog gescrold na het doorschakelen').toBeGreaterThan(0);
 
       await page.getByRole('button', { name: 'Goedkeuren' }).click();
       await expect(paneelKop(page, TEST)).toBeVisible();
-      await expect(toastVan(page, DIETHER, start[1])).toBeVisible();
+      await expect(toastVan(page, DIMITRI, start[1])).toBeVisible();
       await verwachtKopVrij(page, TEST, true);
       expect(patches).toHaveLength(2);
     });
@@ -975,14 +975,14 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
     await expect(toastVan(page, ALEX, start[0])).toBeVisible();
     await expect.poll(() => pad(page)).toBe('/verlof');
     await page.waitForTimeout(400);
-    await expect(paneelKop(page, DIETHER)).toHaveCount(0);
+    await expect(paneelKop(page, DIMITRI)).toHaveCount(0);
     expect(patches).toHaveLength(1);
 
     // Omgekeerd: op 960 px de volgende openen, verbreden naar 1280 px, beslissen.
-    await page.getByRole('button', { name: new RegExp(`^${DIETHER}`) }).click();
-    await expect(page.getByRole('dialog', { name: DIETHER })).toBeVisible();
+    await page.getByRole('button', { name: new RegExp(`^${DIMITRI}`) }).click();
+    await expect(page.getByRole('dialog', { name: DIMITRI })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await expect(page.locator(`section[aria-label="${DIETHER}"]`)).toBeVisible();
+    await expect(page.locator(`section[aria-label="${DIMITRI}"]`)).toBeVisible();
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await expect(paneelKop(page, TEST)).toBeVisible();
     expect(pad(page)).toBe('/verlof/w3');
@@ -1001,13 +1001,13 @@ test.describe('verlof beslissen: op de telefoon blijft de kop vrij', () => {
     await expect(paneelKop(page, ALEX)).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await expect(toastVan(page, ALEX, start[0])).toBeVisible();
-    await verwachtKopVrij(page, DIETHER, false);
+    await verwachtKopVrij(page, DIMITRI, false);
 
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     await expect(paneelKop(page, TEST)).toBeVisible();
-    await expect(toastVan(page, DIETHER, start[1])).toBeVisible();
+    await expect(toastVan(page, DIMITRI, start[1])).toBeVisible();
     await verwachtKopVrij(page, TEST, false);
     expect(patches).toHaveLength(2);
   });
@@ -1155,7 +1155,7 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (desktop, 144
     const { patches } = await verlofServer(page, start);
     const antwoord = await houdPatchVast(page);
     await page.goto('/verlof/w2');
-    await expect(paneelKop(page, DIETHER)).toBeVisible({ timeout: 15_000 });
+    await expect(paneelKop(page, DIMITRI)).toBeVisible({ timeout: 15_000 });
     await volgRij(page, 'w2');
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     // Server-bevestigd: 2 s lang staat de rij ongewijzigd en is de knop bezig.
@@ -1166,12 +1166,12 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (desktop, 144
     await expect(paneelKop(page, TEST)).toBeVisible();
     const knop = await page.getByRole('button', { name: 'Goedkeuren' }).boundingBox();
     await verwachtTijdlijn(page, 'Goedgekeurd');
-    // De eindstand zoals vroeger: Diether is weg, het paneel toont de volgende op dezelfde plek.
+    // De eindstand zoals vroeger: Dimitri is weg, het paneel toont de volgende op dezelfde plek.
     expect(await lijstIds(page)).toEqual(['w1', 'w3']);
     expect(pad(page)).toBe('/verlof/w3');
     expect(verschil(await page.getByRole('button', { name: 'Goedkeuren' }).boundingBox(), knop!), 'het dichtklappen verschuift het paneel niet').toBeLessThan(0.5);
     expect(patches).toHaveLength(1);
-    await expect(page.getByText(`Verlof goedgekeurd: ${DIETHER}, ${periode(start[1])}.`)).toBeVisible();
+    await expect(page.getByText(`Verlof goedgekeurd: ${DIMITRI}, ${periode(start[1])}.`)).toBeVisible();
     expect(fouten, `page errors:\n${fouten.join('\n')}`).toEqual([]);
   });
 
@@ -1181,7 +1181,7 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (desktop, 144
     const { patches } = await verlofServer(page, start);
     const antwoord = await houdPatchVast(page);
     await page.goto('/verlof/w2');
-    await expect(page.getByRole('dialog', { name: DIETHER })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('dialog', { name: DIMITRI })).toBeVisible({ timeout: 15_000 });
     await volgRij(page, 'w2');
     await page.getByRole('button', { name: 'Afwijzen' }).click();
     await page.getByLabel('Reden van afwijzing').fill('Te veel collega\'s al vrij.');
@@ -1231,8 +1231,8 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (desktop, 144
     const ooit = await standen(page);
     expect(ooit.map((s) => s.id)).toEqual(['w1', 'w3']);
     expect(ooit.every((s) => s.tekst.includes('Goedgekeurd'))).toBe(true);
-    // Diether wacht nog, gewoon met zijn knop; geen "Alles beoordeeld".
-    await expect(page.getByRole('button', { name: new RegExp(`^${DIETHER}`) })).toBeVisible();
+    // Dimitri wacht nog, gewoon met zijn knop; geen "Alles beoordeeld".
+    await expect(page.getByRole('button', { name: new RegExp(`^${DIMITRI}`) })).toBeVisible();
     await expect(page.getByText('Alles beoordeeld')).toHaveCount(0);
     expect(patches.map((p) => p.id)).toEqual(['w1', 'w3']);
   });
@@ -1410,11 +1410,11 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (telefoon)', 
       const s = (window as unknown as { __tik: { stand?: number } }).__tik.stand;
       return s === undefined ? -1 : performance.now() - s;
     });
-    // Het midden van de rij van Diether, onder die van Alex, zoals ze tijdens
+    // Het midden van de rij van Dimitri, onder die van Alex, zoals ze tijdens
     // de stand staat (de bulkbalk is dan al weg en de lijst ligt stil).
     await expect.poll(sindsStand, { intervals: [10] }).toBeGreaterThanOrEqual(0);
     const vak = await page.locator('[data-vasthoud-vak="w2"]').boundingBox();
-    if (!vak) throw new Error('de rij van Diether staat er niet');
+    if (!vak) throw new Error('de rij van Dimitri staat er niet');
     const plek = { x: vak.x + vak.width / 2, y: vak.y + vak.height / 2 };
     return { patches, plek, sindsStand };
   }
@@ -1424,14 +1424,14 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (telefoon)', 
     const { patches, plek } = await bulkAlexMetStand(page, { klokStil: true });
     await page.touchscreen.tap(plek.x, plek.y);
     await expect.poll(() => tikStand(page), 'de tik kwam aan').toBeDefined();
-    expect(await tikStand(page), 'de tik viel tijdens de stand, op de rij van Diether').toMatchObject({ rij: 'w2', vastNog: true });
-    // De klok loopt weer: het paneel van Diether staat er, en na de tik laat
+    expect(await tikStand(page), 'de tik viel tijdens de stand, op de rij van Dimitri').toMatchObject({ rij: 'w2', vastNog: true });
+    // De klok loopt weer: het paneel van Dimitri staat er, en na de tik laat
     // de stand los en klapt Alex dicht. "Dicht" is hier hoogte 0 of uit de DOM:
     // onder de klok van de proef meldt de uitgang haar einde niet, dus het
     // element blijft soms dichtgeklapt staan (met de echte klok gaat het weg,
     // zie de proef met de vinger hieronder).
     await page.clock.resume();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await expect(paneelKop(page, TEST)).toHaveCount(0);
     await expect.poll(
       () => page.locator('[data-vasthoud-vak="w1"]').evaluateAll((rijen) => rijen.every((rij) => rij.getBoundingClientRect().height === 0)),
@@ -1449,10 +1449,10 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (telefoon)', 
     // Blijf liggen tot ruim na het einde van de stand (450 ms) plus het dichtklappen.
     await expect.poll(sindsStand, { intervals: [10] }).toBeGreaterThanOrEqual(BESLIST_MS + 200);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await expect(paneelKop(page, TEST)).toHaveCount(0);
     const klik = await tikStand(page);
-    expect(klik, 'de tik landde op Diether terwijl Alex nog vastgehouden stond').toMatchObject({ rij: 'w2', vastNog: true });
+    expect(klik, 'de tik landde op Dimitri terwijl Alex nog vastgehouden stond').toMatchObject({ rij: 'w2', vastNog: true });
     expect(klik!.ms).toBeGreaterThan(BESLIST_MS);
     // Na de tik laat de stand los: Alex klapt alsnog dicht.
     await expect.poll(() => lijstIds(page)).toEqual(['w2', 'w3']);
@@ -1469,7 +1469,7 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (telefoon)', 
  * zie hierboven), de bulkbalk de eerste (dan schuift alles eronder op).
  */
 const ZES = () => [...DRIE(), aanvraag('w4', '43', 30, 31), aanvraag('w5', '44', 40, 41), aanvraag('w6', '42', 50, 52)];
-const NAAM: Record<string, string> = { '42': TEST, '43': ALEX, '44': DIETHER };
+const NAAM: Record<string, string> = { '42': TEST, '43': ALEX, '44': DIMITRI };
 async function tweedeKlik(page: Page, opties: { breedte: number; soort: 'paneel' | 'bulk'; aanraking: boolean }) {
   await page.setViewportSize({ width: opties.breedte, height: 900 });
   const { lijst, patches } = await verlofServer(page, ZES());
@@ -1590,7 +1590,7 @@ test.describe('vasthoudstand: toetsenbord (desktop)', () => {
   test('paneel: Enter op Goedkeuren; de focus staat op de titel van de volgende, ook na het dichtklappen; Enter en spatie na 0,3, 1 en 2 s beslissen niets', async ({ page }) => {
     const { patches } = await verlofServer(page, DRIE());
     await page.goto('/verlof/w2');
-    await expect(paneelKop(page, DIETHER)).toBeVisible({ timeout: 15_000 });
+    await expect(paneelKop(page, DIMITRI)).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Goedkeuren' }).focus();
     const t0 = Date.now();
     await page.keyboard.press('Enter');
@@ -1692,7 +1692,7 @@ test.describe('vasthoudstand: telefoon', () => {
     // miste de tik de knop (de proef); valt ze op de regel eronder, dan schakelde
     // het paneel na een geslaagde beslissing niet door (het portaal).
     await expect.poll(() => patches.length, 'de eerste tik beslist w1').toBe(1);
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     await page.waitForTimeout(Math.max(0, t0 + 300 - Date.now()));
     await page.touchscreen.tap(plek.x, plek.y);
     await page.waitForTimeout(900);

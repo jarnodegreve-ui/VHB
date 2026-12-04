@@ -50,7 +50,7 @@ const levenshtein = (a: string, b: string): number => {
 
 /**
  * Beste fuzzy-match voor een niet-herkende naam onder bekende namen — helpt de
- * planner "Duysbergh Pascal" (typo) te herkennen als "Duysburgh Pascal". Werkt
+ * planner "Dumoelin Pascal" (typo) te herkennen als "Dumoulin Pascal". Werkt
  * op de sortedNameToken (accent-/interpunctie-/volgorde-ongevoelig). Geeft null
  * als niets voldoende lijkt (drempel 0.62 similariteit).
  */
@@ -79,8 +79,8 @@ export const suggestClosestName = (
  * Accounts waarvan de naam op dezelfde sleutel uitkomt als `naam` (accent-,
  * interpunctie- en volgorde-ongevoelig — exact de matching waarmee de server
  * matrixcellen aan accounts koppelt). Bij zo'n botsing weigert de server te
- * kiezen en valt de chauffeur uit planning, dekking en dagweergave (case
- * Ivan Van Hoorde, 23-08). Gepauzeerde accounts tellen mee: de server filtert
+ * kiezen en valt de chauffeur uit planning, dekking en dagweergave (geval
+ * van 23-08). Gepauzeerde accounts tellen mee: de server filtert
  * daar ook niet op. `negeerId` = het account dat zelf bewerkt wordt.
  */
 export const vindNaamBotsingen = <T extends { id: string; name: string }>(

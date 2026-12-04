@@ -765,7 +765,7 @@ export function CoverageView() {
       <div className="flex flex-wrap gap-2">
         {d.missing.map((svc) => {
           // Gat door een gemelde afwezigheid: toon wie uitviel en
-          // waarom ("4407 · Pascal Duysburgh · ziek"). Een dienst
+          // waarom ("4407 · Pascal Dumoulin · ziek"). Een dienst
           // die nooit toegewezen was, blijft een kale chip.
           // Vorm: min-h 36px + gap-2 — de oude 20px-chips met
           // 6px ertussen waren op een telefoon niet raakbaar.

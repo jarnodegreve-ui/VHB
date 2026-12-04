@@ -1063,7 +1063,7 @@ export function mountPlanningRoutes(app: express.Express) {
 
       // Chauffeurs vergeleken met de planning vlak vóór deze periode: wie
       // verdween uit de Excel, wie kwam erbij? Zo valt een per ongeluk
-      // weggevallen kolom (case Luc Cherlet, 20-08) meteen op — de import zelf
+      // weggevallen kolom (geval van 20-08) meteen op — de import zelf
       // blokkeert hier bewust niet op, want een vertrokken of nieuwe collega is
       // ook gewoon zo. Het venster is begrensd (onbegrensd terugkijken liet elke
       // ooit-vertrokken chauffeur eeuwig als "verdwenen" terugkeren); dekt het

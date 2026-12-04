@@ -39,7 +39,7 @@ async function opzet(page: Page, opties: { verstuur?: (body: any) => unknown } =
         const body = request.postDataJSON();
         calls.push({ pad: 'eigen', body });
         return body.droog
-          ? { droog: true, aantal: 3, ontvangers: [{ adres: 'a@vhb.be', naam: 'Alex Du Priez' }, { adres: 'b@vhb.be', naam: 'Bart Claeys' }, { adres: 'extern@voorbeeld.be', naam: 'extern@voorbeeld.be' }], onderwerp: body.onderwerp, html: '<!DOCTYPE html><html><body><h1>Eigen mail</h1></body></html>' }
+          ? { droog: true, aantal: 3, ontvangers: [{ adres: 'a@vhb.be', naam: 'Alex De Paepe' }, { adres: 'b@vhb.be', naam: 'Bart Claeys' }, { adres: 'extern@voorbeeld.be', naam: 'extern@voorbeeld.be' }], onderwerp: body.onderwerp, html: '<!DOCTYPE html><html><body><h1>Eigen mail</h1></body></html>' }
           : opties.verstuur?.(body) ?? { droog: false, aantal: 3, gelukt: 3, mislukt: 0, mocked: false };
       }
       return undefined;
@@ -179,7 +179,7 @@ test('mails: zelf een mail sturen, met voorbeeld en bevestiging', async ({ page,
   expect(droog.ontvangers.gebruikers).toHaveLength(1);
   const bevestiging = page.getByRole('dialog', { name: 'Voorbeeld van je mail' });
   await expect(bevestiging.getByText('Naar 3 ontvangers')).toBeVisible();
-  await expect(bevestiging.getByText(/Alex Du Priez, Bart Claeys/)).toBeVisible();
+  await expect(bevestiging.getByText(/Alex De Paepe, Bart Claeys/)).toBeVisible();
   await expect(bevestiging.frameLocator('iframe').getByRole('heading', { name: 'Eigen mail' })).toBeVisible();
   await bevestiging.getByRole('button', { name: 'Versturen naar 3' }).click();
   await expect.poll(() => calls.filter((c) => c.pad === 'eigen').length).toBe(2);

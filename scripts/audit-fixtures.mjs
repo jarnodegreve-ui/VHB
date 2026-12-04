@@ -25,8 +25,8 @@ export const CHAUFFEUR = { id: '42', name: 'Test Chauffeur', role: 'chauffeur', 
 export const TECHNIEKER = { id: '55', name: 'Jelle Technieker', role: 'technieker', employeeId: 'VHB-000055', email: 'jelle@vhb.be', isActive: true, verlofBudget: 20 };
 export const ADMIN = { id: '1', name: 'Jarno De Greve', role: 'admin', employeeId: 'VHB-000001', email: 'jarno@vhb.be', isActive: true };
 export const USERS = [ADMIN, CHAUFFEUR,
-  { id: '43', name: 'Alex Du Priez', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true, phone: '0470 11 11 11' },
-  { id: '44', name: 'Diether Van Haute', role: 'chauffeur', employeeId: 'VHB-000044', email: 'diether@vhb.be', isActive: true, phone: '0470 22 22 22' },
+  { id: '43', name: 'Alex De Paepe', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true, phone: '0470 11 11 11' },
+  { id: '44', name: 'Dimitri Van Hecke', role: 'chauffeur', employeeId: 'VHB-000044', email: 'dimitri@vhb.be', isActive: true, phone: '0470 22 22 22' },
 ];
 export const PLANNING = [
   { id: 't1', date: dayOffset(0), startTime: '04:36', endTime: '07:52', line: '2101', busNumber: '', loopnr: '4500', driverId: '42' },
@@ -142,16 +142,16 @@ const uurGeleden = (u) => new Date(Date.now() - u * 3600e3).toISOString();
 export const ACTIVITY = [
   { id: 'a1', createdAt: uurGeleden(1), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'planning', action: 'Matrix import bevestigd', details: '56 dagen verwerkt (periode 2026-08-31 t/m 2026-10-25 vervangen), 1 349 diensten.' },
   { id: 'a2', createdAt: uurGeleden(1.02), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'planning', action: 'Planning opnieuw opgebouwd', details: '1 981 diensten opgebouwd vanuit de actuele matrix, 2 goedgekeurde ruilen opnieuw doorgevoerd.' },
-  ...['Alex Du Priez, telefoon.', 'Diether Van Haute, telefoon.', 'Test Chauffeur, status: actief→inactief.', 'Luc Cherlet, e-mail.'].map((d, i) => ({ id: `a3-${i}`, createdAt: uurGeleden(2 + i * 0.02), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'users', action: 'Gebruiker gewijzigd', details: d })),
+  ...['Alex De Paepe, telefoon.', 'Dimitri Van Hecke, telefoon.', 'Test Chauffeur, status: actief→inactief.', 'Luc Coppens, e-mail.'].map((d, i) => ({ id: `a3-${i}`, createdAt: uurGeleden(2 + i * 0.02), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'users', action: 'Gebruiker gewijzigd', details: d })),
   { id: 'a4', createdAt: uurGeleden(3), actorName: 'Systeem (cron)', actorRole: 'admin', category: 'system', action: 'Cron geslaagd: ocpi-sync', details: 'Sync ok (all).' },
-  { id: 'a5', createdAt: uurGeleden(5), actorName: 'Test Planning', actorRole: 'planner', category: 'leave', action: 'Verlof goedgekeurd', details: 'Alex Du Priez, 14 t/m 18 september (betaald verlof).' },
-  { id: 'a6', createdAt: uurGeleden(6), actorName: 'Test Planning', actorRole: 'planner', category: 'swaps', action: 'Dienst handmatig overgezet', details: 'Dienst 2607 op 12 september van Diether Van Haute naar Alex Du Priez (ziek).' },
+  { id: 'a5', createdAt: uurGeleden(5), actorName: 'Test Planning', actorRole: 'planner', category: 'leave', action: 'Verlof goedgekeurd', details: 'Alex De Paepe, 14 t/m 18 september (betaald verlof).' },
+  { id: 'a6', createdAt: uurGeleden(6), actorName: 'Test Planning', actorRole: 'planner', category: 'swaps', action: 'Dienst handmatig overgezet', details: 'Dienst 2607 op 12 september van Dimitri Van Hecke naar Alex De Paepe (ziek).' },
   { id: 'a7', createdAt: uurGeleden(9), actorName: 'Systeem (cron)', actorRole: 'admin', category: 'system', action: 'Cron geslaagd: backup', details: 'Back-up weggeschreven (2,1 MB).' },
   { id: 'a8', createdAt: uurGeleden(26), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'diversions', action: 'Omleiding toegevoegd', details: 'Lijn 58, Werken Markt Zottegem, t/m 22 september.' },
-  { id: 'a9', createdAt: uurGeleden(28), actorName: 'Test Planning', actorRole: 'planner', category: 'leave', action: 'Ziekmelding', details: 'Diether Van Haute, 11 t/m 12 september.' },
+  { id: 'a9', createdAt: uurGeleden(28), actorName: 'Test Planning', actorRole: 'planner', category: 'leave', action: 'Ziekmelding', details: 'Dimitri Van Hecke, 11 t/m 12 september.' },
   { id: 'a10', createdAt: uurGeleden(30), actorName: 'Systeem (cron)', actorRole: 'admin', category: 'system', action: 'Cron geslaagd: ocpi-sync', details: 'Sync ok (all).' },
   { id: 'a11', createdAt: uurGeleden(50), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'updates', action: 'Update geplaatst', details: 'Onderhoud aan boordcomputers (dringend).' },
-  { id: 'a12', createdAt: uurGeleden(52), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'system', action: 'Toestel goedgekeurd', details: 'Android · browser van Alex Du Priez.' },
+  { id: 'a12', createdAt: uurGeleden(52), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'system', action: 'Toestel goedgekeurd', details: 'Android · browser van Alex De Paepe.' },
   { id: 'a13', createdAt: uurGeleden(75), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'services', action: 'Diensten opgeslagen', details: '3 diensten gewijzigd (2101, 2607, 2515).' },
   { id: 'a14', createdAt: uurGeleden(100), actorName: 'Jarno De Greve', actorRole: 'admin', category: 'planning_codes', action: 'Code gewijzigd', details: 'BV: telt als betaald verlof.' },
 ];
@@ -288,7 +288,7 @@ export const VEHICLE_EXPIRIES = [
 ];
 export const DEFECTEN = [
   { id: 'd1', vehicleId: 'v26', busnr: '613 026', kortNr: 26, gemeldOp: new Date(Date.now() - 2 * 864e5).toISOString(), gemeldDoor: '42', gemeldDoorNaam: 'Test Chauffeur', werktype: 'T', omschrijving: 'Bel doet het niet altijd', status: 'open', uitgevoerdOp: null, uitgevoerdDoor: null, uitgevoerdWerk: null, manuren: null, opmerking: null },
-  { id: 'd2', vehicleId: 'v34', busnr: '613 034', kortNr: 34, gemeldOp: new Date(Date.now() - 20 * 864e5).toISOString(), gemeldDoor: '43', gemeldDoorNaam: 'Alex Du Priez', werktype: 'L', omschrijving: 'Oproep naar dispatch werkt niet', status: 'open', uitgevoerdOp: null, uitgevoerdDoor: null, uitgevoerdWerk: null, manuren: null, opmerking: null },
+  { id: 'd2', vehicleId: 'v34', busnr: '613 034', kortNr: 34, gemeldOp: new Date(Date.now() - 20 * 864e5).toISOString(), gemeldDoor: '43', gemeldDoorNaam: 'Alex De Paepe', werktype: 'L', omschrijving: 'Oproep naar dispatch werkt niet', status: 'open', uitgevoerdOp: null, uitgevoerdDoor: null, uitgevoerdWerk: null, manuren: null, opmerking: null },
   { id: 'd3', vehicleId: 'v26', busnr: '613 026', kortNr: 26, gemeldOp: new Date(Date.now() - 30 * 864e5).toISOString(), gemeldDoor: '42', gemeldDoorNaam: 'Test Chauffeur', werktype: 'C', omschrijving: 'Schade rechts achter', status: 'uitgevoerd', uitgevoerdOp: dayOffset(-25), uitgevoerdDoor: '55', uitgevoerdDoorNaam: 'Jelle Technieker', uitgevoerdWerk: 'Plamuur en verf', manuren: 4, opmerking: null },
 ];
 export const WERKPRESTATIES = [
@@ -304,8 +304,8 @@ export const LOON_CODES = [
 ];
 export const LOON_MEDEWERKERS = [
   { userId: '42', naam: 'Test Chauffeur', employeeId: 'VHB-000042', easypayNr: 42, inExport: true },
-  { userId: '43', naam: 'Alex Du Priez', employeeId: 'VHB-000043', easypayNr: null, inExport: true },
-  { userId: '44', naam: 'Diether Van Haute', employeeId: 'VHB-000044', easypayNr: 44, inExport: false },
+  { userId: '43', naam: 'Alex De Paepe', employeeId: 'VHB-000043', easypayNr: null, inExport: true },
+  { userId: '44', naam: 'Dimitri Van Hecke', employeeId: 'VHB-000044', easypayNr: 44, inExport: false },
 ];
 export const DAG_AFSLUITINGEN = [
   { datum: dayOffset(-2), status: 'afgesloten', geopendOp: new Date(Date.now() - 2 * 864e5).toISOString(), geopendDoor: '1', afgeslotenOp: new Date(Date.now() - 864e5).toISOString(), afgeslotenDoor: '1', heropendOp: null, heropendDoor: null, heropendReden: null, rijen: 3, overmin: 15, premies: 0, zonderCode: 0 },
@@ -318,8 +318,8 @@ const dagPrestatie = (id, userId, naam, planningCode, geredenCode, extra = {}) =
 });
 export const DAG_PRESTATIES = [
   dagPrestatie('p1', '42', 'Test Chauffeur', '2101', '2101'),
-  dagPrestatie('p2', '43', 'Alex Du Priez', 'vrij', '2607', { overmin: 20, onvPremie: true, bewerktOp: new Date().toISOString() }),
-  dagPrestatie('p3', '44', 'Diether Van Haute', 'bv', 'bv'),
+  dagPrestatie('p2', '43', 'Alex De Paepe', 'vrij', '2607', { overmin: 20, onvPremie: true, bewerktOp: new Date().toISOString() }),
+  dagPrestatie('p3', '44', 'Dimitri Van Hecke', 'bv', 'bv'),
 ];
 
 /**
@@ -346,8 +346,8 @@ export const SEGMENTEN = [
 // "begint" op 05/01/2026: een vroeger jaar is een periode zonder gegevens.
 const SALDO_RIJEN = [
   ['42', 'Test Chauffeur', 'Reguliere diensten', 20, 9, 0],
-  ['43', 'Alex Du Priez', 'Reguliere diensten', 24, 14, 5],
-  ['44', 'Diether Van Haute', 'Nachtdiensten', 24, 21, 3],
+  ['43', 'Alex De Paepe', 'Reguliere diensten', 24, 14, 5],
+  ['44', 'Dimitri Van Hecke', 'Nachtdiensten', 24, 21, 3],
   ['55', 'Jelle Technieker', 'Garage', 20, 6, 0],
   ['60', 'Annelies Verstraete', 'Reguliere diensten', 24, 18, 0],
   ['61', 'Bart Claeys', 'Flexi', 12, 4, 0],
@@ -382,9 +382,9 @@ export const RAPPORT_VERLOFSALDO = (jaar = 2026, chauffeur = '') => {
 // Vaste cijfers in de vorm die de laders geven (api/_lib/rapporten/ziekte.ts en
 // verlof.ts); de filters werken zoals op de server.
 const ZIEKTE_RIJEN = [
-  ['44', 'Diether Van Haute', 'VHB-044', 1, 36, 36, '2026-08-17'],
+  ['44', 'Dimitri Van Hecke', 'VHB-044', 1, 36, 36, '2026-08-17'],
   ['60', 'Annelies Verstraete', 'VHB-060', 2, 12, 11, '2026-08-25'],
-  ['43', 'Alex Du Priez', 'VHB-043', 2, 8, 8, '2026-09-05'],
+  ['43', 'Alex De Paepe', 'VHB-043', 2, 8, 8, '2026-09-05'],
   ['63', 'Dirk Maes', null, 1, 3, 3, '2026-02-09'],
 ];
 export const RAPPORT_ZIEKTE_KALENDERDAGEN = (chauffeur = '') => {
@@ -396,11 +396,11 @@ export const RAPPORT_ZIEKTE_KALENDERDAGEN = (chauffeur = '') => {
 };
 
 const BEZETTING_AUGUSTUS = {
-  '2026-08-10': ['Alex Du Priez'],
-  '2026-08-11': ['Alex Du Priez'],
-  '2026-08-12': ['Alex Du Priez', 'Dirk Maes', 'Bart Claeys (flexi, telt niet mee)'],
-  '2026-08-13': ['Alex Du Priez', 'Dirk Maes', 'Els Goossens', 'Bart Claeys (flexi, telt niet mee)'],
-  '2026-08-14': ['Alex Du Priez', 'Els Goossens', 'Filip Wauters'],
+  '2026-08-10': ['Alex De Paepe'],
+  '2026-08-11': ['Alex De Paepe'],
+  '2026-08-12': ['Alex De Paepe', 'Dirk Maes', 'Bart Claeys (flexi, telt niet mee)'],
+  '2026-08-13': ['Alex De Paepe', 'Dirk Maes', 'Els Goossens', 'Bart Claeys (flexi, telt niet mee)'],
+  '2026-08-14': ['Alex De Paepe', 'Els Goossens', 'Filip Wauters'],
   '2026-08-24': ['Carine De Smet'],
 };
 export const RAPPORT_VERLOFBEZETTING = (van = '2026-08-01', tot = '2026-08-31', alleenBoven = false) => {

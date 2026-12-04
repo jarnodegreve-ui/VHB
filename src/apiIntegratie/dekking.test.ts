@@ -629,7 +629,7 @@ describe('dekking: eigenaar via ruil zonder actief account (nr. 48)', () => {
   let usersVoor: typeof mem.users;
   beforeEach(() => {
     usersVoor = mem.users;
-    mem.users = [...usersVoor, { id: '5', name: 'Daniel Decock', email: 'd@vhb.be', role: 'chauffeur', isActive: false } as (typeof mem.users)[number]];
+    mem.users = [...usersVoor, { id: '5', name: 'David Dewulf', email: 'd@vhb.be', role: 'chauffeur', isActive: false } as (typeof mem.users)[number]];
     mem.planningMatrix = [{ id: 'm-48', source_date: DAG, day_type: 'week', assignments: { 'Chauffeur A': '12', 'Chauffeur B': '11' }, raw_row: '' }];
     // Geen opgebouwde planning bij deze matrix: de grens is de laatste matrixrij.
     mem.planning = [];
@@ -648,7 +648,7 @@ describe('dekking: eigenaar via ruil zonder actief account (nr. 48)', () => {
 
   it('ontvanger uit dienst: de dienst is een gat met uitval "uit dienst", de andere dienst blijft gedekt', async () => {
     ruilNaar('5');
-    expect(await dag()).toMatchObject({ expected: 2, covered: 1, missing: ['12'], uitval: { '12': { name: 'Daniel Decock', reason: 'uit dienst' } } });
+    expect(await dag()).toMatchObject({ expected: 2, covered: 1, missing: ['12'], uitval: { '12': { name: 'David Dewulf', reason: 'uit dienst' } } });
   });
 
   it('ontvanger verwijderd: zelfde gat, reden "account verwijderd"', async () => {

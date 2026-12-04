@@ -19,7 +19,7 @@ import { useCelDetail } from './useCelDetail';
  */
 const antwoord = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const dienst: MonthCell = { code: '2101', kind: 'service', label: 'Dienst 2101', segments: ['05:30 - 13:45'] };
-const rudy = { id: '7', name: 'Rudy Dhaenens', section: 'Regulier' };
+const rudy = { id: '7', name: 'Rudy Declercq', section: 'Regulier' };
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 const oktober = { monthFrom: '2026-10-01', monthTo: '2026-10-31' };
 
@@ -97,7 +97,7 @@ describe('openen en sluiten', () => {
   it('open zet de cel en de bestaande notitie als concept; een dag zonder notitie geeft een leeg concept; sluit haalt de cel weg', async () => {
     const { nu } = await opzet();
     act(() => { nu().open(rudy, '2026-10-15', dienst); });
-    expect(nu().selected).toEqual({ driverName: 'Rudy Dhaenens', driverId: '7', iso: '2026-10-15', cell: dienst });
+    expect(nu().selected).toEqual({ driverName: 'Rudy Declercq', driverId: '7', iso: '2026-10-15', cell: dienst });
     expect(nu().noteDraft).toBe('Bus 412');
     act(() => { nu().open(rudy, '2026-10-16', dienst); });
     expect(nu().selected?.iso).toBe('2026-10-16');

@@ -44,7 +44,7 @@ test('chauffeur: Contacten toont het skelet en nooit "Geen contacten gevonden" t
   await expect(page.locator('[aria-label="Scherm wordt geladen"]')).toBeVisible();
   await expect(page.getByText('Geen contacten gevonden')).toHaveCount(0);
   users.laatLos();
-  await expect(page.getByText('Alex Du Priez').first()).toBeVisible();
+  await expect(page.getByText('Alex De Paepe').first()).toBeVisible();
   await expect(page.getByText('Geen contacten gevonden')).toHaveCount(0);
 });
 

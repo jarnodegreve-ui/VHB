@@ -414,7 +414,7 @@ export function PlanningMatrixView({
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               {derived.globalUnmatchedDrivers.length > 0 ? derived.globalUnmatchedDrivers.map((driver) => {
-                // Fuzzy-suggestie: "Duysbergh Pascal" (typo) → "≈ Duysburgh Pascal?"
+                // Fuzzy-suggestie: "Dumoelin Pascal" (typo) → "≈ Dumoulin Pascal?"
                 const suggestion = suggestClosestName(driver, users.map((u) => ({ id: String(u.id), name: u.name })));
                 return (
                   <span key={driver} className="inline-flex items-center gap-1">

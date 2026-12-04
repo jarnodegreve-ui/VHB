@@ -97,7 +97,7 @@ describe('parsePlanningMatrixXlsxMetWaarschuwingen, kolommen ná "aantal"', () =
   it('waarschuwt voor een naamachtige kolom achter de aantal-kolom', async () => {
     const { parsePlanningMatrixXlsxMetWaarschuwingen } = await import('../api/_lib/matrixXlsx');
     const buffer = buildXlsx([
-      ['datum', 'dagtype', 'Jan Peeters', 'aantal', 'Cherlet Luc'],
+      ['datum', 'dagtype', 'Jan Peeters', 'aantal', 'Coppens Luc'],
       [serial('2026-07-06'), 'W', '4101', 1, '4102'],
     ]);
     const { rows, waarschuwingen } = await parsePlanningMatrixXlsxMetWaarschuwingen(buffer);
@@ -105,7 +105,7 @@ describe('parsePlanningMatrixXlsxMetWaarschuwingen, kolommen ná "aantal"', () =
     expect(rows[0].assignments).toEqual({ 'Jan Peeters': '4101' });
     // … maar verdwijnt niet langer geruisloos.
     expect(waarschuwingen).toHaveLength(1);
-    expect(waarschuwingen[0]).toContain('Cherlet Luc');
+    expect(waarschuwingen[0]).toContain('Coppens Luc');
     expect(waarschuwingen[0]).toContain('aantal');
   });
 
@@ -125,13 +125,13 @@ describe('parsePlanningMatrixXlsxMetWaarschuwingen, kolommen ná "aantal"', () =
     // de tellingen (25-08: 114 meldingen bij 38 chauffeurs). Alleen een naam
     // die vóór "aantal" ontbreekt is mogelijk een vergeten chauffeur.
     const buffer = buildXlsx([
-      ['datum', 'dagtype', 'Jan Peeters', 'Mia Claes', 'aantal', 'Jan Peeters', 'Mia Claes', 'uur', 'Peeters Jan', 'Cherlet Luc'],
+      ['datum', 'dagtype', 'Jan Peeters', 'Mia Claes', 'aantal', 'Jan Peeters', 'Mia Claes', 'uur', 'Peeters Jan', 'Coppens Luc'],
       [serial('2026-07-06'), 'W', '4101', '4102', 2, 1, 1, '', 1, '4103'],
     ]);
     const { rows, waarschuwingen } = await parsePlanningMatrixXlsxMetWaarschuwingen(buffer);
     expect(rows[0].assignments).toEqual({ 'Jan Peeters': '4101', 'Mia Claes': '4102' });
     expect(waarschuwingen).toHaveLength(1);
-    expect(waarschuwingen[0]).toContain('Cherlet Luc');
+    expect(waarschuwingen[0]).toContain('Coppens Luc');
   });
 });
 

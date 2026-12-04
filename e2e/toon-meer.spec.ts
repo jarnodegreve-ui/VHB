@@ -15,7 +15,7 @@ const knop = (page: Page, tekst: RegExp) => page.getByRole('button', { name: tek
 /** De rijen van een lijst zelf, niet de stappen van een opengeklapt ruilverloop erin. */
 const rijenVan = (page: Page, naam: string) => page.getByRole('list', { name: naam }).locator(':scope > li');
 
-/** 25 afgehandelde ruilen tussen Alex (43) en Diether (44), de jongste eerst
+/** 25 afgehandelde ruilen tussen Alex (43) en Dimitri (44), de jongste eerst
  *  met dienst 3001; elk een eigen dienstnummer om te tellen. */
 const AFGEHANDELD = Array.from({ length: 25 }, (_, i) => ({
   id: `af${i}`, shiftId: `x${i}`, requesterId: '43', targetDriverId: '44',
@@ -83,8 +83,8 @@ test('verlof, staf: historiek van iedereen, tien per keer en te filteren per per
   await knop(page, /^Toon 3 oudere/).click();
   await expect(historiek.getByRole('listitem')).toHaveCount(13);
 
-  // Diether (44) heeft vier voorbije verloven: de filter begint weer bij het begin.
-  await page.getByRole('combobox', { name: 'Historiek van' }).selectOption({ label: 'Diether Van Haute' });
+  // Dimitri (44) heeft vier voorbije verloven: de filter begint weer bij het begin.
+  await page.getByRole('combobox', { name: 'Historiek van' }).selectOption({ label: 'Dimitri Van Hecke' });
   await expect(historiek.getByRole('listitem')).toHaveCount(4);
   await expect(knop(page, /^Toon \d+ oudere/)).toHaveCount(0);
 });

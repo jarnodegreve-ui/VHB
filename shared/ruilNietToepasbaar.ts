@@ -2,9 +2,9 @@
  * Een goedgekeurde ruil die een import of heropbouw niet opnieuw kon
  * doorvoeren, met de reden erbij: bij wie de dienst in de Excel wél staat.
  *
- * Aanleiding (06-11): een handmatige wissel (Bianca → Roeland, dienst 2101)
- * werd twee minuten later overschreven door een Excel-import waarin die
- * dienst bij een derde chauffeur stond. De replay vond geen rijen bij de
+ * Aanleiding (06-11): een handmatige wissel (dienst 2101, van de ene
+ * chauffeur naar de andere) werd twee minuten later overschreven door een
+ * Excel-import waarin die dienst bij een derde chauffeur stond. De replay vond geen rijen bij de
  * gever en geen bij de ontvanger, telde stil mee in "(7 niet toepasbaar)" en
  * de ruil bleef "Goedgekeurd" terwijl de planning iets anders zei. Sindsdien
  * noemt het voorbeeld én het log per ruil wie, welke dienst, welke dag en

@@ -3,7 +3,7 @@ import { isoDate } from './datum';
 /**
  * Aanwezigheid: van sessies naar een tijdbalk per persoon per dag.
  *
- * De server levert aaneengesloten sessies ("Jesus Mendez had het portaal open
+ * De server levert aaneengesloten sessies ("Jan Peeters had het portaal open
  * van 06:05 tot 06:40"). Een sessie kan over middernacht heen lopen, en het
  * scherm toont één dag tegelijk, dus knippen we hier op de lokale dagrand.
  * Lokaal is Belgisch: het portaal wordt in België gebruikt en de server stuurt

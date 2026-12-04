@@ -47,7 +47,7 @@ const aanvraag: SwapRequest = {
   swapType: 'overname',
 };
 
-const REGEL = 'Voor Danny Van Ooteghem staat er op 08/11/2026 niets in de planning. Ruilen zonder tegenprestatie kan alleen als de collega die dag vrij/bv/tk/ta staat.';
+const REGEL = 'Voor Danny Van Overbeke staat er op 08/11/2026 niets in de planning. Ruilen zonder tegenprestatie kan alleen als de collega die dag vrij/bv/tk/ta staat.';
 
 describe('saveSwaps en een 409 van de server', () => {
   let root: Root;
