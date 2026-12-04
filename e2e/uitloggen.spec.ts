@@ -635,6 +635,48 @@ test.describe('gedeeld toestel: de start na een stilte', () => {
     expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('auth-a');
   });
 
+  test('het bereik komt terug terwijl het inlogscherm openstaat en het half uur is intussen om: de sessie van de vorige gaat eruit', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await page.clock.install();
+    await meldAanAlsA(page);
+    await verlooptBijDeVolgendeStart(page);
+    await zetActiviteit(page, 10);
+    await vulCaches(page);
+    const geenAuth = (route: Route) => route.abort('connectionfailed');
+    await page.route('**/auth/v1/**', geenAuth);
+    await page.reload();
+    // Binnen het half uur en geen bereik: het inlogscherm, alles blijft staan.
+    await expect(async () => {
+      await page.clock.fastForward(35_000);
+      await expect(loginKnop(page)).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 25_000 });
+    expect(await lees(page, SESSION_KEY), 'de sessie staat er nog').not.toBeNull();
+
+    const paden: string[] = [];
+    page.on('request', (verzoek) => {
+      if (verzoek.url().includes('/api/') && verzoek.headers().authorization === 'Bearer tok-a') paden.push(new URL(verzoek.url()).pathname);
+    });
+    const bereiken = afmeldingen(page);
+    // Het bereik is terug en de klok staat voorbij het half uur: supabase-js
+    // ververst de sessie die er nog stond en reikt ze aan.
+    await page.unroute('**/auth/v1/**', geenAuth);
+    await expect(async () => {
+      await page.clock.fastForward(25 * 60_000);
+      await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 25_000 });
+
+    await expect(loginKnop(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Accountmenu' })).toHaveCount(0);
+    expect(bereiken).toEqual(['global']);
+    expect(paden, 'geen enkel verzoek met het token van de vorige gebruiker').toEqual([]);
+    await expect.poll(() => lees(page, SESSION_KEY), { message: 'geen sessie meer in de opslag' }).toBeNull();
+    await expect.poll(() => heeftCache(page, PRIVE_CACHE)).toBe(false);
+    expect(await heeftCache(page, SCHIL_CACHE), 'de schil blijft').toBe(true);
+    expect(await lees(page, ACTIVITEIT_KEY)).toBeNull();
+    expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('-');
+  });
+
   for (const geval of [
     { naam: 'na het half uur gaat de sessie toch uit de opslag', minuten: 31, weg: true },
     { naam: 'binnen het half uur blijft alles staan voor als het bereik terug is', minuten: 10, weg: false },

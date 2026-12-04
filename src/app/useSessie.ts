@@ -150,6 +150,10 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
   const startVerlopenRef = useRef<boolean | null>(null);
   startVerlopenRef.current ??= typeof window !== 'undefined' && startNaStilte();
   const startAfmeldingRef = useRef<Promise<void> | null>(null);
+  // Bij de start stond er een sessie in de opslag die niet te verversen was
+  // (geen bereik) en het half uur was nog niet om: ze kan later alsnog
+  // binnenkomen, zie de auth-luisteraar.
+  const hangendeSessieRef = useRef(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -243,6 +247,15 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         void meldAfNaStilte();
         return;
       }
+      // De sessie die bij de start niet te verversen was, komt binnen nu het
+      // bereik terug is, terwijl hier nog niemand aangemeld is. Is het half
+      // uur intussen om, dan gaat ze eruit zoals bij een start. Alleen
+      // TOKEN_REFRESHED: zo meldt supabase-js een verlopen sessie die het
+      // alsnog kon verversen; een aanmelding via het formulier is SIGNED_IN.
+      if (nextSession && event === 'TOKEN_REFRESHED' && hangendeSessieRef.current && startNaStilte()) {
+        void meldAfNaStilte();
+        return;
+      }
 
       setSession(nextSession);
       // TOKEN_REFRESHED/USER_UPDATED: alleen de sessie verversen — een
@@ -261,6 +274,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         // inloggen stil bij échte fouten.
         sessieBeeindigdRef.current = false;
         forceSignOutRef.current = false;
+        hangendeSessieRef.current = false;
         await initializeAuthenticatedApp(nextSession.access_token, nextSession.user.id);
       } else if (event === 'INITIAL_SESSION') {
         // Koude start zonder sessie: geen afmelding, dus niets wissen en
@@ -275,7 +289,8 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         // Gedeeld toestel (beveiligingstest 03-12, punt 7). Staat er nog een
         // sessie in de opslag die nu niet te verversen is (geen bereik), dan
         // blijft alles staan, tenzij het half uur om is: dan gaat ze weg zoals
-        // hierboven. Staat er geen sessie meer (ze verliep terwijl de app
+        // hierboven (ook als ze pas later binnenkomt, `hangendeSessieRef`).
+        // Staat er geen sessie meer (ze verliep terwijl de app
         // dicht was), dan gaat de privé-cache van de vorige gebruiker weg; die
         // bleef vroeger staan tot iemand anders zich aanmeldde.
         if (isGedeeldToestel()) {
@@ -284,6 +299,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
               void meldAfNaStilte();
               return;
             }
+            hangendeSessieRef.current = true;
           } else {
             vergeetLaatsteActiviteit();
             onthoudGebruiker(AFGEMELD);
@@ -407,7 +423,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
    *  komt daarna de landing van die uitnodiging en blijft de uitleg weg (ze
    *  zou anders pas bij een latere afmelding opduiken). */
   const meldAfNaStilte = (): Promise<void> => (startAfmeldingRef.current ??= forceSignOut('inactief', !uitnodiging)
-    .finally(() => { startVerlopenRef.current = false; }));
+    .finally(() => { startVerlopenRef.current = false; hangendeSessieRef.current = false; }));
 
   /** De melding hoort thuis op het inlogscherm, niet in een toast die meteen
    *  daarna achter LoginView verdwijnt. Via state (LoginView kan al
