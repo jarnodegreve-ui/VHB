@@ -85,7 +85,7 @@ test.describe('chauffeur: de dag zegt of het kan', () => {
     await expect(stand(page)).toHaveText('Volzet, 2 van 2 afwezig');
     await expect(stand(page)).toHaveAttribute('data-dagstand', 'volzet');
     await expect(page.getByText('Geen afwezigen')).toHaveCount(0);
-    await expect(dagdetail(page).getByText(/Du Priez|Van Haute/)).toHaveCount(0);
+    await expect(dagdetail(page).getByText(/De Paepe|Van Hecke/)).toHaveCount(0);
 
     // De knop opent het bestaande venster met die dag als start, nog zonder einde.
     await vanafKnop(page).click();
@@ -424,7 +424,7 @@ test.describe('planner: niets verandert', () => {
 
     await expect(kalenderCel(page, VOLZET)).toHaveAttribute('aria-label', '17: deels vrij, 1 van 2 afwezig');
     await kalenderCel(page, VOLZET).click();
-    await expect(dagdetail(page).getByText('Alex Du Priez')).toBeVisible();
+    await expect(dagdetail(page).getByText('Alex De Paepe')).toBeVisible();
     await expect(dagdetail(page).getByRole('button', { name: 'Annuleren' })).toBeVisible();
     await expect(stand(page)).toHaveCount(0);
     await expect(vanafKnop(page)).toHaveCount(0);

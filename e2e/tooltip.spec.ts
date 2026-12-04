@@ -177,7 +177,7 @@ test.describe('Desktop: de tip', () => {
   test('knop in een open venster (Gebruiker bewerken): binnen het venster en boven de modal', async ({ page }) => {
     await open(page, '/beheer/gebruikers', 'gebruikers');
     await laagGeladen(page);
-    await page.getByRole('row', { name: /Alex Du Priez/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
+    await page.getByRole('row', { name: /Alex De Paepe/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
     const venster = page.getByRole('dialog').filter({ hasText: 'Gebruiker bewerken' });
     await expect(venster).toBeVisible();
     await wachtOpAnimaties(page);
@@ -268,7 +268,7 @@ test.describe('Desktop: de tip', () => {
   test('toetsenbord: Tab toont de tip, Escape verbergt hem en het venster blijft open, een tweede Escape sluit het', async ({ page }) => {
     await open(page, '/beheer/gebruikers', 'gebruikers');
     await laagGeladen(page);
-    await page.getByRole('row', { name: /Alex Du Priez/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
+    await page.getByRole('row', { name: /Alex De Paepe/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
     const venster = page.getByRole('dialog').filter({ hasText: 'Gebruiker bewerken' });
     await expect(venster).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.history.state?.vhbOverlay ?? null)).not.toBeNull();
@@ -298,7 +298,7 @@ test.describe('Desktop: de tip', () => {
   test('focus die een kiezer na Escape aan zijn knop teruggeeft, toont geen tip: de volgende Escape sluit het venster', async ({ page }) => {
     await open(page, '/beheer/gebruikers', 'gebruikers');
     await laagGeladen(page);
-    await page.getByRole('row', { name: /Alex Du Priez/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
+    await page.getByRole('row', { name: /Alex De Paepe/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
     const venster = page.getByRole('dialog').filter({ hasText: 'Gebruiker bewerken' });
     await expect(venster).toBeVisible();
     await wachtOpAnimaties(page);
@@ -368,7 +368,7 @@ test.describe('Desktop: de tip', () => {
   test('kiezer open in een venster, de muis komt opnieuw op de kalenderknop: één Escape verbergt de tip en sluit de kiezer, het venster blijft open', async ({ page }) => {
     await open(page, '/beheer/gebruikers', 'gebruikers');
     await laagGeladen(page);
-    await page.getByRole('row', { name: /Alex Du Priez/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
+    await page.getByRole('row', { name: /Alex De Paepe/ }).getByRole('button', { name: 'Bewerken', exact: true }).click();
     const venster = page.getByRole('dialog').filter({ hasText: 'Gebruiker bewerken' });
     await expect(venster).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.history.state?.vhbOverlay ?? null)).not.toBeNull();
@@ -402,7 +402,7 @@ test.describe('Desktop: de tip', () => {
     await open(page, '/verlof/l1', 'verlof');
     // De h1 staat al in het laadskelet ("Scherm wordt geladen"); de tip-laag laadt pas bij een
     // muisbeweging ná de eerste lading. Het paneel bewijst dat die lading er is.
-    const paneel = page.locator('section[aria-label="Alex Du Priez"]');
+    const paneel = page.locator('section[aria-label="Alex De Paepe"]');
     await expect(paneel).toBeVisible();
     await expect(paneel).toHaveAttribute('data-laag', '');
     await wachtOpAnimaties(page);
@@ -426,8 +426,8 @@ test.describe('Desktop: de tip', () => {
   test('rijmenu met de muis geopend: geen tip bij een kleine beweging binnen de knop; eraf en erop wel, en één Escape sluit het menu', async ({ page }) => {
     await open(page, '/beheer/gebruikers', 'gebruikers');
     await laagGeladen(page);
-    const knop = page.getByRole('row', { name: /Alex Du Priez/ }).getByRole('button', { name: 'Meer acties voor Alex Du Priez' });
-    const menu = page.getByRole('menu', { name: 'Meer acties voor Alex Du Priez' });
+    const knop = page.getByRole('row', { name: /Alex De Paepe/ }).getByRole('button', { name: 'Meer acties voor Alex De Paepe' });
+    const menu = page.getByRole('menu', { name: 'Meer acties voor Alex De Paepe' });
     const tip = page.locator(TIP);
     await stil(knop);
     // De klik valt op de rand van de knop, naast het icoon. Zo komt er tijdens het indrukken
@@ -439,8 +439,8 @@ test.describe('Desktop: de tip', () => {
       const el = document.elementFromPoint(x, y);
       return { knop: el?.closest('button')?.getAttribute('aria-label') ?? null, icoon: !!el?.closest('svg') };
     };
-    expect(await page.evaluate(onder, [rand.x, rand.y]), 'rand: de knop zelf, niet het icoon').toEqual({ knop: 'Meer acties voor Alex Du Priez', icoon: false });
-    expect(await page.evaluate(onder, [icoon.x, icoon.y]), 'midden: het icoon van de knop').toEqual({ knop: 'Meer acties voor Alex Du Priez', icoon: true });
+    expect(await page.evaluate(onder, [rand.x, rand.y]), 'rand: de knop zelf, niet het icoon').toEqual({ knop: 'Meer acties voor Alex De Paepe', icoon: false });
+    expect(await page.evaluate(onder, [icoon.x, icoon.y]), 'midden: het icoon van de knop').toEqual({ knop: 'Meer acties voor Alex De Paepe', icoon: true });
 
     // Een stille klik: muis op de rand, meteen indrukken en loslaten (de tip had geen tijd).
     await page.mouse.move(rand.x, rand.y);
@@ -454,7 +454,7 @@ test.describe('Desktop: de tip', () => {
     await page.mouse.move(icoon.x, icoon.y);
     await page.waitForTimeout(450);
     await expect(tip).toBeHidden();
-    await expect(knop).toHaveAttribute('title', 'Meer acties voor Alex Du Priez');
+    await expect(knop).toHaveAttribute('title', 'Meer acties voor Alex De Paepe');
 
     // Eraf en er weer op: de tip mag weer, het menu staat nog open.
     await page.mouse.move(4, 642);

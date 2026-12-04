@@ -10,17 +10,17 @@ import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
  * een alleen-lezen kaart als ze daar niet (meer) staat. Wat niet in zijn
  * gegevens staat geeft één nette melding.
  *
- * Fixture sw1: Alex Du Priez (43) vraagt de testchauffeur (42), pending,
+ * Fixture sw1: Alex De Paepe (43) vraagt de testchauffeur (42), pending,
  * dienst van morgen. De extra ruilen hieronder dekken de andere gevallen.
  */
 
-const ALEX = 'Alex Du Priez';
+const ALEX = 'Alex De Paepe';
 const pad = (page: Page) => new URL(page.url()).pathname;
 const paneel = (page: Page, naam = ALEX) => page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: naam, exact: true }) });
 const onbekend = (page: Page) => page.getByText('Deze dienstruil is niet beschikbaar');
 
 const nu = new Date().toISOString();
-/** Eigen verzoek van de testchauffeur aan Diether (44). */
+/** Eigen verzoek van de testchauffeur aan Dimitri (44). */
 const SW2 = { id: 'sw2', shiftId: 't1', requesterId: '42', targetDriverId: '44', status: 'pending', reason: 'Afspraak', createdAt: nu, returnDate: SWAPS[0].returnDate, returnCode: 'VRIJ' };
 /** Afgehandelde ruil waarin de testchauffeur de collega was: in geen lijst meer. */
 const SW3 = { id: 'sw3', shiftId: 's1', requesterId: '43', targetDriverId: '42', status: 'rejected', reason: '', createdAt: nu, decidedAt: nu, returnDate: SWAPS[0].returnDate, returnCode: 'VRIJ' };

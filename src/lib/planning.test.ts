@@ -12,30 +12,30 @@ describe('planning: naam-/codenormalisatie (gelijk aan server toLookupToken)', (
     // "Jan Janssen" en "Janssen Jan" leveren dezelfde sleutel → geen valse
     // "niet-gematchte chauffeur" in het Planning-overzicht.
     expect(sortedNameToken('Jan Janssen')).toBe(sortedNameToken('Janssen Jan'));
-    expect(sortedNameToken('Duysburgh Pascal')).toBe('duysburgh pascal');
+    expect(sortedNameToken('Dumoulin Pascal')).toBe('dumoulin pascal');
   });
 
   it('suggestClosestName: vindt de bedoelde chauffeur bij een typo, of niets bij te ver', () => {
     const kandidaten = [
-      { id: '1', name: 'Duysburgh Pascal' },
+      { id: '1', name: 'Dumoulin Pascal' },
       { id: '2', name: 'Jan Janssen' },
     ];
-    // Typo in de achternaam + omgekeerde volgorde → toch Duysburgh Pascal.
-    expect(suggestClosestName('Pascal Duysbergh', kandidaten)?.id).toBe('1');
+    // Typo in de achternaam + omgekeerde volgorde → toch Dumoulin Pascal.
+    expect(suggestClosestName('Pascal Dumoelin', kandidaten)?.id).toBe('1');
     // Totaal andere naam → geen suggestie.
     expect(suggestClosestName('Xavier Vermeulen', kandidaten)).toBeNull();
   });
 
   it('vindNaamBotsingen: zelfde naam, omgekeerde volgorde en accenten botsen; eigen id niet', () => {
     const users = [
-      { id: '1', name: 'Ivan Van Hoorde' },
-      { id: '2', name: 'Van Hoorde Ivan' },
+      { id: '1', name: 'Ivan Van Houtte' },
+      { id: '2', name: 'Van Houtte Ivan' },
       { id: '3', name: 'Désiré Peeters' },
       { id: '4', name: 'Jan Janssen' },
     ];
     // Exacte naam én omgekeerde volgorde tellen als botsing (zo koppelt de
-    // server matrixcellen — case Ivan Van Hoorde, 23-08).
-    expect(vindNaamBotsingen('Ivan Van Hoorde', users).map((u) => u.id)).toEqual(['1', '2']);
+    // server matrixcellen — geval van 23-08).
+    expect(vindNaamBotsingen('Ivan Van Houtte', users).map((u) => u.id)).toEqual(['1', '2']);
     // Accentverschil botst ook.
     expect(vindNaamBotsingen('Desire Peeters', users).map((u) => u.id)).toEqual(['3']);
     // Bij bewerken telt het account zelf niet mee.

@@ -15,7 +15,7 @@ import { ADMIN, gaIntern, historiekOpgeruimd, kanScrollen, seed } from './helper
  * bovenste entry is weer een pagina (geen dode terugstap).
  */
 
-const ALEX = 'Alex Du Priez';
+const ALEX = 'Alex De Paepe';
 const pad = (page: Page) => new URL(page.url()).pathname;
 const desktop = (naam: string) => naam === 'Desktop (chromium)';
 /** Het beoordelingspaneel: inline kaart (desktop) of SlideOver (telefoon). */

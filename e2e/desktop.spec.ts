@@ -57,8 +57,8 @@ test.describe('desktop: gebruikerslijst', () => {
       extra: (pad) => (pad.endsWith('/api/users') ? [
         { ...ADMIN, lastLogin: '2026-09-02T08:00:00.000Z' },
         { ...CHAUFFEUR, lastLogin: '2026-09-01T08:00:00.000Z' },
-        { id: '43', name: 'Alex Du Priez', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true, lastLogin: '2026-08-15T08:00:00.000Z' },
-        { id: '44', name: 'Diether Van Haute', role: 'chauffeur', employeeId: 'VHB-000044', email: 'diether@vhb.be', isActive: true },
+        { id: '43', name: 'Alex De Paepe', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true, lastLogin: '2026-08-15T08:00:00.000Z' },
+        { id: '44', name: 'Dimitri Van Hecke', role: 'chauffeur', employeeId: 'VHB-000044', email: 'dimitri@vhb.be', isActive: true },
       ] : undefined),
     });
     await page.goto('/');
@@ -75,13 +75,13 @@ test.describe('desktop: gebruikerslijst', () => {
     await expect(naam).not.toHaveAttribute('aria-sort', /.+/);
     // Oplopend: oudste eerst; "nooit" (null) altijd achteraan.
     const rijen = page.locator('tbody tr');
-    await expect(rijen.first()).toContainText('Alex Du Priez');
-    await expect(rijen.last()).toContainText('Diether Van Haute');
+    await expect(rijen.first()).toContainText('Alex De Paepe');
+    await expect(rijen.last()).toContainText('Dimitri Van Hecke');
 
     await laatst.getByRole('button').click();
     await expect(laatst).toHaveAttribute('aria-sort', 'descending');
     await expect(rijen.first()).toContainText('Jarno De Greve');
-    await expect(rijen.last()).toContainText('Diether Van Haute');
+    await expect(rijen.last()).toContainText('Dimitri Van Hecke');
   });
 
   test('"Alles selecteren" toont de bulk-balk', async ({ page }) => {

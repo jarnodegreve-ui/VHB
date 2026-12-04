@@ -129,10 +129,10 @@ test('Vervaldata: de naam is een knop, Enter opent het bewerkvenster', async ({ 
   await expect(tabel.getByRole('columnheader', { name: 'Chauffeur' })).toHaveAttribute('scope', 'col');
   // Geen aparte potloodknop meer.
   await expect(tabel.getByRole('columnheader', { name: 'Acties' })).toHaveCount(0);
-  const knop = tabel.getByRole('button', { name: 'Vervaldata van Alex Du Priez bewerken' });
+  const knop = tabel.getByRole('button', { name: 'Vervaldata van Alex De Paepe bewerken' });
   await knop.focus();
   await page.keyboard.press('Enter');
-  const dialoog = page.getByRole('dialog', { name: 'Vervaldata van Alex Du Priez' });
+  const dialoog = page.getByRole('dialog', { name: 'Vervaldata van Alex De Paepe' });
   await expect(dialoog).toBeVisible();
   await expect(page).toHaveURL(/\/beheer\/vervaldata\/43$/);
 });
@@ -220,11 +220,11 @@ async function openOverzicht(page: Page, pad = '/overzicht') {
   await page.goto(pad);
   await expect(page.getByRole('heading', { name: 'Overzicht', level: 1 })).toBeVisible({ timeout: 15_000 });
   // De toestellen laden na de poort; pas dan staat de rij er.
-  await expect(page.getByText('Toestel wacht op goedkeuring · Alex Du Priez').filter({ visible: true })).toBeVisible();
+  await expect(page.getByText('Toestel wacht op goedkeuring · Alex De Paepe').filter({ visible: true })).toBeVisible();
   return goedgekeurd;
 }
-const toestelRij = (page: Page) => page.getByRole('button', { name: /^Toestel wacht op goedkeuring · Alex Du Priez/ });
-const verlofTekst = (page: Page) => page.getByText('Verlofaanvraag · Alex Du Priez').filter({ visible: true });
+const toestelRij = (page: Page) => page.getByRole('button', { name: /^Toestel wacht op goedkeuring · Alex De Paepe/ });
+const verlofTekst = (page: Page) => page.getByText('Verlofaanvraag · Alex De Paepe').filter({ visible: true });
 
 test('Overzicht: filter en zoekterm staan in de URL en zijn terug na een rij openen en terugkeren', async ({ page }) => {
   const pageErrors: string[] = [];
@@ -418,7 +418,7 @@ type KopScherm = {
 const KOP_VERLOF: KopScherm = {
   view: 'verlof', pad: '/verlof', titel: 'Verlof', vanaf: 1280, knoppen: ['Meer acties', 'Verlof registreren'],
   // Het keuzevakje van de eerste wachtende aanvraag (fixture l1): het vak dat je aantikt, niet het verborgen invoerveld.
-  eerste: (page) => page.locator('label').filter({ has: page.getByRole('checkbox', { name: 'Selecteer Alex Du Priez' }) }),
+  eerste: (page) => page.locator('label').filter({ has: page.getByRole('checkbox', { name: 'Selecteer Alex De Paepe' }) }),
 };
 const KOP_RUIL: KopScherm = {
   view: 'ruil-verzoeken', pad: '/dienstruil', titel: 'Dienstruil', vanaf: 1536, knoppen: ['Dienstruil aanvragen'],

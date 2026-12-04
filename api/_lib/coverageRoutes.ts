@@ -174,8 +174,8 @@ async function berekenDekking(from: string, to: string): Promise<{ days: DayGap[
     const accountById = new Map<string, { name?: unknown; isActive?: unknown }>((usersForLeave as any[]).map((u) => [String(u.id), u]));
     // Een dienst die via een ruil of wissel op naam kwam van een account dat
     // intussen uit dienst is (of verwijderd) heeft geen rijder: hij telt als
-    // gat, met wie hem had en waarom (nr. 48, 05-11; de ruil naar Daniel
-    // Decock die het bord en de dekking als ingevuld bleven tellen). Alleen
+    // gat, met wie hem had en waarom (nr. 48, 05-11; de ruil naar een account
+    // uit dienst die het bord en de dekking als ingevuld bleven tellen). Alleen
     // voor een eigenaar die zeker is (via de ruil, op id); een Excel-kolom
     // van een naam zonder actief account blijft bewust buiten schot, want
     // naamherkenning gaf eerder fantoomgaten (20-08).

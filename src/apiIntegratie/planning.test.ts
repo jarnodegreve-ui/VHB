@@ -3575,11 +3575,12 @@ describe('roostermelding: wie welke melding krijgt, per weg (ronde 6, punt 11 st
 });
 
 describe('matrix-import: een doorgevoerde ruil die de Excel tegenspreekt wordt bij naam gemeld (06-11)', () => {
-  // 06-11: Jarno zette dienst 2101 van Bianca op Roeland en importeerde twee
-  // minuten later een Excel waarin 2101 bij Patrick stond. De replay vond de
-  // dienst bij geen van beiden, telde stil "(7 niet toepasbaar)" en Patrick
-  // reed. Nu noemen voorbeeld, antwoord en log de ruil en bij wie de dienst
-  // in de Excel staat. Waarschuwing, geen blokkade.
+  // 06-11: de planning zette dienst 2101 van de ene chauffeur op de andere en
+  // importeerde twee minuten later een Excel waarin 2101 bij een derde stond.
+  // De replay vond de dienst bij geen van beiden, telde stil
+  // "(7 niet toepasbaar)" en de derde reed. Nu noemen voorbeeld, antwoord en
+  // log de ruil en bij wie de dienst in de Excel staat. Waarschuwing, geen
+  // blokkade.
   const bouwXlsx = async (aoa: unknown[][]) => {
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
@@ -4045,7 +4046,7 @@ describe('verbeterronde 20-08, import-signalen & planning-aanwezigheid', () => {
   it('preview waarschuwt voor kolommen ná "aantal" en vergelijkt chauffeurs met de planning vlak vóór de periode', async () => {
     // Bestaande matrix (juli 2030, binnen het 60-dagen-venster) heeft
     // Chauffeur A + B; dit bestand (2030-08) heeft alleen A + een nieuwe C,
-    // plus een kolom áchter aantal — precies het patroon waarmee Luc Cherlet
+    // plus een kolom áchter aantal — precies het patroon waarmee een chauffeur
     // op 20-08 geruisloos verdween.
     mem.planningMatrix = [
       { id: 'm-jul', source_date: '2030-07-08', day_type: 'week', assignments: { 'Chauffeur A': '12', 'Chauffeur B': '14' }, raw_row: '' },

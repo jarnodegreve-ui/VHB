@@ -33,7 +33,7 @@ describe('openstaandeDienstenVanAfwezigen', () => {
     // Buiten de ziekteperiode → geen gat.
     shift('s6', 'bianca', '2026-10-01', '4101'),
     // Andere chauffeur, niet afwezig.
-    shift('s7', 'diether', '2026-08-26', '4107'),
+    shift('s7', 'dimitri', '2026-08-26', '4107'),
   ];
 
   it('geeft élke openstaande dienst in de hele afwezigheidsperiode terug', () => {
@@ -43,7 +43,7 @@ describe('openstaandeDienstenVanAfwezigen', () => {
   });
 
   it('laat een overgezette dienst vallen (die staat niet meer op haar naam)', () => {
-    const na = planning.map((s) => (s.id === 's1' ? { ...s, driverId: 'diether' } : s));
+    const na = planning.map((s) => (s.id === 's1' ? { ...s, driverId: 'dimitri' } : s));
     const open = openstaandeDienstenVanAfwezigen(na, langeZiekte, '2026-08-14');
     expect(open.map((s) => s.id)).toEqual(['s2', 's3', 's4', 's5']);
   });

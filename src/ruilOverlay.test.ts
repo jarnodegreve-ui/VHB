@@ -252,19 +252,19 @@ describe('legRuilenOverMaandbeeld, doorschuiven bij een ontvanger met een dienst
 
 
 describe('ontvanger buiten het bord (nr. 48, 05-11)', () => {
-  // De ruil naar Daniel Decock: goedgekeurd terwijl hij actief was, daarna
+  // De ruil naar David Dewulf: goedgekeurd terwijl hij actief was, daarna
   // uit dienst. Het bord kent hem niet meer; de rijen staan wel op hem.
   const optiesMetOud = (dates: string[]) => ({
     dates,
     chauffeurIds: new Set(['A', 'B']),
-    naamVanId: (id: string) => ({ A: 'An', B: 'Bert', D: 'Daniel Decock (uit dienst)' } as Record<string, string>)[id] ?? '',
+    naamVanId: (id: string) => ({ A: 'An', B: 'Bert', D: 'David Dewulf (uit dienst)' } as Record<string, string>)[id] ?? '',
   });
 
   it('de gever wordt vrij met het weg-merk en swapToBuitenBord; de ontvanger krijgt geen cel', () => {
     const cells: OverlayCellen = { A: { '2026-09-15': cel('2116') } };
     const uit = legRuilenOverMaandbeeld(cells, [ruil({ targetDriverId: 'D', shiftLine: '2116' })], optiesMetOud(['2026-09-15']));
     expect(uit).toEqual({ gewisseld: 0, gemarkeerd: 0, overgeslagen: 0, buitenBord: 1 });
-    expect(cells.A['2026-09-15']).toMatchObject({ code: 'vrij', swapId: 'sw1', swapAway: true, swapTo: 'Daniel Decock (uit dienst)', swapToBuitenBord: true, swapManual: false });
+    expect(cells.A['2026-09-15']).toMatchObject({ code: 'vrij', swapId: 'sw1', swapAway: true, swapTo: 'David Dewulf (uit dienst)', swapToBuitenBord: true, swapManual: false });
     expect(cells.D).toBeUndefined();
   });
 

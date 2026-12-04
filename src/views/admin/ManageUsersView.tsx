@@ -136,10 +136,10 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
   }, []);
   // Wie staat er (niet) in de geïmporteerde planning-matrix, en tot wanneer?
   // Een chauffeur-account zonder cel aan het EINDE van de bekende planning is
-  // óf een nieuwe collega, óf een weggevallen Excel-kolom (case Cherlet/
-  // Mendez/De Laere, 20-08) — de laatste-datum is essentieel: wie ooit in een
-  // oude maand stond maar uit de nieuwste import viel, moet júíst gevlagd
-  // worden. Best-effort: zonder data geen badge of filter.
+  // óf een nieuwe collega, óf een weggevallen Excel-kolom (geval van 20-08),
+  // de laatste-datum is essentieel: wie ooit in een oude maand stond maar uit
+  // de nieuwste import viel, moet júíst gevlagd worden. Best-effort: zonder
+  // data geen badge of filter.
   const [planningPresence, setPlanningPresence] = useState<{ geladen: boolean; tot: string; laatstePerId: Map<string, string> }>({ geladen: false, tot: '', laatstePerId: new Map() });
   // Bij het openen de lijst vers ophalen: lastLogin/activeSessions veranderen
   // server-side zonder realtime-event of revisiebump, dus een tabblad dat
@@ -324,7 +324,7 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
   // Naam-botsing-poort: de planning koppelt matrixcellen aan accounts op naam
   // (accent-/volgorde-ongevoelig), en bij twee accounts op dezelfde sleutel
   // weigert de server te kiezen — de chauffeur valt dan uit maandplanning,
-  // dekking en dagweergave (case Ivan Van Hoorde, 23-08). Opslaan mag wél
+  // dekking en dagweergave (geval van 23-08). Opslaan mag wél
   // (twee échte collega's kunnen dezelfde naam hebben), maar alleen na een
   // expliciete bevestiging.
   const [confirmNaamBotsing, setConfirmNaamBotsing] = useState<{ melding: string; doorgaan: () => void } | null>(null);
@@ -718,7 +718,7 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
           notify('Geen nieuwe gegevens of wijzigingen gevonden in het bestand.', 'info');
         } else {
           // De merge hierboven matcht op exacte naam; een omgekeerde volgorde
-          // in het Excel ("Van Hoorde Ivan") glipt daar langs en wordt een
+          // in het Excel ("Van Houtte Ivan") glipt daar langs en wordt een
           // tweede account. Dubbele naam-sleutels in het eindresultaat zijn
           // onkoppelbaar in de planning — benoem ze in de bevestigvraag.
           const perToken = new Map<string, string[]>();

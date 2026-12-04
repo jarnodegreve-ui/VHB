@@ -19,13 +19,13 @@ test('planning print het weekoverzicht van de uitgevoerde dienstwissels', async 
       ? {
           wissels: [{
             swap: { ...wissel, status: 'approved', shiftId: PLANNING[0].id, shiftDate: PLANNING[0].date, shiftLine: PLANNING[0].line },
-            aanvragerNaam: 'Alex Du Priez',
-            overnemerNaam: 'Diether Van Haute',
+            aanvragerNaam: 'Alex De Paepe',
+            overnemerNaam: 'Dimitri Van Hecke',
             uitgevoerdOp,
             uitgevoerdDoor: 'Test Planning',
             uitgevoerdDoorRol: 'planner',
             handmatig: false,
-            verloop: [{ id: 'h1', createdAt: wissel.createdAt, actorName: 'Alex Du Priez', actorRole: 'chauffeur', category: 'swaps', action: 'Dienstruil aangevraagd', details: '' }],
+            verloop: [{ id: 'h1', createdAt: wissel.createdAt, actorName: 'Alex De Paepe', actorRole: 'chauffeur', category: 'swaps', action: 'Dienstruil aangevraagd', details: '' }],
           }],
         }
       : undefined,
@@ -47,12 +47,12 @@ test('planning print het weekoverzicht van de uitgevoerde dienstwissels', async 
   // regel per wissel: dienst, soort, naam (geeft af), naam (neemt over), aangevraagd, bevestigd.
   const [j, m, d] = PLANNING[0].date.split('-');
   await expect(page.getByRole('cell', { name: new RegExp(`^[a-z]+dag ${d}/${m}/${j}$`) })).toBeVisible();
-  const rij = page.getByRole('row').filter({ hasText: 'Alex Du Priez' });
+  const rij = page.getByRole('row').filter({ hasText: 'Alex De Paepe' });
   await expect(rij).toHaveCount(1);
   await expect(rij.getByRole('cell', { name: String(PLANNING[0].line) })).toBeVisible();
   // Bij een ruil klein onder de soort wat er terugkomt (fixture: VRIJ = vrije dag).
   await expect(rij.getByRole('cell', { name: /^Ruil tegen vrije dag, / })).toBeVisible();
-  await expect(rij.getByRole('cell', { name: 'Diether Van Haute' })).toBeVisible();
+  await expect(rij.getByRole('cell', { name: 'Dimitri Van Hecke' })).toBeVisible();
   await expect(rij.getByRole('cell', { name: 'nog niet' })).toBeVisible();
   // Wat er sinds 16-10 niet meer op staat: uitvoerder, verloop en reden.
   await expect(page.getByText('Test Planning')).toHaveCount(0);

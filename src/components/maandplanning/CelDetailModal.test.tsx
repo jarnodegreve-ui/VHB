@@ -22,8 +22,8 @@ import { useDienstwissel } from './useDienstwissel';
 const antwoord = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const dienst2101: MonthCell = { code: '2101', kind: 'service', label: 'Dienst 2101', segments: ['05:30 - 13:45'] };
 const dienst2102: MonthCell = { code: '2102', kind: 'service', label: 'Dienst 2102', segments: [] };
-const geruild: MonthCell = { ...dienst2101, swapId: 'swp1', swapFrom: 'Alex Du Priez' };
-const drivers = [{ id: '7', name: 'Rudy Dhaenens' }, { id: '8', name: 'Alex Du Priez' }];
+const geruild: MonthCell = { ...dienst2101, swapId: 'swp1', swapFrom: 'Alex De Paepe' };
+const drivers = [{ id: '7', name: 'Rudy Declercq' }, { id: '8', name: 'Alex De Paepe' }];
 const cells: Cellen = { '7': { '2026-10-15': dienst2101 }, '8': { '2026-10-15': dienst2102 } };
 const herlaad = vi.fn();
 
@@ -54,7 +54,7 @@ const open = async (rol: 'admin' | 'planner' | 'chauffeur', cel: MonthCell) => {
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', { name: 'Open cel' }));
   await screen.findByRole('dialog');
-  await screen.findByRole('heading', { name: 'Rudy Dhaenens' });
+  await screen.findByRole('heading', { name: 'Rudy Declercq' });
 };
 const dialogenWeg = () => waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
 
@@ -83,7 +83,7 @@ describe('CelDetailModal met de hooks', () => {
     // Alex rijdt die dag 2102: een 1-op-1-wissel.
     fireEvent.click(screen.getByRole('button', { name: 'Diensten wisselen…' }));
     await screen.findByRole('heading', { name: 'Dienstwissel doorvoeren?' });
-    expect(screen.getByText(/dienst 2101 van Rudy Dhaenens naar Alex Du Priez, en dienst 2102 van Alex Du Priez naar Rudy Dhaenens\. Reden: Ziekte, mondeling\./)).toBeTruthy();
+    expect(screen.getByText(/dienst 2101 van Rudy Declercq naar Alex De Paepe, en dienst 2102 van Alex De Paepe naar Rudy Declercq\. Reden: Ziekte, mondeling\./)).toBeTruthy();
     expect(apiFetch).toHaveBeenCalledTimes(1);
     apiFetch.mockResolvedValueOnce(antwoord({ ok: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Doorvoeren' }));

@@ -113,9 +113,9 @@ describe('filtersInWoorden (kop van het printblad)', () => {
   it('datums in dd/mm/jjjj, namen in plaats van ids', () => {
     expect(filtersInWoorden(verlofsaldo, { jaar: 2026, keuzes: {} })).toEqual(['Jaar 2026', 'Medewerker: alle']);
     expect(filtersInWoorden(ALLES, { van: '2026-09-01', tot: '2026-09-30', chauffeur: '43', voertuig: 'v1', keuzes: { status: 'open' } }, {
-      chauffeur: (id) => (id === '43' ? 'Alex Du Priez' : undefined),
+      chauffeur: (id) => (id === '43' ? 'Alex De Paepe' : undefined),
       voertuig: () => '5226 (26)',
-    })).toEqual(['Periode 01/09/2026 t/m 30/09/2026', 'Chauffeur: Alex Du Priez', 'Voertuig: 5226 (26)', 'Status: Openstaand']);
+    })).toEqual(['Periode 01/09/2026 t/m 30/09/2026', 'Chauffeur: Alex De Paepe', 'Voertuig: 5226 (26)', 'Status: Openstaand']);
   });
 
   it('een verwijderde gebruiker blijft zichtbaar als "Onbekend (<id>)"', () => {

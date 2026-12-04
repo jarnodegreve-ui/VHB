@@ -17,7 +17,7 @@ const OVERNAME = [{
 const OVERNAME_EXTRA = (pad: string) => (pad.endsWith('/api/swaps') ? OVERNAME : undefined);
 // Het rooster rendert kaart-, tabel- en lijstvorm; op mobiel is er één
 // zichtbaar, dus op de zichtbare badge filteren.
-const badge = (page: import('@playwright/test').Page) => page.locator('span:visible', { hasText: 'Overgenomen van Alex Du Priez' }).first();
+const badge = (page: import('@playwright/test').Page) => page.locator('span:visible', { hasText: 'Overgenomen van Alex De Paepe' }).first();
 
 // Rooster: een overgenomen dienst van MORGEN, zodat de test niet van het uur
 // afhangt (J, 24-09: na haar eindtijd staat een dienst van vandaag in het

@@ -443,7 +443,7 @@ function Rij({ r, afgesloten, afwijkend, dienstCodes, variaCodes, codeMap, bewaa
     // align-middle: invoervelden, schakelaar en knop staan op één lijn met de
     // naam (align-top zette ze telkens een paar pixels anders).
     <tr className={cn('border-b border-hairline-subtle last:border-b-0 align-middle', KAART.rij)}>
-      {/* Naam op één regel: de kolom was zo smal dat "Diether Van Haute" over drie regels brak. */}
+      {/* Naam op één regel: de kolom was zo smal dat "Dimitri Van Hecke" over drie regels brak. */}
       <Td className={cn(VASTE_KOLOM, KAART.cel, 'md:whitespace-nowrap', 'max-md:col-span-5 max-md:-order-2')}>
         <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800"><Avatar naam={r.naam ?? '?'} size="sm" />{r.naam}{r.volgnr > 1 && <Badge tone="slate" stil className="whitespace-nowrap">rij {r.volgnr}</Badge>}</span>
       </Td>
