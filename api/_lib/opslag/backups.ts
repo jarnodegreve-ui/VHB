@@ -1,5 +1,6 @@
 import type { PlanningCodeRecord, PlanningMatrixRow } from "../types.js";
 import { supabaseAdmin } from "../db.js";
+import { BACKUP_NAAM } from "../backupBestand.js";
 import { herstelDienstregelingen, saveCoverageExpectations, saveServicesData } from "./diensten.js";
 import { saveUsersData } from "./gebruikers.js";
 import { saveDiversionsData } from "./omleidingen.js";
@@ -13,19 +14,21 @@ import { getLeaveData, saveLeaveData } from "./verlof.js";
 export const BACKUPS_BUCKET = "backups";
 const BACKUP_RETENTION_DAYS = 30;
 
-/** Slaat een back-up-JSON op in de (private) backups-bucket en ruimt
- *  bestanden ouder dan de retentietermijn op. Maakt de bucket aan bij de
- *  eerste run. Gooit bij falen — de cron-route logt en rapporteert dat. */
-export const storeBackup = async (filename: string, body: string): Promise<{ removedOld: number }> => {
+/** Slaat een back-up op in de (private) backups-bucket, als tekst (platte
+ *  JSON) of als bytes (versleuteld), en ruimt bestanden ouder dan de
+ *  retentietermijn op. Maakt de bucket aan bij de eerste run. Gooit bij
+ *  falen — de cron-route logt en rapporteert dat. */
+export const storeBackup = async (filename: string, body: string | Buffer): Promise<{ removedOld: number }> => {
   if (!supabaseAdmin) {
     throw new Error("Back-ups vereisen de service-role client (SUPABASE_SERVICE_ROLE_KEY).");
   }
   // Lokale const: de null-check hierboven geldt niet meer binnen de closures.
   const admin = supabaseAdmin;
 
+  const bytes = typeof body === "string" ? Buffer.from(body, "utf8") : body;
   const upload = () =>
-    admin.storage.from(BACKUPS_BUCKET).upload(filename, Buffer.from(body, "utf8"), {
-      contentType: "application/json",
+    admin.storage.from(BACKUPS_BUCKET).upload(filename, bytes, {
+      contentType: filename.endsWith(".enc") ? "application/octet-stream" : "application/json",
       upsert: true,
     });
 
@@ -45,7 +48,7 @@ export const storeBackup = async (filename: string, body: string): Promise<{ rem
   const oldFiles = (files ?? [])
     .map((f: any) => f.name as string)
     .filter((name) => {
-      const m = name.match(/^vhb-backup-(\d{4}-\d{2}-\d{2})\.json$/);
+      const m = name.match(BACKUP_NAAM);
       return m ? new Date(`${m[1]}T00:00:00Z`).getTime() < cutoff : false;
     });
   if (oldFiles.length > 0) {
