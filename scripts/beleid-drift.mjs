@@ -8,6 +8,15 @@
  * wat live staat nog is wat de repo zegt. Nachtelijk in CI
  * (.github/workflows/beleid-drift.yml); verschil = exit 1 = rode run = mail.
  *
+ * Sinds 04-12 ook wat in het dashboard met één klik wijzigt: buckets (privé
+ * of publiek), policies op de opslag en de tabellen die Realtime volgt (alle
+ * drie uit dezelfde functie, supabase/2026-12-04_security_snapshot_opslag.sql)
+ * en de Auth-instellingen (registreren, e-mailbevestiging, aanmeldwegen), die
+ * niet in de database staan: die leest dit script via GET /auth/v1/settings.
+ * Een sectie die nog niet in het gecommitte snapshot staat is geen drift
+ * maar een melding; een sectie die het snapshot bewaakt en die live niet
+ * meer te lezen is, is wél drift.
+ *
  *   node scripts/beleid-drift.mjs                      → vergelijken (exit 1 bij drift)
  *   node scripts/beleid-drift.mjs --update             → snapshot herschrijven
  *   node scripts/beleid-drift.mjs --omgeving staging   → idem tegen staging
@@ -24,7 +33,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatteerDiff, heeftDrift, normaliseer, samenvatting, serialiseer, vergelijk } from './beleid-drift-kern.mjs';
+import { authSectie, formatteerDiff, heeftDrift, normaliseer, samenvatting, sectieVerschil, serialiseer, vergelijk } from './beleid-drift-kern.mjs';
 
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const MIGRATIE = 'supabase/2026-09-08_security_snapshot.sql';
@@ -110,7 +119,50 @@ async function haalSnapshot() {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new Error(`Onverwacht antwoord van ${host}: geen jsonb-object.`);
   }
-  return normaliseer(body);
+  return body;
+}
+
+/**
+ * Sectie `auth`: de instellingen van Supabase Auth die van buitenaf leesbaar
+ * zijn (geen geheimen). Geeft de records, of gooit met een leesbare reden.
+ */
+async function haalAuth() {
+  let res;
+  try {
+    res = await fetch(`${url}/auth/v1/settings`, {
+      headers: { apikey: key, Accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    throw new Error(`Geen verbinding met ${host}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  /** @type {unknown} */
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    throw new Error('antwoord is geen JSON');
+  }
+  return authSectie(body);
+}
+
+/**
+ * De volledige live stand: het document van de functie plus de sectie auth.
+ * Mislukt de lezing van de Auth-instellingen, dan ontbreekt die sectie en
+ * staat de reden in `authFout`; wat dat betekent beslist de aanroeper.
+ */
+async function haalLiveStand() {
+  const document = await haalSnapshot();
+  /** @type {string | null} */
+  let authFout = null;
+  try {
+    document.auth = await haalAuth();
+  } catch (e) {
+    delete document.auth;
+    authFout = e instanceof Error ? e.message : String(e);
+  }
+  return { live: normaliseer(document), authFout };
 }
 
 /** Diff ook in de GitHub-job-samenvatting, als die er is (CI). */
@@ -125,9 +177,14 @@ function schrijfSamenvatting(kop, tekst) {
 }
 
 try {
-  const live = await haalSnapshot();
+  const { live, authFout } = await haalLiveStand();
 
   if (update) {
+    // Een snapshot zonder de Auth-sectie zou die bewaking stil laten vallen.
+    if (authFout) {
+      console.error(`Auth-instellingen van ${host} niet te lezen (${authFout}): snapshot niet geschreven. Probeer opnieuw.`);
+      process.exit(1);
+    }
     fs.writeFileSync(SNAPSHOT, serialiseer(live));
     console.log(`Snapshot geschreven: ${snapshotRel} (${samenvatting(live)}, bron ${host}). Commit dit bestand.`);
     process.exit(0);
@@ -146,13 +203,25 @@ try {
   }
 
   const diff = vergelijk(vorige, live);
-  if (!heeftDrift(diff)) {
-    console.log(`Geen drift op ${host}: live stand = ${snapshotRel} (${samenvatting(live)}).`);
+  const { nietBewaakt, verdwenen } = sectieVerschil(vorige, live);
+  // Live aanwezig, nog niet in het snapshot: geen drift, wel zeggen dat er
+  // nog niemand naar kijkt.
+  if (nietBewaakt.length) {
+    console.log(`Nog niet in ${snapshotRel}: ${nietBewaakt.join(', ')}. Die secties worden pas bewaakt na \`--update\` en een commit van het snapshot.`);
+  }
+  if (!heeftDrift(diff) && verdwenen.length === 0) {
+    console.log(`Geen drift op ${host}: live stand = ${snapshotRel} (${samenvatting(vorige)}).`);
     process.exit(0);
   }
 
-  const tekst = formatteerDiff(diff);
-  const telling = `${diff.toegevoegd.length} toegevoegd, ${diff.verwijderd.length} verwijderd, ${diff.gewijzigd.length} gewijzigd`;
+  // Een sectie die het snapshot bewaakt en die live ontbreekt: de functie is
+  // teruggezet naar een oudere versie, of de Auth-instellingen zijn niet te
+  // lezen. In beide gevallen kijkt er niemand meer, en dat is de drift.
+  const verdwenenTekst = verdwenen
+    .map((sectie) => `! sectie ${sectie} is live niet te lezen${sectie === 'auth' && authFout ? ` (${authFout})` : ` (draait de functie van supabase/2026-12-04_security_snapshot_opslag.sql nog?)`}`)
+    .join('\n');
+  const tekst = [verdwenenTekst, formatteerDiff(diff)].filter(Boolean).join('\n');
+  const telling = `${diff.toegevoegd.length} toegevoegd, ${diff.verwijderd.length} verwijderd, ${diff.gewijzigd.length} gewijzigd${verdwenen.length ? `, ${verdwenen.length} sectie(s) niet te lezen` : ''}`;
   console.error(`DRIFT op ${host} t.o.v. ${snapshotRel}: ${telling}\n`);
   console.error(tekst);
   console.error(
