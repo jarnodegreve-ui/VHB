@@ -2,6 +2,7 @@ import { MAIL_LOG_NIET_AFGEROND } from "../../../shared/mailLog.js";
 import { isMissingTableError } from "../deviceGate.js";
 import { saveActivityLogEntry } from "./activiteit.js";
 import { requireDb } from "./basis.js";
+import type { ActivityLogRecord } from "../types.js";
 
 // --- Cron-heartbeats -------------------------------------------------------
 // Crons falen stil (Vercel-logs die niemand leest): elke geslaagde run
@@ -141,6 +142,35 @@ export const logCronHeartbeat = async (name: string, details: string, minInterva
   } catch (err) {
     // Heartbeat mag een cron nooit laten falen.
     console.error(`Heartbeat voor cron '${name}' kon niet geschreven worden:`, err);
+  }
+};
+
+/**
+ * Een logregel van het systeem zelf: een waarneming van een cron die in
+ * Activiteit en in de geschiedenis van een record hoort (er is geen aanvraag,
+ * dus geen actor uit `req`). Geen hartslag: de actie begint niet met "Cron",
+ * zodat het scherm Activiteit ze toont. Best-effort, zoals elke logregel.
+ */
+export const logSysteemRegel = async (regel: {
+  category: ActivityLogRecord["category"];
+  action: string;
+  details: string;
+  entity?: { type: NonNullable<ActivityLogRecord["entityType"]>; id: string };
+}) => {
+  try {
+    await saveActivityLogEntry({
+      id: `${Date.now()}-systeem-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+      actorName: "Systeem",
+      actorRole: "admin",
+      category: regel.category,
+      action: regel.action,
+      details: regel.details,
+      entityType: regel.entity?.type ?? null,
+      entityId: regel.entity?.id ?? null,
+    });
+  } catch (err) {
+    console.error(`Logregel '${regel.action}' kon niet geschreven worden:`, err);
   }
 };
 

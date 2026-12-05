@@ -6,7 +6,7 @@ describe('mailinstellingen', () => {
   it('kent elke mailsoort één keer en markeert welkom, wachtwoord, back-up en herstel als altijd aan', () => {
     const sleutels = MAIL_SOORTEN.map((m) => m.soort);
     expect(new Set(sleutels).size).toBe(sleutels.length);
-    for (const s of ['welkom', 'wachtwoord', 'backup-integriteit', 'backup-weekkopie', 'restore-proef', 'testmail']) {
+    for (const s of ['welkom', 'wachtwoord', 'backup-integriteit', 'backup-weekkopie', 'restore-proef', 'tweede-stap', 'testmail']) {
       expect(UITZETBARE_MAIL_SOORTEN, s).not.toContain(s);
     }
     for (const s of ['verlof-beslissing', 'ziekmelding', 'dringende-update', 'vervaldatum', 'weekoverzicht']) {

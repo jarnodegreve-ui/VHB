@@ -1,5 +1,5 @@
 import { mailOpbouw, portalUrl, type MailTekst } from "./email.js";
-import { DAG_DMJ } from "./helpers.js";
+import { DAG_DMJ, brusselsDay } from "./helpers.js";
 import { MAIL_KLEUR, type MailStatusToon } from "./mailLayout.js";
 
 /**
@@ -241,6 +241,44 @@ export const bouwRestoreProefMail = (o: { filename: string | null | undefined; b
     lijst: { kop: "Bevindingen", items: o.bevindingen },
   });
   return { onderwerp: `Restore-proef gefaald${o.filename ? `, ${o.filename}` : ""}`, html, text };
+};
+
+/** Op het account van een planner of admin is een twee-stapsverificatie
+ *  bevestigd die er bij de vorige lezing niet was (05-12,
+ *  api/_lib/tweedeStapBewaking.ts). `bevestigdOp` is een ISO-moment, of null
+ *  als Supabase er geen gaf; `eerste` = het account had er nog geen. */
+export const bouwTweedeStapMail = (o: { inschrijvingen: Array<{ naam: string; rol: string; bevestigdOp: string | null; eerste: boolean }> }): MailTekst => {
+  const moment = (iso: string | null): string => {
+    const t = iso ? Date.parse(iso) : NaN;
+    if (!iso || !Number.isFinite(t)) return "moment onbekend";
+    return `${DAG_DMJ(brusselsDay(iso))} om ${new Date(t).toLocaleTimeString("nl-BE", { timeZone: "Europe/Brussels", hour: "2-digit", minute: "2-digit" })}`;
+  };
+  const aantal = o.inschrijvingen.length;
+  const een = aantal === 1 ? o.inschrijvingen[0]! : null;
+  const { html, text } = mailOpbouw({
+    kicker: "Beveiliging",
+    titel: een ? `Twee-stapsverificatie ingeschreven: ${een.naam}` : `Twee-stapsverificatie ingeschreven op ${aantal} accounts`,
+    doelgroep: "beheer",
+    status: { label: "Kijk na of dit klopt", toon: "aandacht" },
+    alineas: [
+      een
+        ? `Op het account van ${een.naam} (${een.rol}) is een twee-stapsverificatie bevestigd.`
+        : `Op ${aantal} accounts van planners of admins is een twee-stapsverificatie bevestigd.`,
+      "Verwacht je dit (een nieuwe collega, een nieuwe telefoon, een reset door een admin), dan hoef je niets te doen. Herken je het niet, pauzeer het account dan meteen in Gebruikers, reset daar de twee-stapsverificatie en geef een nieuw tijdelijk wachtwoord.",
+    ],
+    ...(een
+      ? {
+        feiten: [
+          { label: "Account", waarde: een.naam },
+          { label: "Rol", waarde: een.rol },
+          { label: "Bevestigd", waarde: moment(een.bevestigdOp) },
+          { label: "Soort", waarde: een.eerste ? "Eerste twee-stapsverificatie van dit account" : "Extra twee-stapsverificatie, het account had er al een" },
+        ],
+      }
+      : { lijst: { kop: "Accounts", items: o.inschrijvingen.map((i) => `${i.naam} (${i.rol}), ${moment(i.bevestigdOp)}, ${i.eerste ? "eerste" : "extra"} twee-stapsverificatie`) } }),
+    knop: { tekst: "Open Gebruikers", url: `${portalUrl()}/beheer/gebruikers${een ? `?zoek=${encodeURIComponent(een.naam)}` : ""}` },
+  });
+  return { onderwerp: een ? `Twee-stapsverificatie ingeschreven, ${een.naam}` : `Twee-stapsverificatie ingeschreven op ${aantal} accounts`, html, text };
 };
 
 /** Wachtwoord vergeten: Supabase verstuurt hem (scripts/auth-mails.mjs bouwt
