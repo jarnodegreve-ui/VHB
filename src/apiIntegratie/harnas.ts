@@ -23,6 +23,11 @@ export let invalidateVerlofToegangCache: () => void;
 process.env.VERCEL = '1';
 process.env.NODE_ENV = 'production';
 process.env.CRON_SECRET = 'test-cron-secret';
+// De integratietests gaan uit van een omgeving zonder wachtzin voor de back-up
+// (platte JSON in de bucket); een proef die de versleutelde vorm wil, zet ze
+// zelf en haalt ze weer weg. Zonder deze regel bepaalt de shell van wie de
+// tests draait de uitkomst.
+delete process.env.BACKUP_PASSPHRASE;
 // Lagere limiet zodat de 429-test snel triggert; per test resetten we de
 // telstand in beforeEach, dus geen overloop tussen testen.
 process.env.RATE_LIMIT_MAX = '50';
@@ -123,7 +128,8 @@ const mem = vi.hoisted(() => ({
   emailsSent: [] as Array<{ to: string[]; subject: string; context?: string; soort?: string; text?: string; attachments?: Array<{ filename: string; content: unknown; contentType?: string }> }>,
   storedBackups: [] as Array<{ filename: string; size: number }>,
   // De laatst opgeslagen back-up, zoals de restore-proef hem uit de bucket leest.
-  laatsteBackup: null as { filename: string; body: string } | null,
+  // Tekst voor een platte back-up, bytes voor een versleutelde (.json.enc).
+  laatsteBackup: null as { filename: string; body: string | Buffer } | null,
   pushSubscriptions: [] as any[],
   pushesSent: [] as Array<{ userIds: string[]; payload: any }>,
   documents: [] as any[],
@@ -1156,7 +1162,7 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     },
     getClientErrorsSince: async (sinceIso: string) =>
       mem.clientErrors.filter((e) => String(e.createdAt) >= sinceIso),
-    storeBackup: async (filename: string, body: string) => {
+    storeBackup: async (filename: string, body: string | Buffer) => {
       mem.storedBackups.push({ filename, size: body.length });
       mem.laatsteBackup = { filename, body };
       return { removedOld: 0 };

@@ -3,8 +3,9 @@ import {
   api,
   mem,
 } from './harnas';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { herstelVerzending } from '../lib/herstelBestand';
+import { decryptOpensslCompatible } from '../../api/_lib/backupCrypto';
 
 describe('restore vanuit back-up', () => {
   const backup = (collections: any) => ({ exportedAt: '2026-06-13T02:00:00Z', version: 1, collections });
@@ -134,7 +135,7 @@ describe('maandelijkse restore-proef (cron)', () => {
 
   it('alarmeert per mail als de laatste back-up niet te herstellen is', async () => {
     await api('GET', '/api/cron/backup', CRON);
-    const payload = JSON.parse(mem.laatsteBackup!.body);
+    const payload = JSON.parse(mem.laatsteBackup!.body as string);
     payload.collections.services = [payload.collections.services[0], payload.collections.services[0]];
     mem.laatsteBackup = { filename: mem.laatsteBackup!.filename, body: JSON.stringify(payload) };
     mem.emailsSent = [];
@@ -145,8 +146,161 @@ describe('maandelijkse restore-proef (cron)', () => {
     expect(mem.hartslagen.at(-1)!.details).toMatch(/^GEFAALD: /);
   });
 
+  it('een bestand met geldige JSON die geen back-up is (null) is een alarm, geen geslaagde proef', async () => {
+    await api('GET', '/api/cron/backup', CRON);
+    mem.laatsteBackup = { filename: mem.laatsteBackup!.filename, body: 'null' };
+    mem.emailsSent = [];
+    const res = await api('GET', '/api/cron/restore-proef', CRON);
+    expect(res.json.success).toBe(false);
+    expect(res.json.issues).toEqual([`${mem.laatsteBackup!.filename} bevat geen back-up (de JSON is geen object)`]);
+    expect(mem.emailsSent.filter((e) => e.context === 'restore-proef')).toHaveLength(1);
+  });
+
   it('is alleen voor de cron (401 zonder secret)', async () => {
     expect((await api('GET', '/api/cron/restore-proef')).status).toBe(401);
+  });
+});
+
+// De nachtelijke back-up in de bucket: met BACKUP_PASSPHRASE versleuteld
+// (.json.enc), zonder blijft het platte JSON. De opslag is hier nagebootst,
+// het verpakken en ontsleutelen (api/_lib/backupBestand.ts) draait echt.
+describe('nachtelijke back-up, versleuteld in de bucket', () => {
+  const CRON = { headers: { Authorization: 'Bearer test-cron-secret' } };
+  const ZIN = 'proefzin-alleen-voor-deze-test';
+  const metOmgeving = async (waarden: Record<string, string | undefined>, fn: () => Promise<void>) => {
+    const vorig = Object.fromEntries(Object.keys(waarden).map((k) => [k, process.env[k]]));
+    const zet = (bron: Record<string, string | undefined>) => {
+      for (const [k, v] of Object.entries(bron)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+    zet(waarden);
+    try {
+      await fn();
+    } finally {
+      zet(vorig);
+    }
+  };
+  const bytes = () => mem.laatsteBackup!.body as Buffer;
+  // De hartslagen lopen door over de proeven heen: de laatste is die van deze run.
+  const laatsteHartslag = () => mem.hartslagen.filter((h) => h.naam === 'backup').at(-1)!.details;
+
+  it('met wachtzin: het bestand heet .json.enc, is niet leesbaar en gaat met de wachtzin weer open', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN }, async () => {
+      const res = await api('GET', '/api/cron/backup', CRON);
+      expect(res.status).toBe(200);
+      expect(res.json).toMatchObject({ success: true, versleuteld: true });
+      expect(res.json.filename).toMatch(/^vhb-backup-\d{4}-\d{2}-\d{2}\.json\.enc$/);
+      expect(mem.storedBackups).toEqual([{ filename: res.json.filename, size: expect.any(Number) }]);
+      expect(Buffer.isBuffer(mem.laatsteBackup!.body)).toBe(true);
+      expect(bytes().subarray(0, 8).toString('ascii')).toBe('Salted__');
+      // Niets van de inhoud staat leesbaar in de bytes.
+      const ruw = bytes().toString('latin1');
+      expect(ruw).not.toContain('collections');
+      for (const u of mem.users) expect(ruw).not.toContain(u.email);
+      const terug = JSON.parse(decryptOpensslCompatible(bytes(), ZIN));
+      expect(terug.collections.users).toHaveLength(mem.users.length);
+      expect(laatsteHartslag()).not.toContain('onversleuteld');
+    });
+  });
+
+  it('zonder wachtzin: de back-up komt er toch, als platte JSON, en de hartslag zegt het', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: undefined }, async () => {
+      const res = await api('GET', '/api/cron/backup', CRON);
+      expect(res.status).toBe(200);
+      expect(res.json).toMatchObject({ success: true, versleuteld: false });
+      expect(res.json.filename).toMatch(/^vhb-backup-\d{4}-\d{2}-\d{2}\.json$/);
+      expect(typeof mem.laatsteBackup!.body).toBe('string');
+      expect(laatsteHartslag()).toContain('onversleuteld: BACKUP_PASSPHRASE ontbreekt');
+    });
+  });
+
+  it('de restore-proef leest een versleutelde back-up terug en draait de droge herstelrun', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN }, async () => {
+      mem.planningCodes = PLANNINGSCODES_ZOALS_DE_EXPORT;
+      await api('GET', '/api/cron/backup', CRON);
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/restore-proef', CRON);
+      expect(res.json).toMatchObject({ success: true, filename: mem.laatsteBackup!.filename });
+      expect(res.json.filename).toMatch(/\.json\.enc$/);
+      expect(res.json.drogeRun).toMatch(/records over \d+ collecties herstelbaar/);
+      expect(mem.emailsSent).toHaveLength(0);
+    });
+  });
+
+  it('versleuteld bestand en de wachtzin is weg: de proef alarmeert en zegt waarom', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN }, async () => {
+      await api('GET', '/api/cron/backup', CRON);
+    });
+    await metOmgeving({ BACKUP_PASSPHRASE: undefined }, async () => {
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/restore-proef', CRON);
+      expect(res.json.success).toBe(false);
+      expect(res.json.issues).toEqual([`${mem.laatsteBackup!.filename} is versleuteld en BACKUP_PASSPHRASE ontbreekt in deze omgeving`]);
+      expect(mem.emailsSent.filter((e) => e.context === 'restore-proef')).toHaveLength(1);
+      expect(mem.hartslagen.at(-1)!.details).toMatch(/^GEFAALD: /);
+    });
+  });
+
+  it('versleuteld bestand en een andere wachtzin: de proef alarmeert, zonder een wachtzin te noemen', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN }, async () => {
+      await api('GET', '/api/cron/backup', CRON);
+    });
+    await metOmgeving({ BACKUP_PASSPHRASE: 'een-andere-zin' }, async () => {
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/restore-proef', CRON);
+      expect(res.json.success).toBe(false);
+      // Eén melding die het bestand noemt. Bijna altijd "ontsleutelen
+      // mislukt"; AES-CBC geeft bij een verkeerde wachtzin heel af en toe ruis
+      // die toevallig met een accolade begint, en dan is het "geen geldige JSON".
+      expect(res.json.issues).toHaveLength(1);
+      expect(res.json.issues[0]).toMatch(new RegExp(`^${mem.laatsteBackup!.filename.replaceAll('.', '\\.')} (ontsleutelen mislukt: de wachtzin past niet of het bestand is beschadigd|is geen geldige JSON)$`));
+      const mail = mem.emailsSent.filter((e) => e.context === 'restore-proef');
+      expect(mail).toHaveLength(1);
+      expect(`${res.json.issues.join(' ')} ${mail[0].text}`).not.toMatch(/proefzin-alleen|een-andere-zin/);
+    });
+  });
+
+  it('een platte back-up van vóór de omschakeling blijft leesbaar, ook met een wachtzin in de omgeving', async () => {
+    await metOmgeving({ BACKUP_PASSPHRASE: undefined }, async () => {
+      mem.planningCodes = PLANNINGSCODES_ZOALS_DE_EXPORT;
+      await api('GET', '/api/cron/backup', CRON);
+    });
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN }, async () => {
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/restore-proef', CRON);
+      expect(res.json).toMatchObject({ success: true });
+      expect(res.json.filename).toMatch(/\.json$/);
+      expect(mem.emailsSent).toHaveLength(0);
+    });
+  });
+
+  it('zondag: de mailbijlage is byte voor byte het bestand uit de bucket, onder dezelfde naam', async () => {
+    vi.setSystemTime(new Date('2026-06-14T02:00:00Z'));
+    await metOmgeving({ BACKUP_PASSPHRASE: ZIN, ALERT_EMAIL: 'alerts@vhb.be' }, async () => {
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/backup', CRON);
+      expect(res.json).toMatchObject({ success: true, filename: 'vhb-backup-2026-06-14.json.enc' });
+      const mail = mem.emailsSent.filter((e) => e.context === 'weekly-backup');
+      expect(mail).toHaveLength(1);
+      expect(mail[0].attachments).toHaveLength(1);
+      expect(mail[0].attachments![0].filename).toBe('vhb-backup-2026-06-14.json.enc');
+      expect(Buffer.compare(mail[0].attachments![0].content as Buffer, bytes())).toBe(0);
+      // De uitleg in de mail noemt het bestand één keer met .enc, niet twee keer.
+      expect(mail[0].text).toContain('-in vhb-backup-2026-06-14.json.enc -out vhb-backup-2026-06-14.json');
+      expect(mail[0].text).not.toContain('.enc.enc');
+    });
+  });
+
+  it('zondag zonder wachtzin: geen mail, de platte back-up staat er wel', async () => {
+    vi.setSystemTime(new Date('2026-06-14T02:00:00Z'));
+    await metOmgeving({ BACKUP_PASSPHRASE: undefined, ALERT_EMAIL: 'alerts@vhb.be' }, async () => {
+      mem.emailsSent = [];
+      const res = await api('GET', '/api/cron/backup', CRON);
+      expect(res.json).toMatchObject({ success: true, versleuteld: false, mailedOffsite: false, filename: 'vhb-backup-2026-06-14.json' });
+      expect(mem.emailsSent.filter((e) => e.context === 'weekly-backup')).toHaveLength(0);
+    });
   });
 });
 

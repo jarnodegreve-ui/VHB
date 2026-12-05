@@ -8,6 +8,7 @@ import type {
 import { toDatabasePlanningCode, maandGrenzen, toPublicPlanningCode } from "../helpers.js";
 import { supabaseAdmin } from "../db.js";
 import { verwijderInStukken } from "./activiteit.js";
+import { BACKUP_NAAM } from "../backupBestand.js";
 import { BACKUPS_BUCKET } from "./backups.js";
 import { isEchteIsoDag, isMissingDbFunction, paginatedFetch, requireDb } from "./basis.js";
 import { bepaalPlanningGrens, dienstCodeTokens, horizonUitGrens, type PlanningGrens, type StaartRij } from "../planningGrens.js";
@@ -557,8 +558,12 @@ export const restorePlanningAndMatrixSnapshot = async (snapshot: ImportSnapshot)
   }
 };
 
-/** Laatste back-up teruglezen — voor de maandelijkse restore-proef. */
-export const getLatestBackup = async (): Promise<{ filename: string; body: string } | null> => {
+/** Laatste back-up teruglezen — voor de maandelijkse restore-proef. Een
+ *  versleuteld bestand (`.json.enc`) komt als bytes terug, een plat als tekst;
+ *  ontsleutelen doet de aanroeper (`leesBackupTekst`, api/_lib/backupBestand.ts).
+ *  De nieuwste datum wint; staan er van één dag twee vormen, dan de
+ *  versleutelde (de naam sorteert achteraan). */
+export const getLatestBackup = async (): Promise<{ filename: string; body: string | Buffer } | null> => {
   if (!supabaseAdmin) {
     throw new Error("Back-ups vereisen de service-role client (SUPABASE_SERVICE_ROLE_KEY).");
   }
@@ -566,13 +571,13 @@ export const getLatestBackup = async (): Promise<{ filename: string; body: strin
   if (error) throw new Error(`Back-uplijst ophalen mislukt: ${error.message}`);
   const names = (files ?? [])
     .map((f: any) => f.name as string)
-    .filter((n) => /^vhb-backup-\d{4}-\d{2}-\d{2}\.json$/.test(n))
+    .filter((n) => BACKUP_NAAM.test(n))
     .sort();
   const newest = names[names.length - 1];
   if (!newest) return null;
   const { data, error: dlError } = await supabaseAdmin.storage.from(BACKUPS_BUCKET).download(newest);
   if (dlError || !data) throw new Error(`Back-up downloaden mislukt: ${dlError?.message ?? "leeg"}`);
-  return { filename: newest, body: await data.text() };
+  return { filename: newest, body: newest.endsWith(".enc") ? Buffer.from(await data.arrayBuffer()) : await data.text() };
 };
 
 // --- Dienstnotities (supabase/2026-07-30_planning_notes.sql) ---
