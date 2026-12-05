@@ -408,3 +408,317 @@ test.describe('geen herlaad waar het niet hoort', () => {
     await expect(bel(page, 'Meldingen (2 ongelezen)')).toBeVisible({ timeout: 15_000 });
   });
 });
+
+/**
+ * Gedeeld toestel, het half uur loopt door als de pagina dicht is (04-12).
+ * Tot dan stond de teller alleen in het geheugen: wie het tabblad sloot of de
+ * app wegveegde, liet een sessie achter die bij de volgende start weer
+ * openging, voor wie het toestel dan ook vasthad. Het moment van de laatste
+ * activiteit staat nu ook in localStorage (src/lib/inactiviteit.ts) en de
+ * start leest het één keer (useSessie). Het moment wordt hier met de hand
+ * teruggezet en daarna herlaadt de pagina; de schrijfkant staat in
+ * src/lib/inactiviteit.test.tsx.
+ */
+test.describe('gedeeld toestel: de start na een stilte', () => {
+  const ACTIVITEIT_KEY = 'vhb-laatste-activiteit';
+  const LAATSTE_AUTH_KEY = 'vhb-last-auth-id';
+  const PRIVE_CACHE = 'vhb-ritbladen';
+  const SCHIL_CACHE = 'vhb-portaal-proef';
+  const UITLEG = /Automatisch afgemeld: dit is een gedeeld toestel/;
+
+  const gedeeld = (page: Page) => page.addInitScript(() => window.localStorage.setItem('vhb-gedeeld-toestel', '1'));
+  const lees = (page: Page, sleutel: string) => page.evaluate((k) => window.localStorage.getItem(k), sleutel);
+  const zetActiviteit = (page: Page, minutenGeleden: number) => page.evaluate(
+    ([sleutel, minuten]) => window.localStorage.setItem(sleutel as string, String(Date.now() - (minuten as number) * 60_000)),
+    [ACTIVITEIT_KEY, minutenGeleden],
+  );
+  /** Wat de vorige gebruiker in Cache Storage achterliet, plus een schil die moet blijven. */
+  const vulCaches = (page: Page) => page.evaluate(async ([prive, schil]) => {
+    await (await caches.open(prive)).put('/api/me', new Response('{"name":"de vorige gebruiker"}'));
+    await (await caches.open(schil)).put('/', new Response('<html></html>'));
+  }, [PRIVE_CACHE, SCHIL_CACHE]);
+  const heeftCache = (page: Page, naam: string) => page.evaluate((n) => caches.has(n), naam);
+  /** Elk API-verzoek met het token van A dat ná de eerstvolgende navigatie vertrekt. */
+  const metTokenVanA = (page: Page) => {
+    const paden: string[] = [];
+    let genavigeerd = false;
+    page.on('request', (verzoek) => {
+      if (verzoek.isNavigationRequest()) { genavigeerd = true; return; }
+      if (genavigeerd && verzoek.url().includes('/api/') && verzoek.headers().authorization === 'Bearer tok-a') paden.push(new URL(verzoek.url()).pathname);
+    });
+    return paden;
+  };
+  const afmeldingen = (page: Page) => {
+    const bereiken: Array<string | null> = [];
+    page.on('request', (verzoek) => {
+      if (verzoek.url().includes('/auth/v1/logout')) bereiken.push(new URL(verzoek.url()).searchParams.get('scope'));
+    });
+    return bereiken;
+  };
+  const meldAanAlsA = async (page: Page) => {
+    await page.goto('/');
+    await logIn(page);
+    await expect(bel(page, 'Meldingen (2 ongelezen)')).toBeVisible({ timeout: 15_000 });
+  };
+  /**
+   * Het token in de opslag is verlopen zodra het volgende document start, en
+   * pas dan. Schrijf het niet in de open pagina: die ververst een verlopen
+   * token zelf zodra ze het leest, via de aanmeldserver die op dat moment nog
+   * antwoordt, en dan start de herlaad met een geldig token (gemeten in WebKit
+   * onder belasting: 21 van de 120 keer stond er vlak voor de herlaad weer een
+   * uur op).
+   */
+  const MERK_VERLOOPT = 'proef-token-verloopt';
+  const verlooptBijDeVolgendeStart = async (page: Page) => {
+    await page.addInitScript(([sleutel, merk]) => {
+      if (window.localStorage.getItem(merk) !== '1') return;
+      window.localStorage.removeItem(merk);
+      const bewaard = JSON.parse(window.localStorage.getItem(sleutel) ?? 'null');
+      if (bewaard) window.localStorage.setItem(sleutel, JSON.stringify({ ...bewaard, expires_at: Math.floor(Date.now() / 1000) - 60 }));
+    }, [SESSION_KEY, MERK_VERLOOPT]);
+    await page.evaluate((merk) => window.localStorage.setItem(merk, '1'), MERK_VERLOOPT);
+  };
+
+  test('meer dan een half uur stil: de start meldt af, laadt niets van het account, en wie daarna aanmeldt komt binnen', async ({ page }) => {
+    const staat = await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    // De hook bewaarde het moment toen de app openging.
+    expect(Number(await lees(page, ACTIVITEIT_KEY))).toBeGreaterThan(Date.now() - 60_000);
+
+    await zetActiviteit(page, 31);
+    await vulCaches(page);
+    const paden = metTokenVanA(page);
+    const bereiken = afmeldingen(page);
+    await page.reload();
+
+    await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 15_000 });
+    await expect(loginKnop(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Accountmenu' })).toHaveCount(0);
+    expect(bereiken, 'elke sessie van het account, zoals de afmelding na een half uur in een open pagina').toEqual(['global']);
+    expect(paden, 'geen enkel verzoek met het token van de vorige gebruiker').toEqual([]);
+    expect(await lees(page, SESSION_KEY), 'geen sessie meer in de opslag').toBeNull();
+    expect(await lees(page, ACTIVITEIT_KEY), 'het moment hoorde bij die sessie').toBeNull();
+    expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('-');
+    await expect.poll(() => heeftCache(page, PRIVE_CACHE)).toBe(false);
+    expect(await heeftCache(page, SCHIL_CACHE), 'de schil blijft').toBe(true);
+    // Geen profiel in deze pagina, dus geen tweede herlaad.
+    expect(staat.geladen).toBe(2);
+
+    // De volgende meldt zich aan op dezelfde pagina en wordt niet op het oude
+    // moment buitengezet.
+    staat.volgende = 'b';
+    await logIn(page);
+    await expect(begroeting(page, B)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(NOTITIE_A)).toHaveCount(0);
+    await page.waitForTimeout(1000);
+    await expect(begroeting(page, B)).toBeVisible();
+    expect(bereiken).toEqual(['global']);
+    expect(staat.geladen).toBe(2);
+    expect(Number(await lees(page, ACTIVITEIT_KEY))).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  test('binnen het half uur opent de app gewoon, en het moment staat daarna weer op nu', async ({ page }) => {
+    const staat = await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 20);
+    const bereiken = afmeldingen(page);
+    await page.reload();
+
+    await expect(bel(page, 'Meldingen (2 ongelezen)')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(UITLEG)).toHaveCount(0);
+    expect(bereiken).toEqual([]);
+    expect(Number(await lees(page, ACTIVITEIT_KEY))).toBeGreaterThan(Date.now() - 60_000);
+    expect(staat.geladen).toBe(2);
+  });
+
+  test('zonder de schakelaar telt een oud moment niet: een eigen toestel blijft aangemeld', async ({ page }) => {
+    await zetOp(page);
+    await meldAanAlsA(page);
+    // Zonder de schakelaar schrijft de app het moment nooit zelf.
+    expect(await lees(page, ACTIVITEIT_KEY)).toBeNull();
+    await zetActiviteit(page, 8 * 60);
+    const oud = await lees(page, ACTIVITEIT_KEY);
+    const bereiken = afmeldingen(page);
+    await page.reload();
+
+    await expect(bel(page, 'Meldingen (2 ongelezen)')).toBeVisible({ timeout: 15_000 });
+    expect(bereiken).toEqual([]);
+    expect(await lees(page, ACTIVITEIT_KEY)).toBe(oud);
+  });
+
+  test('gedeeld toestel zonder bewaard moment (de schakelaar stond al aan vóór deze regel): de start blijft zoals vroeger', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await page.evaluate((k) => window.localStorage.removeItem(k), ACTIVITEIT_KEY);
+    const bereiken = afmeldingen(page);
+    await page.reload();
+
+    await expect(bel(page, 'Meldingen (2 ongelezen)')).toBeVisible({ timeout: 15_000 });
+    expect(bereiken).toEqual([]);
+  });
+
+  test('een herstellink opent het herstelscherm, ook als er nog een oude sessie met een oud moment op het toestel stond', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    const bereiken = afmeldingen(page);
+    // Zie de proef "wachtwoordherstel" hierboven: een echte auth-server doet
+    // er langer over dan een mock.
+    await page.route('**/auth/v1/user**', async (route) => {
+      if (route.request().method() === 'GET') await new Promise((klaar) => setTimeout(klaar, 400));
+      await route.fulfill({ json: sessie(wieVan(route)).user }).catch(() => undefined);
+    });
+    await page.goto('about:blank');
+    await page.goto('/#access_token=tok-b&refresh_token=ververs-b&expires_in=3600&token_type=bearer&type=recovery');
+
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toBeVisible();
+    await expect(page.getByText(UITLEG)).toHaveCount(0);
+    expect(bereiken, 'de verse, eenmalige herstelsessie is niet afgemeld').toEqual([]);
+  });
+
+  test('een uitnodiging op een toestel met een oude sessie: de vorige gaat eruit en de landing opent', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    const bereiken = afmeldingen(page);
+    await page.route('**/api/uitnodiging/openen', (route) => route.fulfill({ json: { naam: B.name, email: B.email, tokenHash: 'hash-e2e' } }));
+    await page.goto('about:blank');
+    await page.goto('/#uitnodiging=42.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+
+    await expect(page.getByRole('heading', { name: `Welkom, ${B.name}` })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Uitnodiging niet geopend/)).toHaveCount(0);
+    expect(bereiken).toEqual(['global']);
+    await expect.poll(() => lees(page, SESSION_KEY)).toBeNull();
+    // De uitleg van de afmelding wacht niet op een later inlogscherm.
+    expect(await page.evaluate(() => window.sessionStorage.getItem('vhb-login-melding'))).toBeNull();
+  });
+
+  test('start zonder sessie: de privé-cache van de vorige gebruiker gaat weg, de schil blijft', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await page.goto('/');
+    await expect(loginKnop(page)).toBeVisible({ timeout: 15_000 });
+    // De sessie verliep terwijl de app dicht was: er staat geen sessie meer,
+    // wel nog wat de vorige gebruiker achterliet.
+    await vulCaches(page);
+    await zetActiviteit(page, 3 * 60);
+    await page.evaluate((k) => window.localStorage.setItem(k, 'auth-a'), LAATSTE_AUTH_KEY);
+    await page.reload();
+
+    await expect(loginKnop(page)).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => heeftCache(page, PRIVE_CACHE)).toBe(false);
+    expect(await heeftCache(page, SCHIL_CACHE)).toBe(true);
+    expect(await lees(page, ACTIVITEIT_KEY)).toBeNull();
+    expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('-');
+    // Niemand is hier afgemeld: geen uitleg.
+    await expect(page.getByText(UITLEG)).toHaveCount(0);
+  });
+
+  test('start zonder sessie op een eigen toestel: er wordt niets gewist', async ({ page }) => {
+    await zetOp(page);
+    await page.goto('/');
+    await expect(loginKnop(page)).toBeVisible({ timeout: 15_000 });
+    await vulCaches(page);
+    await page.evaluate((k) => window.localStorage.setItem(k, 'auth-a'), LAATSTE_AUTH_KEY);
+    await page.reload();
+
+    await expect(loginKnop(page)).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    expect(await heeftCache(page, PRIVE_CACHE)).toBe(true);
+    expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('auth-a');
+  });
+
+  test('het bereik komt terug terwijl het inlogscherm openstaat en het half uur is intussen om: de sessie van de vorige gaat eruit', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await page.clock.install();
+    await meldAanAlsA(page);
+    await verlooptBijDeVolgendeStart(page);
+    await zetActiviteit(page, 10);
+    await vulCaches(page);
+    const geenAuth = (route: Route) => route.abort('connectionfailed');
+    await page.route('**/auth/v1/**', geenAuth);
+    await page.reload();
+    // Binnen het half uur en geen bereik: het inlogscherm, alles blijft staan.
+    await expect(async () => {
+      await page.clock.fastForward(35_000);
+      await expect(loginKnop(page)).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 25_000 });
+    expect(await lees(page, SESSION_KEY), 'de sessie staat er nog').not.toBeNull();
+
+    const paden: string[] = [];
+    page.on('request', (verzoek) => {
+      if (verzoek.url().includes('/api/') && verzoek.headers().authorization === 'Bearer tok-a') paden.push(new URL(verzoek.url()).pathname);
+    });
+    const bereiken = afmeldingen(page);
+    // Het bereik is terug en de klok staat voorbij het half uur: supabase-js
+    // ververst de sessie die er nog stond en reikt ze aan.
+    await page.unroute('**/auth/v1/**', geenAuth);
+    await expect(async () => {
+      await page.clock.fastForward(25 * 60_000);
+      await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 1500 });
+    }).toPass({ timeout: 25_000 });
+
+    await expect(loginKnop(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Accountmenu' })).toHaveCount(0);
+    expect(bereiken).toEqual(['global']);
+    expect(paden, 'geen enkel verzoek met het token van de vorige gebruiker').toEqual([]);
+    await expect.poll(() => lees(page, SESSION_KEY), { message: 'geen sessie meer in de opslag' }).toBeNull();
+    await expect.poll(() => heeftCache(page, PRIVE_CACHE)).toBe(false);
+    expect(await heeftCache(page, SCHIL_CACHE), 'de schil blijft').toBe(true);
+    expect(await lees(page, ACTIVITEIT_KEY)).toBeNull();
+    expect(await lees(page, LAATSTE_AUTH_KEY)).toBe('-');
+  });
+
+  for (const geval of [
+    { naam: 'na het half uur gaat de sessie toch uit de opslag', minuten: 31, weg: true },
+    { naam: 'binnen het half uur blijft alles staan voor als het bereik terug is', minuten: 10, weg: false },
+  ]) {
+    test(`verlopen token en de aanmeldserver onbereikbaar bij de start: ${geval.naam}`, async ({ page }) => {
+      await zetOp(page);
+      await gedeeld(page);
+      await page.clock.install();
+      await meldAanAlsA(page);
+      await verlooptBijDeVolgendeStart(page);
+      await zetActiviteit(page, geval.minuten);
+      await vulCaches(page);
+      let verversingen = 0;
+      await page.route('**/auth/v1/**', (route) => {
+        if (route.request().url().includes('grant_type=refresh_token')) verversingen += 1;
+        return route.abort('connectionfailed');
+      });
+      await page.reload();
+
+      // Supabase probeert het verversen een halve minuut opnieuw: de klok
+      // vooruit tot het inlogscherm er staat (en, na het half uur, de uitleg).
+      await expect(async () => {
+        await page.clock.fastForward(35_000);
+        await expect(geval.weg ? page.getByText(UITLEG) : loginKnop(page)).toBeVisible({ timeout: 1500 });
+      }).toPass({ timeout: 25_000 });
+      await expect(loginKnop(page)).toBeVisible();
+      // De proef gaat over een token dat bij de start verlopen was: de client
+      // probeerde het te verversen en kreeg geen antwoord.
+      expect(verversingen, 'de start probeerde het verlopen token te verversen').toBeGreaterThan(0);
+
+      if (geval.weg) {
+        await expect.poll(() => lees(page, SESSION_KEY), { message: 'geen sessie meer in de opslag' }).toBeNull();
+        await expect.poll(() => heeftCache(page, PRIVE_CACHE)).toBe(false);
+        expect(await lees(page, ACTIVITEIT_KEY)).toBeNull();
+      } else {
+        await page.clock.fastForward(35_000);
+        await expect(page.getByText(UITLEG)).toHaveCount(0);
+        expect(await lees(page, SESSION_KEY), 'de sessie staat er nog').not.toBeNull();
+        expect(await heeftCache(page, PRIVE_CACHE)).toBe(true);
+        expect(await lees(page, ACTIVITEIT_KEY), 'het moment blijft: komt het bereik later terug, dan telt het half uur nog').not.toBeNull();
+      }
+      expect(await heeftCache(page, SCHIL_CACHE)).toBe(true);
+    });
+  }
+});
