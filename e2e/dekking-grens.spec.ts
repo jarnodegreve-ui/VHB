@@ -250,3 +250,72 @@ test.describe('Openstaande diensten', () => {
     await expect(regel(page)).toBeVisible();
   });
 });
+
+/**
+ * Lijsten uit de planning (Instellen, 29-11): de server telt sinds #851 alleen
+ * de dagen t/m de grens. Het scherm zegt dat ("Geteld t/m"), geeft bij een
+ * maand helemaal na de grens de juiste reden voor een leeg voorstel, en een
+ * voorstel dat pas binnenkomt na een maandwissel komt niet onder de nieuwe
+ * maand te staan.
+ */
+test.describe('Openstaande diensten, lijsten uit de planning', () => {
+  const NU = '2026-12-30T08:00:00+01:00';
+  const VOORSTEL = { dayType: 'schooldag', dagen: 2, codes: [{ code: '2101', dagen: 2 }, { code: '2607', dagen: 2 }] };
+
+  async function metVoorstel(page: Page, pad: string, antwoord: (van: string) => Promise<unknown>) {
+    await open(page, pad, { nu: NU, grens: GRENS });
+    // Na de seed gezet (de laatste route wint), vóór de eerste klik.
+    await page.route((url) => url.pathname.endsWith('/api/coverage-expectations/voorstel'), async (route) => {
+      const van = new URL(route.request().url()).searchParams.get('from') ?? '';
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(await antwoord(van)) });
+    });
+    await page.getByRole('button', { name: 'Instellen' }).click();
+    await page.getByRole('button', { name: /Lijsten uit de planning/ }).click();
+  }
+  const haalOp = (page: Page, maand: string) => page.getByRole('button', { name: `Haal voorstel op (${maand})` });
+
+  test('januari 2027 loopt over de grens: het voorstel zegt tot wanneer het telde', async ({ page }) => {
+    await metVoorstel(page, '/openstaande-diensten/2027-01', async (van) => ({ from: van, dagen: 3, voorstellen: [VOORSTEL] }));
+    await haalOp(page, 'januari 2027').click();
+    await expect(page.getByText('2101 · 2607')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Geteld t/m 03/01/2027.')).toBeVisible();
+  });
+
+  test('februari 2027 helemaal na de grens: een leeg voorstel noemt de echte reden', async ({ page }) => {
+    await metVoorstel(page, '/openstaande-diensten/2027-02', async (van) => ({ from: van, dagen: 0, voorstellen: [] }));
+    await haalOp(page, 'februari 2027').click();
+    await expect(page.getByText('Nog geen planning voor februari 2027. De planning loopt tot en met 03/01/2027.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/te weinig dagen per dag-type/)).toHaveCount(0);
+    await expect(page.getByText(/^Geteld t\/m/)).toHaveCount(0);
+  });
+
+  test('december 2026 binnen de planning: geen "Geteld t/m", de gewone reden bij een leeg voorstel', async ({ page }) => {
+    await metVoorstel(page, '/openstaande-diensten/2026-12', async (van) => ({ from: van, dagen: 31, voorstellen: [] }));
+    await haalOp(page, 'december 2026').click();
+    await expect(page.getByText('Geen voorstel mogelijk, te weinig dagen per dag-type in deze maand.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/^Geteld t\/m/)).toHaveCount(0);
+  });
+
+  test('een voorstel dat pas na de maandwissel binnenkomt, komt niet onder de nieuwe maand', async ({ page }) => {
+    let laatGaan!: () => void;
+    const december = new Promise<void>((r) => { laatGaan = r; });
+    let decemberGevraagd!: () => void;
+    const gevraagd = new Promise<void>((r) => { decemberGevraagd = r; });
+    await metVoorstel(page, '/openstaande-diensten/2026-12', async (van) => {
+      if (van.startsWith('2026-12')) { decemberGevraagd(); await december; }
+      return { from: van, dagen: 31, voorstellen: [VOORSTEL] };
+    });
+    await haalOp(page, 'december 2026').click();
+    await gevraagd;
+    await page.getByRole('button', { name: 'Volgende maand' }).click();
+    // De knop van januari is meteen bruikbaar, niet "Berekenen…" van december.
+    await expect(haalOp(page, 'januari 2027')).toBeEnabled({ timeout: 15_000 });
+    const antwoord = page.waitForResponse((r) => r.url().includes('/api/coverage-expectations/voorstel'));
+    laatGaan();
+    await antwoord;
+    // Even laten landen: een laat antwoord dat toch meetelde, staat er na één beeld.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await expect(page.getByText('2101 · 2607')).toHaveCount(0);
+    await expect(haalOp(page, 'januari 2027')).toBeEnabled();
+  });
+});
