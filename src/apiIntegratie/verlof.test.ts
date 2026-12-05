@@ -1017,3 +1017,145 @@ describe('verlof: toelichting begrensd en createdAt van de server (05-11)', () =
     expect(mem.leave.find((l: any) => l.id === 'l-a1')?.createdAt).toBe('2026-06-01T08:00:00Z');
   });
 });
+
+describe('verlof: elk veld van een aanvraag is tekst (04-12)', () => {
+  const eigen = () => mem.leave.filter((l: any) => l.userId === '3');
+  const aanvraag = (over: Record<string, unknown> = {}) => ({ id: 'l-nieuw', userId: '3', startDate: '2027-12-20', endDate: '2027-12-21', type: 'betaald_verlof', status: 'pending', comment: '', createdAt: '2026-06-12T08:00:00Z', ...over });
+  const KOLOMNAMEN = ['beslisreden', 'decidedat', 'createdat', 'userid', 'startdate', 'enddate'];
+
+  it.each([
+    ['comment', { tekst: 'x'.repeat(5000) }],
+    ['comment', ['rust']],
+    ['type', ['betaald_verlof']],
+    ['startDate', ['2027-12-20']],
+    ['endDate', ['2027-12-21']],
+    ['userId', ['3']],
+    ['id', ['l-nieuw']],
+    ['decidedAt', { op: 'nu' }],
+    ['beslisReden', ['druk']],
+    // Wat de server zelf zet, krijgt dezelfde toets.
+    ['createdAt', ['2026-06-12T08:00:00Z']],
+  ])('een aanvraag met %s in een andere vorm dan tekst wordt geweigerd, voor chauffeur en planner', async (veld, waarde) => {
+    const voor = structuredClone(mem.leave);
+    for (const [token, lijst] of [['tok-a', eigen()], ['tok-planner', mem.leave]] as const) {
+      const res = await api('POST', '/api/leave', { token, body: [...lijst, aanvraag({ [veld]: waarde })] });
+      expect(res.status).toBe(400);
+      expect(res.json.error).toBe(`Ongeldige waarde voor ${veld}: tekst verwacht.`);
+    }
+    expect(mem.leave).toEqual(voor);
+  });
+
+  it.each([[['pending']], [3], [null]])('de status is altijd tekst: %j wordt geweigerd', async (status) => {
+    const res = await api('POST', '/api/leave', { token: 'tok-a', body: [...eigen(), aanvraag({ status })] });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('Ongeldige waarde voor status: tekst verwacht.');
+    expect(mem.leave.find((l: any) => l.id === 'l-nieuw')).toBeUndefined();
+  });
+
+  it.each([[null], ['l-a1'], [['l-a1']]])('een item dat geen record is (%j) wordt geweigerd', async (item) => {
+    const res = await api('POST', '/api/leave', { token: 'tok-planner', body: [...mem.leave, item] });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('Ongeldig formaat: elk item in de lijst hoort een record te zijn.');
+  });
+
+  it('de kolomnamen van de database zijn geen invoer: een nieuwe aanvraag draagt geen weigerreden en geen beslismoment', async () => {
+    const res = await api('POST', '/api/leave', {
+      token: 'tok-a',
+      body: [...eigen(), aanvraag({ beslisreden: 'x'.repeat(5000), decidedat: '2020-01-01T00:00:00Z', createdat: '2020-01-01T00:00:00Z', userid: '4', startdate: '2020-01-01', enddate: '2020-01-02' })],
+    });
+    expect(res.status).toBe(200);
+    const bewaard = mem.leave.find((l: any) => l.id === 'l-nieuw');
+    expect(bewaard).toMatchObject({ userId: '3', startDate: '2027-12-20', endDate: '2027-12-21', status: 'pending', createdAt: KLOK_ISO });
+    for (const sleutel of KOLOMNAMEN) expect(bewaard).not.toHaveProperty(sleutel);
+    expect(bewaard.beslisReden).toBeUndefined();
+    expect(bewaard.decidedAt).toBeUndefined();
+  });
+
+  it('ook van de planning: wat onder een kolomnaam meekomt, wordt niet bewaard', async () => {
+    const res = await api('POST', '/api/leave', {
+      token: 'tok-planner',
+      body: [...mem.leave, aanvraag({ id: 'l-staf', status: 'approved', userid: '4', startdate: '2020-01-01', enddate: '2020-01-02', beslisreden: 'x'.repeat(5000), decidedat: '2020-01-01T00:00:00Z', createdat: '2020-01-01T00:00:00Z' })],
+    });
+    expect(res.status).toBe(200);
+    const bewaard = mem.leave.find((l: any) => l.id === 'l-staf');
+    expect(bewaard).toMatchObject({ userId: '3', startDate: '2027-12-20', endDate: '2027-12-21', status: 'approved', createdAt: KLOK_ISO });
+    for (const sleutel of KOLOMNAMEN) expect(bewaard).not.toHaveProperty(sleutel);
+    expect(bewaard.beslisReden).toBeUndefined();
+  });
+
+  it.each([
+    ['id', 'a'.repeat(65), 64],
+    ['userId', '3'.repeat(201), 200],
+    ['startDate', '2'.repeat(33), 32],
+    ['endDate', '2'.repeat(33), 32],
+    ['type', 't'.repeat(33), 32],
+    ['status', 'p'.repeat(33), 32],
+    ['decidedAt', '2'.repeat(65), 64],
+  ])('een nieuwe waarde voor %s boven de grens wordt geweigerd, voor chauffeur en planner', async (veld, waarde, max) => {
+    const voor = structuredClone(mem.leave);
+    for (const [token, lijst] of [['tok-a', eigen()], ['tok-planner', mem.leave]] as const) {
+      const res = await api('POST', '/api/leave', { token, body: [...lijst, aanvraag({ [veld]: waarde })] });
+      expect(res.status, token).toBe(400);
+      expect(res.json.error, token).toBe(`Ongeldige waarde voor ${veld}: te lang (maximaal ${max} tekens).`);
+    }
+    expect(mem.leave).toEqual(voor);
+  });
+
+  it('precies op de grens gaat door: een id van 64 tekens', async () => {
+    const id = 'a'.repeat(64);
+    const res = await api('POST', '/api/leave', { token: 'tok-a', body: [...eigen(), aanvraag({ id })] });
+    expect(res.status).toBe(200);
+    expect(mem.leave.map((l: any) => l.id)).toContain(id);
+  });
+
+  it('een gewijzigde waarde boven de grens op een bestaande aanvraag wordt geweigerd', async () => {
+    const voor = structuredClone(mem.leave);
+    const res = await api('POST', '/api/leave', { token: 'tok-planner', body: mem.leave.map((l: any) => (l.id === 'l-a1' ? { ...l, type: 't'.repeat(33) } : l)) });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('Ongeldige waarde voor type: te lang (maximaal 32 tekens).');
+    expect(mem.leave).toEqual(voor);
+  });
+
+  it('een bestaande aanvraag die met haar id als getal terugkomt is dezelfde aanvraag: de beslissing wordt gelogd en gemeld', async () => {
+    const { sendLeaveDecisionEmail } = await import('../../api/_lib/email.js');
+    vi.mocked(sendLeaveDecisionEmail).mockClear();
+    mem.leave = [...mem.leave, { id: '77', userId: '3', startDate: '2026-08-03', endDate: '2026-08-04', type: 'betaald_verlof', status: 'pending', comment: '', createdAt: '2026-06-01T08:00:00Z' }];
+    const lijst = mem.leave.map((l: any) => (l.id === '77' ? { ...l, id: 77, status: 'approved', decidedAt: '2026-06-15T09:00:00Z' } : l));
+    const res = await api('POST', '/api/leave', { token: 'tok-planner', body: lijst });
+    expect(res.status).toBe(200);
+    expect(mem.leave.filter((l: any) => String(l.id) === '77')).toHaveLength(1);
+    expect(mem.leave.find((l: any) => String(l.id) === '77')).toMatchObject({ status: 'approved', createdAt: '2026-06-01T08:00:00Z' });
+    // Een beslissing over een bestaande aanvraag, geen nieuwe registratie.
+    expect(mem.activity.filter((a: any) => String(a.entityId) === '77').map((a: any) => a.action)).toEqual(['Verlof goedgekeurd']);
+    expect(vi.mocked(sendLeaveDecisionEmail)).toHaveBeenCalledTimes(1);
+    expect(mem.pushesSent.filter((p: any) => p.payload.title === 'Verlof goedgekeurd').map((p: any) => p.userIds)).toEqual([['3']]);
+  });
+
+  it.each([[undefined], [''], ['a,b"c'], ['met spatie'], ['../x']])('een nieuw record met id %j wordt ook van de planning geweigerd', async (id) => {
+    const voor = structuredClone(mem.leave);
+    for (const token of ['tok-planner', 'tok-admin']) {
+      const res = await api('POST', '/api/leave', { token, body: [...mem.leave, aanvraag({ id, status: 'approved' })] });
+      expect(res.status, token).toBe(400);
+      expect(res.json.error, token).toBe('Ongeldig aanvraag-id.');
+    }
+    expect(mem.leave).toEqual(voor);
+  });
+
+  it('een bestaand record houdt het id dat het heeft en blijft te bewerken', async () => {
+    mem.leave = [...mem.leave, { id: 'oud.1', userId: '4', startDate: '2026-08-03', endDate: '2026-08-04', type: 'betaald_verlof', status: 'pending', comment: '', createdAt: '2026-06-01T08:00:00Z' }];
+    const res = await api('POST', '/api/leave', { token: 'tok-planner', body: mem.leave.map((l: any) => (l.id === 'oud.1' ? { ...l, comment: 'aangepast' } : l)) });
+    expect(res.status).toBe(200);
+    expect(mem.leave.find((l: any) => l.id === 'oud.1')?.comment).toBe('aangepast');
+  });
+
+  it('een nieuwe waarde boven de grens wordt geweigerd, een oud record met een lange waarde houdt niets tegen', async () => {
+    const teLang = await api('POST', '/api/leave', { token: 'tok-planner', body: [...mem.leave, aanvraag({ userId: '3'.repeat(201) })] });
+    expect(teLang.status).toBe(400);
+    expect(teLang.json.error).toBe('Ongeldige waarde voor userId: te lang (maximaal 200 tekens).');
+    // Een record van vroeger met een lange waarde: de planner past er iets anders aan.
+    mem.leave = mem.leave.map((l: any) => (l.id === 'l-a2' ? { ...l, decidedAt: '2026-05-02T08:00:00Z' + ' '.repeat(80) } : l));
+    const lijst = mem.leave.map((l: any) => (l.id === 'l-a1' ? { ...l, comment: 'aangepast' } : l));
+    expect((await api('POST', '/api/leave', { token: 'tok-planner', body: lijst })).status).toBe(200);
+    expect(mem.leave.find((l: any) => l.id === 'l-a1')?.comment).toBe('aangepast');
+  });
+});

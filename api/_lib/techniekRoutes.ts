@@ -3,6 +3,7 @@ import { authenticate, requireRole } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
 import { getUsersData, logActivity } from "./storage.js";
 import { sendPushToUsers } from "./push.js";
+import { defectMeldenRateLimit } from "./rateLimit.js";
 import { isStafRol, type AuthenticatedRequest, type Role } from "./types.js";
 import { heeftRol, isTechnieker, type Toegang } from "../../shared/toegang.js";
 import { DAG_DMJ, brusselsDay } from "./helpers.js";
@@ -210,6 +211,14 @@ export function mountTechniekRoutes(app: express.Express) {
       // krijgen ze niet in de keuzelijst en ook niet via een oude respons.
       if (!magTechniek(req.appUser!) && v.categorie === "privewagen") {
         return res.status(400).json({ error: "Ongeldige invoer", details: "Op een privéwagen kan je geen defect melden.", veldfouten: { vehicleId: "Kies een bus of bedrijfswagen" } });
+      }
+      // Rem per melder (04-12): elke melding is een push naar alle
+      // techniekers, bij "voor De Lijn" ook naar de planning. Alleen voor wie
+      // geen techniek mag, en pas na de controles: een geweigerde melding kost
+      // niets.
+      if (!magTechniek(req.appUser!)) {
+        const limiet = await defectMeldenRateLimit.toets(req);
+        if (!limiet.allowed) return defectMeldenRateLimit.weiger(res, limiet.retryAfterSec);
       }
       const melderId = String(req.appUser!.id);
       const d = await createDefect({ ...body, gemeldDoor: melderId });

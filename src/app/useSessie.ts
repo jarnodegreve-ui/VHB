@@ -9,7 +9,7 @@ import { neemStartDoel } from './router';
 import { prefetchView } from './viewLoaders';
 import { antwoordUitCache } from './data/kern';
 import { beslisTweeStaps, leesTweeStapsStatus, type TweeStapsStatus } from '../lib/tweeStaps';
-import { GEDEELD_TOESTEL_EVENT, isGedeeldToestel, useInactiviteitsUitlog } from '../lib/inactiviteit';
+import { GEDEELD_TOESTEL_EVENT, isGedeeldToestel, startNaStilte, useInactiviteitsUitlog, vergeetLaatsteActiviteit } from '../lib/inactiviteit';
 import { naOpruimen } from '../lib/lagen';
 import { LOGIN_MELDING_KEY, vergeetEffectiefThema } from '../lib/ui';
 import { AFGEMELD, type AfmeldBereik, bereikVanAfmelding, bevestigGebruiker, borgGebruiker, kanHerladen, magProfiel, meldAfBijSupabase, onthoudGebruiker, wisPriveCaches } from '../lib/afmelden';
@@ -141,6 +141,19 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
   const [tweeStaps, setTweeStaps] = useState<{ stap: 'code' | 'inschrijven'; factorId: string | null } | null>(null);
   // Gedeeld toestel (Instellingen › Beveiliging): automatisch afmelden na een half uur stilte.
   const [gedeeldToestel, setGedeeldToestel] = useState<boolean>(() => (typeof window !== 'undefined' ? isGedeeldToestel() : false));
+  // Start van de pagina na dat half uur (beveiligingstest 03-12, punt 7): de
+  // sessie die er nog staat wordt eerst afgemeld, vóór er iets van het account
+  // geladen is. Eén keer gelezen, bij de eerste render: daarna zet de
+  // inactiviteitshook het bewaarde moment zelf op nu. De vlag valt weg zodra
+  // die afmelding rond is of er geen sessie bleek te staan; wie zich daarna op
+  // dezelfde pagina aanmeldt, start gewoon.
+  const startVerlopenRef = useRef<boolean | null>(null);
+  startVerlopenRef.current ??= typeof window !== 'undefined' && startNaStilte();
+  const startAfmeldingRef = useRef<Promise<void> | null>(null);
+  // Bij de start stond er een sessie in de opslag die niet te verversen was
+  // (geen bereik) en het half uur was nog niet om: ze kan later alsnog
+  // binnenkomen, zie de auth-luisteraar.
+  const hangendeSessieRef = useRef(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -164,6 +177,13 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
       try {
         const { data } = await supabase.auth.getSession();
         if (!isMounted) return;
+
+        // Gedeeld toestel, meer dan een half uur stil: eerst afmelden. Vóór
+        // setSession, zodat er van deze sessie niets in de state komt.
+        if (data.session && startVerlopenRef.current) {
+          await meldAfNaStilte();
+          return;
+        }
 
         setSession(data.session);
         if (data.session) {
@@ -218,6 +238,25 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         return;
       }
 
+      // Start na een half uur stilte op een gedeeld toestel (zie de
+      // bootstrap). Elke gebeurtenis met een sessie, niet alleen
+      // INITIAL_SESSION: supabase-js stuurt bij het herstellen van een sessie
+      // ook SIGNED_IN of TOKEN_REFRESHED, en die mogen de sessie die net
+      // afgemeld wordt niet alsnog opstarten.
+      if (nextSession && startVerlopenRef.current) {
+        void meldAfNaStilte();
+        return;
+      }
+      // De sessie die bij de start niet te verversen was, komt binnen nu het
+      // bereik terug is, terwijl hier nog niemand aangemeld is. Is het half
+      // uur intussen om, dan gaat ze eruit zoals bij een start. Alleen
+      // TOKEN_REFRESHED: zo meldt supabase-js een verlopen sessie die het
+      // alsnog kon verversen; een aanmelding via het formulier is SIGNED_IN.
+      if (nextSession && event === 'TOKEN_REFRESHED' && hangendeSessieRef.current && startNaStilte()) {
+        void meldAfNaStilte();
+        return;
+      }
+
       setSession(nextSession);
       // TOKEN_REFRESHED/USER_UPDATED: alleen de sessie verversen — een
       // volledige her-init (12 fetches + overlay) elk uur is onnodig en
@@ -235,6 +274,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         // inloggen stil bij échte fouten.
         sessieBeeindigdRef.current = false;
         forceSignOutRef.current = false;
+        hangendeSessieRef.current = false;
         await initializeAuthenticatedApp(nextSession.access_token, nextSession.user.id);
       } else if (event === 'INITIAL_SESSION') {
         // Koude start zonder sessie: geen afmelding, dus niets wissen en
@@ -246,6 +286,27 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         // meldingen van het vorige account.
         if (isPushSupported()) void unsubscribeFromPush({}).catch(() => {});
         wisAccountStaat();
+        // Gedeeld toestel (beveiligingstest 03-12, punt 7). Staat er nog een
+        // sessie in de opslag die nu niet te verversen is (geen bereik), dan
+        // blijft alles staan, tenzij het half uur om is: dan gaat ze weg zoals
+        // hierboven (ook als ze pas later binnenkomt, `hangendeSessieRef`).
+        // Staat er geen sessie meer (ze verliep terwijl de app
+        // dicht was), dan gaat de privé-cache van de vorige gebruiker weg; die
+        // bleef vroeger staan tot iemand anders zich aanmeldde.
+        if (isGedeeldToestel()) {
+          if (heeftOpgeslagenSessie()) {
+            if (startVerlopenRef.current) {
+              void meldAfNaStilte();
+              return;
+            }
+            hangendeSessieRef.current = true;
+          } else {
+            vergeetLaatsteActiviteit();
+            onthoudGebruiker(AFGEMELD);
+            void wisPriveCaches();
+          }
+        }
+        startVerlopenRef.current = false;
       } else {
         // Een echte afmelding, ook als Supabase ze zelf afkondigt (sessie
         // verlopen, elders afgemeld): zelfde afronding als de knop. Terug naar
@@ -344,16 +405,25 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
   // gedeactiveerd account). Eén keer per sessie: onAuthStateChange(SIGNED_OUT)
   // wist verder alle state en toont LoginView.
   const forceSignOutRef = useRef(false);
-  const forceSignOut = async (reden: 'sessie' | 'inactief' = 'sessie') => {
+  const forceSignOut = async (reden: 'sessie' | 'inactief' = 'sessie', metUitleg = true) => {
     if (forceSignOutRef.current) return;
     forceSignOutRef.current = true;
     // Vanaf hier is élke lopende fetch gedoemd: hun catch-blokken mogen geen
     // eigen fout-toast meer tonen (dat waren er vijf tegelijk) en ook niets
     // meer naar de foutenlog sturen. showToast leest deze vlag.
     sessieBeeindigdRef.current = true;
-    noteerUitlogReden(reden);
+    if (metUitleg) noteerUitlogReden(reden);
     await meldAf();
   };
+
+  /** De afmelding bij een start na een half uur stilte op een gedeeld toestel:
+   *  één keer, wie er ook om vraagt (bootstrap en de auth-gebeurtenissen).
+   *  Zonder profiel in deze pagina herlaadt ze niet: het inlogscherm komt op
+   *  zijn plaats, met de uitleg. Opende de pagina met een uitnodiging, dan
+   *  komt daarna de landing van die uitnodiging en blijft de uitleg weg (ze
+   *  zou anders pas bij een latere afmelding opduiken). */
+  const meldAfNaStilte = (): Promise<void> => (startAfmeldingRef.current ??= forceSignOut('inactief', !uitnodiging)
+    .finally(() => { startVerlopenRef.current = false; hangendeSessieRef.current = false; }));
 
   /** De melding hoort thuis op het inlogscherm, niet in een toast die meteen
    *  daarna achter LoginView verdwijnt. Via state (LoginView kan al
@@ -417,6 +487,8 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
     // De privé-caches gaan weg en zijn van niemand meer: wie hierna start,
     // doorloopt de volledige controle (zie AFGEMELD).
     onthoudGebruiker(AFGEMELD);
+    // Het moment van de laatste activiteit hoorde bij deze sessie.
+    vergeetLaatsteActiviteit();
     // Het lokale push-abonnement moet weg zijn vóór de herlaad het afbreekt.
     await Promise.all([wisPriveCaches(), isPushSupported() ? unsubscribeFromPush({}).catch(() => {}) : null]);
     if (herlaad && await kanHerladen(isOnlineNu())) {

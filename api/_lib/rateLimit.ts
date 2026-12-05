@@ -428,6 +428,19 @@ export const uitnodigenRateLimit = createActionRateLimit("uitnodigen", num(proce
 // Ruim, want chauffeurs op de wifi van het depot delen één IP.
 export const uitnodigingOpenenRateLimit = createActionRateLimit("uitnodiging-openen", num(process.env.RATE_LIMIT_UITNODIGING_OPENEN_MAX, 60));
 
+// Een nieuwe ruilaanvraag van een chauffeur (04-12): elke aanvraag is een mail
+// naar elke admin, een push naar de collega en een logregel die blijft staan.
+// Geteld per nieuw record, via `toets` in de handler en pas na alle controles
+// (een geweigerde aanvraag kost niets). Ruim voor wie een week vrij wil ruilen
+// (vijf diensten, na een weigering een tweede en derde collega); antwoorden,
+// intrekken en alles wat de planning doet tellen niet.
+export const ruilAanvraagRateLimit = createActionRateLimit("ruil-aanvraag", num(process.env.RATE_LIMIT_RUIL_AANVRAAG_MAX, 15));
+// Een defect melden als chauffeur (04-12): elke melding is een push naar alle
+// techniekers, bij "voor De Lijn" ook naar de planning. Wie techniek mag
+// (technieker, "Ook technieker", planner, admin) telt niet mee: de garage
+// voert soms een hele ronde na elkaar in.
+export const defectMeldenRateLimit = createActionRateLimit("defect-melden", num(process.env.RATE_LIMIT_DEFECT_MELDEN_MAX, 15));
+
 /** Voor tests: wis alle telstanden zodat testvolgorde geen 429 veroorzaakt. */
 export const resetAllRateLimiters = () => {
   authedLimiter.reset();
