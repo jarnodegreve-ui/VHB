@@ -25,8 +25,9 @@ import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapExecutions, getSwapHistories, getSwapDoorvoerRegels, getSwapVerloopRegels, type SwapVerloopLogRegel, getSwapsByIds, getSwapsOpDienstdag, getSwapsVenster, getSwapsArchief, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, markSwapTargetSeen, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
+import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
-import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, actorReq, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
+import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { archiefVolgorde, ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, isRuilDoorgevoerd, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
@@ -113,6 +114,28 @@ const metRuilRust = async <T extends { id: string }>(swaps: T[], staf: boolean, 
  *  alleen de camelCase-API-velden overblijven (zie toPublicSwap in helpers). */
 /** Bovengrens van de vrije reden bij een ruilverzoek (zoals de toelichting bij verlof). */
 const MAX_REDEN = 1000;
+/** Elk veld van een ruil in de lijst-save: vorm altijd, lengte voor wat nieuw
+ *  is of wijzigt. De reden heeft verderop haar eigen grens en melding
+ *  (MAX_REDEN). De onderste zes zet of leest de server zelf en staan er alleen
+ *  voor de vorm: zo krijgt elk veld van het record dezelfde toets, ook wat
+ *  geen invoer is. `verloop` en `rust` horen er nooit bij: die leidt de server
+ *  af en ze komen als lijst en object met de echo terug. */
+const RUIL_VELD_GRENZEN: VeldGrenzen = {
+  id: 64,
+  shiftId: 200,
+  requesterId: 200,
+  targetDriverId: 200,
+  status: 32,
+  reason: Infinity,
+  returnDate: 32,
+  returnCode: 64,
+  createdAt: Infinity,
+  decidedAt: Infinity,
+  swapType: Infinity,
+  shiftDate: Infinity,
+  shiftLine: Infinity,
+  targetSeenAt: Infinity,
+};
 const SWAP_DB_ALIASSEN = ["shiftid", "requesterid", "targetdriverid", "createdat", "decidedat", "return_date", "return_code", "swap_type", "shift_date", "shift_line", "target_seen_at"] as const;
 
 const stripSwapAliassen = (record: any): any => {
@@ -767,6 +790,10 @@ export function mountRuilRoutes(app: express.Express) {
       if (!Array.isArray(newData)) {
         return res.status(400).json({ error: "Ongeldig formaat: lijst verwacht." });
       }
+      // Vorm vóór alles (04-12): elke controle hieronder vergelijkt met
+      // String(…) en gaat ervan uit dat een veld tekst is.
+      const vormFout = recordVormFout(newData, RUIL_VELD_GRENZEN);
+      if (vormFout) return res.status(400).json({ error: vormFout });
 
       // Elke ruil, voor de regels die over het bord en de exclusiviteit gaan
       // (een oude, doorgevoerde ruil telt daar nog mee). Daarnaast wat de
@@ -800,6 +827,8 @@ export function mountRuilRoutes(app: express.Express) {
       const previousById = new Map(previousSwaps.map((s) => [String(s.id), s]));
       const vensterById = new Map(vensterSwaps.map((s) => [String(s.id), s]));
       const newById = new Map(newData.map((s: any) => [String(s.id), s]));
+      const lengteFout = recordLengteFout(newData, previousById, RUIL_VELD_GRENZEN);
+      if (lengteFout) return res.status(400).json({ error: lengteFout });
       const swapIdsToDelete: string[] = [];
       // Eén lopende ruil per dienst — voorkomt dat twee gelijktijdige verzoeken
       // voor dezelfde shift allebei blijven lopen of goedgekeurd raken.
@@ -971,8 +1000,14 @@ export function mountRuilRoutes(app: express.Express) {
               // (geen beslismoment, behoud wat er stond), 'rejected' krijgt het
               // servertijdstip. Nooit de client-waarde vertrouwen — reapplyApproved
               // Swaps sorteert kettingen op decidedAt.
+              //
+              // Van het antwoord van de collega telt alleen de status (04-12):
+              // al de rest komt uit het opgeslagen record, niet uit het verzoek.
+              // De vergelijking hierboven zegt dat de velden gelijk lezen, niet
+              // dat ze dezelfde waarde zijn.
               writes.push({
-                ...next,
+                ...prev,
+                status: next.status,
                 swapType: normalizeSwapType(prev.swapType),
                 decidedAt: next.status === "rejected" ? new Date().toISOString() : prev.decidedAt,
               });
@@ -1005,9 +1040,17 @@ export function mountRuilRoutes(app: express.Express) {
       // daarna afhandelen, de laatste weg naar 'completed' zonder doorvoer
       // (01-10, tweede lezing). De app maakt via deze route alleen aanvragen
       // aan; een wissel door de planning zelf loopt via /api/admin/shift-swap.
+      // Het id van een NIEUW record heeft voor elke rol dezelfde vaste vorm
+      // (04-12; voor wie geen staf is stond dat hierboven al): zonder id werd
+      // het "undefined", en een id met een komma of aanhalingsteken breekt
+      // later een filter op id. Een bestaand record houdt het id dat het heeft.
       for (const next of newData) {
-        if (!previousById.has(String(next.id)) && next.status !== "pending") {
+        if (previousById.has(String(next.id))) continue;
+        if (next.status !== "pending") {
           return res.status(403).json({ error: "Niet toegestaan: nieuwe wisselverzoeken starten als 'pending'." });
+        }
+        if (!RECORD_ID_RE.test(String(next.id ?? ""))) {
+          return res.status(400).json({ error: "Ongeldig aanvraag-id." });
         }
       }
 
@@ -1307,6 +1350,21 @@ export function mountRuilRoutes(app: express.Express) {
           // opgeslagen waarde wint altijd (nieuw record = nog niet bevestigd).
           targetSeenAt: prev?.targetSeenAt,
         });
+      }
+
+      // Rem per aanvrager (04-12): een chauffeur dient per uur een begrensd
+      // aantal nieuwe aanvragen in, geteld per record. Elke aanvraag is een
+      // mail naar elke admin, een push naar de collega en een logregel die
+      // blijft. Hier, na alle controles en vóór de eerste schrijfactie: een
+      // aanvraag die om een andere reden geweigerd wordt kost niets, en een
+      // weigering hier laat niets half geschreven achter. Antwoorden,
+      // intrekken en alles wat de planning doet tellen niet.
+      if (!stafSave) {
+        for (const n of finalRecords) {
+          if (previousById.has(String(n.id))) continue;
+          const limiet = await ruilAanvraagRateLimit.toets(req);
+          if (!limiet.allowed) return ruilAanvraagRateLimit.weiger(res, limiet.retryAfterSec);
+        }
       }
 
       // --- Schrijven (01-10): niets gaat nog als hele lijst naar de database ---

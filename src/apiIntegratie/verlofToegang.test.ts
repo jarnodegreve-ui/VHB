@@ -98,6 +98,15 @@ describe('verlof dicht: wat de chauffeur en de technieker niet meer kunnen', () 
     }
   });
 
+  it('ook een verzoek in een onverwachte vorm krijgt de vaste zin, geen melding over de vorm', async () => {
+    const eigen = mem.leave.filter((l) => l.userId === '3');
+    for (const body of [[...eigen, 'tekst'], [...eigen, { ...nieuweAanvraag('l-vorm', '3'), comment: ['a'] }]]) {
+      const res = await api('POST', '/api/leave', { token: 'tok-a', body });
+      expect(res.status).toBe(VERLOF_DICHT_STATUS);
+      expect(res.json).toEqual({ error: TEKST, code: VERLOF_DICHT_CODE });
+    }
+  });
+
   it('een eigen wachtende aanvraag intrekken wordt geweigerd en de aanvraag blijft staan', async () => {
     // De chauffeur laat zijn wachtende l-a1 weg: open is dat een intrekking.
     const zonder = mem.leave.filter((l) => l.userId === '3' && l.id !== 'l-a1');
