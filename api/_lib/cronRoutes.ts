@@ -24,6 +24,7 @@ import { getVehicleExpiries, getVehicles } from "./techniekStorage.js";
 import { VOERTUIG_VERVAL_LABEL, voertuigNaam } from "../../shared/schemas/techniek.js";
 import { heeftRol, isTechnieker } from "../../shared/toegang.js";
 import { verstuurRoosterMeldingen } from "./planningHeropbouw.js";
+import { bewaakTweedeStapVeilig, leesTweedeStapCijfer } from "./tweedeStapBewaking.js";
 import { berekenDekkingsGaten, berekenCoverageAdvies } from "./coverageRoutes.js";
 import { invalidateUsersCache } from "./userCache.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
@@ -391,9 +392,17 @@ export function mountCronRoutes(app: express.Express) {
       // Hartslag hooguit één keer per uur: valt deze cron stil, dan blijven de
       // uitgestelde meldingen liggen, en dat hoort de health-check te zien.
       await logCronHeartbeat("rooster-meldingen", uit.status === "verstuurd" ? `Melding naar ${uit.ontvangers} chauffeur(s).` : `Niets te versturen (${uit.status}).`, 60);
-      res.json({ success: true, ...uit });
+      // Tweede taak van deze cron (05-12): de twee-stapsverificatie van
+      // planners en admins nakijken (api/_lib/tweedeStapBewaking.ts). Na de
+      // roostermeldingen, met een eigen hartslag, en ze gooit nooit: het
+      // antwoord en de status van de roostermeldingen blijven wat ze waren.
+      const tweedeStap = await bewaakTweedeStapVeilig();
+      res.json({ success: true, ...uit, tweedeStap: tweedeStap?.status ?? "mislukt" });
     } catch (err) {
       console.error("Rooster-meldingen versturen is mislukt.", err);
+      // Ook als de roostermeldingen stranden loopt de bewaking: een storing
+      // daar mag ze niet stilleggen.
+      await bewaakTweedeStapVeilig();
       res.status(500).json({ error: "Rooster-meldingen versturen is mislukt." });
     }
   });
@@ -683,6 +692,15 @@ export function mountCronRoutes(app: express.Express) {
         console.error("[error-digest] weekcijfers mislukt:", err?.message ?? err);
         return [] as Array<{ label: string; waarde: string }>;
       });
+      // Wie van de planners en admins een twee-stapsverificatie heeft (05-12):
+      // één regel bij de weekcijfers, uit de stand van de bewaking. Alleen in
+      // het weekoverzicht, en nooit een reden om de mail te laten vallen.
+      if (weekdag !== "elke" && opTijd("twee-stapsverificatie")) {
+        week.push(await leesTweedeStapCijfer().catch((err) => {
+          console.error("[error-digest] twee-stapsverificatie mislukt:", err?.message ?? err);
+          return { label: "Twee-stapsverificatie", waarde: "niet nagekeken" };
+        }));
+      }
       if (afgekapt.length > 0) {
         // De secties documenten en voertuigen versturen ook de mijlpaalpushes
         // (90/30/7/0 resp. 60/30/7/0 dagen); morgen is het 89 of 29, dus wat

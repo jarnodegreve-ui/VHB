@@ -42,6 +42,7 @@ export const MAIL_SOORTEN: readonly MailSoortInfo[] = [
   { soort: 'backup-integriteit', naam: 'Back-up-integriteit', wanneer: 'Als de nachtelijke back-up de controle niet haalt', ontvangers: 'Admins die systeemmail willen (of ALERT_EMAIL)', altijdAan: true },
   { soort: 'backup-weekkopie', naam: 'Wekelijkse back-up', wanneer: 'Elke zondagnacht, versleuteld als bijlage', ontvangers: 'Admins die systeemmail willen (of ALERT_EMAIL)', altijdAan: true },
   { soort: 'restore-proef', naam: 'Restore-proef', wanneer: 'Elke eerste van de maand, alleen als het herstel faalt', ontvangers: 'Admins die systeemmail willen (of ALERT_EMAIL)', altijdAan: true },
+  { soort: 'tweede-stap', naam: 'Nieuwe twee-stapsverificatie', wanneer: 'Als op het account van een planner of admin een twee-stapsverificatie bevestigd wordt', ontvangers: 'Alle actieve admins met een adres (en ALERT_EMAIL)', altijdAan: true },
 ];
 
 // De twee afgeleiden hieronder zijn als zuiver gemarkeerd: het scherm gebruikt

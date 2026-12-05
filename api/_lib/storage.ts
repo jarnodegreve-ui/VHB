@@ -249,6 +249,7 @@ export {
   type MailLogRij,
   getMailLog,
   logCronHeartbeat,
+  logSysteemRegel,
   getCronHeartbeats,
   getAppSetting,
   setAppSetting,
