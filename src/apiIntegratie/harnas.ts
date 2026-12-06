@@ -815,6 +815,10 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       mem.cronVolgorde.push(`heartbeat: ${naam}`);
       mem.activity.push({ domain: 'system', action: `Cron geslaagd: ${naam}`, message: details, gelogdOp: new Date().toISOString() });
     },
+    // Een logregel van het systeem zelf (geen aanvraag): zelfde opname als logActivity.
+    logSysteemRegel: async (regel: { category: string; action: string; details: string; entity?: { type?: string; id?: string } }) => {
+      mem.activity.push({ domain: regel.category, action: regel.action, message: regel.details, entityType: regel.entity?.type, entityId: regel.entity?.id, actorName: 'Systeem', actorRole: 'admin', gelogdOp: new Date().toISOString() });
+    },
     verwijderBijlageBestanden: async (bucket: string, paden: string[]) => {
       for (const pad of paden) mem.opslag.delete(`${bucket}/${pad}`);
     },
