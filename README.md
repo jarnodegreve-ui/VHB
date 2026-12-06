@@ -61,3 +61,26 @@ anders is de volgende nacht rood. Lokaal vergelijken:
 `node --env-file=.env.local scripts/beleid-drift.mjs` (exit 1 met de diff bij
 verschil). Zuivere logica en tests: `scripts/beleid-drift-kern.mjs`,
 `src/lib/beleidDrift.test.ts`.
+
+Sinds 04-12 bewaakt dezelfde check ook wat in het dashboard met één klik
+wijzigt (`supabase/2026-12-04_security_snapshot_opslag.sql`):
+
+- **buckets**: per bucket privé of publiek, de groottegrens en de toegelaten
+  bestandstypes;
+- **opslagpolicies**: elke policy in schema `storage` (vandaag geen enkele:
+  bestanden lopen via de API);
+- **realtime**: de tabellen in de publicatie `supabase_realtime`;
+- **auth**: registreren open of dicht, e-mailbevestiging en de aanmeldwegen
+  die aan staan. Die staan niet in de database: het script leest ze via
+  `GET /auth/v1/settings` (een vaste lijst velden, zodat een nieuw veld van
+  Supabase geen rode nacht geeft).
+
+Dus ook: een bucket aanmaken of publiek zetten, een policy op de opslag, een
+tabel aan Realtime hangen of een Auth-instelling wijzigen = `--update` en het
+snapshot committen. Een sectie die het snapshot nog niet draagt is geen drift:
+de run zegt dan "Nog niet in supabase/beleid-snapshot.json" en bewaakt ze pas
+na `--update`. Een sectie die het snapshot wel draagt en die live niet meer te
+lezen is (de functie teruggezet naar een oudere versie, de Auth-instellingen
+onbereikbaar), is wél drift. Niet bewaakt, want nergens uit te lezen zonder
+een beheersleutel: de Realtime-instelling "alleen privékanalen", de
+wachtwoordregels en de MFA-instellingen van het project.

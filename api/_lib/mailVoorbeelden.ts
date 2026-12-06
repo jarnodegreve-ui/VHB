@@ -1,5 +1,5 @@
 import { bouwUitnodigingMail, bouwVerlofBeslissingMail, bouwVervaldatumMail, bouwWelkomMail, portalUrl, type MailTekst } from "./email.js";
-import { bouwBackupIntegriteitMail, bouwBackupWeekkopieMail, bouwDringendeUpdateMail, bouwOverzichtMail, bouwRestoreProefMail, bouwRuilaanvraagMail, bouwRuilBeslissingMail, bouwTestMail, bouwWachtwoordMail, bouwZiekmeldingMail } from "./mailTeksten.js";
+import { bouwBackupIntegriteitMail, bouwBackupWeekkopieMail, bouwDringendeUpdateMail, bouwOverzichtMail, bouwRestoreProefMail, bouwRuilaanvraagMail, bouwRuilBeslissingMail, bouwTestMail, bouwTweedeStapMail, bouwWachtwoordMail, bouwZiekmeldingMail } from "./mailTeksten.js";
 
 /**
  * Voorbeeld van elke mailsoort voor Beheer › Mails: de échte bouwer van die
@@ -82,6 +82,8 @@ export const voorbeeldMail = (soort: string): MailTekst | null => {
       return bouwBackupWeekkopieMail({ filename: "vhb-backup-2026-09-27.json", exportedAt: "2026-09-27T01:30:00.000Z" });
     case "restore-proef":
       return bouwRestoreProefMail({ filename: "vhb-backup-2026-09-30.json", bevindingen: ["teruglezen mislukt: Unexpected end of JSON input"] });
+    case "tweede-stap":
+      return bouwTweedeStapMail({ inschrijvingen: [{ naam: "Els Goossens", rol: "planner", bevestigdOp: "2026-12-04T13:02:00.000Z", eerste: true }] });
     default:
       return null;
   }

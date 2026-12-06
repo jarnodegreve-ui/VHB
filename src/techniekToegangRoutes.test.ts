@@ -21,6 +21,7 @@ const staat = vi.hoisted(() => ({
   ],
   prestatieFilters: [] as Array<Record<string, unknown>>,
   nieuwePrestaties: [] as Array<Record<string, unknown>>,
+  nieuweDefecten: [] as Array<Record<string, unknown>>,
   defectFilters: [] as Array<Record<string, unknown>>,
   pushes: [] as Array<{ ontvangers: string[]; titel: string }>,
 }));
@@ -59,7 +60,10 @@ vi.mock('../api/_lib/techniekStorage.js', async (origineel) => ({
   getVehicleExpiries: async () => [],
   countOpenDefecten: async () => 3,
   getDefecten: async (filter: Record<string, unknown>) => { staat.defectFilters.push(filter); return []; },
-  createDefect: async (body: Record<string, unknown>) => ({ id: 'd1', status: 'open', gemeldOp: '2026-09-28', ...body }),
+  createDefect: async (body: Record<string, unknown>) => {
+    staat.nieuweDefecten.push(body);
+    return { id: 'd1', status: 'open', gemeldOp: '2026-09-28', ...body };
+  },
   getWerkprestaties: async (filter: Record<string, unknown>) => { staat.prestatieFilters.push(filter); return []; },
   createWerkprestatie: async (body: Record<string, unknown>) => {
     staat.nieuwePrestaties.push(body);
@@ -69,8 +73,10 @@ vi.mock('../api/_lib/techniekStorage.js', async (origineel) => ({
 
 let server: Server;
 let basis = '';
+let resetAllRateLimiters: () => void;
 
 beforeAll(async () => {
+  resetAllRateLimiters = (await import('../api/_lib/rateLimit')).resetAllRateLimiters;
   const { mountTechniekRoutes } = await import('../api/_lib/techniekRoutes');
   const app = express();
   app.use(express.json());
@@ -84,8 +90,10 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  resetAllRateLimiters();
   staat.prestatieFilters.length = 0;
   staat.nieuwePrestaties.length = 0;
+  staat.nieuweDefecten.length = 0;
   staat.defectFilters.length = 0;
   staat.pushes.length = 0;
 });
@@ -157,5 +165,44 @@ describe('techniek-API: chauffeur met "Ook technieker"', () => {
     // Wel de technieker en de chauffeur met de schakelaar; niet de melder,
     // en de planner alleen bij "voor De Lijn".
     expect(staat.pushes).toEqual([{ ontvangers: [OOK_TECHNIEKER, TECHNIEKER], titel: 'Bus 23: nieuwe melding in het gele boek' }]);
+  });
+});
+
+describe('het gele boek: een rem op nieuwe meldingen van een chauffeur (04-12)', () => {
+  const MAX = 15;
+  const melding = (i: number) => ({ vehicleId: 'v1', werktype: 'T', omschrijving: `Melding ${i}` });
+
+  it('de zestiende melding binnen het uur wordt geweigerd, zonder record en zonder push', async () => {
+    for (let i = 0; i < MAX; i++) expect((await vraag('POST', '/api/defecten', CHAUFFEUR, melding(i))).status).toBe(201);
+    expect(staat.nieuweDefecten).toHaveLength(MAX);
+    expect(staat.pushes).toHaveLength(MAX);
+    const res = await fetch(`${basis}/api/defecten`, {
+      method: 'POST',
+      headers: { 'x-test-id': CHAUFFEUR, 'content-type': 'application/json' },
+      body: JSON.stringify(melding(MAX)),
+    });
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await res.json()).error).toBe('Te veel opeenvolgende verzoeken. Probeer het straks opnieuw.');
+    expect(staat.nieuweDefecten).toHaveLength(MAX);
+    expect(staat.pushes).toHaveLength(MAX);
+  });
+
+  it('een melding die om een andere reden geweigerd wordt telt niet mee', async () => {
+    // Een privéwagen en een bus die niet bestaat: allebei 400, vóór de rem.
+    for (let i = 0; i < MAX + 5; i++) {
+      expect((await vraag('POST', '/api/defecten', CHAUFFEUR, { ...melding(i), vehicleId: i % 2 ? 'v2' : 'bestaat-niet' })).status).toBe(400);
+    }
+    for (let i = 0; i < MAX; i++) expect((await vraag('POST', '/api/defecten', CHAUFFEUR, melding(i))).status).toBe(201);
+    expect(staat.nieuweDefecten).toHaveLength(MAX);
+  });
+
+  it('elke chauffeur heeft zijn eigen budget, en wie techniek mag heeft er geen', async () => {
+    for (let i = 0; i < MAX; i++) expect((await vraag('POST', '/api/defecten', CHAUFFEUR, melding(i))).status).toBe(201);
+    expect((await vraag('POST', '/api/defecten', CHAUFFEUR, melding(MAX))).status).toBe(429);
+    for (const wie of [TECHNIEKER, OOK_TECHNIEKER, '13']) {
+      for (let i = 0; i < MAX + 3; i++) expect((await vraag('POST', '/api/defecten', wie, melding(i))).status).toBe(201);
+    }
+    expect(staat.nieuweDefecten).toHaveLength(MAX + 3 * (MAX + 3));
   });
 });
