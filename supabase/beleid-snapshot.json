@@ -1,4 +1,58 @@
 {
+  "auth": [
+    {
+      "instelling": "aanmelden via email",
+      "waarde": true
+    },
+    {
+      "instelling": "disable_signup",
+      "waarde": true
+    },
+    {
+      "instelling": "mailer_autoconfirm",
+      "waarde": false
+    },
+    {
+      "instelling": "phone_autoconfirm",
+      "waarde": false
+    },
+    {
+      "instelling": "saml_enabled",
+      "waarde": false
+    }
+  ],
+  "buckets": [
+    {
+      "bucket": "backups",
+      "max_bytes": null,
+      "mime_types": null,
+      "publiek": false
+    },
+    {
+      "bucket": "diversions",
+      "max_bytes": null,
+      "mime_types": null,
+      "publiek": false
+    },
+    {
+      "bucket": "ritblaadjes",
+      "max_bytes": null,
+      "mime_types": null,
+      "publiek": false
+    },
+    {
+      "bucket": "update-bijlagen",
+      "max_bytes": null,
+      "mime_types": null,
+      "publiek": false
+    },
+    {
+      "bucket": "user-documents",
+      "max_bytes": null,
+      "mime_types": null,
+      "publiek": false
+    }
+  ],
   "functies": [
     {
       "definitie": "CREATE OR REPLACE FUNCTION public.beeindig_auth_sessie(p_session_id uuid) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $function$ declare n integer; begin if p_session_id is null then return false; end if; delete from auth.sessions where id = p_session_id; get diagnostics n = row_count; return n > 0; end $function$",
@@ -63,7 +117,7 @@
       "security_definer": true
     },
     {
-      "definitie": "CREATE OR REPLACE FUNCTION public.security_snapshot() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $function$ select jsonb_build_object( 'versie', 1, 'tabellen', coalesce(( select jsonb_agg(jsonb_build_object( 'tabel', c.relname::text, 'rls', c.relrowsecurity, 'force_rls', c.relforcerowsecurity ) order by c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r', 'p') ), '[]'::jsonb), 'policies', coalesce(( select jsonb_agg(jsonb_build_object( 'schema', p.schemaname::text, 'tabel', p.tablename::text, 'policy', p.policyname::text, 'permissive', p.permissive, 'cmd', p.cmd, 'rollen', ( select coalesce(jsonb_agg(r::text order by r::text), '[]'::jsonb) from unnest(p.roles) as r ), 'using', p.qual, 'with_check', p.with_check ) order by p.schemaname, p.tablename, p.policyname) from pg_catalog.pg_policies p where p.schemaname = 'public' or (p.schemaname = 'realtime' and p.tablename = 'messages') ), '[]'::jsonb), 'grants', coalesce(( select jsonb_agg(jsonb_build_object( 'tabel', g.table_name::text, 'grantee', g.grantee::text, 'privilege', g.privilege_type::text, 'grantable', g.is_grantable = 'YES' ) order by g.table_name, g.grantee, g.privilege_type, g.is_grantable) from information_schema.role_table_grants g where g.table_schema = 'public' and g.grantee in ('PUBLIC', 'anon', 'authenticated', 'service_role') ), '[]'::jsonb), 'functies', coalesce(( select jsonb_agg(jsonb_build_object( 'functie', f.naam, 'security_definer', f.prosecdef, 'definitie', pg_catalog.pg_get_functiondef(f.oid), 'execute', ( select coalesce(jsonb_agg(r::text order by r::text), '[]'::jsonb) from unnest(array['anon', 'authenticated']::name[]) as r where pg_catalog.has_function_privilege(r, f.oid, 'execute') ) ) order by f.naam collate \"C\") from ( select p.oid, p.prosecdef, p.proname::text || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')' as naam from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prokind in ('f', 'p') and ( p.prosecdef or p.proname in ('current_app_user_role', 'current_app_user_id', 'is_active_app_user', 'security_snapshot') ) ) f ), '[]'::jsonb) ) $function$",
+      "definitie": "CREATE OR REPLACE FUNCTION public.security_snapshot() RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $function$ select jsonb_build_object( 'versie', 2, -- (a) RLS-stand per tabel (gewone en gepartitioneerde tabellen). 'tabellen', coalesce(( select jsonb_agg(jsonb_build_object( 'tabel', c.relname::text, 'rls', c.relrowsecurity, 'force_rls', c.relforcerowsecurity ) order by c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind in ('r', 'p') ), '[]'::jsonb), -- (b) Policies: schema public + realtime.messages (presence-topic). 'policies', coalesce(( select jsonb_agg(jsonb_build_object( 'schema', p.schemaname::text, 'tabel', p.tablename::text, 'policy', p.policyname::text, 'permissive', p.permissive, 'cmd', p.cmd, 'rollen', ( select coalesce(jsonb_agg(r::text order by r::text), '[]'::jsonb) from unnest(p.roles) as r ), 'using', p.qual, 'with_check', p.with_check ) order by p.schemaname, p.tablename, p.policyname) from pg_catalog.pg_policies p where p.schemaname = 'public' or (p.schemaname = 'realtime' and p.tablename = 'messages') ), '[]'::jsonb), -- (c) Tabelgrants voor de drie PostgREST-rollen én PUBLIC (een grant aan -- PUBLIC geeft anon/authenticated effectief hetzelfde recht, SQL-review -- 07-09). role_table_grants toont grants waarvan de grantor of grantee -- een actieve rol is; als security definer draait dit als de eigenaar -- (postgres, de SQL-Editor-rol), en die is de grantor van alles in -- public. 'grants', coalesce(( select jsonb_agg(jsonb_build_object( 'tabel', g.table_name::text, 'grantee', g.grantee::text, 'privilege', g.privilege_type::text, 'grantable', g.is_grantable = 'YES' ) order by g.table_name, g.grantee, g.privilege_type, g.is_grantable) from information_schema.role_table_grants g where g.table_schema = 'public' and g.grantee in ('PUBLIC', 'anon', 'authenticated', 'service_role') ), '[]'::jsonb), -- (d)+(e) RLS-helpers en alle security-definer-functies in public, met -- de volledige definitie (dus ook `set search_path`) en de -- effectieve execute-rechten van anon en authenticated -- (has_function_privilege telt ook een grant aan PUBLIC mee). 'functies', coalesce(( select jsonb_agg(jsonb_build_object( 'functie', f.naam, 'security_definer', f.prosecdef, 'definitie', pg_catalog.pg_get_functiondef(f.oid), 'execute', ( select coalesce(jsonb_agg(r::text order by r::text), '[]'::jsonb) from unnest(array['anon', 'authenticated']::name[]) as r where pg_catalog.has_function_privilege(r, f.oid, 'execute') ) ) order by f.naam collate \"C\") from ( select p.oid, p.prosecdef, p.proname::text || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')' as naam from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prokind in ('f', 'p') and ( p.prosecdef or p.proname in ('current_app_user_role', 'current_app_user_id', 'is_active_app_user', 'security_snapshot') ) ) f ), '[]'::jsonb), -- (f) Buckets: privé of publiek, en de grenzen op grootte en type. Een -- bucket zonder lijst van types (null) laat elk type toe; dat blijft -- null, een lege lijst is iets anders. 'buckets', coalesce(( select jsonb_agg(jsonb_build_object( 'bucket', b.id::text, 'publiek', b.public, 'max_bytes', b.file_size_limit, 'mime_types', case when b.allowed_mime_types is null then null else ( select coalesce(jsonb_agg(m::text order by m::text collate \"C\"), '[]'::jsonb) from unnest(b.allowed_mime_types) as m ) end ) order by b.id collate \"C\") from storage.buckets b ), '[]'::jsonb), -- (g) Policies op de opslag (storage.objects, storage.buckets, …). De -- API leest en schrijft bestanden met de service-role; elke policy -- hier opent de opslag voor de browser en hoort dus bewust te zijn. 'opslagpolicies', coalesce(( select jsonb_agg(jsonb_build_object( 'schema', p.schemaname::text, 'tabel', p.tablename::text, 'policy', p.policyname::text, 'permissive', p.permissive, 'cmd', p.cmd, 'rollen', ( select coalesce(jsonb_agg(r::text order by r::text), '[]'::jsonb) from unnest(p.roles) as r ), 'using', p.qual, 'with_check', p.with_check ) order by p.schemaname, p.tablename, p.policyname) from pg_catalog.pg_policies p where p.schemaname = 'storage' ), '[]'::jsonb), -- (h) Realtime: de tabellen die de publicatie supabase_realtime volgt. -- Een publicatie \"for all tables\" toont hier elke tabel. 'realtime', coalesce(( select jsonb_agg(jsonb_build_object( 'publicatie', pt.pubname::text, 'schema', pt.schemaname::text, 'tabel', pt.tablename::text ) order by pt.pubname, pt.schemaname, pt.tablename) from pg_catalog.pg_publication_tables pt where pt.pubname = 'supabase_realtime' ), '[]'::jsonb) ) $function$",
       "execute": [],
       "functie": "security_snapshot()",
       "security_definer": true
@@ -2333,6 +2387,7 @@
       "tabel": "vehicles_chargeye_oud"
     }
   ],
+  "opslagpolicies": [],
   "policies": [
     {
       "cmd": "SELECT",
@@ -2441,6 +2496,38 @@
       "tabel": "messages",
       "using": "((realtime.topic() = 'vhb-realtime'::text) AND ( SELECT public.is_active_app_user() AS is_active_app_user))",
       "with_check": null
+    }
+  ],
+  "realtime": [
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "diversions"
+    },
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "leave"
+    },
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "meldingen"
+    },
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "planning_version"
+    },
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "swaps"
+    },
+    {
+      "publicatie": "supabase_realtime",
+      "schema": "public",
+      "tabel": "updates"
     }
   ],
   "tabellen": [
@@ -2710,5 +2797,5 @@
       "tabel": "vehicles_chargeye_oud"
     }
   ],
-  "versie": 1
+  "versie": 2
 }
