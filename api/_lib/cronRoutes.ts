@@ -17,7 +17,7 @@ import type { AuthenticatedRequest } from "./types.js";
 import { supabaseAdmin } from "./db.js";
 import { authenticate, requireRole, isCronAuthorized } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
-import { encryptOpensslCompatible } from "./backupCrypto.js";
+import { leesBackupTekst, verpakBackup } from "./backupBestand.js";
 import { symbolicateTopFrame } from "./symbolicate.js";
 import { getOcpiRegistration } from "./ocpi.js";
 import { getVehicleExpiries, getVehicles } from "./techniekStorage.js";
@@ -201,10 +201,16 @@ export function mountCronRoutes(app: express.Express) {
     const gestart = performance.now();
     try {
       const payload = await buildBackupPayload();
-      const filename = `vhb-backup-${payload.exportedAt.slice(0, 10)}.json`;
+      const basisnaam = `vhb-backup-${payload.exportedAt.slice(0, 10)}.json`;
       const json = JSON.stringify(payload);
-      const stored = await storeBackup(filename, json);
-      console.log(`[cron-backup] ${filename} opgeslagen, ${stored.removedOld} oude back-up(s) opgeruimd.`);
+      // Met BACKUP_PASSPHRASE gaat het bestand versleuteld de bucket in
+      // (`.json.enc`, api/_lib/backupBestand.ts); zonder wachtzin blijft het
+      // platte JSON, want geen back-up is erger. De hartslag zegt welke van de
+      // twee het werd.
+      const verpakt = verpakBackup(basisnaam, json, process.env.BACKUP_PASSPHRASE);
+      const filename = verpakt.filename;
+      const stored = await storeBackup(filename, verpakt.inhoud);
+      console.log(`[cron-backup] ${filename} opgeslagen${verpakt.versleuteld ? "" : " (onversleuteld: BACKUP_PASSPHRASE ontbreekt)"}, ${stored.removedOld} oude back-up(s) opgeruimd.`);
 
       // Integriteitscheck: vangt een stille lege/kapotte back-up (geen admin,
       // ontbrekende collectie, niet-serialiseerbaar) vóór het pas bij een échte
@@ -232,14 +238,15 @@ export function mountCronRoutes(app: express.Express) {
       // NIET gemaild (fail-closed) — de nachtelijke bucket-kopie blijft er.
       let mailedOffsite = false;
       if (new Date().getUTCDay() === 0) {
-        const passphrase = process.env.BACKUP_PASSPHRASE;
-        if (!passphrase) {
+        if (!verpakt.versleuteld) {
           console.error("[cron-backup] BACKUP_PASSPHRASE ontbreekt, wekelijkse off-site mail overgeslagen (bewust: nooit onversleuteld mailen).");
         } else {
           const recipients = await systemMailRecipients();
           if (recipients.length > 0) {
-            const encrypted = encryptOpensslCompatible(json, passphrase);
-            const { onderwerp, html, text } = bouwBackupWeekkopieMail({ filename, exportedAt: payload.exportedAt });
+            // Dezelfde versleutelde bytes als in de bucket: één bestand, één
+            // wachtzin, één ontsleutelstap in docs/RESTORE.md.
+            const encrypted = verpakt.inhoud;
+            const { onderwerp, html, text } = bouwBackupWeekkopieMail({ filename: basisnaam, exportedAt: payload.exportedAt });
             const result = await sendEmail({
               to: recipients,
               context: "weekly-backup",
@@ -247,7 +254,7 @@ export function mountCronRoutes(app: express.Express) {
               subject: onderwerp,
               text,
               html,
-              attachments: [{ filename: `${filename}.enc`, content: encrypted }],
+              attachments: [{ filename: `${basisnaam}.enc`, content: encrypted }],
             });
             mailedOffsite = result.ok && !result.mocked;
           }
@@ -259,7 +266,7 @@ export function mountCronRoutes(app: express.Express) {
       // database, Storage en het log; blijft daar iets hangen, dan mag dat
       // nooit lezen als "de back-up is mislukt". (Tot 05-11 liep de retentie
       // vóór deze regel, tegen het commentaar in.)
-      await logCronHeartbeat("backup", `${filename} opgeslagen (${stored.removedOld} oude opgeruimd${mailedOffsite ? ", off-site kopie gemaild" : ""}${integrity.ok ? "" : `, ⚠️ integriteit: ${integrity.issues.join(", ")}`}).`);
+      await logCronHeartbeat("backup", `${filename} opgeslagen (${stored.removedOld} oude opgeruimd${verpakt.versleuteld ? "" : ", onversleuteld: BACKUP_PASSPHRASE ontbreekt"}${mailedOffsite ? ", off-site kopie gemaild" : ""}${integrity.ok ? "" : `, ⚠️ integriteit: ${integrity.issues.join(", ")}`}).`);
 
       // Retentie ná de back-up: de zojuist gemaakte back-up bevat de volledige
       // historiek nog, daarna mag oud grut weg (fouten 30 d, auditlog 1 jaar,
@@ -295,7 +302,7 @@ export function mountCronRoutes(app: express.Express) {
         await logCronHeartbeat("bijlagen-opruim", `Verweesde bijlagen: ${uitkomst}.`);
       }
 
-      res.json({ success: true, filename, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, integrity });
+      res.json({ success: true, filename, versleuteld: verpakt.versleuteld, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, integrity });
     } catch (err: any) {
       console.error("[cron-backup] mislukt:", err?.message || err);
       console.error("Back-up mislukt", err);
@@ -331,11 +338,27 @@ export function mountCronRoutes(app: express.Express) {
           issues.push("geen enkel back-upbestand gevonden in de bucket");
         } else {
           filename = backup.filename;
-          let payload: any;
+          // Een versleutelde back-up eerst ontsleutelen: past de wachtzin niet
+          // of ontbreekt ze, dan is dat precies wat deze proef hoort te melden.
+          let tekst: string | null = null;
           try {
-            payload = JSON.parse(backup.body);
-          } catch {
-            issues.push(`${backup.filename} is geen geldige JSON`);
+            tekst = leesBackupTekst(backup, process.env.BACKUP_PASSPHRASE);
+          } catch (err: any) {
+            issues.push(err?.message || `${backup.filename} is niet te lezen`);
+          }
+          let payload: any;
+          if (tekst !== null) {
+            try {
+              payload = JSON.parse(tekst);
+              // Geldige JSON die geen object is (null, een getal, een tekst)
+              // liep hier vroeger zonder één controle door als "geslaagd".
+              if (!payload || typeof payload !== "object") {
+                payload = undefined;
+                issues.push(`${backup.filename} bevat geen back-up (de JSON is geen object)`);
+              }
+            } catch {
+              issues.push(`${backup.filename} is geen geldige JSON`);
+            }
           }
           if (payload) {
             const integrity = checkBackupIntegrity(payload);
