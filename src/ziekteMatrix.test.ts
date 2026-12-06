@@ -7,8 +7,8 @@ import { vindOngeregistreerdeZiekte } from '../api/_lib/helpers';
  * Ziekte-blad, de digest en de advisor van niets wisten).
  */
 const users = [
-  { id: '3', name: 'Danny Van Ooteghem' },
-  { id: '4', name: 'Bianca Taildeman' },
+  { id: '3', name: 'Danny Van Overbeke' },
+  { id: '4', name: 'Bianca Timmerman' },
 ];
 const rij = (date: string, assignments: Record<string, string>) => ({ source_date: date, assignments });
 
@@ -17,36 +17,36 @@ describe('vindOngeregistreerdeZiekte', () => {
     const rows = [
       // Matrix-namen in Excel-volgorde (Achternaam Voornaam) — de naam-match
       // is volgorde-onafhankelijk, net als de rest van de app.
-      rij('2030-09-01', { 'Van Ooteghem Danny': 'ziek' }),
-      rij('2030-09-02', { 'Van Ooteghem Danny': 'ziek' }),
-      rij('2030-09-03', { 'Van Ooteghem Danny': 'vrij' }),
-      rij('2030-09-04', { 'Van Ooteghem Danny': 'ziek' }),
+      rij('2030-09-01', { 'Van Overbeke Danny': 'ziek' }),
+      rij('2030-09-02', { 'Van Overbeke Danny': 'ziek' }),
+      rij('2030-09-03', { 'Van Overbeke Danny': 'vrij' }),
+      rij('2030-09-04', { 'Van Overbeke Danny': 'ziek' }),
     ];
     const uit = vindOngeregistreerdeZiekte(rows, users, []);
     expect(uit).toEqual([
-      { userId: '3', naam: 'Danny Van Ooteghem', van: '2030-09-01', tot: '2030-09-02', dagen: 2, actief: true, ambigu: false },
-      { userId: '3', naam: 'Danny Van Ooteghem', van: '2030-09-04', tot: '2030-09-04', dagen: 1, actief: true, ambigu: false },
+      { userId: '3', naam: 'Danny Van Overbeke', van: '2030-09-01', tot: '2030-09-02', dagen: 2, actief: true, ambigu: false },
+      { userId: '3', naam: 'Danny Van Overbeke', van: '2030-09-04', tot: '2030-09-04', dagen: 1, actief: true, ambigu: false },
     ]);
   });
 
   it('slaat dagen over die al door een goedgekeurde ziekteperiode gedekt zijn', () => {
     const rows = [
-      rij('2030-09-01', { 'Taildeman Bianca': 'ziek' }),
-      rij('2030-09-02', { 'Taildeman Bianca': 'ziek' }),
+      rij('2030-09-01', { 'Timmerman Bianca': 'ziek' }),
+      rij('2030-09-02', { 'Timmerman Bianca': 'ziek' }),
     ];
     const leave = [{ userId: '4', startDate: '2030-08-17', endDate: '2030-09-01', type: 'ziekte', status: 'approved' }];
     expect(vindOngeregistreerdeZiekte(rows, users, leave)).toEqual([
-      { userId: '4', naam: 'Bianca Taildeman', van: '2030-09-02', tot: '2030-09-02', dagen: 1, actief: true, ambigu: false },
+      { userId: '4', naam: 'Bianca Timmerman', van: '2030-09-02', tot: '2030-09-02', dagen: 1, actief: true, ambigu: false },
     ]);
   });
 
   it('respecteert de vanaf-datum (historiek is geen actiepunt)', () => {
     const rows = [
-      rij('2030-08-30', { 'Van Ooteghem Danny': 'ziek' }),
-      rij('2030-09-01', { 'Van Ooteghem Danny': 'ziek' }),
+      rij('2030-08-30', { 'Van Overbeke Danny': 'ziek' }),
+      rij('2030-09-01', { 'Van Overbeke Danny': 'ziek' }),
     ];
     expect(vindOngeregistreerdeZiekte(rows, users, [], '2030-09-01')).toEqual([
-      { userId: '3', naam: 'Danny Van Ooteghem', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: true, ambigu: false },
+      { userId: '3', naam: 'Danny Van Overbeke', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: true, ambigu: false },
     ]);
   });
 
@@ -58,20 +58,20 @@ describe('vindOngeregistreerdeZiekte', () => {
   });
 
   it('negeert niet-ziek-codes en pending/cancelled ziekterecords tellen niet als dekking', () => {
-    const rows = [rij('2030-09-01', { 'Van Ooteghem Danny': 'ziek', 'Taildeman Bianca': '2104' })];
+    const rows = [rij('2030-09-01', { 'Van Overbeke Danny': 'ziek', 'Timmerman Bianca': '2104' })];
     const leave = [{ userId: '3', startDate: '2030-09-01', endDate: '2030-09-01', type: 'ziekte', status: 'cancelled' }];
     expect(vindOngeregistreerdeZiekte(rows, users, leave)).toEqual([
-      { userId: '3', naam: 'Danny Van Ooteghem', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: true, ambigu: false },
+      { userId: '3', naam: 'Danny Van Overbeke', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: true, ambigu: false },
     ]);
   });
 });
 
 describe('vindOngeregistreerdeZiekte, accountstatus (controle-ronde 20-08)', () => {
   it('markeert een gepauzeerd account als niet-actief (registreer-knop zou een dood einde zijn)', () => {
-    const gepauzeerd = [{ id: '3', name: 'Danny Van Ooteghem', isActive: false }];
-    const rows = [rij('2030-09-01', { 'Van Ooteghem Danny': 'ziek' })];
+    const gepauzeerd = [{ id: '3', name: 'Danny Van Overbeke', isActive: false }];
+    const rows = [rij('2030-09-01', { 'Van Overbeke Danny': 'ziek' })];
     expect(vindOngeregistreerdeZiekte(rows, gepauzeerd, [])).toEqual([
-      { userId: '3', naam: 'Danny Van Ooteghem', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: false, ambigu: false },
+      { userId: '3', naam: 'Danny Van Overbeke', van: '2030-09-01', tot: '2030-09-01', dagen: 1, actief: false, ambigu: false },
     ]);
   });
 

@@ -78,8 +78,8 @@ describe('bestandsnaam en print-URL', () => {
   it('print-URL: ?print-rapport=<id> + dezelfde filterparameters, voluit', () => {
     expect(printUrlVoor(verlofsaldo, { jaar: 2026, keuzes: {} }, 'https://vhbportaal.com/rapporten/verlof/verlofsaldo'))
       .toBe('https://vhbportaal.com/rapporten/verlof/verlofsaldo?print-rapport=verlofsaldo&jaar=2026');
-    expect(printUrlVoor(verlofsaldo, { jaar: 2025, chauffeur: '43', keuzes: {} }, 'http://x/', ' du priez '))
-      .toBe('http://x/?print-rapport=verlofsaldo&jaar=2025&chauffeur=43&zoek=du+priez');
+    expect(printUrlVoor(verlofsaldo, { jaar: 2025, chauffeur: '43', keuzes: {} }, 'http://x/', ' de paepe '))
+      .toBe('http://x/?print-rapport=verlofsaldo&jaar=2025&chauffeur=43&zoek=de+paepe');
   });
 
   it('print-URL en gedeelde link dragen de sortering van het scherm, behalve de standaard', () => {

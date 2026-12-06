@@ -48,9 +48,9 @@ const wagenparkOverzicht = (q) => {
 // id, naam, personeelsnr, geldig tot, resterende dagen, status, bijgewerkt op
 const MEDISCH = [
   ['60', 'Annelies Verstraete', 'VHB-000060', '2026-09-14', -7, 'Vervallen', '2021-09-14'],
-  ['43', 'Alex Du Priez', 'VHB-000043', '2026-09-24', 3, 'Binnenkort', '2021-09-24'],
+  ['43', 'Alex De Paepe', 'VHB-000043', '2026-09-24', 3, 'Binnenkort', '2021-09-24'],
   ['61', 'Bart Claeys', 'VHB-000061', '2026-11-30', 70, 'Binnenkort', '2025-12-01'],
-  ['44', 'Diether Van Haute', 'VHB-000044', '2027-05-02', 223, 'In orde', '2026-05-04'],
+  ['44', 'Dimitri Van Hecke', 'VHB-000044', '2027-05-02', 223, 'In orde', '2026-05-04'],
   ['42', 'Test Chauffeur', 'VHB-000042', '2031-06-14', 1727, 'In orde', '2026-06-15'],
   ['62', 'Carine De Smet', 'VHB-000062', null, null, 'Geen datum', null],
 ];

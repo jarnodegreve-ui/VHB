@@ -23,9 +23,9 @@ const dienst2101: MonthCell = { code: '2101', kind: 'service', label: 'Dienst 21
 const dienst2102: MonthCell = { code: '2102', kind: 'service', label: 'Dienst 2102', segments: [] };
 const ziek: MonthCell = { code: 'ziek', kind: 'absence', label: 'Ziek', segments: [], hiddenService: '2103' };
 const vrij: MonthCell = { code: 'vrij', kind: 'unknown', label: 'Vrij', segments: [] };
-const geruild: MonthCell = { ...dienst2101, swapId: 'swp 1', swapFrom: 'Alex Du Priez' };
+const geruild: MonthCell = { ...dienst2101, swapId: 'swp 1', swapFrom: 'Alex De Paepe' };
 const cells: Cellen = { '7': { '2026-10-15': dienst2101 }, '8': { '2026-10-15': dienst2102 }, '9': { '2026-10-15': ziek } };
-const drivers = [{ id: '7', name: 'Rudy Dhaenens' }, { id: '8', name: 'Alex Du Priez' }, { id: '9', name: 'Diether Van Haute' }];
+const drivers = [{ id: '7', name: 'Rudy Declercq' }, { id: '8', name: 'Alex De Paepe' }, { id: '9', name: 'Dimitri Van Hecke' }];
 const cel = (driverId: string, cell: MonthCell): GekozenCel => ({ driverName: drivers.find((d) => d.id === driverId)!.name, driverId, iso: '2026-10-15', cell });
 const opDienst = cel('7', dienst2101);
 const opZiek = cel('9', ziek);
@@ -64,9 +64,9 @@ describe('welke dienst en welke reden', () => {
   it('1-op-1: rijdt de gekozen chauffeur die dag zelf, dan komt zijn dienst terug; niet vanaf een afwezigheidscel', () => {
     const a = opzet(opDienst);
     act(() => { a.nu().setWisselNaar('8'); });
-    expect(a.nu()).toMatchObject({ wisselTerug: '2102', wisselNaarNaam: 'Alex Du Priez' });
+    expect(a.nu()).toMatchObject({ wisselTerug: '2102', wisselNaarNaam: 'Alex De Paepe' });
     act(() => { a.nu().setWisselNaar('9'); });
-    expect(a.nu()).toMatchObject({ wisselTerug: null, wisselNaarNaam: 'Diether Van Haute' });
+    expect(a.nu()).toMatchObject({ wisselTerug: null, wisselNaarNaam: 'Dimitri Van Hecke' });
     act(() => { a.nu().setWisselNaar('onbekend'); });
     expect(a.nu().wisselNaarNaam).toBe('—');
     const b = opzet(opZiek);

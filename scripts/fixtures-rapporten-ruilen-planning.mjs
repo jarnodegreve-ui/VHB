@@ -8,7 +8,7 @@
 const PEILDATUM = '2026-09-21';
 const GEGENEREERD = '2026-09-21T08:30:00.000Z';
 const binnen = (dag, q) => (!q.get('van') || dag >= q.get('van')) && (!q.get('tot') || dag <= q.get('tot'));
-const NAAM = { 42: 'Test Chauffeur', 43: 'Alex Du Priez', 44: 'Diether Van Haute', 60: 'Annelies Verstraete', 61: 'Bart Claeys', 62: 'Carine De Smet' };
+const NAAM = { 42: 'Test Chauffeur', 43: 'Alex De Paepe', 44: 'Dimitri Van Hecke', 60: 'Annelies Verstraete', 61: 'Bart Claeys', 62: 'Carine De Smet' };
 
 // uitgevoerd (UTC-moment, Brusselse dag en tijd), van, naar, dienstdatum, dienst, soort, tegendatum, tegendienst, door, status
 const UITGEVOERD = [
@@ -38,7 +38,7 @@ const AANVRAGEN = [
   ['a6', '2026-09-17', '42', '62', '2026-10-01', '2101', 'Ruil', 'bij-collega', 'Bij collega', 'Wacht', null, null, 4],
   ['a5', '2026-09-14', '62', '42', '2026-09-15', '2102', 'Handmatig', 'teruggedraaid', 'Teruggedraaid', 'Niet nodig', '2026-09-14', 'Jarno De Greve', null],
   ['a4', '2026-09-11', '44', '61', '2026-09-22', '2607', 'Overname', 'geweigerd', 'Geweigerd', 'Geweigerd', '2026-09-12', 'Bart Claeys', 1],
-  ['a3', '2026-09-11', '43', '60', '2026-09-19', '2515', 'Ruil', 'ingetrokken', 'Ingetrokken', 'Geen antwoord', '2026-09-11', 'Alex Du Priez', 0],
+  ['a3', '2026-09-11', '43', '60', '2026-09-19', '2515', 'Ruil', 'ingetrokken', 'Ingetrokken', 'Geen antwoord', '2026-09-11', 'Alex De Paepe', 0],
   ['a2', '2026-09-09', '43', '61', '2026-09-18', '2111', 'Ruil', 'afgehandeld', 'Afgehandeld', 'Geaccepteerd', '2026-09-16', 'Jarno De Greve', 7],
 ];
 const SOORT_WAARDE = { Ruil: 'ruil', Overname: 'overname', Handmatig: 'handmatig' };
@@ -80,9 +80,9 @@ const ruilenPerChauffeur = () => ({
 
 // id, naam, sectie, dagen met dienst, minuten, ander werk, ziek, betaald afwezig, vrij, overig, dagen
 const OVERZICHT = [
-  ['43', 'Alex Du Priez', 'Reguliere', 18, 8745, 0, 0, 2, 10, 0, 30],
+  ['43', 'Alex De Paepe', 'Reguliere', 18, 8745, 0, 0, 2, 10, 0, 30],
   ['61', 'Bart Claeys', 'Reguliere', 16, 7610, 1, 3, 1, 9, 0, 30],
-  ['44', 'Diether Van Haute', 'Reguliere', 19, 9030, 0, 0, 0, 11, 0, 30],
+  ['44', 'Dimitri Van Hecke', 'Reguliere', 19, 9030, 0, 0, 0, 11, 0, 30],
   ['42', 'Test Chauffeur', 'Reguliere', 15, 7125, 2, 0, 4, 9, 0, 30],
   ['60', 'Annelies Verstraete', 'Nacht', 14, 6020, 0, 5, 0, 11, 0, 30],
   ['62', 'Carine De Smet', 'Flexi', 6, 2430, 0, 0, 0, 0, 1, 7],
@@ -130,9 +130,9 @@ const dienstenPerDag = (q) => {
 const OPEN = [
   ['2026-09-21', 'ma', 'schooldag', '2101', 'Ziek: Annelies Verstraete', null, 'Open'],
   ['2026-09-21', 'ma', 'schooldag', '2115', 'Niet toegewezen', null, 'Open'],
-  ['2026-09-21', 'ma', 'schooldag', '2109', 'Verlof: Bart Claeys', 'Alex Du Priez', 'Ingevuld'],
+  ['2026-09-21', 'ma', 'schooldag', '2109', 'Verlof: Bart Claeys', 'Alex De Paepe', 'Ingevuld'],
   ['2026-09-23', 'wo', 'schooldag', '2607', 'Ziek: Annelies Verstraete', null, 'Open'],
-  ['2026-09-27', 'zo', 'zondag', '2703', 'Klein verlet: Diether Van Haute', 'Test Chauffeur', 'Ingevuld'],
+  ['2026-09-27', 'zo', 'zondag', '2703', 'Klein verlet: Dimitri Van Hecke', 'Test Chauffeur', 'Ingevuld'],
   ['2026-10-03', 'za', 'zaterdag', '2515', 'Niet toegewezen', null, 'Open'],
 ];
 const openstaandeDiensten = (q) => ({

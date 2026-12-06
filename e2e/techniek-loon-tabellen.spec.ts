@@ -185,16 +185,16 @@ test('Dagafsluiting op desktop: vaste chauffeurkolom, naam op één regel, keuze
   await open(page, SCHERMEN[6]);
   const tabel = page.getByRole('table', { name: /^Dagadministratie / });
   await expect(tabel.getByRole('columnheader', { name: 'Chauffeur' })).toHaveCSS('position', 'sticky');
-  const naamCel = tabel.getByRole('row').filter({ hasText: 'Diether Van Haute' }).getByRole('cell').first();
+  const naamCel = tabel.getByRole('row').filter({ hasText: 'Dimitri Van Hecke' }).getByRole('cell').first();
   const regels = await naamCel.evaluate((td) => {
     const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
     let tekst: Node | null = null;
-    while (walker.nextNode()) if (walker.currentNode.textContent?.includes('Diether Van Haute')) tekst = walker.currentNode;
+    while (walker.nextNode()) if (walker.currentNode.textContent?.includes('Dimitri Van Hecke')) tekst = walker.currentNode;
     const r = document.createRange(); r.selectNodeContents(tekst!);
     return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
   });
   expect(regels, 'naam op één regel').toBe(1);
-  const keuze = tabel.getByRole('combobox', { name: 'Gereden code van Alex Du Priez' });
+  const keuze = tabel.getByRole('combobox', { name: 'Gereden code van Alex De Paepe' });
   expect((await keuze.boundingBox())!.width, 'keuzelijst naast het afwijkt-label').toBeGreaterThanOrEqual(120);
   // Na het schuiven blijft de chauffeur tegen de linkerrand van het kader.
   const kader = await tabel.evaluate((t) => {

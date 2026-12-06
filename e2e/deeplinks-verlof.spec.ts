@@ -10,12 +10,12 @@ import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
  * in je gegevens staat (weg, of van een collega) geeft één nette melding die
  * niet verraadt of het record bestaat.
  *
- * Fixtures: l1 = pending van Alex Du Priez (43), l2 = goedgekeurd verlof
+ * Fixtures: l1 = pending van Alex De Paepe (43), l2 = goedgekeurd verlof
  * van de testchauffeur (42) in het verleden.
  */
 
-const ALEX = 'Alex Du Priez';
-const DIETHER = 'Diether Van Haute';
+const ALEX = 'Alex De Paepe';
+const DIMITRI = 'Dimitri Van Hecke';
 const paneelKop = (page: Page, naam: string) => page.getByRole('heading', { name: naam, exact: true });
 const pad = (page: Page) => new URL(page.url()).pathname;
 const onbekend = (page: Page) => page.getByText('Deze verlofaanvraag is niet beschikbaar');
@@ -37,7 +37,7 @@ async function terugNaar(page: Page, herkomst: string) {
   await expect.poll(() => pad(page)).toBe(herkomst);
 }
 
-/** Goedgekeurd verlof van Diether (geen dienst vandaag): een rustige afwezige op Vandaag. */
+/** Goedgekeurd verlof van Dimitri (geen dienst vandaag): een rustige afwezige op Vandaag. */
 const L3 = { id: 'l3', userId: '44', startDate: vandaagIso(0), endDate: vandaagIso(2), type: 'betaald_verlof', status: 'approved', createdAt: new Date().toISOString(), decidedAt: new Date().toISOString() };
 const metL3: Extra = (p) => (p.endsWith('/api/leave') ? [...LEAVE, L3] : undefined);
 
@@ -128,8 +128,8 @@ test.describe('verlof-deeplink vanuit het portaal', () => {
   test('Vandaag → de aanvraag achter een afwezigheid', async ({ page }) => {
     await seed(page, { user: ADMIN, extra: metL3 });
     await page.goto('/vandaag');
-    await page.getByRole('button', { name: `Verlofaanvraag van ${DIETHER} openen` }).click();
-    await expect(paneelKop(page, DIETHER)).toBeVisible();
+    await page.getByRole('button', { name: `Verlofaanvraag van ${DIMITRI} openen` }).click();
+    await expect(paneelKop(page, DIMITRI)).toBeVisible();
     expect(pad(page)).toBe('/verlof/l3');
     await terugNaar(page, '/vandaag');
   });

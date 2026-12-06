@@ -29,7 +29,7 @@ const DESKTOP = 'Desktop (chromium)';
 type Rij = { userId: string; soort: string; validUntil: string };
 /** De eerste lezing: alleen Alex heeft een datum. */
 const EERSTE: Rij[] = [{ userId: '43', soort: 'code95', validUntil: '2029-11-27' }];
-/** De lezing bij de terugkeer: Alex een andere datum, Diether verlopen. */
+/** De lezing bij de terugkeer: Alex een andere datum, Dimitri verlopen. */
 const TWEEDE: Rij[] = [
   { userId: '43', soort: 'code95', validUntil: '2030-01-15' },
   { userId: '44', soort: 'code95', validUntil: dayOffset(-3) },
@@ -240,8 +240,8 @@ test.describe('het skelet zoals vroeger', () => {
     const voor = poort.gets;
     await ga(page, info, 'Vervaldata');
     await expect.poll(() => poort.gets).toBe(voor + 1);
-    await page.getByRole('button', { name: /^Alex Du Priez/ }).locator('visible=true').tap();
-    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex Du Priez' });
+    await page.getByRole('button', { name: /^Alex De Paepe/ }).locator('visible=true').tap();
+    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex De Paepe' });
     await expect(venster).toBeVisible();
     const veld = venster.getByLabel('Code 95 geldig tot', { exact: true });
     await veld.fill('15/01/2030');
@@ -353,7 +353,7 @@ test.describe('het skelet zoals vroeger', () => {
     await expect(zichtbaar(page, '27 nov 2029')).toHaveCount(0);
     laatLos(poort);
     await expect(skelet(page)).toHaveCount(0);
-    await expect(zichtbaar(page, 'Alex Du Priez')).toBeVisible();
+    await expect(zichtbaar(page, 'Alex De Paepe')).toBeVisible();
     await expect(zichtbaar(page, '27 nov 2029')).toHaveCount(0);
   });
 });
@@ -424,7 +424,7 @@ async function bewerkProef(page: Page, info: TestInfo) {
   await eersteBezoek(page, info, poort);
   await terugVastgehouden(page, info, poort, 120_000);
 
-  const { klik, onder } = await plek(page, info, 'Alex Du Priez');
+  const { klik, onder } = await plek(page, info, 'Alex De Paepe');
   const t0 = Date.now();
   await klik();
   await expect.poll(() => pad(page)).toBe('/beheer/vervaldata/43');
@@ -437,7 +437,7 @@ async function bewerkProef(page: Page, info: TestInfo) {
   }
 
   laatLos(poort);
-  const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex Du Priez' });
+  const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex De Paepe' });
   await expect(venster).toBeVisible();
   // De verse datum, niet de onthouden 2029-11-27.
   await expect(venster.getByLabel('Code 95 geldig tot', { exact: true })).toHaveAttribute('data-datum', '2030-01-15');
@@ -475,7 +475,7 @@ test.describe('bewerken na een terugkeer', () => {
     const { poort } = await start(page, info);
     await eersteBezoek(page, info, poort);
     await terugVastgehouden(page, info, poort, 120_000);
-    const knop = page.getByRole('button', { name: 'Vervaldata van Alex Du Priez bewerken' });
+    const knop = page.getByRole('button', { name: 'Vervaldata van Alex De Paepe bewerken' });
     await wachtOpAnimaties(page);
     await knop.focus();
     const t0 = Date.now();
@@ -489,7 +489,7 @@ test.describe('bewerken na een terugkeer', () => {
     }
 
     laatLos(poort);
-    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex Du Priez' });
+    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex De Paepe' });
     await expect(venster).toBeVisible();
     await expect(venster.getByLabel('Code 95 geldig tot', { exact: true })).toHaveAttribute('data-datum', '2030-01-15');
     const t1 = Date.now();
@@ -508,13 +508,13 @@ test.describe('bewerken na een terugkeer', () => {
     const { poort } = await start(page, info);
     await eersteBezoek(page, info, poort);
     await terugVastgehouden(page, info, poort, 120_000);
-    await (await plek(page, info, 'Alex Du Priez')).klik();
+    await (await plek(page, info, 'Alex De Paepe')).klik();
     await expect.poll(() => pad(page)).toBe('/beheer/vervaldata/43');
-    await (await plek(page, info, 'Diether Van Haute')).klik();
+    await (await plek(page, info, 'Dimitri Van Hecke')).klik();
     await expect.poll(() => pad(page)).toBe('/beheer/vervaldata/44');
     await expect(dialoog(page)).toHaveCount(0);
     laatLos(poort);
-    await expect(page.getByRole('dialog', { name: 'Vervaldata van Diether Van Haute' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Vervaldata van Dimitri Van Hecke' })).toBeVisible();
     await expect(dialoog(page)).toHaveCount(1);
     await expect(page.getByRole('dialog').getByLabel('Code 95 geldig tot', { exact: true })).toHaveAttribute('data-datum', dayOffset(-3));
   });
@@ -523,7 +523,7 @@ test.describe('bewerken na een terugkeer', () => {
     const { poort } = await start(page, info);
     await eersteBezoek(page, info, poort);
     await terugVastgehouden(page, info, poort, 120_000);
-    await (await plek(page, info, 'Alex Du Priez')).klik();
+    await (await plek(page, info, 'Alex De Paepe')).klik();
     await expect.poll(() => pad(page)).toBe('/beheer/vervaldata/43');
     await ga(page, info, 'Dashboard');
     laatLos(poort);
@@ -539,7 +539,7 @@ test.describe('bewerken na een terugkeer', () => {
     const { poort } = await start(page, info);
     await eersteBezoek(page, info, poort);
     await terugVastgehouden(page, info, poort, 120_000);
-    await (await plek(page, info, 'Alex Du Priez')).klik();
+    await (await plek(page, info, 'Alex De Paepe')).klik();
     await expect.poll(() => pad(page)).toBe('/beheer/vervaldata/43');
     poort.status = 500;
     laatLos(poort);
@@ -549,7 +549,7 @@ test.describe('bewerken na een terugkeer', () => {
 
     poort.status = 200;
     await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
-    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex Du Priez' });
+    const venster = page.getByRole('dialog', { name: 'Vervaldata van Alex De Paepe' });
     await expect(venster).toBeVisible();
     await expect(venster.getByLabel('Code 95 geldig tot', { exact: true })).toHaveAttribute('data-datum', '2030-01-15');
     await expect(page.getByText('Kon de vervaldata niet bijwerken. Bewerken kan zodra dat gelukt is.')).toHaveCount(0);
@@ -580,7 +580,7 @@ test('tegels tijdens de eerste lezing (geen geheugen): geen getal en geen oordee
   for (const tekst of await zonderLabel()) expect(tekst).not.toMatch(/\d|niets verlopen|nog in te vullen|alles ingevuld/);
 
   laatLos(poort);
-  // EERSTE: niets verlopen, Test Chauffeur en Diether zonder datums.
+  // EERSTE: niets verlopen, Test Chauffeur en Dimitri zonder datums.
   await expect(tegels.filter({ hasText: 'Verlopen' })).toContainText('niets verlopen');
   await expect(tegels.filter({ hasText: 'Zonder datums' })).toContainText('nog in te vullen');
   await expect(tegels.filter({ hasText: 'Zonder datums' })).toContainText('2');
@@ -611,8 +611,8 @@ const MP_STRIP = '[role="tablist"][aria-label="Kies een dag"]';
 const MP_SKELET = 'main .skeleton:not([role="status"] .skeleton)';
 const MP_RIJDERS = [
   { id: '42', name: 'Test Chauffeur' },
-  { id: '43', name: 'Alex Du Priez' },
-  { id: '44', name: 'Diether Van Haute' },
+  { id: '43', name: 'Alex De Paepe' },
+  { id: '44', name: 'Dimitri Van Hecke' },
 ];
 const mpIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const mpDagen = (maand: string) => {
@@ -730,17 +730,17 @@ const rasterCode = (page: Page, wie: string, kolom: number) => page.evaluate(([s
 async function toontVersie(page: Page, info: TestInfo, v: number, nu = KRUIST) {
   const vandaag = mpIso(nu);
   if (telefoon(info)) {
-    await expect(page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', vandaag)} Alex Du Priez`) })).toBeVisible();
+    await expect(page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', vandaag)} Alex De Paepe`) })).toBeVisible();
     return;
   }
   const begin = mpPlus(vandaag, -((nu.getDay() + 6) % 7));
   const tweede = mpPlus(begin, 8);
-  await expect.poll(() => rasterCode(page, 'Alex Du Priez', 2)).toBe(mpCode(v, '43', vandaag));
-  await expect.poll(() => rasterCode(page, 'Alex Du Priez', 8), `de tweede maand (${tweede})`).toBe(mpCode(v, '43', tweede));
+  await expect.poll(() => rasterCode(page, 'Alex De Paepe', 2)).toBe(mpCode(v, '43', vandaag));
+  await expect.poll(() => rasterCode(page, 'Alex De Paepe', 8), `de tweede maand (${tweede})`).toBe(mpCode(v, '43', tweede));
 }
 const toontNietVersie = async (page: Page, info: TestInfo, v: number) => {
-  if (telefoon(info)) await expect(page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', mpIso(KRUIST))} Alex Du Priez`) })).toHaveCount(0);
-  else expect(await rasterCode(page, 'Alex Du Priez', 2)).not.toBe(mpCode(v, '43', mpIso(KRUIST)));
+  if (telefoon(info)) await expect(page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', mpIso(KRUIST))} Alex De Paepe`) })).toHaveCount(0);
+  else expect(await rasterCode(page, 'Alex De Paepe', 2)).not.toBe(mpCode(v, '43', mpIso(KRUIST)));
 };
 /** De dagen in de strip (telefoon), zoals de knoppen ze noemen. */
 const stripDagen = (page: Page) => page.locator(MP_STRIP).getByRole('tab').allInnerTexts();
@@ -885,7 +885,7 @@ test.describe('Maandplanning: het skelet zoals vroeger', () => {
     // dashboard vraagt geen bord. Ook hier zijn afmelding en aanmelding zelf
     // niet-stille schrijfacties; de wisgebeurtenis bewijzen de unit-proeven.
     type Wie = 'a' | 'b';
-    const ALEX = { id: '43', name: 'Alex Du Priez', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true };
+    const ALEX = { id: '43', name: 'Alex De Paepe', role: 'chauffeur', employeeId: 'VHB-000043', email: 'alex@vhb.be', isActive: true };
     const GEBRUIKER = { a: CHAUFFEUR, b: ALEX };
     const staat: { volgende: Wie; geladen: number } = { volgende: 'a', geladen: 0 };
     page.on('load', () => { staat.geladen += 1; });
@@ -984,9 +984,9 @@ test('Maandplanning: na een eigen wissel en de stille herlaad die erop volgt, to
   await expect.poll(() => poort.gets.length - voor).toBe(2);
   await toontVersie(page, info, 1);
 
-  // Dienst van Alex op vandaag naar Diether, die zelf rijdt: een 1-op-1-wissel.
-  await page.locator(MP_RASTER).locator('tbody tr', { has: page.getByRole('rowheader', { name: 'Alex Du Priez' }) }).locator('td').nth(2).getByRole('button').click();
-  const venster = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Alex Du Priez', exact: true }) });
+  // Dienst van Alex op vandaag naar Dimitri, die zelf rijdt: een 1-op-1-wissel.
+  await page.locator(MP_RASTER).locator('tbody tr', { has: page.getByRole('rowheader', { name: 'Alex De Paepe' }) }).locator('td').nth(2).getByRole('button').click();
+  const venster = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Alex De Paepe', exact: true }) });
   await expect(venster).toBeVisible();
   await venster.getByLabel('Nieuwe chauffeur').selectOption('44');
   await venster.getByRole('button', { name: 'Diensten wisselen…' }).click();
@@ -1105,10 +1105,10 @@ for (const [project, rol] of [[IPHONE, 'planner'], [DESKTOP, 'admin']] as Array<
     await expect.poll(() => notities.wachtend.length, { message: 'de notities zijn gevraagd en worden vastgehouden' }).toBe(1);
     await toontVersie(page, info, 1);
     const cel = (v: number) => (telefoon(info)
-      ? page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', vandaag)} Alex Du Priez`) })
-      : page.locator(MP_RASTER).locator('tbody tr', { has: page.getByRole('rowheader', { name: 'Alex Du Priez' }) }).locator('td').nth(2).getByRole('button'));
+      ? page.getByRole('button', { name: new RegExp(`^${mpCode(v, '43', vandaag)} Alex De Paepe`) })
+      : page.locator(MP_RASTER).locator('tbody tr', { has: page.getByRole('rowheader', { name: 'Alex De Paepe' }) }).locator('td').nth(2).getByRole('button'));
     const druk = async (v: number) => { if (telefoon(info)) await cel(v).tap(); else await cel(v).click(); };
-    const venster = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Alex Du Priez', exact: true }) });
+    const venster = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Alex De Paepe', exact: true }) });
 
     await druk(1);
     await page.waitForTimeout(400);

@@ -10,7 +10,7 @@ import { vandaagIso } from './deeplinkHulp';
  * en hetzelfde getal op de Meer-tab. Staf en een chauffeur zonder wachtende
  * ruil zien het paneel niet.
  *
- * Fixture sw1: Alex Du Priez (43) vraagt de testchauffeur (42), pending.
+ * Fixture sw1: Alex De Paepe (43) vraagt de testchauffeur (42), pending.
  */
 
 const nu = new Date().toISOString();
@@ -33,9 +33,9 @@ test.describe('wacht op jouw antwoord', () => {
     const rijen = page.getByTestId('ruil-wacht-op-mij').getByRole('button');
     await expect(rijen).toHaveCount(2);
     // Antwoorden eerst, dan bevestigen; het eigen verzoek staat er niet.
-    await expect(rijen.nth(0)).toContainText('Alex Du Priez wil ruilen');
+    await expect(rijen.nth(0)).toContainText('Alex De Paepe wil ruilen');
     await expect(rijen.nth(0)).toContainText('2104');
-    await expect(rijen.nth(1)).toContainText('Je rijdt de dienst van Alex Du Priez');
+    await expect(rijen.nth(1)).toContainText('Je rijdt de dienst van Alex De Paepe');
     await expect(rijen.nth(1)).toContainText('bevestig dat je het zag');
     await rijen.nth(0).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/dienstruil/sw1');

@@ -12,7 +12,7 @@ const sessie = (naam: string, van: string, tot: string, userId = naam): Aanwezig
 
 describe('knipPerDag', () => {
   it('zet een sessie binnen één dag om in minuten sinds middernacht', () => {
-    const perDag = knipPerDag([sessie('Jesus', '2026-09-18T06:05:00', '2026-09-18T06:40:00')]);
+    const perDag = knipPerDag([sessie('Jonas', '2026-09-18T06:05:00', '2026-09-18T06:40:00')]);
     expect([...perDag.keys()]).toEqual(['2026-09-18']);
     expect(perDag.get('2026-09-18')).toMatchObject([{ vanMin: 6 * 60 + 5, totMin: 6 * 60 + 40 }]);
   });
@@ -185,8 +185,8 @@ describe('plaats van aanmelden', () => {
 
   it('telt dezelfde plaats één keer en markeert een Belgische dag niet', () => {
     const [balk] = balkenVoorDag([
-      met(sessie('Jesus', `${dag}T04:41:00`, `${dag}T05:15:00`), GENT),
-      met(sessie('Jesus', `${dag}T09:12:00`, `${dag}T09:33:00`), GENT),
+      met(sessie('Jonas', `${dag}T04:41:00`, `${dag}T05:15:00`), GENT),
+      met(sessie('Jonas', `${dag}T09:12:00`, `${dag}T09:33:00`), GENT),
     ], dag);
     expect(balk.plaatsen).toEqual(['Gent, BE']);
     expect(balk.buitenland).toBe(false);
@@ -213,7 +213,7 @@ describe('plaats van aanmelden', () => {
       met(sessie('Alex', `${dag}T05:05:00`, `${dag}T05:30:00`), LILLE),
       met(sessie('Alex', `${dag}T12:05:00`, `${dag}T12:31:00`), LILLE),
       met(sessie('Marc', `${dag}T21:10:00`, `${dag}T21:45:00`), { land: 'ES', stad: 'Málaga' }),
-      met(sessie('Jesus', `${dag}T04:41:00`, `${dag}T05:15:00`), GENT),
+      met(sessie('Jonas', `${dag}T04:41:00`, `${dag}T05:15:00`), GENT),
       met(sessie('Oud', '2026-09-17T08:00:00', '2026-09-17T09:00:00'), {}),
     ]);
     expect(telling.get(dag)).toBe(2);

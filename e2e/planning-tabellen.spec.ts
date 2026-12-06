@@ -59,8 +59,8 @@ const MATRIX = Array.from({ length: 6 }, (_, i) => ({
   raw_row: '',
   assignments: {
     'Test Chauffeur': '2101',
-    'Alex Du Priez': i === 1 ? 'xq' : '2607',
-    'Diether Van Haute': 'bv',
+    'Alex De Paepe': i === 1 ? 'xq' : '2607',
+    'Dimitri Van Hecke': 'bv',
     ...(i === 3 ? { 'Onbekende Naam': '2101' } : {}),
   },
 }));

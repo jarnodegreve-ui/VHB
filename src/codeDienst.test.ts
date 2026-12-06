@@ -79,16 +79,16 @@ describe('replayTekst', () => {
   });
 
   it('noemt de gemiste ruilen bij naam, met bij wie de dienst dan staat (06-11)', () => {
-    const ruil = { id: 's-2101', van: 'Bianca Taildeman', naar: 'Roeland Callay', dienst: '2101', dag: '2026-11-16', been: 'aangeboden' as const, dienstBij: ['Patrick Van De Walle'], handmatig: true };
+    const ruil = { id: 's-2101', van: 'Bianca Timmerman', naar: 'Ruben Cornelis', dienst: '2101', dag: '2026-11-16', been: 'aangeboden' as const, dienstBij: ['Patrick Van De Velde'], handmatig: true };
     expect(replayTekst({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [ruil] }))
-      .toBe('0 goedgekeurde ruil(en) opnieuw doorgevoerd (1 niet toepasbaar). Let op, ruilen die de planning nu tegenspreekt: Bianca Taildeman naar Roeland Callay, dienst 2101 op 16/11/2026: komt bij Patrick Van De Walle te staan, niet bij Roeland Callay');
+      .toBe('0 goedgekeurde ruil(en) opnieuw doorgevoerd (1 niet toepasbaar). Let op, ruilen die de planning nu tegenspreekt: Bianca Timmerman naar Ruben Cornelis, dienst 2101 op 16/11/2026: komt bij Patrick Van De Velde te staan, niet bij Ruben Cornelis');
     expect(replayTekst({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [{ ...ruil, dienstBij: [] }] }))
-      .toContain('dienst 2101 op 16/11/2026: komt bij niemand te staan, niet bij Roeland Callay');
+      .toContain('dienst 2101 op 16/11/2026: komt bij niemand te staan, niet bij Ruben Cornelis');
     expect(replayTekst({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [{ ...ruil, been: 'terug', dienst: '14' }] }))
-      .toContain('Roeland Callay naar Bianca Taildeman, terugdienst 14 op 16/11/2026: komt bij Patrick Van De Walle te staan, niet bij Bianca Taildeman');
+      .toContain('Ruben Cornelis naar Bianca Timmerman, terugdienst 14 op 16/11/2026: komt bij Patrick Van De Velde te staan, niet bij Bianca Timmerman');
     // Een 1-op-1 die als doorgevoerd telt maar een been verloor: de lijst staat los van de telling.
     expect(replayTekst({ applied: 1, skipped: 0, alVerwerkt: 0, opBord: 0, nietToepasbaar: [ruil] }))
-      .toBe('1 goedgekeurde ruil(en) opnieuw doorgevoerd. Let op, ruilen die de planning nu tegenspreekt: Bianca Taildeman naar Roeland Callay, dienst 2101 op 16/11/2026: komt bij Patrick Van De Walle te staan, niet bij Roeland Callay');
+      .toBe('1 goedgekeurde ruil(en) opnieuw doorgevoerd. Let op, ruilen die de planning nu tegenspreekt: Bianca Timmerman naar Ruben Cornelis, dienst 2101 op 16/11/2026: komt bij Patrick Van De Velde te staan, niet bij Ruben Cornelis');
     // Hoogstens twintig voluit in het log, de rest als telling.
     const veel = Array.from({ length: 21 }, (_, i) => ({ ...ruil, id: `s-${i}`, dienst: String(3000 + i) }));
     const tekst = replayTekst({ applied: 0, skipped: 21, alVerwerkt: 0, opBord: 0, nietToepasbaar: veel });

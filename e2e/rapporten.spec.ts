@@ -67,14 +67,14 @@ test('catalogus, rapport, filter, leeg en de print-URL', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Verlofsaldo', level: 1 })).toBeVisible();
   await page.getByLabel('Jaar').selectOption('2026');
   await expect(page).toHaveURL(/jaar=2026/);
-  await expect(page.getByRole('cell', { name: 'Alex Du Priez' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Alex De Paepe' })).toBeVisible();
   await expect(page.getByText('12 rijen')).toBeVisible();
   await expect(page.getByRole('rowheader', { name: 'Totaal (12)' })).toBeVisible();
   // De tabel schuift binnen haar kader, nooit de pagina.
   await paginaScrolltNiet(page);
 
   // Filter: één medewerker, in de URL.
-  await page.getByLabel('Medewerker').selectOption({ label: 'Alex Du Priez' });
+  await page.getByLabel('Medewerker').selectOption({ label: 'Alex De Paepe' });
   await expect(page).toHaveURL(/chauffeur=43/);
   await expect(page.getByText('1 rij', { exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Bart Claeys' })).toHaveCount(0);
@@ -97,7 +97,7 @@ test('catalogus, rapport, filter, leeg en de print-URL', async ({ page }) => {
   // Het blad zelf: kop, filters in woorden, wie afdrukt, en de lege zin.
   await page.goto(url.pathname + url.search);
   await expect(page.getByRole('heading', { name: 'Verlofsaldo', level: 1 })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Jaar 2026 · Medewerker: Alex Du Priez · Zoekterm: “bestaatniet”')).toBeVisible();
+  await expect(page.getByText('Jaar 2026 · Medewerker: Alex De Paepe · Zoekterm: “bestaatniet”')).toBeVisible();
   await expect(page.getByText(/Afgedrukt op \d{2}\/\d{2}\/\d{4} \d{2}:\d{2} door Jarno De Greve/)).toBeVisible();
   await expect(page.getByText('Geen gegevens voor deze periode.')).toBeVisible();
   // Altijd licht, ook al staat staf standaard op donker.
@@ -118,7 +118,7 @@ test('het blad toont alle rijen met de totaalrij', async ({ page }) => {
 test('telefoon: naam met sectie eronder en Budget, Opgenomen en Vrij zonder scrollen; breed: alle kolommen', async ({ page }) => {
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await page.goto('/rapporten/verlof/verlofsaldo?jaar=2026');
-  await expect(page.getByRole('cell', { name: /Alex Du Priez/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('cell', { name: /Alex De Paepe/ })).toBeVisible({ timeout: 15_000 });
   const koppen = page.getByRole('columnheader');
   const smal = (page.viewportSize()?.width ?? 0) < 768;
 
@@ -130,7 +130,7 @@ test('telefoon: naam met sectie eronder en Budget, Opgenomen en Vrij zonder scro
 
   // Geen eigen kolom Sectie: ze staat als tweede regel onder de naam.
   await expect(page.getByRole('columnheader', { name: 'Sectie' })).toHaveCount(0);
-  await expect(page.getByRole('cell', { name: 'Alex Du Priez Reguliere diensten' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Alex De Paepe Reguliere diensten' })).toBeVisible();
   // Korte kop in beeld, de volledige naam voor hulptechnologie.
   await expect(page.getByRole('button', { name: 'Opgenomen' })).toHaveText('Opgen.');
 
@@ -148,7 +148,7 @@ test('telefoon: naam met sectie eronder en Budget, Opgenomen en Vrij zonder scro
   await page.getByRole('button', { name: 'Vrij' }).click();
   await expect(koppen.nth(3)).toHaveAttribute('aria-sort', 'ascending');
   // Drie mensen staan op 0 vrij; wie bovenaan staat hangt van de aanlevering af.
-  await expect(page.getByRole('row').nth(1)).toContainText(/Carine De Smet|Diether Van Haute|Hans Vermeulen/);
+  await expect(page.getByRole('row').nth(1)).toContainText(/Carine De Smet|Dimitri Van Hecke|Hans Vermeulen/);
   await page.getByRole('button', { name: 'Vrij' }).click();
   await expect(koppen.nth(3)).toHaveAttribute('aria-sort', 'descending');
   await expect(page.getByRole('row').nth(1)).toContainText('Greet Lambrecht');
@@ -172,7 +172,7 @@ test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgor
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   await page.goto('/rapporten/verlof/verlofsaldo?jaar=2026');
-  await expect(page.getByRole('cell', { name: /Alex Du Priez/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('cell', { name: /Alex De Paepe/ })).toBeVisible({ timeout: 15_000 });
   // Standaardsortering (naam oplopend): geen parameter.
   expect(new URL(page.url()).searchParams.has('sorteer')).toBe(false);
   const standaard = namen(await schermKolom(page, 'Naam'));
@@ -191,7 +191,7 @@ test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgor
 
   // Herladen (= de gedeelde link openen) houdt dezelfde volgorde.
   await page.reload();
-  await expect(page.getByRole('cell', { name: /Alex Du Priez/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('cell', { name: /Alex De Paepe/ })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('columnheader', { name: 'Budget' })).toHaveAttribute('aria-sort', 'descending');
   expect(namen(await schermKolom(page, 'Naam'))).toEqual(namen(aflopend));
 
@@ -208,7 +208,7 @@ test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgor
   expect(csvNamen).toEqual(namen(aflopend));
 
   // Filters wissen laat de sortering staan (ze is geen filter).
-  await page.getByLabel('Medewerker').selectOption({ label: 'Alex Du Priez' });
+  await page.getByLabel('Medewerker').selectOption({ label: 'Alex De Paepe' });
   await expect(page).toHaveURL(/chauffeur=43/);
   await page.getByRole('button', { name: 'Meer acties' }).click();
   await page.getByRole('menuitem', { name: 'Filters wissen' }).click();
@@ -230,7 +230,7 @@ test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgor
 
   // Een onbekende kolom: gewoon de standaard, geen fout.
   await page.goto('/rapporten/verlof/verlofsaldo?jaar=2026&sorteer=-bestaatniet');
-  await expect(page.getByRole('cell', { name: /Alex Du Priez/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('cell', { name: /Alex De Paepe/ })).toBeVisible({ timeout: 15_000 });
   expect(namen(await schermKolom(page, 'Naam'))).toEqual(standaard);
 
   // Het blad zelf, in dezelfde volgorde.
@@ -268,7 +268,7 @@ test('een bestaand printblad opent zijn eigen print-URL na het kiezen van de par
   await page.getByRole('button', { name: /Verlofjaar per chauffeur/ }).click();
   const verlof = page.getByRole('dialog', { name: 'Verlofjaar per chauffeur' });
   await expect(verlof.getByRole('button', { name: 'Afdrukken' })).toBeDisabled();
-  await verlof.getByLabel('Medewerker').selectOption({ label: 'Alex Du Priez' });
+  await verlof.getByLabel('Medewerker').selectOption({ label: 'Alex De Paepe' });
   await verlof.getByLabel('Jaar').selectOption('2026');
   await verlof.getByRole('button', { name: 'Afdrukken' }).click();
   expect((await geopend(page))[1]).toMatch(/\?print-verlof-driver=43&print-verlof-jaar=2026$/);
@@ -295,11 +295,11 @@ test('ziekte in kalenderdagen: standaard dit jaar, chauffeurfilter, totaalrij en
   await expect(page.getByText('4 rijen')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('row', { name: /Totaal \(4\)\s*6\s*59/ })).toBeVisible();
   // Standaardsortering: meeste kalenderdagen eerst.
-  await expect(page.getByRole('row').nth(1)).toContainText('Diether Van Haute');
+  await expect(page.getByRole('row').nth(1)).toContainText('Dimitri Van Hecke');
 
   if (smal) {
     // Personeelsnummer onder de naam; meldingen, dagen en langste periode zonder scrollen, de datum erachter.
-    await expect(page.getByRole('cell', { name: 'Diether Van Haute VHB-044' })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'Dimitri Van Hecke VHB-044' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Kalenderdagen' })).toHaveText('Dagen');
     const binnenKader = await page.evaluate(() => {
       const kader = document.querySelector('table')!.parentElement!.getBoundingClientRect();
@@ -314,7 +314,7 @@ test('ziekte in kalenderdagen: standaard dit jaar, chauffeurfilter, totaalrij en
   }
   await paginaScrolltNiet(page);
 
-  await page.getByLabel('Chauffeur', { exact: true }).selectOption({ label: 'Alex Du Priez' });
+  await page.getByLabel('Chauffeur', { exact: true }).selectOption({ label: 'Alex De Paepe' });
   await expect(page).toHaveURL(/chauffeur=43/);
   await expect(page.getByText('1 rij', { exact: true })).toBeVisible();
 
@@ -339,7 +339,7 @@ test('verlofbezetting: het vinkje "alleen boven de limiet" staat in de URL, op h
   await expect(page.getByRole('heading', { name: 'Verlofbezetting per dag', level: 1 })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('31 rijen')).toBeVisible();
   await expect(page.getByRole('cell', { name: smal ? '01/08/2026 za' : '01/08/2026' })).toBeVisible();
-  if (!smal) await expect(page.getByRole('cell', { name: 'Alex Du Priez, Dirk Maes, Els Goossens, Bart Claeys (flexi, telt niet mee)' })).toBeVisible();
+  if (!smal) await expect(page.getByRole('cell', { name: 'Alex De Paepe, Dirk Maes, Els Goossens, Bart Claeys (flexi, telt niet mee)' })).toBeVisible();
 
   const vinkje = page.getByRole('button', { name: 'Alleen boven de limiet' });
   await expect(vinkje).toHaveAttribute('aria-pressed', 'false');
@@ -591,7 +591,7 @@ test('planningsrapport: diensten per dag met delen en uren, zonder bus, en hele 
   }
 
   // Filter op chauffeur, in de URL; de print-URL draagt dezelfde periode.
-  await page.getByLabel('Chauffeur', { exact: true }).selectOption({ label: 'Alex Du Priez' });
+  await page.getByLabel('Chauffeur', { exact: true }).selectOption({ label: 'Alex De Paepe' });
   await expect(page).toHaveURL(/chauffeur=43/);
   await expect(page.getByText('4 rijen')).toBeVisible();
   await page.getByRole('button', { name: 'Afdrukken' }).click();
@@ -689,7 +689,7 @@ test('kop en eerste kolom op één lijn', async ({ browser, baseURL }, info) => 
       const page = await context.newPage();
       await seed(page, { user: ADMIN, view: 'rapporten' });
       await page.goto('/rapporten/verlof/verlofsaldo?jaar=2026');
-      await expect(page.getByRole('cell', { name: /Alex Du Priez/ })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('cell', { name: /Alex De Paepe/ })).toBeVisible({ timeout: 15_000 });
       await page.evaluate(() => document.fonts.ready);
       const m = await page.evaluate(() => {
         const px = (v: string) => parseFloat(v) || 0;

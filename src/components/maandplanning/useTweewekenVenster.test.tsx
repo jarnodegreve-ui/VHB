@@ -18,7 +18,7 @@ import { cacheRegel, GEEN_VERBINDING, leesOnthoudenMaand, maandSleutel, useImpor
  * import, zoals ze tot 09-10 in CapacityView.tsx stonden. Vaste klok:
  * woensdag 14/10/2026, dus de lopende week begint op maandag 12/10.
  */
-const bord = (month: string): MonthPlanning => ({ month, dates: [`${month}-01`], drivers: [{ id: '7', name: 'Rudy Dhaenens' }], cells: {} });
+const bord = (month: string): MonthPlanning => ({ month, dates: [`${month}-01`], drivers: [{ id: '7', name: 'Rudy Declercq' }], cells: {} });
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }); };
 const dagen = (vanaf: string, n = 14) => Array.from({ length: n }, (_, i) => {
   const d = new Date(`${vanaf}T00:00:00`);
@@ -351,7 +351,7 @@ describe('useMaandLaden', () => {
 describe('useMaandLaden: het geheugen van de Maandplanning', () => {
   /** Het bord van een maand in versie `v`: één cel met een code die de versie draagt. */
   const versie = (month: string, v: number): MonthPlanning => ({
-    month, dates: [`${month}-01`], drivers: [{ id: '7', name: 'Rudy Dhaenens' }],
+    month, dates: [`${month}-01`], drivers: [{ id: '7', name: 'Rudy Declercq' }],
     cells: { 7: { [`${month}-01`]: { code: `${v}101`, kind: 'service', label: '', segments: [] } } },
   });
   const opslag = new Map<string, string>();

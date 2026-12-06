@@ -139,8 +139,8 @@ describe('applySwapsToPlanningRows, code-diensten', () => {
 });
 
 /**
- * De gemiste ruilen bij naam (06-11): een handmatige wissel (Bianca → Roeland,
- * dienst 2101) werd twee minuten later overschreven door een Excel-import die
+ * De gemiste ruilen bij naam (06-11): een handmatige wissel (dienst 2101,
+ * van de ene chauffeur naar de andere) werd twee minuten later overschreven door een Excel-import die
  * de dienst bij een derde had. De replay telde hem stil als "niet toepasbaar";
  * nu zegt hij wélke ruil en bij wie de dienst dan staat, getoetst op het
  * eindbeeld (een ketting die de dienst alsnog bij de ontvanger brengt, is
@@ -148,24 +148,24 @@ describe('applySwapsToPlanningRows, code-diensten', () => {
  */
 describe('applySwapsToPlanningRows, gemiste ruilen bij naam (06-11)', () => {
   const DAG = '2026-11-16';
-  const biancaNaarRoeland = { requesterId: '3', targetDriverId: '4', swapType: 'overname' as const, shiftDate: DAG, shiftLine: '2101' };
+  const overname2101 = { requesterId: '3', targetDriverId: '4', swapType: 'overname' as const, shiftDate: DAG, shiftLine: '2101' };
 
   it('de dienst staat in de Excel bij een derde: de ruil wordt genoemd, met die derde erbij', () => {
     const rijen = [{ date: DAG, line: '2101', driverId: '7' }, { date: DAG, line: '2101', driverId: '7' }];
-    const res = applySwapsToPlanningRows(rijen, [biancaNaarRoeland]);
-    expect(res).toEqual({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [{ ruil: biancaNaarRoeland, been: 'aangeboden', dienstBij: ['7'] }] });
+    const res = applySwapsToPlanningRows(rijen, [overname2101]);
+    expect(res).toEqual({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [{ ruil: overname2101, been: 'aangeboden', dienstBij: ['7'] }] });
     expect(rijen.every((r) => r.driverId === '7')).toBe(true);
   });
 
   it('de dienst staat die dag bij niemand in de Excel: genoemd, zonder derde', () => {
-    const res = applySwapsToPlanningRows([{ date: DAG, line: '14', driverId: '7' }], [biancaNaarRoeland]);
-    expect(res.nietToepasbaar).toEqual([{ ruil: biancaNaarRoeland, been: 'aangeboden', dienstBij: [] }]);
+    const res = applySwapsToPlanningRows([{ date: DAG, line: '14', driverId: '7' }], [overname2101]);
+    expect(res.nietToepasbaar).toEqual([{ ruil: overname2101, been: 'aangeboden', dienstBij: [] }]);
   });
 
   it('een latere ruil brengt de dienst alsnog bij de ontvanger: overgeslagen, maar niets te melden', () => {
     const rijen = [{ date: DAG, line: '2101', driverId: '7' }];
     const res = applySwapsToPlanningRows(rijen, [
-      biancaNaarRoeland,
+      overname2101,
       { requesterId: '7', targetDriverId: '4', swapType: 'overname' as const, shiftDate: DAG, shiftLine: '2101' },
     ]);
     expect(res).toEqual({ applied: 1, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [] });
@@ -175,7 +175,7 @@ describe('applySwapsToPlanningRows, gemiste ruilen bij naam (06-11)', () => {
   it('ketting A naar B, daarna B naar C, de Excel al bij C: de laatste schakel beslist, niets te melden', () => {
     const rijen = [{ date: DAG, line: '2101', driverId: '7' }];
     const res = applySwapsToPlanningRows(rijen, [
-      biancaNaarRoeland,
+      overname2101,
       { requesterId: '4', targetDriverId: '7', swapType: 'overname' as const, shiftDate: DAG, shiftLine: '2101' },
     ]);
     expect(res).toEqual({ applied: 0, skipped: 1, alVerwerkt: 1, opBord: 0, nietToepasbaar: [] });
@@ -183,12 +183,12 @@ describe('applySwapsToPlanningRows, gemiste ruilen bij naam (06-11)', () => {
 
   it('ketting waarvan de laatste schakel niet klopt: alleen die schakel wordt genoemd', () => {
     const doorgeven = { requesterId: '4', targetDriverId: '8', swapType: 'overname' as const, shiftDate: DAG, shiftLine: '2101' };
-    const res = applySwapsToPlanningRows([{ date: DAG, line: '2101', driverId: '7' }], [biancaNaarRoeland, doorgeven]);
+    const res = applySwapsToPlanningRows([{ date: DAG, line: '2101', driverId: '7' }], [overname2101, doorgeven]);
     expect(res.nietToepasbaar).toEqual([{ ruil: doorgeven, been: 'aangeboden', dienstBij: ['7'] }]);
   });
 
   it('1-op-1 op één dag: het terugbeen komt terug, het aangeboden been staat bij een derde: dat been wordt genoemd', () => {
-    const ruil = { ...biancaNaarRoeland, swapType: 'ruil' as const, returnDate: DAG, returnCode: '14' };
+    const ruil = { ...overname2101, swapType: 'ruil' as const, returnDate: DAG, returnCode: '14' };
     const rijen = [{ date: DAG, line: '2101', driverId: '7' }, { date: DAG, line: '14', driverId: '4' }];
     const res = applySwapsToPlanningRows(rijen, [ruil]);
     // Telt als doorgevoerd (het terugbeen verhuisde), maar 2101 staat bij 7.
@@ -197,33 +197,33 @@ describe('applySwapsToPlanningRows, gemiste ruilen bij naam (06-11)', () => {
   });
 
   it('1-op-1: het aangeboden been staat al bij de ontvanger, de terugdienst bij een derde: het terugbeen wordt genoemd', () => {
-    const ruil = { ...biancaNaarRoeland, swapType: 'ruil' as const, returnDate: DAG, returnCode: '14' };
+    const ruil = { ...overname2101, swapType: 'ruil' as const, returnDate: DAG, returnCode: '14' };
     const res = applySwapsToPlanningRows([{ date: DAG, line: '2101', driverId: '4' }, { date: DAG, line: '14', driverId: '9' }], [ruil]);
     expect(res).toEqual({ applied: 0, skipped: 0, alVerwerkt: 1, opBord: 0, nietToepasbaar: [{ ruil, been: 'terug', dienstBij: ['9'] }] });
   });
 
   it('een been dat een code-dienst is, wordt nooit op rijen getoetst; het andere been wel', () => {
     const isCode = (line: unknown) => String(line ?? '').toLowerCase().startsWith('eek');
-    const ruil = { ...biancaNaarRoeland, swapType: 'ruil' as const, shiftLine: 'EEK6', returnDate: DAG, returnCode: '14' };
+    const ruil = { ...overname2101, swapType: 'ruil' as const, shiftLine: 'EEK6', returnDate: DAG, returnCode: '14' };
     const res = applySwapsToPlanningRows([{ date: DAG, line: '14', driverId: '9' }], [ruil], isCode);
     expect(res.nietToepasbaar).toEqual([{ ruil, been: 'terug', dienstBij: ['9'] }]);
   });
 
   it('een dag zonder enige rij (gat in de matrix) wordt niet gemeld', () => {
     const rijen = [{ date: '2026-11-10', line: '14', driverId: '7' }, { date: '2026-11-20', line: '14', driverId: '7' }];
-    const res = applySwapsToPlanningRows(rijen, [biancaNaarRoeland]);
+    const res = applySwapsToPlanningRows(rijen, [overname2101]);
     expect(res.nietToepasbaar).toEqual([]);
   });
 
   it('een dag buiten de heropgebouwde rijen is niet "bij niemand": niets te melden', () => {
-    const res = applySwapsToPlanningRows([{ date: '2026-12-01', line: '2101', driverId: '7' }], [biancaNaarRoeland]);
+    const res = applySwapsToPlanningRows([{ date: '2026-12-01', line: '2101', driverId: '7' }], [overname2101]);
     expect(res).toEqual({ applied: 0, skipped: 1, alVerwerkt: 0, opBord: 0, nietToepasbaar: [] });
   });
 
   it('1-op-1 met de aangeboden dienst buiten de periode: het terugbeen wordt getoetst, bij de gever', () => {
     // Periode-import november: alleen de terugdienst (14 op 16/11) ligt erin,
     // en die staat in de Excel bij een derde in plaats van bij de gever.
-    const ruil = { ...biancaNaarRoeland, swapType: 'ruil' as const, shiftDate: '2026-10-30', shiftLine: '12', returnDate: DAG, returnCode: '14' };
+    const ruil = { ...overname2101, swapType: 'ruil' as const, shiftDate: '2026-10-30', shiftLine: '12', returnDate: DAG, returnCode: '14' };
     const res = applySwapsToPlanningRows([{ date: DAG, line: '14', driverId: '9' }], [ruil]);
     expect(res.nietToepasbaar).toEqual([{ ruil, been: 'terug', dienstBij: ['9'] }]);
   });

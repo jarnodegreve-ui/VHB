@@ -465,8 +465,8 @@ export const isTakeoverCode = (code?: string | null) =>
 /**
  * De planning-matrixcode per chauffeur-id voor één dag ('vrij', 'bv', '4101', …).
  * Naam-matching identiek aan buildPlanningFromMatrix/month-planning: strikt
- * genormaliseerd én volgorde-onafhankelijk ('Duysburgh Pascal' = 'Pascal
- * Duysburgh'), anders vallen accent- en omgekeerde namen stil weg.
+ * genormaliseerd én volgorde-onafhankelijk ('Dumoulin Pascal' = 'Pascal
+ * Dumoulin'), anders vallen accent- en omgekeerde namen stil weg.
  */
 export const matrixCodesForDate = (
   rows: Array<Pick<PlanningMatrixRow, "source_date" | "assignments">>,
