@@ -25,6 +25,7 @@ import { VOERTUIG_VERVAL_LABEL, voertuigNaam } from "../../shared/schemas/techni
 import { heeftRol, isTechnieker } from "../../shared/toegang.js";
 import { verstuurRoosterMeldingen } from "./planningHeropbouw.js";
 import { bewaakTweedeStapVeilig, leesTweedeStapCijfer } from "./tweedeStapBewaking.js";
+import { markeer } from "./serverTiming.js";
 import { berekenDekkingsGaten, berekenCoverageAdvies } from "./coverageRoutes.js";
 import { invalidateUsersCache } from "./userCache.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
@@ -396,13 +397,19 @@ export function mountCronRoutes(app: express.Express) {
       // planners en admins nakijken (api/_lib/tweedeStapBewaking.ts). Na de
       // roostermeldingen, met een eigen hartslag, en ze gooit nooit: het
       // antwoord en de status van de roostermeldingen blijven wat ze waren.
-      const tweedeStap = await bewaakTweedeStapVeilig();
+      // De tussentijden (07-12) splitsen de `[traag]`-regel van deze cron:
+      // meldingen, dan de gebruikerslijst, de factoren en de stand.
+      markeer(res, "meldingen");
+      const tweedeStap = await bewaakTweedeStapVeilig({ stap: (naam) => markeer(res, naam) });
+      markeer(res, "stand");
       res.json({ success: true, ...uit, tweedeStap: tweedeStap?.status ?? "mislukt" });
     } catch (err) {
       console.error("Rooster-meldingen versturen is mislukt.", err);
       // Ook als de roostermeldingen stranden loopt de bewaking: een storing
       // daar mag ze niet stilleggen.
-      await bewaakTweedeStapVeilig();
+      markeer(res, "meldingen");
+      await bewaakTweedeStapVeilig({ stap: (naam) => markeer(res, naam) });
+      markeer(res, "stand");
       res.status(500).json({ error: "Rooster-meldingen versturen is mislukt." });
     }
   });

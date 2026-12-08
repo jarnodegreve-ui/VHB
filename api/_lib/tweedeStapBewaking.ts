@@ -29,6 +29,12 @@ export const TWEEDE_STAP_STAND_KEY = "tweede_stap_stand";
 const STAND_VERVERS_MS = 60 * 60 * 1000;
 /** Ouder dan dit leest het weekoverzicht de stand niet meer als waarheid. */
 const STAND_GELDIG_MS = 24 * 60 * 60 * 1000;
+/** Zoveel accounts leest één ronde tegelijk bij Supabase Auth. */
+const TEGELIJK = 8;
+
+/** Tussentijden van één ronde: de cron geeft ze door aan de `[traag]`-regel
+ *  (api/_lib/serverTiming.ts), zodat een trage ronde zegt welke stap het was. */
+export type TweedeStapOpties = { stap?: (naam: "gebruikers" | "factoren") => void };
 
 export type TweedeStapStand = {
   versie: 1;
@@ -158,28 +164,36 @@ export type TweedeStapUitkomst = {
  * Eén ronde van de bewaking. Gooit alleen als de gebruikerslijst of de stand
  * niet te lezen is; een mislukte lezing van één account telt als `onleesbaar`.
  */
-export const bewaakTweedeStap = async (): Promise<TweedeStapUitkomst> => {
-  if (!supabaseAdmin) return { status: "geen-service-role", accounts: 0, onleesbaar: 0, nieuw: 0 };
+export const bewaakTweedeStap = async (opties: TweedeStapOpties = {}): Promise<TweedeStapUitkomst> => {
+  const auth = supabaseAdmin;
+  if (!auth) return { status: "geen-service-role", accounts: 0, onleesbaar: 0, nieuw: 0 };
   const users = (await getUsersData()) as AppUserIntern[];
+  opties.stap?.("gebruikers");
   const staf = users.filter((u) => isActieveStaf(u) && Boolean(u.authId));
 
-  const lezingen: TweedeStapLezing[] = [];
-  let onleesbaar = 0;
-  for (const u of staf) {
+  const leesAccount = async (u: AppUserIntern): Promise<TweedeStapLezing> => {
     const basis = { id: String(u.id), naam: String(u.name ?? "Onbekend"), rol: ROL_LABEL[u.role] ?? String(u.role), authId: String(u.authId) };
     try {
-      const { data, error } = await supabaseAdmin.auth.admin.mfa.listFactors({ userId: basis.authId });
+      const { data, error } = await auth.auth.admin.mfa.listFactors({ userId: basis.authId });
       if (error) throw error;
       const bevestigd = ((data?.factors ?? []) as Array<{ id: string; status?: string; updated_at?: string; created_at?: string }>)
         .filter((f) => f.status === "verified")
         .map((f) => ({ id: String(f.id), bevestigdOp: f.updated_at ?? f.created_at ?? null }));
-      lezingen.push({ ...basis, factoren: bevestigd });
+      return { ...basis, factoren: bevestigd };
     } catch (err: any) {
-      onleesbaar += 1;
       console.error(`[tweede-stap] factoren van account ${basis.id} niet gelezen:`, err?.message ?? err);
-      lezingen.push({ ...basis, factoren: null });
+      return { ...basis, factoren: null };
     }
+  };
+  // In groepjes tegelijk (07-12), niet één na één: elke lezing is een eigen
+  // aanvraag bij Supabase Auth en deze stap loopt om de vijf minuten mee met
+  // de roostermeldingen. De volgorde van de accounts blijft die van de lijst.
+  const lezingen: TweedeStapLezing[] = [];
+  for (let i = 0; i < staf.length; i += TEGELIJK) {
+    lezingen.push(...(await Promise.all(staf.slice(i, i + TEGELIJK).map(leesAccount))));
   }
+  const onleesbaar = lezingen.filter((l) => l.factoren === null).length;
+  opties.stap?.("factoren");
 
   const ruw = await getAppSetting(TWEEDE_STAP_STAND_KEY);
   const vorige = leesTweedeStapStand(ruw);
@@ -228,9 +242,9 @@ export const bewaakTweedeStap = async (): Promise<TweedeStapUitkomst> => {
 
 /** Dezelfde ronde als stap van een cron: gooit nooit. Of ze nog loopt, zegt
  *  het moment in de stand (zie tweedeStapCijfer), geen eigen hartslag. */
-export const bewaakTweedeStapVeilig = async (): Promise<TweedeStapUitkomst | null> => {
+export const bewaakTweedeStapVeilig = async (opties: TweedeStapOpties = {}): Promise<TweedeStapUitkomst | null> => {
   try {
-    return await bewaakTweedeStap();
+    return await bewaakTweedeStap(opties);
   } catch (err: any) {
     console.error("[tweede-stap] bewaking mislukt:", err?.message ?? err);
     return null;

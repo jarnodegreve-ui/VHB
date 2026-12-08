@@ -7,14 +7,15 @@ en wat moet ik doen als dat niet klopt (DMARC). Zonder DMARC kan iedereen een
 mail sturen die van `noreply@vhbportaal.com` lijkt te komen, en wegen Gmail en
 Outlook het domein lager (sneller in de spam).
 
-## Stand op 05-11-2026 (gemeten met `dig`)
+## Stand op 07-12-2026 (gemeten met `dig`)
 
 | Record | Stand |
 |---|---|
 | `resend._domainkey.vhbportaal.com` TXT (DKIM) | aanwezig, in orde |
 | `send.vhbportaal.com` TXT (SPF van het verzendsubdomein van Resend) | `v=spf1 include:amazonses.com ~all`, in orde (MX `feedback-smtp.eu-west-1.amazonses.com` voor de bounces) |
+| `noreply.vhbportaal.com` CNAME (tweede verzendweg van Resend, Forge) | `send.forge.rmta.net`, aangemaakt op 30-11; SPF en MX van dit subdomein komen via de CNAME van Resend |
 | `vhbportaal.com` TXT (SPF hoofddomein) | `v=spf1 include:amazonses.com -all`, gezet op 15-10 |
-| `_dmarc.vhbportaal.com` TXT (DMARC) | `v=DMARC1; p=none; pct=100; rua=mailto:re+wn4qkxgl4wg@dmarc.postmarkapp.com; sp=none; aspf=r;`, gezet op 15-10 (rapporteerstand, wekelijkse samenvatting via Postmark) |
+| `_dmarc.vhbportaal.com` TXT (DMARC) | `v=DMARC1; p=quarantine; pct=100; rua=mailto:re+wn4qkxgl4wg@dmarc.postmarkapp.com; sp=none; aspf=r;`, sinds 07-12 (van 15-10 tot dan `p=none`; wekelijkse samenvatting via Postmark) |
 | `vhbportaal.com` MX | geen: het domein ontvangt geen mail, een antwoord op noreply@ botst |
 
 DMARC slaagt via DKIM (de handtekening draagt `d=vhbportaal.com`) en via SPF in
@@ -22,6 +23,15 @@ de "relaxed" stand (envelop `send.vhbportaal.com` is een subdomein van het
 From-domein). SPF op het hoofddomein en DMARC voegen beleid toe, geen
 verzendrechten: Resend gebruikt `send.vhbportaal.com` als envelop, dus het
 `-all` op het hoofddomein vangt alleen vervalsingen.
+
+**Forge.** Resend heeft sinds 30-11 een tweede verzendweg klaarstaan (Forge, hun
+eigen mailservers), met `noreply.vhbportaal.com` als envelop. Dat is ook een
+subdomein van het From-domein, dus SPF blijft in de relaxed stand meetellen; de
+DKIM-handtekening hoort dezelfde te blijven. In de rapporten tot en met 06-12
+kwam alleen Amazon SES voor: of en wanneer Resend langs Forge verstuurt, is in
+de rapporten te zien aan een nieuwe bron. Staat die er, kijk dan na dat SPF en
+DKIM er ook in orde zijn. In een testmail zegt de kop `Return-Path` welke weg
+het was: `send.` is Amazon SES, `noreply.` is Forge.
 
 ## Wat wanneer gedaan is
 
@@ -31,23 +41,27 @@ verzendrechten: Resend gebruikt `send.vhbportaal.com` als envelop, dus het
   DMARC met `p=none` en `rua` naar de gratis DMARC-digest van Postmark,
   https://dmarc.postmarkapp.com). Dezelfde dag Custom SMTP in Supabase
   (Authentication › SMTP Settings) op Resend gezet en getest: werkt.
-- 05-11: opnieuw gemeten, stand hierboven. De aanscherping naar `p=quarantine`
-  die rond 29-10 gepland stond, is nog niet gebeurd.
+- 05-11: opnieuw gemeten. De aanscherping naar `p=quarantine` die rond 29-10
+  gepland stond, was toen nog niet gebeurd.
+- 30-11: het record `noreply` (CNAME naar `send.forge.rmta.net`) aangemaakt bij
+  de domeinbeheerder; Resend toont het als geverifieerd.
+- 07-12 (keuze Jarno): de rapporten van 22-11 tot 29-11 en van 29-11 tot 06-12
+  waren volledig in orde (17 en 28 mails, alleen Amazon SES, SPF en DKIM
+  allebei goed). DMARC op `p=quarantine` gezet, alleen `p` gewijzigd, en
+  nagemeten op de twee naamservers van het domein en op twee publieke.
 
-## Volgende stap: `p=quarantine` (actie Jarno)
+## Volgende stap: `p=reject` (actie Jarno)
 
-Voorwaarde uit het oorspronkelijke plan: twee weken Postmark-rapporten zonder
-onverwachte verzenders (alleen Amazon SES/Resend hoort erin voor te komen). Is
-dat zo, dan bij de domeinbeheerder het TXT-record op `_dmarc.vhbportaal.com`
-vervangen door hetzelfde record met alleen `p=none` gewijzigd in
-`p=quarantine`; `pct`, `rua`, `sp` en `aspf` blijven zoals ze staan:
+Mail die zich voordoet als `@vhbportaal.com` en niet klopt, gaat sinds 07-12
+naar de spam. De laatste stap is `p=reject`: dan weigert de ontvanger zo'n mail.
+Voorwaarde: enkele weken rapporten zonder één eigen mail die faalt, en als er
+intussen een bron van Forge in voorkomt, ook die volledig in orde. Dan bij de
+domeinbeheerder het TXT-record op `_dmarc.vhbportaal.com` vervangen door
+hetzelfde record met alleen `p=quarantine` gewijzigd in `p=reject`; `pct`,
+`rua`, `sp` en `aspf` blijven zoals ze staan.
 
-```
-v=DMARC1; p=quarantine; pct=100; rua=mailto:re+wn4qkxgl4wg@dmarc.postmarkapp.com; sp=none; aspf=r;
-```
-
-Daarna controleren (hieronder) en een testmail sturen. Blijven de rapporten
-schoon, dan is de laatste stap `p=reject`, met hetzelfde recept.
+Terugdraaien is `p` terug op de vorige waarde zetten; het record heeft een
+levensduur van 60 seconden, dus dat werkt binnen een minuut.
 
 ## Controleren
 

@@ -204,6 +204,49 @@ describe('twee-stapsverificatie van planners en admins', () => {
     expect(stand()!.bijgewerkt).toBe(eerste);
   });
 
+  it('leest de accounts in groepjes van acht tegelijk, elk account één keer', async () => {
+    for (let i = 0; i < 9; i += 1) {
+      mem.users.push({ id: `8${i}`, name: `Planner ${i}`, email: `planner${i}@vhb.be`, role: 'planner', isActive: true, authId: `auth-8${i}` });
+    }
+    let bezig = 0;
+    let piek = 0;
+    const mfa = (mem.supabaseAdmin as any).auth.admin.mfa;
+    const lees = mfa.listFactors;
+    mfa.listFactors = async (vraag: { userId: string }) => {
+      bezig += 1;
+      piek = Math.max(piek, bezig);
+      // Twee beurten wachten: één na één gelezen blijft de piek dan op 1.
+      await Promise.resolve();
+      await Promise.resolve();
+      bezig -= 1;
+      return lees(vraag);
+    };
+    factoren['auth-88'] = [{ id: 'f-88', status: 'verified' }];
+    leesFout.add('auth-83');
+
+    expect(await ronde()).toMatchObject({ success: true, tweedeStap: 'eerste-stand' });
+    // Elf accounts: een groep van acht en een van drie.
+    expect(piek).toBe(8);
+    expect(gelezen).toHaveLength(11);
+    expect(new Set(gelezen).size).toBe(11);
+    expect(Object.keys(stand()!.accounts)).toHaveLength(11);
+    // Elk antwoord hoort bij zijn eigen account, ook dat van de tweede groep.
+    expect(stand()!.accounts['88']).toEqual({ authId: 'auth-88', factoren: ['f-88'] });
+    expect(stand()!.accounts['83']).toEqual({ authId: 'auth-83', factoren: null });
+    expect(stand()!.accounts[planner().id]).toEqual({ authId: planner().authId, factoren: [] });
+  });
+
+  it('de cron noteert zijn tussentijden, zodat een trage ronde zegt welke stap het was', async () => {
+    const stappen = (kop: string | null) => (kop ?? '').split(',').map((deel) => deel.trim().split(';')[0]);
+    const metBewaking = await api('GET', '/api/cron/rooster-meldingen', CRON);
+    expect(stappen(metBewaking.headers.get('server-timing'))).toEqual(['app', 'meldingen', 'gebruikers', 'factoren', 'stand', 'route']);
+
+    // Zonder service-role leest de stap niets: alleen de twee van de cron zelf.
+    mem.supabaseAdmin = null;
+    const zonder = await api('GET', '/api/cron/rooster-meldingen', CRON);
+    expect(stappen(zonder.headers.get('server-timing'))).toEqual(['app', 'meldingen', 'stand', 'route']);
+  });
+
   it('strandt de roostermelding zelf, dan loopt deze stap toch', async () => {
     mem.appSettings.rooster_melding_wachtrij = { laatsteWijziging: new Date(Date.now() - 11 * 60 * 1000).toISOString(), basis: { '3': 'afdruk-van-vroeger' } };
     const push = await import('../../api/_lib/push.js');
