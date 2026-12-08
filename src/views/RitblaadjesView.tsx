@@ -29,7 +29,9 @@ const MAX_PDF_MB = 20;
 /**
  * Ritbladen per dienstregelingversie (13-10, keuzes Jarno). Eén kaart per
  * versie: de huidige bovenaan, dan "Vanaf dd/mm" (toekomstig, vooraf te
- * bekijken) en "Tot en met dd/mm" (de vorige, zolang haar versie bestaat).
+ * bekijken) en "Tot en met dd/mm" (de vorige, zolang haar versie bestaat;
+ * sinds 08-12 alleen voor planner en admin, een chauffeur of technieker ziet
+ * die kaart niet).
  * Een versie zonder eigen bundel zegt dat, met een knop naar de vorige
  * ritbladen. Een admin laadt per versie op; "Chauffeurs verwittigen" stuurt
  * de push mee of niet.
@@ -103,7 +105,8 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
   const canEdit = currentUser.role === 'admin';
   const canDelete = currentUser.role === 'admin';
   // Bestandsnaam, uploadmoment, uploader en grootte zijn beheerinfo: voor een
-  // chauffeur is alleen de knop Openen van belang (puntje Jarno 21-09).
+  // chauffeur is alleen de knop Openen van belang (puntje Jarno 21-09). Idem
+  // voor de kaarten van vorige dienstregelingen (08-12).
   const toonBestandsinfo = isStaf(currentUser.role);
 
   // Unmount-guard: fetchLijst kan nog lopen terwijl de gebruiker al
@@ -230,7 +233,10 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
   // bestaat. De jongste vorige staat er, de oudere komen vijf tegelijk achter
   // "Toon oudere" (Jarno 15-10: geen lijst die eindeloos aangroeit).
   const actueleRegels = useMemo(() => regels.filter((r) => r.versie?.status !== 'verlopen'), [regels]);
-  const verlopenRegels = useMemo(() => regels.filter((r) => r.versie?.status === 'verlopen'), [regels]);
+  // De kaart van een vorige dienstregeling is er alleen voor planner en admin
+  // (Jarno 08-12). `regels` blijft volledig: een versie zonder eigen bundel
+  // vindt haar vorige ritbladen daar (vorigeVoor), voor elke rol.
+  const verlopenRegels = useMemo(() => (toonBestandsinfo ? regels.filter((r) => r.versie?.status === 'verlopen') : []), [regels, toonBestandsinfo]);
   const vorigeKaarten = useToonMeer(verlopenRegels, { begin: 1, stap: 5 });
   const heeftBundel = regels.some((r) => r.bundel);
   // Zoeken per dienst kan zodra er voor vandaag een bundel is, of de vorige.

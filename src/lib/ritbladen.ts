@@ -3,7 +3,8 @@ import type { RitbladBundel, RitbladRegel, RitbladVersie, Ritbladen } from './ri
 
 /**
  * Ritbladen per dienstregelingversie (13-10, keuzes Jarno): de zuivere regels
- * van het scherm Ritbladen. De lezer en de types staan in ritbladenApi.ts
+ * van het scherm Ritbladen. De kaart van een vorige versie toont het scherm
+ * sinds 08-12 alleen aan planner en admin; de lijst zelf blijft volledig. De lezer en de types staan in ritbladenApi.ts
  * (warmup); dit bestand hoort alleen bij de Ritbladen-chunk. Geen zod.
  */
 export { haalRitbladen, ritbladenPad } from './ritbladenApi';
