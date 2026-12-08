@@ -30,8 +30,8 @@ const MAX_PDF_MB = 20;
  * Ritbladen per dienstregelingversie (13-10, keuzes Jarno). Eén kaart per
  * versie: de huidige bovenaan, dan "Vanaf dd/mm" (toekomstig, vooraf te
  * bekijken) en "Tot en met dd/mm" (de vorige, zolang haar versie bestaat;
- * sinds 08-12 alleen voor planner en admin, een chauffeur of technieker ziet
- * die kaart niet).
+ * sinds 08-12 alleen voor planner en admin, een chauffeur ziet die kaart
+ * niet).
  * Een versie zonder eigen bundel zegt dat, met een knop naar de vorige
  * ritbladen. Een admin laadt per versie op; "Chauffeurs verwittigen" stuurt
  * de push mee of niet.
@@ -238,7 +238,9 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
   // vindt haar vorige ritbladen daar (vorigeVoor), voor elke rol.
   const verlopenRegels = useMemo(() => (toonBestandsinfo ? regels.filter((r) => r.versie?.status === 'verlopen') : []), [regels, toonBestandsinfo]);
   const vorigeKaarten = useToonMeer(verlopenRegels, { begin: 1, stap: 5 });
-  const heeftBundel = regels.some((r) => r.bundel);
+  // Over de kaarten die deze rol ziet: de hint onderaan noemt de knop Openen,
+  // en die staat alleen op een kaart met een bundel.
+  const heeftBundel = [...actueleRegels, ...verlopenRegels].some((r) => r.bundel);
   // Zoeken per dienst kan zodra er voor vandaag een bundel is, of de vorige.
   const kanZoeken = Boolean(lijst && (lijst.bundel || lijst.vorige));
   const eersteRegel: RitbladRegel = regels[0] ?? { versie: null, bundel: null };

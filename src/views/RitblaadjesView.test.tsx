@@ -103,6 +103,8 @@ describe('Ritbladen per dienstregelingversie', () => {
     expect(screen.getByText('Vorige')).toBeTruthy();
   });
 
+  // De regel is "geen planner of admin". Een technieker heeft Ritbladen niet in
+  // zijn menu (src/app/routes.tsx); hij loopt hier mee als bewaker van die regel.
   it.each([['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER]])('%s: de huidige en de toekomstige, geen kaart van een vorige dienstregeling', async (_rol, gebruiker) => {
     mockApi();
     render(<RitblaadjesView currentUser={gebruiker} />);
@@ -139,6 +141,33 @@ describe('Ritbladen per dienstregelingversie', () => {
     // Ook de toekomstige zonder bundel wijst naar dezelfde vorige.
     const jan = within(screen.getByRole('region', { name: 'Vanaf 01/01/2027' }));
     expect(jan.getByRole('button', { name: 'Vorige ritbladen openen' })).toBeTruthy();
+  });
+
+  it('met een muis: de hint over de knop Openen staat er alleen als er voor deze rol een kaart met die knop is', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false, media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(),
+    }));
+    const hint = /Werkt de preview niet op je toestel/;
+    // Alleen de vorige versie heeft een bundel: een chauffeur heeft geen knop Openen, dus geen hint.
+    const zonderHuidige = { ...lijst(), bundel: null, vorige: { versie: SEP, bundel: bundel('sep') }, bundels: [{ versie: SEP, bundel: bundel('sep') }, { versie: NOV, bundel: null }, { versie: JAN, bundel: null }] };
+    mockApi({ lijst: zonderHuidige });
+    const chauffeur = render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    // De huidige en de toekomstige kaart dragen elk de knop naar de vorige.
+    expect(await screen.findAllByRole('button', { name: 'Vorige ritbladen openen' })).toHaveLength(2);
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Openen' })).toBeNull();
+    chauffeur.unmount();
+    // Een planner ziet op dezelfde lijst de kaart van de vorige, met Openen en dus met de hint.
+    const planner = render(<RitblaadjesView currentUser={PLANNER} />);
+    await screen.findByRole('region', { name: 'Tot en met 08/11/2026' });
+    expect(screen.getByText(hint)).toBeTruthy();
+    planner.unmount();
+    // Met een eigen bundel voor vandaag heeft ook de chauffeur de knop en de hint.
+    mockApi();
+    render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    await screen.findByRole('region', { name: 'Huidige ritbladen' });
+    expect(screen.getByText(hint)).toBeTruthy();
   });
 
   it('"Toon oudere" onder de vorige ritbladen is er voor staf, niet voor een chauffeur', async () => {
