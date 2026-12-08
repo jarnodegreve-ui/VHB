@@ -25,17 +25,21 @@ import { RitblaadjesView } from './RitblaadjesView';
  * Ritbladen per dienstregelingversie (13-10, keuzes Jarno): één kaart per
  * versie, een toekomstige bundel vooraf te openen, de vorige zolang haar
  * versie bestaat, "nog geen ritbladen" met een knop naar de vorige, en de
- * upload per versie met de schakelaar voor de push.
+ * upload per versie met de schakelaar voor de push. Sinds 08-12 staat de
+ * kaart van een vorige versie er alleen voor planner en admin.
  */
 const PDF = (naam: string, token = 'vers') => `https://test.supabase.co/storage/v1/object/sign/ritblaadjes/${naam}.pdf?token=${token}`;
 const CHAUFFEUR = { id: 'test-chauffeur', name: 'Test Chauffeur', role: 'chauffeur' } as User;
 const ADMIN = { id: 'test-admin', name: 'Test Admin', role: 'admin' } as User;
+const PLANNER = { id: 'test-planner', name: 'Test Planner', role: 'planner' } as User;
+const TECHNIEKER = { id: 'test-technieker', name: 'Test Technieker', role: 'technieker' } as User;
 const VANDAAG = '2026-11-20';
 
 const versie = (id: string, geldigVanaf: string, status: 'verlopen' | 'huidig' | 'toekomstig', geldigTot: string | null, naam: string | null = null) => ({ id, naam, geldigVanaf, geldigTot, status });
 const bundel = (naam: string) => ({ filename: `${naam}.pdf`, storagePath: `${naam}.pdf`, uploadedAt: '2026-09-01T08:00:00Z', uploadedBy: 'Jarno', sizeBytes: 2048, dienstregelingId: naam, url: PDF(naam) });
 const SEP = versie('v-sep', '2026-09-01', 'verlopen', '2026-11-08', 'September 2026');
 const NOV = versie('v-nov', '2026-11-09', 'huidig', '2026-12-31');
+const JUN = versie('v-jun', '2026-06-01', 'verlopen', '2026-08-31');
 const JAN = versie('v-jan', '2027-01-01', 'toekomstig', null, 'Januari 2027');
 
 const lijst = (opties: { jan?: boolean } = {}) => ({
@@ -87,9 +91,9 @@ afterEach(() => {
 });
 
 describe('Ritbladen per dienstregelingversie', () => {
-  it('toont een kaart per versie: de huidige eerst, dan de toekomstige, dan de vorige', async () => {
+  it.each([['planner', PLANNER], ['admin', ADMIN]])('%s: een kaart per versie, de huidige eerst, dan de toekomstige, dan de vorige', async (_rol, gebruiker) => {
     mockApi();
-    render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    render(<RitblaadjesView currentUser={gebruiker} />);
     const kaarten = await screen.findAllByRole('region');
     const titels = kaarten.map((k) => k.getAttribute('aria-label'));
     expect(titels).toEqual(['Ritblad per dienst', 'Huidige ritbladen', 'Vanaf 01/01/2027', 'Tot en met 08/11/2026']);
@@ -97,12 +101,89 @@ describe('Ritbladen per dienstregelingversie', () => {
     expect(screen.getByText('Nu geldig')).toBeTruthy();
     expect(screen.getByText('Toekomstig')).toBeTruthy();
     expect(screen.getByText('Vorige')).toBeTruthy();
+  });
+
+  // De regel is "geen planner of admin". Een technieker heeft Ritbladen niet in
+  // zijn menu (src/app/routes.tsx); hij loopt hier mee als bewaker van die regel.
+  it.each([['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER]])('%s: de huidige en de toekomstige, geen kaart van een vorige dienstregeling', async (_rol, gebruiker) => {
+    mockApi();
+    render(<RitblaadjesView currentUser={gebruiker} />);
+    const kaarten = await screen.findAllByRole('region');
+    const titels = kaarten.map((k) => k.getAttribute('aria-label'));
+    expect(titels).toEqual(['Ritblad per dienst', 'Huidige ritbladen', 'Vanaf 01/01/2027']);
+    expect(screen.getByText('Nu geldig')).toBeTruthy();
+    expect(screen.getByText('Toekomstig')).toBeTruthy();
+    expect(screen.queryByText('Vorige')).toBeNull();
+    expect(screen.queryByText(/Tot en met/)).toBeNull();
     // Beheerinfo (bestand, uploader) is niets voor een chauffeur.
     expect(screen.queryByText(/door Jarno/)).toBeNull();
-    // De lijst staat als offline-kopie klaar, zonder tokens.
+    // De lijst staat als offline-kopie klaar, zonder tokens, en volledig: een
+    // versie zonder eigen bundel zoekt haar vorige daar.
     const bewaard = localStorage.getItem('vhb-ritbladen-lijst')!;
     expect(bewaard).not.toContain('token=');
     expect(JSON.parse(bewaard).bundels[1].bundel.url).toBe(PDF('nov').split('?')[0]);
+    expect(JSON.parse(bewaard).bundels).toHaveLength(3);
+  });
+
+  it.each([['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER]])('%s: heeft de huidige dienstregeling nog geen ritbladen, dan opent de knop de vorige, zonder kaart van die vorige', async (_rol, gebruiker) => {
+    // Het echte geval na een wissel: de nieuwe versie geldt al, haar bundel is
+    // er nog niet. De chauffeur mag dan niet zonder blad vallen.
+    const zonderHuidige = { ...lijst(), bundel: null, vorige: { versie: SEP, bundel: bundel('sep') }, bundels: [{ versie: SEP, bundel: bundel('sep') }, { versie: NOV, bundel: null }, { versie: JAN, bundel: null }] };
+    mockApi({ lijst: zonderHuidige, meta: (datum) => ({ ...bundel('sep'), url: PDF('sep', `voor-${datum ?? 'vandaag'}`) }) });
+    render(<RitblaadjesView currentUser={gebruiker} />);
+    const huidig = within(await screen.findByRole('region', { name: 'Huidige ritbladen' }));
+    expect(huidig.getByText(/Nog geen ritbladen voor deze dienstregeling\. Tot ze er zijn, kan je de vorige ritbladen bekijken\./)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Tot en met 08/11/2026' })).toBeNull();
+    fireEvent.click(huidig.getByRole('button', { name: 'Vorige ritbladen openen' }));
+    // De vorige opent op haar laatste dag, met een verse link.
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith('/api/ritblaadje?datum=2026-11-08', { cache: 'no-store' }));
+    await waitFor(() => expect(openPdfMock).toHaveBeenCalledWith(PDF('sep', 'voor-2026-11-08')));
+    // Ook de toekomstige zonder bundel wijst naar dezelfde vorige.
+    const jan = within(screen.getByRole('region', { name: 'Vanaf 01/01/2027' }));
+    expect(jan.getByRole('button', { name: 'Vorige ritbladen openen' })).toBeTruthy();
+  });
+
+  it('met een muis: de hint over de knop Openen staat er alleen als er voor deze rol een kaart met die knop is', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false, media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(),
+    }));
+    const hint = /Werkt de preview niet op je toestel/;
+    // Alleen de vorige versie heeft een bundel: een chauffeur heeft geen knop Openen, dus geen hint.
+    const zonderHuidige = { ...lijst(), bundel: null, vorige: { versie: SEP, bundel: bundel('sep') }, bundels: [{ versie: SEP, bundel: bundel('sep') }, { versie: NOV, bundel: null }, { versie: JAN, bundel: null }] };
+    mockApi({ lijst: zonderHuidige });
+    const chauffeur = render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    // De huidige en de toekomstige kaart dragen elk de knop naar de vorige.
+    expect(await screen.findAllByRole('button', { name: 'Vorige ritbladen openen' })).toHaveLength(2);
+    expect(screen.queryByText(hint)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Openen' })).toBeNull();
+    chauffeur.unmount();
+    // Een planner ziet op dezelfde lijst de kaart van de vorige, met Openen en dus met de hint.
+    const planner = render(<RitblaadjesView currentUser={PLANNER} />);
+    await screen.findByRole('region', { name: 'Tot en met 08/11/2026' });
+    expect(screen.getByText(hint)).toBeTruthy();
+    planner.unmount();
+    // Met een eigen bundel voor vandaag heeft ook de chauffeur de knop en de hint.
+    mockApi();
+    render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    await screen.findByRole('region', { name: 'Huidige ritbladen' });
+    expect(screen.getByText(hint)).toBeTruthy();
+  });
+
+  it('"Toon oudere" onder de vorige ritbladen is er voor staf, niet voor een chauffeur', async () => {
+    const tweeVorige = { ...lijst(), bundels: [{ versie: JUN, bundel: bundel('jun') }, ...lijst().bundels] };
+    mockApi({ lijst: tweeVorige });
+    const staf = render(<RitblaadjesView currentUser={PLANNER} />);
+    await screen.findByRole('region', { name: 'Tot en met 08/11/2026' });
+    // De jongste vorige staat er, de oudere achter de knop.
+    expect(screen.queryByRole('region', { name: 'Tot en met 31/08/2026' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Toon 1 oudere/ }));
+    expect(await screen.findByRole('region', { name: 'Tot en met 31/08/2026' })).toBeTruthy();
+    staf.unmount();
+    render(<RitblaadjesView currentUser={CHAUFFEUR} />);
+    await screen.findByRole('region', { name: 'Huidige ritbladen' });
+    expect(screen.queryByRole('button', { name: /oudere/ })).toBeNull();
+    expect(screen.queryByText(/Tot en met/)).toBeNull();
   });
 
   it('een versie zonder bundel zegt dat, met een knop naar de vorige ritbladen; Openen vraagt per versie een verse link voor haar dag', async () => {
@@ -114,8 +195,12 @@ describe('Ritbladen per dienstregelingversie', () => {
     fireEvent.click(jan.getByRole('button', { name: 'Vorige ritbladen openen' }));
     await waitFor(() => expect(openPdfMock).toHaveBeenCalledWith(PDF('nov', 'voor-vandaag')));
     expect(apiFetchMock).toHaveBeenCalledWith('/api/ritblaadje', { cache: 'no-store' });
-    // De vorige versie opent op haar laatste dag.
-    const sep = within(screen.getByRole('region', { name: 'Tot en met 08/11/2026' }));
+  });
+
+  it('planner: de kaart van de vorige versie opent haar bundel op haar laatste dag', async () => {
+    mockApi();
+    render(<RitblaadjesView currentUser={PLANNER} />);
+    const sep = within(await screen.findByRole('region', { name: 'Tot en met 08/11/2026' }));
     fireEvent.click(sep.getByRole('button', { name: 'Openen' }));
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith('/api/ritblaadje?datum=2026-11-08', { cache: 'no-store' }));
     await waitFor(() => expect(openPdfMock).toHaveBeenCalledWith(PDF('nov', 'voor-2026-11-08')));

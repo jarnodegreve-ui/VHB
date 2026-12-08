@@ -123,7 +123,11 @@ export function mountDocumentRoutes(app: express.Express) {
   // Alle bundels met hun versie (13-10), voor het scherm Ritbladen: de keuze
   // voor één dag (`bundel`, of `vorige` als die versie er nog geen heeft) en
   // de hele lijst (huidig, toekomstig vooraf te bekijken, verlopen zolang de
-  // versie bestaat). Elke rol: chauffeurs lezen hun ritbladen.
+  // versie bestaat). Elke rol: chauffeurs lezen hun ritbladen. De lijst blijft
+  // voor elke rol volledig, ook nu het scherm de kaart van een vorige versie
+  // alleen aan planner en admin toont (08-12): een versie zonder eigen bundel
+  // zoekt haar vorige erin, en /api/ritblaadje?datum= geeft het blad van een
+  // voorbije dag toch al aan wie die dag in zijn rooster opent.
   app.get("/api/ritbladen", authenticate, async (req, res) => {
     try {
       const dag = vandaag();
