@@ -1,7 +1,11 @@
 import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from "node:crypto";
 
 /**
- * Versleuteling van de wekelijkse off-site back-upmail (30/07): de bijlage
+ * Versleuteling van de back-up: sinds 04-12 van het bestand in de bucket
+ * (api/_lib/backupBestand.ts), en van de wekelijkse off-site mail, die
+ * hetzelfde bestand als bijlage draagt.
+ *
+ * Begonnen bij de wekelijkse off-site back-upmail (30/07): de bijlage
  * bevatte de volledige personeelsdata leesbaar in admin-mailboxen (én in het
  * Resend-dashboard). Nu AES-256-CBC in het OpenSSL-bestandsformaat, zodat
  * Jarno zonder speciale tooling kan ontsleutelen met één commando:
@@ -31,7 +35,11 @@ export const encryptOpensslCompatible = (plaintext: string, passphrase: string):
   return Buffer.concat([OPENSSL_MAGIC, salt, encrypted]);
 };
 
-/** Alleen voor tests/restore-tooling: het spiegelbeeld van encrypt. */
+/** Het spiegelbeeld van encrypt: de restore-proef leest er een versleutelde
+ *  back-up mee terug (via `leesBackupTekst`). Gooit bij een bestand zonder
+ *  OpenSSL-kop en meestal bij een verkeerde wachtzin; AES-CBC heeft geen
+ *  echtheidscontrole, dus een enkele keer komt er ruis uit in plaats van een
+ *  fout. `leesBackupTekst` vangt dat op. */
 export const decryptOpensslCompatible = (blob: Buffer, passphrase: string): string => {
   if (!blob.subarray(0, 8).equals(OPENSSL_MAGIC)) {
     throw new Error("Geen OpenSSL-Salted__-bestand.");
