@@ -1,5 +1,5 @@
 import { bouwUitnodigingMail, bouwVerlofBeslissingMail, bouwVervaldatumMail, bouwWelkomMail, portalUrl, type MailTekst } from "./email.js";
-import { bouwBackupIntegriteitMail, bouwBackupWeekkopieMail, bouwDringendeUpdateMail, bouwOverzichtMail, bouwRestoreProefMail, bouwRuilaanvraagMail, bouwRuilBeslissingMail, bouwTestMail, bouwTweedeStapMail, bouwWachtwoordMail, bouwZiekmeldingMail } from "./mailTeksten.js";
+import { bouwBackupIntegriteitMail, bouwBackupWeekkopieMail, bouwDringendeUpdateMail, bouwOverzichtMail, bouwRestoreProefMail, bouwRuilaanvraagMail, bouwRuilBeslissingMail, bouwTestMail, bouwTweedeStapMail, bouwTweedeStapZonderFactorMail, bouwWachtwoordMail, bouwZiekmeldingMail } from "./mailTeksten.js";
 
 /**
  * Voorbeeld van elke mailsoort voor Beheer › Mails: de échte bouwer van die
@@ -84,6 +84,12 @@ export const voorbeeldMail = (soort: string): MailTekst | null => {
       return bouwRestoreProefMail({ filename: "vhb-backup-2026-09-30.json", bevindingen: ["teruglezen mislukt: Unexpected end of JSON input"] });
     case "tweede-stap":
       return bouwTweedeStapMail({ inschrijvingen: [{ naam: "Els Goossens", rol: "planner", bevestigdOp: "2026-12-04T13:02:00.000Z", eerste: true }] });
+    // Tweede mail van de soort tweede-stap (controle-ronde 09-12, nr. 2): geen
+    // eigen regel in MAIL_SOORTEN, dus Beheer › Mails toont hem niet (de route
+    // dient alleen de soorten uit die lijst). Hier staat hij voor wie de
+    // bouwers naar HTML rendert, en src/mailVoorbeelden.test.ts eist elke bouwer.
+    case "tweede-stap-zonder-factor":
+      return bouwTweedeStapZonderFactorMail({ naam: "Els Goossens", rol: "planner", moment: "2026-12-09T08:14:00.000Z" });
     default:
       return null;
   }
