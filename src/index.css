@@ -318,7 +318,8 @@
   --content-max-breed: 1520px;
   /* Schil-maten (ronde 5, F1): stonden als losse arbitrary values in
      App.tsx, AppSkeleton, ToastStack en PwaChrome. Utilities: w-zijbalk,
-     w-zijbalk-lade, px-gutter, mx-gutter-neg, max-h-overlay, bottom-boven-dock. */
+     w-zijbalk-lade, px-gutter, mx-gutter-neg, max-h-overlay, bottom-boven-dock,
+     bottom-boven-toetsenbord. */
   --zijbalk-w: 17.5rem;
   --zijbalk-w-lade: 17rem;
   --dock-h: 4.75rem;
@@ -1521,6 +1522,12 @@ html.dark {
 }
 @utility max-h-overlay { max-height: var(--overlay-max-h); }
 @utility bottom-boven-dock { bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + var(--dock-h)); }
+/* De toasts terwijl het toetsenbord open staat (controle-ronde 09-12, nr. 4):
+   iOS krimpt de layout-viewport niet, dus het dock en alles wat erboven
+   hangt ligt dan achter het toetsenbord. --toetsenbord-h is de hoogte die
+   useKeyboardInset meet; de stapel zet haar alleen inline zolang die meer
+   dan 0 is. */
+@utility bottom-boven-toetsenbord { bottom: calc(var(--toetsenbord-h, 0px) + 0.75rem); }
 @utility elev-pil { box-shadow: var(--elev-pil); }
 
 /* Dezelfde focus-ring als het globale systeem, handmatig te zetten. */
