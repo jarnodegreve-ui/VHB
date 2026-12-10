@@ -131,6 +131,18 @@ const mem = vi.hoisted(() => ({
   // Ritbladen per dienstregelingversie (13-10): de rijen van de tabel en de paden in de bucket.
   ritbladen: [] as any[],
   ritbladBestanden: [] as string[],
+  // De inhoud per pad (10-12, rechtstreeks opladen): een test zet hier wat de
+  // browser met de uploadlink zou opladen, en leest wat de API bewaarde.
+  ritbladInhoud: {} as Record<string, Buffer>,
+  // true = het bewaren van de rij faalt, resp. de logregel na het bewaren.
+  ritbladRijFaalt: false,
+  logSchrijvenFaalt: false,
+  // true = de rij is geschreven en toch faalt het bewaren (het antwoord van
+  // de database ging verloren). Een getal = de lezing van de bundels faalt
+  // vanaf die lezing (1 = de eerste), geteld in ritbladLezingen.
+  ritbladRijFaaltNaSchrijven: false,
+  ritbladLezingFaaltVanaf: null as number | null,
+  ritbladLezingen: 0,
   devices: [] as any[],
   planningNotes: [] as any[],
   userExpiries: [] as any[],
@@ -882,6 +894,7 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     },
     savePlanningCodesData: async (data: any[]) => { mem.planningCodes = data; },
     logActivity: async (_req: any, domain: string, action: string, message: string, entity?: { type?: string; id?: string }) => {
+      if (mem.logSchrijvenFaalt) throw new Error('activity_log onbereikbaar');
       // actorName/actorRole/gelogdOp: wie de regel schreef, zoals de echte
       // logActivity dat uit req.appUser haalt (bron van het ruilverloop).
       mem.activity.push({ domain, action, message, entityType: entity?.type, entityId: entity?.id, actorName: _req?.appUser?.name, actorRole: _req?.appUser?.role, gelogdOp: new Date().toISOString() });
@@ -1079,16 +1092,33 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       if (doc && !doc.openedAt) doc.openedAt = '2026-07-30T12:00:00Z';
     },
     getRitblaadjeMeta: async () => mem.ritblaadje ?? null,
-    getRitbladRijen: async () => [...mem.ritbladen],
-    saveRitbladRij: async (rij: any) => { mem.ritbladen = [...mem.ritbladen.filter((r: any) => r.id !== rij.id), { ...rij }]; },
+    getRitbladRijen: async () => {
+      mem.ritbladLezingen += 1;
+      if (mem.ritbladLezingFaaltVanaf !== null && mem.ritbladLezingen >= mem.ritbladLezingFaaltVanaf) throw new Error('ritblaadje: connection failure');
+      return [...mem.ritbladen];
+    },
+    saveRitbladRij: async (rij: any) => {
+      if (mem.ritbladRijFaalt) throw new Error('ritblaadje: connection failure');
+      mem.ritbladen = [...mem.ritbladen.filter((r: any) => r.id !== rij.id), { ...rij }];
+      if (mem.ritbladRijFaaltNaSchrijven) throw new Error('ritblaadje: connection failure');
+    },
     deleteRitbladRij: async (id: string) => { mem.ritbladen = mem.ritbladen.filter((r: any) => r.id !== id); },
-    uploadRitbladBestand: async (pad: string) => { mem.ritbladBestanden.push(pad); },
-    verwijderRitbladBestand: async (pad: string) => { mem.ritbladBestanden = mem.ritbladBestanden.filter((p) => p !== pad); },
+    uploadRitbladBestand: async (pad: string, bestand: Buffer) => { mem.ritbladBestanden.push(pad); mem.ritbladInhoud[pad] = bestand; },
+    // Rechtstreeks opladen (10-12): de link noemt het pad; wat de browser
+    // ermee oplaadt, zet de test zelf in mem.ritbladInhoud.
+    maakRitbladUploadUrl: async (pad: string) => `https://opslag.test/storage/v1/object/upload/sign/ritblaadjes/${pad}?token=t`,
+    downloadRitbladBestand: async (pad: string) => mem.ritbladInhoud[pad] ?? null,
+    vervangRitbladBestand: async (pad: string, bestand: Buffer) => {
+      if (!mem.ritbladBestanden.includes(pad)) mem.ritbladBestanden.push(pad);
+      mem.ritbladInhoud[pad] = bestand;
+    },
+    verwijderRitbladBestand: async (pad: string) => { mem.ritbladBestanden = mem.ritbladBestanden.filter((p) => p !== pad); delete mem.ritbladInhoud[pad]; },
     ondertekenRitblad: async (pad: string) => `https://storage.test/${pad}`,
     verwijderRitbladVanVersie: async (versieId: string) => {
       const rij = mem.ritbladen.find((r: any) => r.dienstregelingId === versieId);
       if (!rij) return false;
       mem.ritbladBestanden = mem.ritbladBestanden.filter((p) => p !== rij.storagePath);
+      delete mem.ritbladInhoud[rij.storagePath];
       mem.ritbladen = mem.ritbladen.filter((r: any) => r.id !== rij.id);
       return true;
     },
@@ -1364,6 +1394,12 @@ beforeEach(() => {
   mem.ritblaadje = null;
   mem.ritbladen = [];
   mem.ritbladBestanden = [];
+  mem.ritbladInhoud = {};
+  mem.ritbladRijFaalt = false;
+  mem.logSchrijvenFaalt = false;
+  mem.ritbladRijFaaltNaSchrijven = false;
+  mem.ritbladLezingFaaltVanaf = null;
+  mem.ritbladLezingen = 0;
   // Beide chauffeurs hebben één goedgekeurd toestel ('dev-ok' — de default
   // van de api()-helper), zodat de whitelist-gate bestaande tests niet raakt.
   mem.planningNotes = [];
