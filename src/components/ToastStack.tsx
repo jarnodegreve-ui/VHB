@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent, usePresenceData } from 'motion/react';
 import { AlertTriangle, CheckCircle2, Info, Undo2, X } from 'lucide-react';
 import { cn } from '../lib/ui';
 import { Button, IconButton } from './primitives';
 import { DUR, EASE } from '../lib/motion';
+import { useKeyboardInset } from '../lib/useKeyboardInset';
 
 export type ToastOpties = {
   /** Zichtbaarheid in ms. Standaard 4,2 s; fout-toasts 10 s. */
@@ -284,6 +285,15 @@ export function ToastStack({
   const vanOnder = !vanafMd();
   const visible = toasts.slice(-MAX_VISIBLE);
   const { weergave, pauzeer, hervat } = useOngedaanKlokken(toasts, onDismiss);
+  // Staat het toetsenbord open, dan ligt het dock erachter en de stapel er
+  // vlak boven ook (controle-ronde 09-12, nr. 4): een foutmelding bij het
+  // versturen van een formulier was dan niet te zien. Daarom hangt de stapel
+  // onder md zolang boven het toetsenbord. Altijd meten, ook zonder toast: een
+  // nieuwe toast staat dan meteen op haar plaats in plaats van te verspringen.
+  // Ze kan zo het onderste stuk van een opgeschoven venster bedekken; ze is
+  // weg te vegen en verdwijnt vanzelf. Vanaf md blijft ze rechtsboven
+  // (md:bottom-auto wint van beide klassen).
+  const toetsenbord = useKeyboardInset();
   // Een uitgaande toast houdt de props van haar laatste render; de richting
   // van de veeg komt daarom via `custom` van AnimatePresence, dat ook een
   // vertrekkend kind nog bereikt. Leeg zodra niets meer vertrekt.
@@ -295,7 +305,11 @@ export function ToastStack({
       // iPhone: onderaan, ruim boven de tab-bar (bottom-3 + ~64px hoogte) —
       // rechtsboven overlapte de toast de topbar-acties. Desktop (md+):
       // rechtsboven zoals voorheen.
-      className="fixed inset-x-4 bottom-boven-dock z-toast mx-auto max-w-sm space-y-2.5 md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:mx-0 md:w-[calc(100vw-2rem)]"
+      className={cn(
+        'fixed inset-x-4 z-toast mx-auto max-w-sm space-y-2.5 md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:mx-0 md:w-[calc(100vw-2rem)]',
+        toetsenbord ? 'bottom-boven-toetsenbord' : 'bottom-boven-dock',
+      )}
+      style={toetsenbord ? ({ '--toetsenbord-h': `${toetsenbord}px` } as CSSProperties) : undefined}
     >
       <AnimatePresence custom={veeg} onExitComplete={() => setVeeg((v) => (Object.keys(v).length ? {} : v))}>
         {visible.map((toast) => {

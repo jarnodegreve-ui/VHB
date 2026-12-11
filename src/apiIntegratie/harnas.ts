@@ -116,6 +116,9 @@ const mem = vi.hoisted(() => ({
   clientErrors: [] as any[],
   // app_settings (key → jsonb): toestel-gate en onderhoudsmodus.
   appSettings: {} as Record<string, unknown>,
+  // Opt-in: geeft de functie true, dan gooit getAppSetting ('lees') of
+  // setAppSetting ('schrijf') voor die sleutel, zoals bij een onbereikbare database.
+  appSettingFout: null as null | ((soort: 'lees' | 'schrijf', sleutel: string) => boolean),
   // Status per foutgroep (client_error_status); `clientErrorStatusTabel=false`
   // simuleert een niet-gedraaide migratie (probe → null / 42P01).
   clientErrorStatus: [] as any[],
@@ -486,8 +489,14 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       mem.mailLogVerloop.push(`klaar:${rij.soort}`);
       return true;
     },
-    getAppSetting: async (key: string) => mem.appSettings[key] ?? null,
-    setAppSetting: async (key: string, value: unknown) => { mem.appSettings[key] = value; },
+    getAppSetting: async (key: string) => {
+      if (mem.appSettingFout?.('lees', key)) throw new Error('app_settings onbereikbaar');
+      return mem.appSettings[key] ?? null;
+    },
+    setAppSetting: async (key: string, value: unknown) => {
+      if (mem.appSettingFout?.('schrijf', key)) throw new Error('app_settings onbereikbaar');
+      mem.appSettings[key] = value;
+    },
     getUsersData: async () => {
       if (mem.usersFaalt) throw { code: 'PGRST301', message: 'Invalid API key' };
       return mem.users;
@@ -1279,6 +1288,7 @@ beforeEach(() => {
   mem.sessieFunctieOntbreekt = false;
   mem.usersFaalt = false;
   mem.appSettings = {};
+  mem.appSettingFout = null;
   mem.opslag.clear();
   mem.opslagTijd.clear();
   mem.opslagFaalt = false;
