@@ -3,7 +3,9 @@
  * Het overzicht van de twee-stapsverificatie als stap van de cron
  * (api/_lib/tweedeStapBewaking.ts, aangeroepen in /api/cron/rooster-meldingen)
  * en de regel in het weekoverzicht. De rekenkern zelf staat in
- * src/tweedeStapBewaking.test.ts.
+ * src/tweedeStapBewaking.test.ts. Onderaan: de melding bij een verzoek van
+ * staf op aal2 zonder bevestigde factor (api/_lib/tweedeStapZonderFactor.ts),
+ * met de pure delen in src/tweedeStapZonderFactor.test.ts.
  */
 import {
   api,
@@ -13,6 +15,18 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendEmail } from '../../api/_lib/email.js';
 import { TWEEDE_STAP_STAND_KEY } from '../../api/_lib/tweedeStapBewaking.js';
+import {
+  BEZIG_MAX_MS,
+  CLAIM_MS,
+  FACTOR_GEHEUGEN_MS,
+  GEEN_FACTOR_GEHEUGEN_MS,
+  MELD_VENSTER_MS,
+  PAUZE_NA_FOUT_MS,
+  ZONDER_FACTOR_ACTIE,
+  type ZonderFactorRegel,
+  wisTweedeStapGeheugen,
+  zonderFactorSleutel,
+} from '../../api/_lib/tweedeStapZonderFactor.js';
 
 const CRON = { headers: { Authorization: 'Bearer test-cron-secret' } };
 type Factor = { id: string; status: 'verified' | 'unverified'; updated_at?: string; created_at?: string };
@@ -300,5 +314,367 @@ describe('twee-stapsverificatie van planners en admins', () => {
       expect(mem.emailsSent).toHaveLength(1);
       expect(String(mem.emailsSent[0]!.text)).not.toContain('Twee-stapsverificatie');
     });
+  });
+});
+
+describe('melding bij een verzoek van staf op aal2 zonder bevestigde factor (controle-ronde 09-12, nr. 2)', () => {
+  const vorigeMfa = process.env.MFA_STAF;
+  let factoren: Record<string, Factor[]>;
+  let gelezen: string[];
+  let lezing: 'gewoon' | 'fout' | 'hangt';
+  let waarschuwingen: ReturnType<typeof vi.spyOn>;
+  let fouten: ReturnType<typeof vi.spyOn>;
+
+  const planner = () => mem.users.find((u: any) => u.role === 'planner');
+  const meldingen = () => mem.emailsSent.filter((m) => m.soort === 'tweede-stap');
+  const logregels = () => mem.activity.filter((a: any) => a.action === ZONDER_FACTOR_ACTIE);
+  const regel = () => mem.appSettings[zonderFactorSleutel(String(planner().id))] as ZonderFactorRegel | undefined;
+  const verzoek = (token = 'tok-planner-2fa', pad = '/api/users') => api('GET', pad, { token });
+  // Een token van de planner op aal2 met een eigen aanmelding (de claim
+  // `session_id`), zoals Supabase het uitgeeft; het harnas leest de claims
+  // uit de payload.
+  const sessieToken = (sessie: string) =>
+    `h.${Buffer.from(JSON.stringify({ sub: 'auth-tok-planner', email: 'planner@vhb.be', aal: 'aal2', session_id: sessie })).toString('base64')}.s`;
+  const verzoekVan = (sessie: string) => verzoek(sessieToken(sessie));
+  const gewaarschuwd = (stuk: string) => waarschuwingen.mock.calls.some((c: unknown[]) => String(c[0]).includes(stuk));
+  const pogingen = () => vi.mocked(sendEmail).mock.calls.filter(([o]) => o.soort === 'tweede-stap').length;
+
+  beforeEach(() => {
+    process.env.MFA_STAF = 'aan';
+    // Het geheugen van de stap hoort bij de instantie: elke proef begint leeg.
+    wisTweedeStapGeheugen();
+    factoren = {};
+    gelezen = [];
+    lezing = 'gewoon';
+    // De aanmelding achter elk stafaccount, zoals de koppeling bij het
+    // inloggen ze zet: de tokens van het harnas dragen deze sub.
+    mem.users = mem.users.map((u: any) => (u.id === '1' ? { ...u, authId: 'auth-tok-admin' } : u.id === '2' ? { ...u, authId: 'auth-tok-planner' } : u));
+    mem.supabaseAdmin = {
+      auth: {
+        admin: {
+          mfa: {
+            listFactors: async ({ userId }: { userId: string }) => {
+              gelezen.push(userId);
+              if (lezing === 'fout') return { data: null, error: { message: 'tijdelijk onbereikbaar' } };
+              if (lezing === 'hangt') return new Promise(() => undefined);
+              return { data: { factors: factoren[userId] ?? [] }, error: null };
+            },
+          },
+        },
+      },
+    };
+    waarschuwingen = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    fouten = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    if (vorigeMfa === undefined) delete process.env.MFA_STAF; else process.env.MFA_STAF = vorigeMfa;
+    delete process.env.TWEEDE_STAP_WACHT_MS;
+    waarschuwingen.mockRestore();
+    fouten.mockRestore();
+  });
+
+  it('aal2 zonder bevestigde factor: één mail naar de admins, één regel in het logboek van het account, en het verzoek slaagt', async () => {
+    const res = await verzoek();
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.json)).toBe(true);
+    expect(gelezen).toEqual(['auth-tok-planner']);
+    expect(meldingen()).toHaveLength(1);
+    expect(meldingen()[0]).toMatchObject({ to: ['admin@vhb.be'], subject: 'Twee-stapsverificatie ontbreekt, Pieter Planner' });
+    expect(String(meldingen()[0]!.text)).toContain('vlak nadat een admin de twee-stapsverificatie van dit account resette');
+    expect(logregels()).toHaveLength(1);
+    expect(logregels()[0]).toMatchObject({ domain: 'users', entityType: 'user', entityId: '2', actorName: 'Systeem' });
+    // Een token zonder `session_id` telt als één aanmelding.
+    expect(regel()).toEqual({ versie: 1, sessies: { 'zonder-sessie': { gemeldOp: new Date().toISOString(), bezigSinds: null } } });
+    // Het verzoek dat de lezing startte, noteert de tussentijd van de stap.
+    expect(res.headers.get('server-timing')).toMatch(/, tweedestap;dur=\d+/);
+  });
+
+  it('een tweede verzoek geeft geen tweede mail, ook niet een uur later; na een dag mag er weer een', async () => {
+    await verzoek();
+    expect((await verzoek()).status).toBe(200);
+    // Deze aanmelding is net nagekeken: een minuut leest ze niet opnieuw.
+    expect(gelezen).toHaveLength(1);
+    expect(meldingen()).toHaveLength(1);
+    tik(60 * 60 * 1000);
+    await verzoek();
+    expect(meldingen()).toHaveLength(1);
+    expect(logregels()).toHaveLength(1);
+    tik(MELD_VENSTER_MS);
+    await verzoek();
+    expect(meldingen()).toHaveLength(2);
+    expect(logregels()).toHaveLength(2);
+  });
+
+  it('een andere instantie mailt niet opnieuw: de ontdubbeling staat in app_settings, niet in het geheugen', async () => {
+    await verzoek();
+    wisTweedeStapGeheugen();
+    expect((await verzoek()).status).toBe(200);
+    expect(gelezen).toHaveLength(2);
+    expect(meldingen()).toHaveLength(1);
+  });
+
+  it('verzoeken die tegelijk binnenkomen delen één lezing, alleen het eerste wacht erop, en er gaat één mail uit', async () => {
+    process.env.TWEEDE_STAP_WACHT_MS = '5000';
+    let laatLos!: () => void;
+    const poort = new Promise<void>((klaar) => { laatLos = klaar; });
+    (mem.supabaseAdmin as any).auth.admin.mfa.listFactors = async ({ userId }: { userId: string }) => {
+      gelezen.push(userId);
+      await poort;
+      return { data: { factors: [] }, error: null };
+    };
+    const eerste = verzoek();
+    await vi.waitFor(() => expect(gelezen).toHaveLength(1));
+    // Vijf verzoeken terwijl de lezing loopt: ze lezen niet opnieuw en
+    // wachten er niet op, dus ze zijn klaar voor de lezing terugkomt.
+    const anderen = await Promise.all(Array.from({ length: 5 }, () => verzoek()));
+    expect(anderen.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(anderen.some((r) => /tweedestap/.test(r.headers.get('server-timing') ?? ''))).toBe(false);
+    expect(gelezen).toHaveLength(1);
+    expect(meldingen()).toHaveLength(0);
+    laatLos();
+    expect((await eerste).status).toBe(200);
+    expect(meldingen()).toHaveLength(1);
+    expect(logregels()).toHaveLength(1);
+  });
+
+  it('aal2 met een bevestigde factor: geen mail, en de factor staat hoogstens een minuut in het geheugen', async () => {
+    factoren['auth-tok-planner'] = [{ id: 'f-1', status: 'verified' }];
+    expect((await verzoek()).status).toBe(200);
+    const tweede = await verzoek();
+    expect(tweede.status).toBe(200);
+    // Uit het geheugen: geen lezing en geen tussentijd van de stap.
+    expect(tweede.headers.get('server-timing')).not.toMatch(/tweedestap/);
+    expect(gelezen).toEqual(['auth-tok-planner']);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+    // Is de factor intussen weg, dan ziet het eerste verzoek na de minuut dat.
+    factoren['auth-tok-planner'] = [];
+    tik(FACTOR_GEHEUGEN_MS - 1000);
+    await verzoek();
+    expect(gelezen).toHaveLength(1);
+    tik(1000);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    expect(meldingen()).toHaveLength(1);
+  });
+
+  it('een inschrijving die nog niet bevestigd is, telt niet als factor', async () => {
+    factoren['auth-tok-planner'] = [{ id: 'f-half', status: 'unverified' }];
+    expect((await verzoek()).status).toBe(200);
+    expect(meldingen()).toHaveLength(1);
+  });
+
+  it('aal1: niets gelezen en geen mail, en de weigering van de poort blijft zoals ze was', async () => {
+    const geweigerd = await verzoek('tok-planner');
+    expect(geweigerd.status).toBe(403);
+    expect(geweigerd.json.code).toBe('mfa_required');
+    expect((await verzoek('tok-planner', '/api/me')).status).toBe(200);
+    expect((await verzoek('tok-admin', '/api/me')).status).toBe(200);
+    expect(gelezen).toEqual([]);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+  });
+
+  it('een chauffeur met een sessie op aal2: niets gelezen en geen mail, alleen staf wordt nagekeken', async () => {
+    // Hetzelfde token op aal2 als in de andere proeven, maar het account is
+    // nu een chauffeur, met een goedgekeurd toestel zoals de chauffeurs van
+    // het harnas.
+    mem.users = mem.users.map((u: any) => (u.id === '2' ? { ...u, role: 'chauffeur' } : u));
+    mem.devices.push({ ...mem.devices.find((d: any) => d.userId === '3'), userId: '2' });
+    expect((await api('GET', '/api/leave', { token: 'tok-planner-2fa' })).status).toBe(200);
+    expect(gelezen).toEqual([]);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+  });
+
+  it('MFA_STAF uit of geen service-role: niets gelezen en geen mail', async () => {
+    process.env.MFA_STAF = 'uit';
+    expect((await verzoek()).status).toBe(200);
+    process.env.MFA_STAF = 'aan';
+    mem.supabaseAdmin = null;
+    expect((await verzoek()).status).toBe(200);
+    expect(gelezen).toEqual([]);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+  });
+
+  it('een fout van listFactors: het verzoek slaagt zonder mail, met een waarschuwing, en een minuut geen nieuwe lezing', async () => {
+    lezing = 'fout';
+    expect((await verzoek()).status).toBe(200);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+    expect(gewaarschuwd('factoren van account 2 niet gelezen')).toBe(true);
+    expect((await verzoek()).status).toBe(200);
+    expect(gelezen).toHaveLength(1);
+    // Na de pauze leest het volgende verzoek weer, en dan volgt de melding.
+    lezing = 'gewoon';
+    tik(PAUZE_NA_FOUT_MS);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    expect(meldingen()).toHaveLength(1);
+  });
+
+  it('een lezing die niet op tijd komt: het verzoek gaat na de wachttijd door, zonder mail', async () => {
+    process.env.TWEEDE_STAP_WACHT_MS = '50';
+    lezing = 'hangt';
+    const start = performance.now();
+    const res = await verzoek();
+    expect(res.status).toBe(200);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+    expect(gewaarschuwd('factoren van account 2 niet binnen 50 ms gelezen')).toBe(true);
+    // In de pauze daarna wacht een volgend verzoek niet opnieuw.
+    expect((await verzoek()).status).toBe(200);
+    expect(gelezen).toHaveLength(1);
+  });
+
+  it('mislukt de mail, dan geen logregel en een nieuwe poging pas na de claim', async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({ ok: false, mocked: false, error: 'ECONNREFUSED' });
+    expect((await verzoek()).status).toBe(200);
+    expect(meldingen()).toHaveLength(0);
+    expect(logregels()).toHaveLength(0);
+    expect(regel()).toEqual({ versie: 1, sessies: { 'zonder-sessie': { gemeldOp: null, bezigSinds: new Date().toISOString() } } });
+    const voor = pogingen();
+    tik(CLAIM_MS - 1000);
+    await verzoek();
+    expect(pogingen()).toBe(voor);
+    // Dat verzoek las de factoren: een minuut later loopt de claim af.
+    tik(GEEN_FACTOR_GEHEUGEN_MS);
+    await verzoek();
+    expect(pogingen()).toBe(voor + 1);
+    expect(meldingen()).toHaveLength(1);
+    expect(logregels()).toHaveLength(1);
+    expect(regel()?.sessies['zonder-sessie']).toEqual({ gemeldOp: new Date().toISOString(), bezigSinds: null });
+  });
+
+  it('elke aanmelding van het account krijgt haar eigen melding', async () => {
+    expect((await verzoekVan('s-1')).status).toBe(200);
+    expect(meldingen()).toHaveLength(1);
+    tik(GEEN_FACTOR_GEHEUGEN_MS);
+    expect((await verzoekVan('s-1')).status).toBe(200);
+    expect(gelezen).toHaveLength(2);
+    expect(meldingen()).toHaveLength(1);
+    expect((await verzoekVan('s-2')).status).toBe(200);
+    expect(meldingen()).toHaveLength(2);
+    expect(logregels()).toHaveLength(2);
+    expect(Object.keys(regel()!.sessies).sort()).toEqual(['s-1', 's-2']);
+  });
+
+  it('hoogstens vijf mails per account per dag; daarna alleen een waarschuwing in het log', async () => {
+    for (const sessie of ['s-1', 's-2', 's-3', 's-4', 's-5', 's-6']) expect((await verzoekVan(sessie)).status).toBe(200);
+    expect(meldingen()).toHaveLength(5);
+    expect(logregels()).toHaveLength(5);
+    expect(gewaarschuwd('kreeg al 5 meldingen binnen een dag')).toBe(true);
+    tik(MELD_VENSTER_MS);
+    await verzoekVan('s-6');
+    expect(meldingen()).toHaveLength(6);
+  });
+
+  it('"net nagekeken" geldt per aanmelding: een andere aanmelding leest meteen', async () => {
+    await verzoekVan('s-1');
+    await verzoekVan('s-1');
+    expect(gelezen).toHaveLength(1);
+    await verzoekVan('s-2');
+    expect(gelezen).toHaveLength(2);
+    tik(GEEN_FACTOR_GEHEUGEN_MS);
+    await verzoekVan('s-1');
+    expect(gelezen).toHaveLength(3);
+  });
+
+  it('met een bevestigde factor begint elke lezing de minuut in het geheugen opnieuw', async () => {
+    factoren['auth-tok-planner'] = [{ id: 'f-1', status: 'verified' }];
+    await verzoek();
+    tik(FACTOR_GEHEUGEN_MS);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    tik(FACTOR_GEHEUGEN_MS - 1000);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    tik(1000);
+    await verzoek();
+    expect(gelezen).toHaveLength(3);
+    expect(meldingen()).toHaveLength(0);
+  });
+
+  it('een trage mail houdt het verzoek niet op: het antwoord komt na de wachttijd, de mail loopt verder', async () => {
+    process.env.TWEEDE_STAP_WACHT_MS = '50';
+    let laatLos!: () => void;
+    const poort = new Promise<void>((klaar) => { laatLos = klaar; });
+    vi.mocked(sendEmail).mockImplementationOnce(async () => { await poort; return { ok: true, mocked: true }; });
+    const start = performance.now();
+    expect((await verzoek()).status).toBe(200);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(logregels()).toHaveLength(0);
+    // Intussen leest dezelfde aanmelding niet opnieuw.
+    expect((await verzoek()).status).toBe(200);
+    expect(gelezen).toHaveLength(1);
+    laatLos();
+    await vi.waitFor(() => expect(logregels()).toHaveLength(1));
+    expect(regel()?.sessies['zonder-sessie']).toEqual({ gemeldOp: expect.any(String), bezigSinds: null });
+  });
+
+  it('is de stand niet te lezen, dan geen mail en geen logregel', async () => {
+    mem.appSettingFout = (soort, sleutel) => soort === 'lees' && sleutel === zonderFactorSleutel('2');
+    const voor = pogingen();
+    expect((await verzoek()).status).toBe(200);
+    expect(pogingen()).toBe(voor);
+    expect(logregels()).toHaveLength(0);
+    expect(fouten.mock.calls.some((c: unknown[]) => String(c[0]).includes('stand van account 2 niet gelezen'))).toBe(true);
+  });
+
+  it('lukt de claim niet, dan geen mail en geen logregel', async () => {
+    mem.appSettingFout = (soort, sleutel) => soort === 'schrijf' && sleutel === zonderFactorSleutel('2');
+    const voor = pogingen();
+    expect((await verzoek()).status).toBe(200);
+    expect(pogingen()).toBe(voor);
+    expect(regel()).toBeUndefined();
+    expect(logregels()).toHaveLength(0);
+  });
+
+  it('lukt het bijwerken na de mail niet, dan blijft de claim staan en volgt pas na de claim nog één mail', async () => {
+    let schrijfbeurt = 0;
+    mem.appSettingFout = (soort, sleutel) => soort === 'schrijf' && sleutel === zonderFactorSleutel('2') && ++schrijfbeurt === 2;
+    expect((await verzoek()).status).toBe(200);
+    expect(meldingen()).toHaveLength(1);
+    expect(logregels()).toHaveLength(1);
+    expect(regel()).toEqual({ versie: 1, sessies: { 'zonder-sessie': { gemeldOp: null, bezigSinds: new Date().toISOString() } } });
+    tik(GEEN_FACTOR_GEHEUGEN_MS);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    expect(meldingen()).toHaveLength(1);
+    tik(CLAIM_MS);
+    await verzoek();
+    expect(meldingen()).toHaveLength(2);
+    expect(regel()?.sessies['zonder-sessie']).toEqual({ gemeldOp: new Date().toISOString(), bezigSinds: null });
+  });
+
+  it('wat een andere instantie tijdens de mail bijschreef, blijft na de mail in de stand staan', async () => {
+    const sleutel = zonderFactorSleutel('2');
+    const ander = { gemeldOp: new Date().toISOString(), bezigSinds: null };
+    vi.mocked(sendEmail).mockImplementationOnce(async () => {
+      const stand = mem.appSettings[sleutel] as ZonderFactorRegel;
+      mem.appSettings[sleutel] = { ...stand, sessies: { ...stand.sessies, 's-9': ander } };
+      return { ok: true, mocked: true };
+    });
+    expect((await verzoek()).status).toBe(200);
+    expect(regel()?.sessies).toEqual({ 's-9': ander, 'zonder-sessie': { gemeldOp: new Date().toISOString(), bezigSinds: null } });
+  });
+
+  it('een verzending die blijft hangen, houdt een nieuwe lezing hoogstens twee minuten tegen', async () => {
+    process.env.TWEEDE_STAP_WACHT_MS = '50';
+    vi.mocked(sendEmail).mockImplementationOnce(() => new Promise<never>(() => undefined));
+    const voor = pogingen();
+    expect((await verzoek()).status).toBe(200);
+    await vi.waitFor(() => expect(pogingen()).toBe(voor + 1));
+    await verzoek();
+    tik(GEEN_FACTOR_GEHEUGEN_MS);
+    await verzoek();
+    expect(gelezen).toHaveLength(1);
+    tik(BEZIG_MAX_MS - GEEN_FACTOR_GEHEUGEN_MS);
+    await verzoek();
+    expect(gelezen).toHaveLength(2);
+    // De claim van de hangende verzending telt nog: geen tweede poging.
+    expect(pogingen()).toBe(voor + 1);
   });
 });
