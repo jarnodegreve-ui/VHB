@@ -36,16 +36,21 @@ export const fetchPushPublicKey = async (authHeaders: Record<string, string>): P
 
 /** `wachtOpWorker: false` (afmelden): zonder registratie is er geen
  *  abonnement, en wachten op `ready` eindigt nooit als de service worker er
- *  niet komt (geblokkeerd, registratie mislukt); het afmelden bleef dan hangen. */
-export const getExistingSubscription = async (wachtOpWorker = true): Promise<PushSubscription | null> => {
+ *  niet komt (geblokkeerd, registratie mislukt); het afmelden bleef dan hangen.
+ *  `null` = er is zeker geen abonnement; `undefined` = de browser of de worker
+ *  gaf een fout, en dan weten we het niet. */
+export const leesAbonnement = async (wachtOpWorker = true): Promise<PushSubscription | null | undefined> => {
   if (!isPushSupported()) return null;
   try {
     const registration = wachtOpWorker ? await getRegistration() : await navigator.serviceWorker.getRegistration();
     return (await registration?.pushManager.getSubscription()) ?? null;
   } catch {
-    return null;
+    return undefined;
   }
 };
+
+const getExistingSubscription = async (wachtOpWorker = true): Promise<PushSubscription | null> =>
+  (await leesAbonnement(wachtOpWorker)) ?? null;
 
 /** localStorage-stempel van de laatste geslaagde registratie: `{ endpoint, at }`. */
 export const PUSH_SYNC_KEY = 'vhb-push-sync';
@@ -83,6 +88,46 @@ const schrijfStempel = (endpoint: string | null) => {
   } catch {
     // opslag geblokkeerd: dan hooguit één post per start
   }
+};
+
+/**
+ * Wie push op dit toestel aanzette (controle 09-12, nr. 3): het id van de
+ * gebruiker, gezet bij een geslaagd abonnement en bij elke start die er een
+ * vindt. Uitzetten en elke afmelding wissen de markering; alleen een start
+ * met een sessie die dan niet te verversen is laat ze staan (`houdMarkering`).
+ * Staat ze er voor deze gebruiker en is het abonnement weg, dan stond push
+ * hier aan en verdween het zonder dat hij het zelf uitzette.
+ */
+export const PUSH_AAN_KEY = 'vhb-push-aan';
+
+export const onthoudPushAan = (gebruiker: string) => {
+  try {
+    window.localStorage.setItem(PUSH_AAN_KEY, gebruiker);
+  } catch {
+    // opslag geblokkeerd: dan komt er later geen melding
+  }
+};
+
+const vergeetPushAan = () => {
+  try {
+    window.localStorage.removeItem(PUSH_AAN_KEY);
+  } catch {
+    // opslag geblokkeerd
+  }
+};
+
+/** Stond push hier aan voor deze gebruiker? Neemt de markering mee, zodat de
+ *  melding één keer komt; een markering van iemand anders telt niet. */
+export const neemPushAan = (gebruiker: string): boolean => {
+  let wie: string | null;
+  try {
+    wie = window.localStorage.getItem(PUSH_AAN_KEY);
+  } catch {
+    return false;
+  }
+  if (wie === null) return false;
+  vergeetPushAan();
+  return wie === gebruiker;
 };
 
 const registreerOpServer = async (subscription: PushSubscriptionJSON, authHeaders: Record<string, string>): Promise<boolean> => {
@@ -138,7 +183,14 @@ export const subscribeToPush = async (publicKey: string, authHeaders: Record<str
   }
 };
 
-export const unsubscribeFromPush = async (authHeaders: Record<string, string>): Promise<boolean> => {
+export const unsubscribeFromPush = async (
+  authHeaders: Record<string, string>,
+  { houdMarkering = false }: { houdMarkering?: boolean } = {},
+): Promise<boolean> => {
+  // Ook zonder abonnement: na uitzetten of afmelden staat push hier niet meer
+  // aan. Alleen de start met een sessie die nu niet te verversen is, houdt de
+  // markering (useSessie): komt die gebruiker terug, dan hoort hij het.
+  if (!houdMarkering) vergeetPushAan();
   const subscription = await getExistingSubscription(false);
   if (!subscription) return true;
   const endpoint = subscription.endpoint;

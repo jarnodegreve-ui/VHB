@@ -283,8 +283,11 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
         // handleLogin gaat er na het inloggen heen (tranche 3C, 23-09). Het
         // browser-push-abonnement gaat wel uit: liep de sessie af terwijl de
         // app dicht was, dan erft een volgende gebruiker op dit toestel geen
-        // meldingen van het vorige account.
-        if (isPushSupported()) void unsubscribeFromPush({}).catch(() => {});
+        // meldingen van het vorige account. Staat er nog een sessie in de
+        // opslag die nu niet te verversen is (geen bereik), dan blijft de
+        // markering van push staan: komt die gebruiker terug, dan hoort hij dat
+        // zijn meldingen uit staan (controle 09-12, nr. 3).
+        if (isPushSupported()) void unsubscribeFromPush({}, { houdMarkering: heeftOpgeslagenSessie() }).catch(() => {});
         wisAccountStaat();
         // Gedeeld toestel (beveiligingstest 03-12, punt 7). Staat er nog een
         // sessie in de opslag die nu niet te verversen is (geen bereik), dan

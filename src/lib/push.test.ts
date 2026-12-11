@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PUSH_SYNC_KEY, hersyncPushSubscription, moetPushHersyncen } from './push';
+import { PUSH_AAN_KEY, PUSH_SYNC_KEY, hersyncPushSubscription, leesAbonnement, moetPushHersyncen, neemPushAan, onthoudPushAan, unsubscribeFromPush } from './push';
 
 /** Push-abonnement opnieuw registreren (controle 16-09, nr. 8): throttle en stempel. */
 
@@ -32,15 +32,19 @@ const maakOpslag = () => {
   };
 };
 
+const zetOpslag = () => {
+  const opslag = maakOpslag();
+  vi.stubGlobal('localStorage', opslag);
+  if (window !== (globalThis as unknown as Window)) Object.defineProperty(window, 'localStorage', { value: opslag, configurable: true });
+};
+
 describe('hersyncPushSubscription', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {
     fetchMock.mockReset();
     fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    const opslag = maakOpslag();
-    vi.stubGlobal('localStorage', opslag);
-    if (window !== (globalThis as unknown as Window)) Object.defineProperty(window, 'localStorage', { value: opslag, configurable: true });
+    zetOpslag();
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -66,5 +70,78 @@ describe('hersyncPushSubscription', () => {
     expect(localStorage.getItem(PUSH_SYNC_KEY)).toBeNull();
     expect(await hersyncPushSubscription({}, {})).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Weggevallen abonnement (controle 09-12, nr. 3): de markering zegt wie push
+ *  hier aanzette, en alleen uitzetten of afmelden mag ze wissen. */
+describe('markering van push', () => {
+  beforeEach(zetOpslag);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is één keer waar voor wie ze zette, en gaat dan mee', () => {
+    expect(neemPushAan('3')).toBe(false);
+    onthoudPushAan('3');
+    expect(localStorage.getItem(PUSH_AAN_KEY)).toBe('3');
+    expect(neemPushAan('3')).toBe(true);
+    expect(localStorage.getItem(PUSH_AAN_KEY)).toBeNull();
+    expect(neemPushAan('3')).toBe(false);
+  });
+
+  it('de markering van iemand anders telt niet, en gaat ook mee', () => {
+    onthoudPushAan('9');
+    expect(neemPushAan('3')).toBe(false);
+    expect(localStorage.getItem(PUSH_AAN_KEY)).toBeNull();
+    expect(neemPushAan('9')).toBe(false);
+  });
+
+  it('uitzetten en afmelden wissen de markering, ook als het abonnement al weg was; houdMarkering laat ze staan', async () => {
+    onthoudPushAan('3');
+    expect(await unsubscribeFromPush({}, { houdMarkering: true })).toBe(true);
+    expect(localStorage.getItem(PUSH_AAN_KEY)).toBe('3');
+    expect(await unsubscribeFromPush({})).toBe(true);
+    expect(localStorage.getItem(PUSH_AAN_KEY)).toBeNull();
+  });
+
+  it('zonder abonnement blijft de stempel van het hersyncen staan, zoals vroeger: hij is alleen de rem', async () => {
+    localStorage.setItem(PUSH_SYNC_KEY, stempel('https://push/a', 1));
+    await unsubscribeFromPush({});
+    expect(localStorage.getItem(PUSH_SYNC_KEY)).toBe(stempel('https://push/a', 1));
+  });
+});
+
+/** Het abonnement lezen: `null` is zeker geen, `undefined` is niet te lezen. */
+describe('leesAbonnement', () => {
+  const zetPush = (getSubscription: () => Promise<unknown>) => {
+    const registratie = { pushManager: { getSubscription } };
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => registratie, ready: Promise.resolve(registratie) },
+    });
+    for (const naam of ['PushManager', 'Notification']) {
+      vi.stubGlobal(naam, function () {});
+      if (window !== (globalThis as unknown as Window)) Object.defineProperty(window, naam, { value: function () {}, configurable: true });
+    }
+  };
+  afterEach(() => {
+    delete (navigator as unknown as { serviceWorker?: unknown }).serviceWorker;
+    vi.unstubAllGlobals();
+    for (const naam of ['PushManager', 'Notification']) delete (window as unknown as Record<string, unknown>)[naam];
+  });
+
+  it('geeft het abonnement, of null als er geen is', async () => {
+    const sub = { endpoint: 'https://push/a' };
+    zetPush(async () => sub);
+    expect(await leesAbonnement()).toBe(sub);
+    expect(await leesAbonnement(false)).toBe(sub);
+    zetPush(async () => null);
+    expect(await leesAbonnement()).toBeNull();
+  });
+
+  it('geeft undefined als de browser een fout geeft: dat is geen bewijs dat het weg is', async () => {
+    zetPush(async () => { throw new Error('InvalidStateError'); });
+    expect(await leesAbonnement()).toBeUndefined();
+    // Afmelden telt een fout nog altijd als "geen abonnement" en loopt door.
+    expect(await unsubscribeFromPush({})).toBe(true);
   });
 });
