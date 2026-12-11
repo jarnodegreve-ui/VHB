@@ -881,6 +881,14 @@ test.describe('Maandplanning: het skelet zoals vroeger', () => {
   });
 
   test('na een afmelding zonder herlaad: niets uit het geheugen, ook niet voor dezelfde persoon, en niets voor wie daarna aanmeldt', async ({ page }, info) => {
+    // Eén lange doorloop: drie aanmeldingen, twee afmeldingen zonder herlaad en
+    // drie bezoeken aan de Maandplanning. Lokaal ±6 s, maar WebKit op de
+    // CI-runner haalde de standaard 30 s geregeld net niet (27-11 tot 11-12,
+    // telkens in een trage ronde): altijd de grens van de hele proef, in de
+    // laatste stappen, nooit de eigen wachttijd van een stap. Onder zware last
+    // lokaal tot 56 s en groen. Driedubbele limiet (11-12); een echte hang
+    // valt zo nog altijd om.
+    test.slow();
     // Zoals de proef voor Vervaldata hierboven, met twee chauffeurs: hun
     // dashboard vraagt geen bord. Ook hier zijn afmelding en aanmelding zelf
     // niet-stille schrijfacties; de wisgebeurtenis bewijzen de unit-proeven.
