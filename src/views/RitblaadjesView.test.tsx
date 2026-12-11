@@ -15,7 +15,6 @@ vi.mock('../lib/ui', async (importOriginal) => ({
   openPdfInNewTab: openPdfMock,
   notify: notifyMock,
 }));
-vi.mock('../lib/dataUrl', () => ({ leesAlsDataUrl: async () => 'data:application/pdf;base64,JVBERi0=' }));
 // Het beheerblok van de mededeling is lui en brengt zod mee: niet nodig hier.
 vi.mock('../components/MededelingBeheer', () => ({ default: () => null }));
 
@@ -53,18 +52,39 @@ const lijst = (opties: { jan?: boolean } = {}) => ({
     { versie: JAN, bundel: opties.jan ? bundel('jan') : null },
   ],
 });
-const json = (body: unknown) => new Response(JSON.stringify(body));
-/** Standaard antwoorden per pad; `meta` is wat /api/ritblaadje?datum= geeft. */
-const mockApi = (opties: { lijst?: unknown; meta?: (datum: string | null) => unknown } = {}) => {
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const UPLOAD_URL = 'https://test.supabase.co/storage/v1/object/upload/sign/ritblaadjes/v-jan-pad.pdf?token=t';
+/** Standaard antwoorden per pad; `meta` is wat /api/ritblaadje?datum= geeft,
+ *  `post` een eigen antwoord op een POST (undefined = het standaardantwoord). */
+const mockApi = (opties: { lijst?: unknown; meta?: (datum: string | null) => unknown; post?: (pad: string) => Response | undefined } = {}) => {
   apiFetchMock.mockImplementation(async (pad: string, init?: RequestInit) => {
     if (pad.startsWith('/api/ritbladen')) return json(opties.lijst ?? lijst());
     if (pad.startsWith('/api/ritblaadje') && (!init?.method || init.method === 'GET')) {
       const datum = new URL(pad, 'http://x').searchParams.get('datum');
       return json(opties.meta ? opties.meta(datum) : { ...bundel('nov'), url: PDF('nov', `voor-${datum ?? 'vandaag'}`) });
     }
+    const eigen = opties.post?.(pad);
+    if (eigen) return eigen;
+    if (pad.startsWith('/api/ritblaadje/upload-url')) return json({ uploadUrl: UPLOAD_URL, storagePath: 'v-jan-pad.pdf' });
     return json({ filename: 'x.pdf', versie: null });
   });
 };
+/** De opslag van Supabase, waar de browser het bestand met de uploadlink zelf heen stuurt. */
+const stubOpslag = (antwoord: () => Promise<Response> = async () => json({ Key: 'ritblaadjes/v-jan-pad.pdf' })) => {
+  const opslag = vi.fn((_url: string, _init?: RequestInit) => antwoord());
+  vi.stubGlobal('fetch', opslag);
+  return opslag;
+};
+/** Kies als admin een PDF voor de januaribundel. */
+const kiesJanuariPdf = async () => {
+  render(<RitblaadjesView currentUser={ADMIN} />);
+  const jan = within(await screen.findByRole('region', { name: 'Vanaf 01/01/2027' }));
+  fireEvent.click(jan.getByRole('button', { name: 'Upload PDF' }));
+  const bestand = new File(['%PDF-1.4'], 'januari.pdf', { type: 'application/pdf' });
+  fireEvent.change(screen.getByLabelText('PDF kiezen'), { target: { files: [bestand] } });
+  return { jan, bestand };
+};
+const bewaarAanroep = () => apiFetchMock.mock.calls.find((c) => c[0] === '/api/ritblaadje?versie=v-jan');
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -228,8 +248,11 @@ describe('Ritbladen per dienstregelingversie', () => {
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
-  it('admin: upload per versie stuurt de versie en de schakelaar "Chauffeurs verwittigen" mee', async () => {
+  it('admin: upload per versie gaat rechtstreeks naar de opslag en stuurt de versie en de schakelaar "Chauffeurs verwittigen" mee', async () => {
     mockApi();
+    // De opslag antwoordt pas als de test het zegt: zo is de knop tijdens het opladen te zien.
+    let antwoord!: (r: Response) => void;
+    const opslag = stubOpslag(() => new Promise<Response>((r) => { antwoord = r; }));
     render(<RitblaadjesView currentUser={ADMIN} />);
     const jan = within(await screen.findByRole('region', { name: 'Vanaf 01/01/2027' }));
     // Beheerinfo wél voor staf.
@@ -238,10 +261,68 @@ describe('Ritbladen per dienstregelingversie', () => {
     fireEvent.click(jan.getByRole('button', { name: 'Upload PDF' }));
     const bestand = new File(['%PDF-1.4'], 'januari.pdf', { type: 'application/pdf' });
     fireEvent.change(screen.getByLabelText('PDF kiezen'), { target: { files: [bestand] } });
-    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith('/api/ritblaadje?versie=v-jan', expect.objectContaining({ method: 'POST' })));
-    const aanroep = apiFetchMock.mock.calls.find((c) => c[0] === '/api/ritblaadje?versie=v-jan')!;
-    expect(JSON.parse(aanroep[1].body)).toMatchObject({ filename: 'januari.pdf', melden: false });
+    // 1. Een uploadlink voor die versie, met naam en grootte.
+    await waitFor(() => expect(opslag).toHaveBeenCalledTimes(1));
+    const link = apiFetchMock.mock.calls.find((c) => c[0] === '/api/ritblaadje/upload-url?versie=v-jan')!;
+    expect(link[1].method).toBe('POST');
+    expect(JSON.parse(link[1].body)).toEqual({ filename: 'januari.pdf', sizeBytes: bestand.size });
+    // 2. Het bestand zelf gaat naar de opslag, niet door de API; de knop is intussen bezig.
+    expect(opslag).toHaveBeenCalledWith(UPLOAD_URL, { method: 'PUT', headers: { 'content-type': 'application/pdf' }, body: bestand });
+    expect((jan.getByRole('button', { name: 'Uploaden…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(bewaarAanroep()).toBeUndefined();
+    antwoord(json({ Key: 'ritblaadjes/v-jan-pad.pdf' }));
+    // 3. Pas daarna bewaren, met het pad en zonder data-URL.
     await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Ritbladen bijgewerkt.', 'success'));
+    const bewaar = bewaarAanroep()!;
+    expect(bewaar[1].method).toBe('POST');
+    expect(JSON.parse(bewaar[1].body)).toEqual({ filename: 'januari.pdf', storagePath: 'v-jan-pad.pdf', melden: false });
+    expect(jan.getByRole('button', { name: 'Upload PDF' })).toBeTruthy();
+  });
+
+  it('admin: neemt de opslag het bestand niet aan, dan zegt de melding dat het uploaden mislukte, zonder de tekst van de opslag, en bewaart niets', async () => {
+    mockApi();
+    stubOpslag(async () => json({ statusCode: '403', error: 'Unauthorized', message: 'jwt expired' }, 400));
+    const { jan } = await kiesJanuariPdf();
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Uploaden is mislukt. Probeer het zo opnieuw. Blijft het misgaan, meld het via het accountmenu, Meld een probleem.', 'error', undefined));
+    expect(bewaarAanroep()).toBeUndefined();
+    await waitFor(() => expect(jan.getByRole('button', { name: 'Upload PDF' })).toBeTruthy());
+  });
+
+  it.each([
+    ['een 413', async () => new Response('', { status: 413 })],
+    ['statusCode 413 in een 400', async () => json({ statusCode: '413', error: 'Payload too large', message: 'The object exceeded the maximum allowed size' }, 400)],
+  ])('admin: te groot voor de opslag (%s) zegt dat het bestand kleiner moet', async (_soort, antwoord) => {
+    mockApi();
+    stubOpslag(antwoord);
+    await kiesJanuariPdf();
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Uploaden is mislukt. Maak het bestand kleiner en probeer het opnieuw.', 'error', undefined));
+    expect(bewaarAanroep()).toBeUndefined();
+  });
+
+  it('admin: geen verbinding met de opslag zegt dat', async () => {
+    mockApi();
+    stubOpslag(async () => { throw new TypeError('Failed to fetch'); });
+    await kiesJanuariPdf();
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Uploaden is mislukt. Controleer je verbinding en probeer het opnieuw.', 'error', undefined));
+    expect(bewaarAanroep()).toBeUndefined();
+  });
+
+  it('admin: weigert de server de uploadlink, dan gaat er niets naar de opslag', async () => {
+    mockApi({ post: (pad) => (pad.startsWith('/api/ritblaadje/upload-url') ? json({ error: 'Het bestand is groter dan 20 MB.' }, 413) : undefined) });
+    const opslag = stubOpslag();
+    await kiesJanuariPdf();
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Uploaden is mislukt. Het bestand is groter dan 20 MB. Maak het bestand kleiner en probeer het opnieuw.', 'error', undefined));
+    expect(opslag).not.toHaveBeenCalled();
+    expect(bewaarAanroep()).toBeUndefined();
+  });
+
+  it('admin: weigert de server het bewaren, dan zegt de melding dat het bewaren mislukte, met de reden', async () => {
+    mockApi({ post: (pad) => (pad === '/api/ritblaadje?versie=v-jan' ? json({ error: 'Dit bestand is geen PDF. Kies een PDF en probeer het opnieuw.' }, 400) : undefined) });
+    stubOpslag();
+    const { jan } = await kiesJanuariPdf();
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Bewaren is mislukt. Dit bestand is geen PDF. Kies een PDF en probeer het opnieuw.', 'error', undefined));
+    expect(notifyMock).not.toHaveBeenCalledWith('Ritbladen bijgewerkt.', 'success');
+    await waitFor(() => expect(jan.getByRole('button', { name: 'Upload PDF' })).toBeTruthy());
   });
 
   it('admin: verwijderen vraagt een bevestiging en richt zich op die versie', async () => {
