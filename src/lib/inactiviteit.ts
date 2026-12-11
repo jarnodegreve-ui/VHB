@@ -24,12 +24,64 @@ export const LAATSTE_ACTIVITEIT_KEY = 'vhb-laatste-activiteit';
 export const BEWAAR_ELKE_MS = 10_000;
 
 /**
- * Opende deze pagina met een aanmeldlink van Supabase (wachtwoordherstel)?
- * Dan staat er een verse, eenmalige sessie klaar en geldt een oud moment van
- * de vorige gebruiker niet. Gelezen bij het laden van de module: supabase-js
- * haalt de code daarna zelf uit het adres.
+ * De sleutel waaronder supabase-js de sessie van dit project bewaart: de
+ * standaard van supabase-js, `sb-<eerste deel van de host>-auth-token`
+ * (src/lib/supabase.ts geeft geen eigen sleutel mee). Null zonder bruikbare
+ * URL.
  */
-const START_MET_AANMELDLINK = typeof window !== 'undefined' && /[#&]access_token=/.test(window.location.hash);
+export const sessieOpslagSleutel = (url: string | undefined = import.meta.env.VITE_SUPABASE_URL): string | null => {
+  try {
+    // De URL-parser laat witruimte aan de randen zelf vallen, zoals supabase-js.
+    return `sb-${new URL(url ?? '').hostname.split('.')[0]}-auth-token`;
+  } catch {
+    return null;
+  }
+};
+
+/** Het token in de opgeslagen Supabase-sessie, of null. Uit de sleutel van
+ *  dit project; zonder URL (alleen in proeven) de eerste sleutel van die vorm,
+ *  zoals `heeftOpgeslagenSessie`. */
+const opgeslagenToken = (): string | null => {
+  try {
+    const sleutel = sessieOpslagSleutel() ?? Object.keys(window.localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'));
+    return (sleutel && JSON.parse(window.localStorage.getItem(sleutel) ?? 'null')?.access_token) || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Het token van de aanmeldlink van Supabase (wachtwoordherstel) waarmee deze
+ * pagina opende, of null. Het eerste in het adres: de querystring staat vóór
+ * de hash, en ook bij supabase-js wint ze. Een adres dat supabase-js anders
+ * leest (de sleutel twee keer, tekens die decodering vragen) geeft hoogstens
+ * een token dat niet bij de sessie past, en dan geldt de regel van het half
+ * uur: de veilige kant. Een link met het token van de sessie die al op het
+ * toestel stond, is geen nieuwe sessie. De opslag wordt alleen gelezen als
+ * het adres een token draagt. Los te toetsen; de module leest het adres één
+ * keer, hieronder.
+ */
+export const leesLinkToken = (adres: string, opgeslagen: () => string | null = opgeslagenToken): string | null => {
+  const token = /[?&#]access_token=([^&#]+)/.exec(adres)?.[1];
+  return token && token !== opgeslagen() ? token : null;
+};
+
+/**
+ * Gelezen bij het laden van de module, vóór supabase-js het adres leest en
+ * de code eruit haalt. Mislukt de aanmelding met de link (verlopen, al
+ * gebruikt), dan houdt supabase-js de sessie die er al stond, met een ander
+ * token: die valt gewoon onder de regel van het half uur.
+ */
+const AANMELDLINK_TOKEN = typeof window !== 'undefined' ? leesLinkToken(window.location.href) : null;
+
+/**
+ * Komt deze sessie uit de aanmeldlink waarmee de pagina opende? Dan is ze
+ * vers en eenmalig, en geldt een oud moment van de vorige gebruiker niet.
+ * Alleen een sessie met precies het token van de link: de link alleen zegt
+ * niet wie er aangemeld is.
+ */
+export const komtUitAanmeldlink = (sessie: { access_token?: string } | null | undefined, linkToken = AANMELDLINK_TOKEN): boolean =>
+  Boolean(linkToken) && sessie?.access_token === linkToken;
 
 export const isGedeeldToestel = (): boolean => {
   try {
@@ -90,11 +142,12 @@ export const stilteVerlopen = (moment: number | null, nu: number, ms = INACTIVIT
 /**
  * Start van de pagina op een gedeeld toestel: was de laatste activiteit meer
  * dan een half uur geleden? Dan meldt useSessie eerst af, vóór er iets van
- * het account geladen wordt. Eén keer lezen, bij de start: de hook hieronder
- * zet het moment daarna zelf op nu.
+ * het account geladen wordt, tenzij de sessie uit de aanmeldlink komt
+ * (`komtUitAanmeldlink`, per sessie nagekeken). Eén keer lezen, bij de start:
+ * de hook hieronder zet het moment daarna zelf op nu.
  */
 export const startNaStilte = (nu = Date.now()): boolean =>
-  !START_MET_AANMELDLINK && isGedeeldToestel() && stilteVerlopen(leesLaatsteActiviteit(), nu);
+  isGedeeldToestel() && stilteVerlopen(leesLaatsteActiviteit(), nu);
 
 const ACTIVITEIT: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
 
