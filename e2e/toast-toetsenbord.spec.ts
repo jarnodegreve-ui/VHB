@@ -45,23 +45,34 @@ async function metLaadfout(page: Page) {
     : r.fallback()));
 }
 
-/** Wacht tot een maat twee lezingen na elkaar gelijk blijft (inloop of
- *  layout-animatie voorbij) en geeft ze terug. */
-async function stabiel(lees: () => Promise<number>) {
-  let vorige = Number.NaN;
-  await expect.poll(async () => {
-    const nu = await lees();
-    const gelijk = nu === vorige;
-    vorige = nu;
-    return gelijk;
-  }, { intervals: [120] }).toBe(true);
-  return vorige;
-}
+type Vak = { boven: number; onder: number; rechts: number; hoogte: number };
 
-const vak = (el: Locator) => el.evaluate((node) => {
+const vak = (el: Locator) => el.evaluate((node): Vak => {
   const r = node.getBoundingClientRect();
   return { boven: Math.round(r.top), onder: Math.round(r.bottom), rechts: Math.round(r.right), hoogte: Math.round(r.height) };
 });
+
+/** Het vak van de toast zodra ze stilstaat: geen verschuiving of schaal meer
+ *  (inloop en layout-animatie voorbij) en volledig zichtbaar. Rust en maat
+ *  komen uit één lezing, er valt geen beeld tussen. Twee gelijke lezingen na
+ *  elkaar bewijzen geen rust: op een trage runner valt er soms langer dan
+ *  zo'n tussentijd geen beeld, ook midden in een animatie (WebKit in CI, 11-12:
+ *  de onderkant op 553 en 417 waar 352 hoort). */
+async function inRust(el: Locator) {
+  let rust = null as Vak | null;
+  await expect.poll(async () => {
+    rust = await el.evaluate((node): Vak | null => {
+      const stijl = getComputedStyle(node);
+      const vlak = stijl.transform === 'none' || new DOMMatrixReadOnly(stijl.transform).isIdentity;
+      if (!vlak || stijl.opacity !== '1') return null;
+      const r = node.getBoundingClientRect();
+      return { boven: Math.round(r.top), onder: Math.round(r.bottom), rechts: Math.round(r.right), hoogte: Math.round(r.height) };
+    });
+    return rust !== null;
+  }, { message: 'de toast staat stil', intervals: [100] }).toBe(true);
+  return rust!;
+}
+
 /** De berekende waarde: voor een vast element de gebruikte maat in px, ook
  *  waar de klasse `auto` zet. Lees dus alleen de kant die de klasse zet. */
 const afstand = (el: Locator, kant: 'top' | 'bottom') => el.evaluate((node, k) => getComputedStyle(node)[k], kant);
@@ -77,19 +88,19 @@ test('telefoon: een toast hangt boven het toetsenbord zolang het open staat, daa
   const stapel = page.locator('[aria-live="polite"]').filter({ has: toast });
   const hoogte = await page.evaluate(() => window.innerHeight);
   const bovenDock = await afstand(stapel, 'bottom');
-  const dicht = await stabiel(async () => (await vak(toast)).onder);
+  const dicht = (await inRust(toast)).onder;
   // Zonder de wijziging lag de toast hier onder de bovenrand van het toetsenbord.
   expect(dicht).toBeGreaterThan(hoogte - TOETSENBORD);
 
   await zetToetsenbord(page, TOETSENBORD);
   await expect.poll(() => afstand(stapel, 'bottom')).toBe(`${TOETSENBORD + 12}px`);
-  const open = await stabiel(async () => (await vak(toast)).onder);
-  expect(open).toBeLessThanOrEqual(hoogte - TOETSENBORD - 8);
-  expect((await vak(toast)).boven).toBeGreaterThanOrEqual(0);
+  const open = await inRust(toast);
+  expect(open.onder).toBeLessThanOrEqual(hoogte - TOETSENBORD - 8);
+  expect(open.boven).toBeGreaterThanOrEqual(0);
 
   await zetToetsenbord(page, 0);
   await expect.poll(() => afstand(stapel, 'bottom')).toBe(bovenDock);
-  expect(await stabiel(async () => (await vak(toast)).onder)).toBe(dicht);
+  expect((await inRust(toast)).onder).toBe(dicht);
 });
 
 test('vanaf md blijft de stapel rechtsboven, ook met het toetsenbord open (iPad)', async ({ page, isMobile }) => {
@@ -103,7 +114,7 @@ test('vanaf md blijft de stapel rechtsboven, ook met het toetsenbord open (iPad)
   await expect(toast).toBeVisible({ timeout: 15_000 });
   const stapel = page.locator('[aria-live="polite"]').filter({ has: toast });
   expect(await afstand(stapel, 'top')).toBe('16px');
-  const plaats = await stabiel(async () => (await vak(toast)).boven);
+  const plaats = (await inRust(toast)).boven;
   const stapelHoogte = (await vak(stapel)).hoogte;
 
   await zetToetsenbord(page, TOETSENBORD);
@@ -113,6 +124,7 @@ test('vanaf md blijft de stapel rechtsboven, ook met het toetsenbord open (iPad)
   await expect(stapel).toHaveAttribute('style', new RegExp(`--toetsenbord-h: ${TOETSENBORD}px`));
   expect(await afstand(stapel, 'top')).toBe('16px');
   expect((await vak(stapel)).hoogte).toBe(stapelHoogte);
-  expect(await stabiel(async () => (await vak(toast)).boven)).toBe(plaats);
-  expect((await vak(toast)).rechts).toBeGreaterThan(834 - 40);
+  const open = await inRust(toast);
+  expect(open.boven).toBe(plaats);
+  expect(open.rechts).toBeGreaterThan(834 - 40);
 });
