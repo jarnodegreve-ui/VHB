@@ -17,6 +17,8 @@ import { ADMIN, gaIntern, historiekOpgeruimd, kanScrollen, seed } from './helper
 
 const ALEX = 'Alex De Paepe';
 const pad = (page: Page) => new URL(page.url()).pathname;
+/** Het id van de laag waarvan de entry bovenaan de browserhistoriek staat (null = een pagina). */
+const bovensteLaag = (page: Page) => page.evaluate(() => (window.history.state as { vhbOverlay?: string } | null)?.vhbOverlay ?? null);
 const desktop = (naam: string) => naam === 'Desktop (chromium)';
 /** Het beoordelingspaneel: inline kaart (desktop) of SlideOver (telefoon). */
 const verlofPaneel = (page: Page) => page.locator(`section[aria-label="${ALEX}"], [role="dialog"][aria-label="${ALEX}"]`);
@@ -214,8 +216,21 @@ test.describe('herladen op een intern geopend record', () => {
     await expect(page.getByRole('heading', { name: 'Dienstoverzicht', level: 1 })).toBeVisible();
     await page.getByRole('button', { name: 'Dienst 2515 openen' }).filter({ visible: true }).click();
     await expect(page.getByRole('dialog', { name: 'Dienst 2515', exact: true })).toBeVisible();
+    // De entry van het paneel vóór het herladen, om de overname erna te herkennen.
+    await expect.poll(() => bovensteLaag(page)).not.toBeNull();
+    const entryVoorHerladen = await bovensteLaag(page);
     await page.reload();
     await expect(page.getByRole('dialog', { name: 'Dienst 2515', exact: true })).toBeVisible({ timeout: 15_000 });
+    // Pas terug als het zijpaneel de entry van vóór het herladen heeft
+    // overgenomen. Dat doet het in een effect (useLaag, src/lib/lagen.ts),
+    // een paar ms nadat de dialoog in de pagina staat (op een trage runner
+    // tientallen), terwijl Playwright haar zichtbaar noemt zodra ze erin
+    // staat, ook nog rechts buiten beeld. Komt `page.goBack()` in dat
+    // venster, dan kent de laag haar entry nog niet: er sluit niets, de URL
+    // blijft dezelfde, en het effect zet daarna een nieuwe entry bovenop.
+    // De dialoog blijft dan open (CI: tien keer tussen 22-11 en 11-12). Zo
+    // snel kan een gebruiker niet terug: het paneel schuift dan pas binnen.
+    await expect.poll(() => bovensteLaag(page)).not.toBe(entryVoorHerladen);
     await page.goBack();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect.poll(() => new URL(page.url()).pathname).toBe('/beheer/dienstoverzicht');
