@@ -134,8 +134,8 @@ const BALK_LABEL = 'relative z-10 max-[339px]:sr-only text-2xs font-semibold lea
  * scherm krijgt het de breedte van een gewone telefoon. De strook steekt
  * daar 1 px onder elke rand van het venster (die rand knipt ze af), want de
  * balk heeft geen venster-rand: zo is ze tot op de pixel even breed.
- * Dashboard en Meer krimpen niet en zijn minstens 44 px breed, net als in
- * een eigen balk.
+ * Elke tab is minstens 44 px breed en Dashboard en Meer krimpen niet, net
+ * als in een eigen balk.
  */
 function BalkVoorbeeld({ plekken }: { plekken: readonly View[] }) {
   const tabs = ['dashboard' as View, ...plekken].map((view) => {
@@ -148,7 +148,7 @@ function BalkVoorbeeld({ plekken }: { plekken: readonly View[] }) {
       <div className="bottom-dock px-1.5 py-2 max-md:-mx-px max-md:rounded-none max-md:border-x-transparent max-md:shadow-none md:mx-auto md:max-w-[377px] md:rounded-2xl">
         <ul className="flex items-center justify-around">
           {tabs.map((tab) => (
-            <li key={tab.view} className={cn('flex-auto', tab.view === 'dashboard' ? 'shrink-0 min-w-11' : 'min-w-0')}>
+            <li key={tab.view} className={cn('flex-auto min-w-11', tab.view === 'dashboard' && 'shrink-0')}>
               <div className={BALK_TAB}>
                 <span className="relative z-10">{tab.icoon}</span>
                 <span className={BALK_LABEL}>{tab.label}</span>

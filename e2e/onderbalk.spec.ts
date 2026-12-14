@@ -8,12 +8,20 @@ import { ADMIN, seed } from './helpers';
  * zoals hij was (dock.spec bewaakt die).
  *
  * Een eigen keuze mag namen hebben die afkappen (Beheer omleidingen heeft
- * geen korte naam); wat wel moet: elke tab, ook Meer, blijft binnen de kaart
- * en tikbaar, op elke breedte.
+ * geen korte naam); wat wel moet, op elke breedte: elke tab blijft binnen de
+ * kaart en minstens 44 px breed, en Dashboard, Meer en een korte naam staan
+ * voluit.
  */
 
 /** De vier schermen met de langste namen in de balk. */
 const LANGSTE = ['beheer-omleidingen', 'werkprestaties', 'beheer-updates', 'dekking'];
+/** Drie lange namen en een korte: de tabs krijgen ruimte naar de breedte van
+ *  hun naam, dus krimpt de korte (Loon) hier het hardst mee. */
+const KORT_TUSSEN_LANG = ['beheer-omleidingen', 'werkprestaties', 'beheer-updates', 'looncontrole'];
+const COMBINATIES = [
+  { naam: 'de langste namen', plekken: LANGSTE, tabs: ['Dashboard', 'Beheer omleidingen', 'Werkprestaties', 'Beheer updates', 'Open diensten', 'Meer'], voluit: ['Dashboard', 'Meer'] },
+  { naam: 'een korte naam tussen lange', plekken: KORT_TUSSEN_LANG, tabs: ['Dashboard', 'Beheer omleidingen', 'Werkprestaties', 'Beheer updates', 'Loon', 'Meer'], voluit: ['Dashboard', 'Meer', 'Loon'] },
+];
 const STANDAARD = ['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer'];
 
 const adminMetBalk = (onderbalk?: string[]) => ({ ...ADMIN, dashboardVoorkeuren: { verborgen: [], volgorde: [], ...(onderbalk ? { onderbalk } : {}) } });
@@ -22,9 +30,9 @@ const balk = (page: Page) => page.locator('nav[aria-label="Hoofdnavigatie"]');
 const tabs = (page: Page) => balk(page).getByRole('button').evaluateAll((knoppen) => knoppen.map((k) => k.getAttribute('aria-label')));
 const teller = (page: Page, naam: string) => balk(page).getByRole('button', { name: naam, exact: true }).locator('[data-teller]').getAttribute('data-teller', { timeout: 2_000 }).catch(() => null);
 
-async function meetBalk(page: Page) {
+async function meetBalk(page: Page, voluit: string[]) {
   await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready);
-  return page.evaluate(() => {
+  return page.evaluate((voluit) => {
     const nav = document.querySelector('nav[aria-label="Hoofdnavigatie"]')!;
     const navR = nav.getBoundingClientRect();
     const knoppen = Array.from(nav.querySelectorAll('button'));
@@ -36,15 +44,15 @@ async function meetBalk(page: Page) {
       }).map((b) => b.getAttribute('aria-label')),
       // 44 px: de kleinste tikmaat; elke tab haalt ze, ook met vier lange namen.
       smal: knoppen.filter((b) => b.getBoundingClientRect().width < 44).map((b) => b.getAttribute('aria-label')),
-      // Dashboard en Meer staan altijd voluit (een sr-only label is 1 px breed).
-      vastAfgekapt: knoppen.filter((b) => ['Dashboard', 'Meer'].includes(b.getAttribute('aria-label') ?? '')).filter((b) => {
+      // Deze namen staan voluit (een sr-only label is 1 px breed en telt niet).
+      afgekapt: knoppen.filter((b) => voluit.includes(b.getAttribute('aria-label') ?? '')).filter((b) => {
         const l = label(b);
         return l && l.offsetWidth > 2 && l.scrollWidth > l.clientWidth + 1;
       }).map((b) => b.getAttribute('aria-label')),
       minHoogte: Math.min(...knoppen.map((b) => b.getBoundingClientRect().height)),
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     };
-  });
+  }, voluit);
 }
 
 // 320: alleen iconen (onder 340 px); 340: de smalste breedte met namen.
@@ -52,15 +60,15 @@ for (const breedte of [320, 340, 375, 390]) {
   test.describe(`eigen onderbalk op ${breedte}px`, () => {
     test.use({ viewport: { width: breedte, height: 740 } });
 
-    test('de langste namen: elke tab binnen de kaart en tikbaar', async ({ page }) => {
-      await seed(page, { user: adminMetBalk(LANGSTE) });
+    for (const combinatie of COMBINATIES) test(`${combinatie.naam}: elke tab binnen de kaart en tikbaar`, async ({ page }) => {
+      await seed(page, { user: adminMetBalk(combinatie.plekken) });
       await page.goto('/');
       await expect(balk(page)).toBeVisible({ timeout: 15_000 });
-      await expect.poll(() => tabs(page)).toEqual(['Dashboard', 'Beheer omleidingen', 'Werkprestaties', 'Beheer updates', 'Open diensten', 'Meer']);
-      const meting = await meetBalk(page);
+      await expect.poll(() => tabs(page)).toEqual(combinatie.tabs);
+      const meting = await meetBalk(page, combinatie.voluit);
       expect(meting.geclipt, 'tabs buiten de kaart').toEqual([]);
       expect(meting.smal, 'tabs smaller dan 44 px').toEqual([]);
-      expect(meting.vastAfgekapt, 'Dashboard en Meer afgekapt').toEqual([]);
+      expect(meting.afgekapt, 'namen die voluit horen, afgekapt').toEqual([]);
       expect(meting.minHoogte, 'touch-hoogte').toBeGreaterThanOrEqual(44);
       expect(meting.overflowX, 'horizontale pagina-overflow').toBe(false);
       // Meer blijft het volledige menu openen.

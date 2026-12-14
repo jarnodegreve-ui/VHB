@@ -9,6 +9,8 @@ import { CountUp } from './CountUp';
 
 /** Dashboard en Meer in een eigen balk: krimpen niet, minstens een tikmaat breed. */
 const VAST = 'shrink-0 min-w-11';
+/** Een eigen plek: mag krimpen (de naam kapt af), nooit onder een tikmaat. */
+const EIGEN_PLEK = 'min-w-11';
 
 type NavSlot = {
   view: View;
@@ -136,16 +138,18 @@ export function BottomNav({
           (Galaxy Fold 280, oude iPhones 320, Androids 360) de "Meer"-tab
           deels of volledig buiten de kaart. Nu leveren de breedste labels
           het eerst in (ellipsis) en blijft elke tab zichtbaar en tikbaar. */}
-      {/* Eigen balk van de admin (14-12): Dashboard en Meer krimpen niet en
-          zijn minstens 44 px breed. Met vier lange namen (Beheer omleidingen,
-          Werkprestaties, …) leverde op 375 px anders elke tab in, ook "M…"
-          (gemeten in e2e/onderbalk.spec.ts); nu kappen alleen de eigen namen
-          af. De andere balken krijgen deze klassen niet. */}
+      {/* Eigen balk van de admin (14-12): elke tab is minstens 44 px breed en
+          Dashboard en Meer krimpen niet. De tabs krijgen ruimte naar de
+          breedte van hun naam, dus leverde met vier lange namen (Beheer
+          omleidingen, Werkprestaties, …) op 375 px elke tab in, ook "M…", en
+          kromp een korte naam tussen lange (Loon) tot ±22 px (gemeten in
+          e2e/onderbalk.spec.ts). Nu kappen alleen lange eigen namen af. De
+          andere balken krijgen deze klassen niet. */}
       <ul className="flex items-center justify-around">
         {slots.map((slot) => {
           const isActive = currentView === slot.view;
           return (
-            <li key={slot.view} className={cn('flex-auto', eigen && slot.view === 'dashboard' ? VAST : 'min-w-0')}>
+            <li key={slot.view} className={cn('flex-auto', !eigen ? 'min-w-0' : slot.view === 'dashboard' ? VAST : EIGEN_PLEK)}>
               <button
                 onClick={() => onSelect(slot.view)}
                 // Voorladen bij aanraken/hover: de chunk is binnen vóór de tik landt.

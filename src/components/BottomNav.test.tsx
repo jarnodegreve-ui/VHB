@@ -62,12 +62,19 @@ describe('BottomNav: eigen onderbalk van een admin (14-12)', () => {
     expect(balk({ role: 'chauffeur', eigenPlekken: eigen }).tabs).toEqual(['Dashboard', 'Mijn dag', 'Rooster', 'Omleidingen', 'Verlof', 'Meer']);
   });
 
-  it('alleen in een eigen balk krimpen Dashboard en Meer niet; elke andere balk blijft zoals hij was', () => {
-    const vast = (nav: HTMLElement) => Array.from(nav.querySelectorAll('li')).map((li) => li.classList.contains('shrink-0'));
-    expect(vast(balk({ role: 'admin', eigenPlekken: ['beheer-omleidingen', 'werkprestaties'] }).nav)).toEqual([true, false, false, true]);
+  it('alleen in een eigen balk: elke tab minstens 44 px, Dashboard en Meer krimpen niet; elke andere balk blijft zoals hij was', () => {
+    const lis = (nav: HTMLElement) => Array.from(nav.querySelectorAll('li'));
+    const vast = (nav: HTMLElement) => lis(nav).map((li) => li.classList.contains('shrink-0'));
+    const tikmaat = (nav: HTMLElement) => lis(nav).map((li) => li.classList.contains('min-w-11'));
+    const eigen = balk({ role: 'admin', eigenPlekken: ['beheer-omleidingen', 'looncontrole'] }).nav;
+    expect(vast(eigen)).toEqual([true, false, false, true]);
+    expect(tikmaat(eigen)).toEqual([true, true, true, true]);
     cleanup();
     for (const role of ['planner', 'admin', 'chauffeur', 'technieker'] as const) {
-      expect(vast(balk({ role }).nav).some(Boolean), role).toBe(false);
+      const nav = balk({ role }).nav;
+      expect(vast(nav).some(Boolean), role).toBe(false);
+      expect(tikmaat(nav).some(Boolean), role).toBe(false);
+      expect(lis(nav).every((li) => li.classList.contains('min-w-0')), role).toBe(true);
       cleanup();
     }
   });
