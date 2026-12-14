@@ -1,5 +1,7 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { lazyWithRetry } from '../lib/lazyRetry';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { metRetry } from '../lib/lazyRetry';
+import { isOnlineNu } from '../lib/useOnline';
+import type { InstellenActies, InstellenStaat } from '../components/dekking/InstellenPaneel';
 import { useVeldfouten, useVerlaatWaarschuwing, useVuil } from '../lib/formulier';
 import { focusEersteFout } from '../components/Formulier';
 import { onvolledigeRijen, rijSleutel } from '../lib/dekkingRijen';
@@ -46,20 +48,24 @@ import { useRecordParam, useRouteParam } from '../app/router';
 
 // Het paneel Instellen is een eigen chunk (14-12): zo zit het niet in de
 // warmup van de staf. Het scherm haalt het op zodra het zelf openstaat
-// (`laadInstellenPaneel` in een effect), en is de module er, dan rendert het
-// paneel meteen, zonder langs Suspense te gaan (zie lazyRetry.ts).
+// (`laadInstellenPaneel` in een effect); is de module er, dan staat het
+// paneel er bij de klik zelf, zonder skelet.
 let geladenPaneel: typeof import('../components/dekking/InstellenPaneel') | null = null;
 const laadInstellenPaneel = () =>
   import('../components/dekking/InstellenPaneel').then((m) => {
     geladenPaneel = m;
     return m;
   });
-const LazyInstellenPaneel = lazyWithRetry(
-  () => laadInstellenPaneel().then((m) => ({ default: m.InstellenPaneel })),
-  () => geladenPaneel?.InstellenPaneel ?? null,
-);
-/** Wat er staat zolang het paneel nog onderweg is: het skelet dat het paneel
- *  zelf toont zolang de instellingen laden. */
+// Ophalen na een klik, met het vangnet van de luie schermen: één stille
+// herkansing, en zit deze shell op een oudere versie waarvan de chunk niet
+// meer bestaat, dan de verse shell en herladen. Alleen met bereik: zonder
+// bereik neemt een herlaad de hele app weg (de shell-cache gaat eerst weg),
+// en dan toont de plaats van het paneel haar eigen foutkaart.
+const haalInstellenPaneel = metRetry(laadInstellenPaneel, { magHerladen: () => isOnlineNu() });
+
+/** Wat er staat zolang het paneel nog onderweg is. Lager dan het paneel zelf
+ *  (de kop met Opslaan ontbreekt): het skelet staat er alleen als iemand op
+ *  Instellen tikt vóór de chunk binnen is. */
 const instellenSkelet = (
   <Card padding="md" aria-busy="true">
     <div className="space-y-2.5">
@@ -69,6 +75,32 @@ const instellenSkelet = (
     </div>
   </Card>
 );
+
+/**
+ * De plaats van het paneel: het paneel zelf zodra de module er is, het skelet
+ * zolang ze onderweg is, en een foutkaart als ze niet binnenkomt. Bewust geen
+ * React.lazy: die onthoudt een mislukte import voor altijd, terwijl hier
+ * "Opnieuw proberen" en elke nieuwe opening een verse poging doen. De rest
+ * van het scherm blijft staan; een fout in het paneel zelf valt zoals vroeger
+ * op de foutgrens van het scherm.
+ */
+function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat; acties: InstellenActies; online: boolean }) {
+  const [fout, setFout] = useState(false);
+  const [, herteken] = useState(0);
+  const haal = () => haalInstellenPaneel().then(
+    () => { setFout(false); herteken((n) => n + 1); },
+    () => setFout(true),
+  );
+  useEffect(() => { if (!geladenPaneel) void haal(); }, []);
+  const Paneel = geladenPaneel?.InstellenPaneel;
+  if (Paneel) return <Paneel staat={staat} acties={acties} />;
+  if (!fout) return instellenSkelet;
+  return (
+    <Card padding="md">
+      <Foutkaart compact titel="Dit kon niet laden" boodschap="De dekkingsinstellingen konden niet laden." offline={!online} onOpnieuw={haal} />
+    </Card>
+  );
+}
 
 /** Lokale rijsleutel voor de bewerkbare lijsten (nooit opgeslagen). */
 let sleutelTeller = 0;
@@ -128,7 +160,7 @@ export function CoverageView() {
   const [showConfig, setShowConfig] = useState(false);
   // Het paneel alvast ophalen zodra dit scherm openstaat: zo gaat Instellen
   // open zoals vroeger, zonder wachten. Een mislukte poging is stil; de klik
-  // zelf probeert het opnieuw, met het vangnet van lazyWithRetry.
+  // zelf probeert het opnieuw, met het vangnet (`haalInstellenPaneel`).
   useEffect(() => { laadInstellenPaneel().catch(() => {}); }, []);
   const [onlyGaps, setOnlyGaps] = useState(true);
   // Klik op een ontbrekende dienst → advies: wie is vrij én bij wie past dit?
@@ -875,16 +907,15 @@ export function CoverageView() {
 
       {/* === Instellingen === */}
       {showConfig && (
-        <Suspense fallback={instellenSkelet}>
-          <LazyInstellenPaneel
-            staat={{
-              config, dayTypes, dayTypeNames, weekdays, weekdayPeriods, overrides, gesorteerdeOverrides, verlopenAantal, openDayTypes, weekdagenOpen, uitzonderingenOpen, kalenderOpen, kalFeest, kalMaDiWo, kalDo, kalVr, kalFout, voorstelOpen, voorstelLaden, voorstellen, saving, rijFouten, rijSleutel, year, monthIndex, instellingenRef, firstNameRef,
-            }}
-            acties={{
-              addDayType, updateDayTypeName, beginDayTypeNameEdit, finishDayTypeNameEdit, toggleService, toggleDayTypeOpen, removeDayType, setWeekday, addWeekdayPeriod, setPeriodVanaf, setPeriodWeekday, removeWeekdayPeriod, addOverride, updateOverride, removeOverride, ruimVerlopenOp, voegKalenderToe, setKalFeest, setKalMaDiWo, setKalDo, setKalVr, setKalFout, setKalenderOpen, setWeekdagenOpen, setUitzonderingenOpen, setVoorstelOpen, haalVoorstelOp, pasVoorstelToe, handleSave,
-            }}
-          />
-        </Suspense>
+        <InstellenPlek
+          online={zl.online}
+          staat={{
+            config, dayTypes, dayTypeNames, weekdays, weekdayPeriods, overrides, gesorteerdeOverrides, verlopenAantal, openDayTypes, weekdagenOpen, uitzonderingenOpen, kalenderOpen, kalFeest, kalMaDiWo, kalDo, kalVr, kalFout, voorstelOpen, voorstelLaden, voorstellen, saving, rijFouten, rijSleutel, year, monthIndex, instellingenRef, firstNameRef,
+          }}
+          acties={{
+            addDayType, updateDayTypeName, beginDayTypeNameEdit, finishDayTypeNameEdit, toggleService, toggleDayTypeOpen, removeDayType, setWeekday, addWeekdayPeriod, setPeriodVanaf, setPeriodWeekday, removeWeekdayPeriod, addOverride, updateOverride, removeOverride, ruimVerlopenOp, voegKalenderToe, setKalFeest, setKalMaDiWo, setKalDo, setKalVr, setKalFout, setKalenderOpen, setWeekdagenOpen, setUitzonderingenOpen, setVoorstelOpen, haalVoorstelOp, pasVoorstelToe, handleSave,
+          }}
+        />
       )}
 
       {/* Verwachtingen-vs-praktijk: structurele afwijkingen tussen de dag-
