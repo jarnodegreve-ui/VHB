@@ -126,7 +126,8 @@ describe('dekking op De Lijn-codes (dagtypekalender deel 2, 11-10)', () => {
     const per = Object.fromEntries(res.json.days.map((d: any) => [d.date, d]));
     // De vakantielijst (41) geldt, niet de dinsdaglijst (12, 22): 22 is geen gat meer.
     expect(per['2030-09-03']).toMatchObject({ dayType: 'vakantie', expected: 1, covered: 0, missing: ['41'] });
-    expect(per['2030-09-03'].bron).toEqual({ soort: 'uitzondering', from: '2030-09-03', to: '2030-09-03' });
+    // De code zegt een andere soort dag: ze reist mee als `anders`, voor de uitleg op het scherm.
+    expect(per['2030-09-03'].bron).toEqual({ soort: 'uitzondering', from: '2030-09-03', to: '2030-09-03', anders: { code: '22', label: 'Dinsdag schooldag' } });
     // Zegt de code hetzelfde als de uitzondering, dan reist ze mee als bevestiging.
     expect(per['2030-11-04']).toMatchObject({ dayType: 'vakantie', missing: ['41'] });
     expect(per['2030-11-04'].bron).toEqual({ soort: 'uitzondering', from: '2030-11-04', to: '2030-11-08', code: '41' });
@@ -134,7 +135,7 @@ describe('dekking op De Lijn-codes (dagtypekalender deel 2, 11-10)', () => {
     expect(per['2030-09-02']).toMatchObject({ dayType: 'schooldag', missing: ['14'], bron: { soort: 'periode', code: '21' } });
     // De feestdag van 06/11 valt binnen de uitzondering van de week: ook daar geldt nu de vakantielijst.
     expect(per['2030-11-06']).toMatchObject({ dayType: 'vakantie', missing: ['41'] });
-    expect(per['2030-11-06'].bron).toEqual({ soort: 'uitzondering', from: '2030-11-04', to: '2030-11-08' });
+    expect(per['2030-11-06'].bron).toEqual({ soort: 'uitzondering', from: '2030-11-04', to: '2030-11-08', anders: { code: '28', label: 'Feestdag' } });
   });
 
   it('de dagtypekalender geeft een dag zonder code zijn lijst, en kolom B gaat voor op de kalender', async () => {
@@ -160,6 +161,171 @@ describe('dekking op De Lijn-codes (dagtypekalender deel 2, 11-10)', () => {
     expect(voorstel.status).toBe(200);
     // Alleen dienstachtige codes (drie of vier cijfers) tellen in het voorstel, zoals altijd.
     expect(voorstel.json.voorstellen).toEqual([{ dayType: 'schooldag', dagen: 2, codes: [{ code: '990', dagen: 2 }] }]);
+  });
+});
+
+describe('dekking: de dag herkent zijn lijst uit de planning (14-12)', () => {
+  // Kolom B, de kalender en de uitzonderingen voorspellen de lijst van een dag.
+  // Rijdt er die dag een andere soort diensten, dan kiest de dekking de lijst
+  // die alle geplande diensten kent (shared/dekkingHerkenning.ts). Diensten
+  // zijn hier nummers van vier cijfers, zoals in het echt: de herkenning kijkt
+  // alleen naar nummers van drie of vier cijfers.
+  const HERKEND_ZWEMRIT = { soort: 'herkend', tekst: 'Herkend uit de planning: “dinsdag-zwemrit”. Kolom B gaf “schooldag dinsdag”.' };
+  beforeEach(() => {
+    mem.coverageExpectations = {
+      __weekdagen__: ['zondag', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'zaterdag'],
+      '__weekdagen_2026-09-01__': ['zondag', 'schooldag', 'schooldag dinsdag', 'schooldag', 'schooldag', 'schooldag', 'zaterdag'],
+      __uitzonderingen__: [],
+      schooldag: ['2101', '2102'],
+      'schooldag dinsdag': ['2101', '2102', '2103'],
+      'dinsdag-zwemrit': ['2101', '2102', '7216'],
+      vakantie: ['4101', '4102'],
+      zaterdag: ['2601'],
+      zondag: ['2701'],
+    } as any;
+    mem.dagtypeCodeKoppeling = { '21': 'schooldag', '22': 'schooldag', '23': 'schooldag', '24': 'schooldag', '25': 'schooldag', '41': 'vakantie', '28': 'zondag' };
+    mem.dagtypeKalender = [];
+    mem.leave = [];
+    mem.swaps = [];
+    mem.planning = [];
+    mem.planningMatrix = [
+      // Maandag, code 21: 2102 staat open en er is niets gepland wat de lijst niet kent.
+      { id: 'h1', source_date: '2030-09-02', day_type: '21', assignments: { 'Chauffeur A': '2101' }, raw_row: '' },
+      // Dinsdag, code 22, maar de zwemrit rijdt: 7216 in de plaats van 2103.
+      { id: 'h2', source_date: '2030-09-03', day_type: '22', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '7216' }, raw_row: '' },
+      // Woensdag, code 23, maar er rijden vakantiediensten, en één ervan is nog open.
+      { id: 'h3', source_date: '2030-09-04', day_type: '23', assignments: { 'Chauffeur A': '4101' }, raw_row: '' },
+      // Donderdag: de schooldaglijst is volledig ingevuld en er rijdt een dienst bij.
+      { id: 'h4', source_date: '2030-09-05', day_type: '24', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '4111' }, raw_row: '' },
+      // Vrijdag: 2102 staat open en er rijdt een dienst die op geen enkele lijst staat.
+      { id: 'h5', source_date: '2030-09-06', day_type: '25', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '9999' }, raw_row: '' },
+    ];
+  });
+  const gaten = async (van = '2030-09-02', tot = '2030-09-06') => {
+    const res = await api('GET', `/api/coverage-gaps?from=${van}&to=${tot}`, { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    return Object.fromEntries(res.json.days.map((d: any) => [d.date, d])) as Record<string, any>;
+  };
+
+  it('een dag waar gewoon een dienst ontbreekt werkt zoals vroeger, zonder opmerking', async () => {
+    const per = await gaten();
+    expect(per['2030-09-02']).toMatchObject({ dayType: 'schooldag', expected: 2, covered: 1, missing: ['2102'], bron: { soort: 'periode', code: '21' } });
+    expect(per['2030-09-02'].opmerking).toBeUndefined();
+  });
+
+  it('er rijdt een andere soort diensten: de lijst die ze allemaal kent geldt, met een opmerking bij de dag', async () => {
+    const per = await gaten();
+    // Vroeger: "schooldag dinsdag" met 2103 als open dienst. De zwemritlijst is volledig ingevuld.
+    expect(per['2030-09-03']).toMatchObject({ dayType: 'dinsdag-zwemrit', expected: 3, covered: 3, missing: [], opmerking: HERKEND_ZWEMRIT });
+    // De herkomst blijft die van de voorspelde lijst: kolom B gaf code 22.
+    expect(per['2030-09-03'].bron).toEqual({ soort: 'periode', vanaf: '2026-09-01', code: '22' });
+    // Vroeger: "schooldag" met 2101 en 2102 open. Nu de vakantielijst, en haar echte gat blijft staan.
+    expect(per['2030-09-04']).toMatchObject({
+      dayType: 'vakantie', expected: 2, covered: 1, missing: ['4102'],
+      opmerking: { soort: 'herkend', tekst: 'Herkend uit de planning: “vakantie”. Kolom B gaf “schooldag”.' },
+    });
+  });
+
+  it('een volledige lijst met een dienst erbij en een dag waar geen lijst past houden hun lijst, nooit stil', async () => {
+    const per = await gaten();
+    expect(per['2030-09-05']).toMatchObject({ dayType: 'schooldag', missing: [], opmerking: { soort: 'extra', tekst: 'Ook gepland: 4111.' } });
+    expect(per['2030-09-06']).toMatchObject({ dayType: 'schooldag', missing: ['2102'], opmerking: { soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag. Niet op deze lijst: 9999.' } });
+  });
+
+  it('de cel van een afwezige telt mee voor het herkennen, niet als invulling', async () => {
+    // Chauffeur B (id 4) rijdt de zwemrit en is die dag ziek. Zonder zijn cel
+    // zag de dag eruit als een gewone dinsdag met 2103 open: een vals gat, en
+    // het echte gat (7216) bleef stil.
+    mem.planningMatrix = [
+      { id: 'a1', source_date: '2030-09-03', day_type: '22', assignments: { 'Chauffeur A': '2101', 'Losse Kracht': '2102', 'Chauffeur B': '7216' }, raw_row: '' },
+    ];
+    mem.leave = [{ id: 'l-h', userId: '4', startDate: '2030-09-03', endDate: '2030-09-03', type: 'ziekte', status: 'approved', comment: '', createdAt: '2030-09-01T06:00:00Z', decidedAt: '2030-09-01T06:00:00Z' }];
+    const per = await gaten('2030-09-03', '2030-09-03');
+    expect(per['2030-09-03']).toMatchObject({ dayType: 'dinsdag-zwemrit', expected: 3, covered: 2, missing: ['7216'], opmerking: HERKEND_ZWEMRIT });
+    expect(per['2030-09-03'].uitval).toEqual({ '7216': { name: 'Chauffeur B', reason: 'ziek' } });
+  });
+
+  it('een uitzondering wordt nooit vervangen: haar lijst blijft, de opmerking noemt wat er niet op staat', async () => {
+    // De planner zegt zelf: 03/09 is een gewone schooldinsdag, 04/09 een vakantiedag.
+    (mem.coverageExpectations as any).__uitzonderingen__ = ['2030-09-03..2030-09-03|schooldag dinsdag', '2030-09-04..2030-09-04|vakantie'];
+    const per = await gaten();
+    expect(per['2030-09-03']).toMatchObject({
+      dayType: 'schooldag dinsdag', missing: ['2103'],
+      bron: { soort: 'uitzondering', from: '2030-09-03', to: '2030-09-03', code: '22' },
+      opmerking: { soort: 'vast', tekst: 'Gepland maar niet op deze lijst: 7216.' },
+    });
+    // Op 04/09 past de planning bij de uitzondering: geen opmerking, en de
+    // herkomst zegt dat kolom B (code 23, schooldag) een andere soort dag gaf.
+    expect(per['2030-09-04']).toMatchObject({ dayType: 'vakantie', missing: ['4102'] });
+    expect(per['2030-09-04'].bron).toEqual({ soort: 'uitzondering', from: '2030-09-04', to: '2030-09-04', anders: { code: '23', label: 'Woensdag schooldag' } });
+    expect(per['2030-09-04'].opmerking).toBeUndefined();
+  });
+
+  it('een naam in kolom B wordt ook nooit vervangen', async () => {
+    mem.planningMatrix = [
+      { id: 'n1', source_date: '2030-09-03', day_type: 'schooldag dinsdag', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '7216' }, raw_row: '' },
+    ];
+    const per = await gaten('2030-09-03', '2030-09-03');
+    expect(per['2030-09-03']).toMatchObject({ dayType: 'schooldag dinsdag', missing: ['2103'], bron: { soort: 'excel' }, opmerking: { soort: 'vast', tekst: 'Gepland maar niet op deze lijst: 7216.' } });
+  });
+
+  it('zonder code in kolom B zegt de opmerking dat de kalender de voorspelde lijst gaf', async () => {
+    mem.planningMatrix = [
+      { id: 'k1', source_date: '2030-09-03', day_type: '', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '7216' }, raw_row: '' },
+    ];
+    const per = await gaten('2030-09-03', '2030-09-03');
+    expect(per['2030-09-03']).toMatchObject({
+      dayType: 'dinsdag-zwemrit', missing: [],
+      opmerking: { soort: 'herkend', tekst: 'Herkend uit de planning: “dinsdag-zwemrit”. De kalender gaf “schooldag dinsdag”.' },
+    });
+  });
+
+  it('de verwachtingscheck en het lijstenvoorstel rekenen op de herkende lijst', async () => {
+    // Twee gewone dinsdagen en twee zwemritdinsdagen, allemaal met code 22.
+    const gewoon = { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '2103' };
+    const zwemrit = { 'Chauffeur A': '2101', 'Chauffeur B': '2102', 'Losse Kracht': '7216' };
+    mem.planningMatrix = [
+      { id: 'c1', source_date: '2030-09-03', day_type: '22', assignments: zwemrit, raw_row: '' },
+      { id: 'c2', source_date: '2030-09-10', day_type: '22', assignments: gewoon, raw_row: '' },
+      { id: 'c3', source_date: '2030-09-17', day_type: '22', assignments: zwemrit, raw_row: '' },
+      { id: 'c4', source_date: '2030-09-24', day_type: '22', assignments: gewoon, raw_row: '' },
+    ];
+    // Vroeger: vier keer "schooldag dinsdag", met 7216 als "gereden maar niet verwacht".
+    const check = await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+    expect(check.status).toBe(200);
+    expect(check.json.afwijkingen).toEqual([]);
+    const voorstel = await api('GET', '/api/coverage-expectations/voorstel?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+    expect(voorstel.status).toBe(200);
+    expect(voorstel.json.voorstellen).toEqual([
+      { dayType: 'dinsdag-zwemrit', dagen: 2, codes: [{ code: '2101', dagen: 2 }, { code: '2102', dagen: 2 }, { code: '7216', dagen: 2 }] },
+      { dayType: 'schooldag dinsdag', dagen: 2, codes: [{ code: '2101', dagen: 2 }, { code: '2102', dagen: 2 }, { code: '2103', dagen: 2 }] },
+    ]);
+  });
+
+  it('de verwachtingscheck en het lijstenvoorstel volgen een uitzondering', async () => {
+    // Dinsdag en woensdag dragen een schooldagcode, de planner zette er een
+    // uitzondering naar de vakantielijst op, en er rijdt alleen 4101.
+    (mem.coverageExpectations as any).__uitzonderingen__ = ['2030-09-03..2030-09-04|vakantie'];
+    mem.planningMatrix = [
+      { id: 'u1', source_date: '2030-09-03', day_type: '22', assignments: { 'Chauffeur A': '4101' }, raw_row: '' },
+      { id: 'u2', source_date: '2030-09-04', day_type: '23', assignments: { 'Chauffeur A': '4101' }, raw_row: '' },
+    ];
+    const check = await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+    expect(check.status).toBe(200);
+    expect(check.json.afwijkingen).toEqual([{ dayType: 'vakantie', dagen: 2, nooitGereden: ['4102'], nietVerwacht: [] }]);
+    const voorstel = await api('GET', '/api/coverage-expectations/voorstel?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+    expect(voorstel.status).toBe(200);
+    expect(voorstel.json.voorstellen).toEqual([{ dayType: 'vakantie', dagen: 2, codes: [{ code: '4101', dagen: 2 }] }]);
+  });
+
+  it('wat de ochtendmail en het rapport lezen kiest dezelfde lijst: een herkende dag is geen gat', async () => {
+    const { berekenDekkingsGaten } = await import('../../api/_lib/coverageRoutes.js');
+    const dagen = await berekenDekkingsGaten('2030-09-02', '2030-09-06');
+    const per = Object.fromEntries(dagen.map((d: any) => [d.date, d])) as Record<string, any>;
+    expect(per['2030-09-03']).toMatchObject({ dayType: 'dinsdag-zwemrit', missing: [] });
+    expect(per['2030-09-04']).toMatchObject({ dayType: 'vakantie', missing: ['4102'] });
+    // In totaal drie open diensten in de week, niet de zes van vroeger.
+    expect(dagen.flatMap((d: any) => d.missing)).toEqual(['2102', '4102', '2102']);
   });
 });
 

@@ -92,7 +92,7 @@ const pastBij = (code: string, koppeling?: Readonly<Record<string, string | null
 };
 
 /** Weekdag van een echte kalenderdag, anders -1 ("2026-02-30" schuift niet door naar 2 maart). */
-const weekdagVan = (datum: string): number => {
+export const weekdagVan = (datum: string): number => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datum);
   if (!m) return -1;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -127,10 +127,13 @@ export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: s
   });
   const metCode = (naam: string): { dayType: string; bron: DayTypeBron } => ({ dayType: naam, bron: { soort: 'dagtype', code, label: dagtypeLabel(code), naam } });
   // 3. Een uitzondering van de planner wint van de code, als haar lijst
-  //    bestaat. De code reist alleen mee als ze dezelfde periode of klasse
-  //    geeft: het scherm zegt bij `code` "geeft dezelfde periode".
+  //    bestaat. Geeft de code dezelfde periode of klasse, dan reist ze mee als
+  //    `code` (het scherm zegt "geeft dezelfde periode"); zegt ze een andere
+  //    soort dag, dan als `anders` (het scherm zegt dat de uitzondering voorgaat).
   if (standaard.bron.soort === 'uitzondering' && bestaat.has(standaard.dayType)) {
-    return past(standaard.dayType) === null ? standaard : metDekking({ code });
+    return past(standaard.dayType) === null
+      ? { dayType: standaard.dayType, bron: { ...standaard.bron, anders: { code, label: dagtypeLabel(code) } } }
+      : metDekking({ code });
   }
   // Eerst een lijst van exact dezelfde periode ("feestdag" voor 28), dan een
   // van dezelfde klasse (de zondaglijst voor 28); in elke stap die volgorde.
