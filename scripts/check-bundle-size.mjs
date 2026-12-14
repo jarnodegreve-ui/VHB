@@ -347,7 +347,13 @@ const DEELBUDGET_KB = {
   // 78,63 → 78,77; de CI-runner meet de index ±0,4 kB zwaarder, dat kwam
   // op de grens. Budget = de meting plus ±0,8 kB.
   // 15-11 (ronde 6, plafond voor de rest van de ronde, zie BUDGET_KB): 80,5 → 82.
-  index: 82,
+  // 14-12 (keuze Jarno, eigen onderbalk voor de admin): 82 → 82,5. De balk
+  // staat op elk scherm, dus wat haar indeling bepaalt zit in de startbundel:
+  // de korte namen in routes.tsx, de lezer van de eigen balk
+  // (src/app/onderbalk.ts), de getallen die naar Meer schuiven (BottomNav) en
+  // de setter van de voorkeuren in useSessie. Het venster om te kiezen laadt
+  // lui met Instellingen. Gemeten zoals de runner: 81,82 → 82,30.
+  index: 82.5,
   'react-vendor': 68, // 61 kB
   'ui-vendor': 68, // 62 kB (lucide + motion; zit bewust in het kritieke pad, zie vite.config.ts)
   'supabase-vendor': 64, // 57 kB

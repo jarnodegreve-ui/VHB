@@ -3,8 +3,8 @@ import type { MeldingSoort } from '../meldingSoorten.js';
 // Constanten en de lege waarde wonen zod-vrij in shared/dashboardVoorkeuren.ts
 // (de startschermen lezen ze zonder zod); hier doorgeëxporteerd zodat
 // bestaande imports, ook die van `api/`, gelijk blijven.
-import { LEGE_DASHBOARD_VOORKEUREN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm } from '../dashboardVoorkeuren.js';
-export { LEGE_DASHBOARD_VOORKEUREN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm };
+import { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm } from '../dashboardVoorkeuren.js';
+export { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm };
 
 /**
  * Dashboardvoorkeuren — "Dashboard aanpassen" (next-level 2, 06-09-2026):
@@ -29,6 +29,14 @@ export { LEGE_DASHBOARD_VOORKEUREN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, t
  * De PATCH stuurt alleen de sleutels die het scherm bezit (tegels vanuit het
  * dashboard, de rest vanuit Instellingen); de server voegt samen met wat er
  * al staat, zodat het ene scherm de voorkeur van het andere niet overschrijft.
+ *
+ * `onderbalk` (14-12, keuze Jarno): de eigen onderbalk van een admin, de
+ * schermen tussen Dashboard en Meer in hun volgorde. Losse view-sleutels en
+ * bewust geen opsomming van de views: een scherm dat verdwijnt of hernoemt
+ * maakt de voorkeur dan niet ongeldig (één slechte waarde verwerpt hier het
+ * hele object), de client laat zo'n sleutel gewoon weg (src/app/onderbalk.ts).
+ * Alleen een admin mag hem bewaren: de PATCH weigert de sleutel voor elke
+ * andere rol.
  */
 const tegelId = z.string().trim().min(1).max(40).regex(/^[a-z0-9-]+$/, 'Ongeldig tegel-id');
 
@@ -51,6 +59,8 @@ export const dashboardVoorkeurenSchema = z.object({
    *  van sitegegevens telde anders álles ooit als nieuw. */
   documentenGezienOp: gezienOp.optional(),
   verlofGezienOp: gezienOp.optional(),
+  /** Eigen onderbalk van een admin: view-sleutels van de vrije plekken. */
+  onderbalk: z.array(tegelId).max(ONDERBALK_MAX_OPGESLAGEN).optional(),
 });
 
 export type DashboardVoorkeuren = z.output<typeof dashboardVoorkeurenSchema>;
@@ -64,6 +74,7 @@ export const dashboardVoorkeurenPatchSchema = z.object({
   meldingssoortenUit: z.array(meldingSoortUit).max(20).nullable().optional(),
   documentenGezienOp: gezienOp.nullable().optional(),
   verlofGezienOp: gezienOp.nullable().optional(),
+  onderbalk: z.array(tegelId).max(ONDERBALK_MAX_OPGESLAGEN).nullable().optional(),
 });
 export type DashboardVoorkeurenPatch = z.input<typeof dashboardVoorkeurenPatchSchema>;
 
