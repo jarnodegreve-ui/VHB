@@ -117,6 +117,26 @@ describe('dekking op De Lijn-codes (dagtypekalender deel 2, 11-10)', () => {
     expect(per['2030-11-07'].bron.code).toBeUndefined();
   });
 
+  it('een uitzondering van de planner wint van de code in kolom B (14-12)', async () => {
+    // Dinsdag 03/09 draagt code 22 (schooldag), maar er rijden die dag
+    // vakantiediensten; de week van 04/11 is vakantie in kolom B én als uitzondering.
+    (mem.coverageExpectations as any).__uitzonderingen__ = ['2030-09-03..2030-09-03|vakantie', '2030-11-04..2030-11-08|vakantie'];
+    const res = await api('GET', '/api/coverage-gaps?from=2030-09-02&to=2030-11-07', { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    const per = Object.fromEntries(res.json.days.map((d: any) => [d.date, d]));
+    // De vakantielijst (41) geldt, niet de dinsdaglijst (12, 22): 22 is geen gat meer.
+    expect(per['2030-09-03']).toMatchObject({ dayType: 'vakantie', expected: 1, covered: 0, missing: ['41'] });
+    expect(per['2030-09-03'].bron).toEqual({ soort: 'uitzondering', from: '2030-09-03', to: '2030-09-03' });
+    // Zegt de code hetzelfde als de uitzondering, dan reist ze mee als bevestiging.
+    expect(per['2030-11-04']).toMatchObject({ dayType: 'vakantie', missing: ['41'] });
+    expect(per['2030-11-04'].bron).toEqual({ soort: 'uitzondering', from: '2030-11-04', to: '2030-11-08', code: '41' });
+    // Een dag zonder uitzondering volgt haar code zoals vroeger.
+    expect(per['2030-09-02']).toMatchObject({ dayType: 'schooldag', missing: ['14'], bron: { soort: 'periode', code: '21' } });
+    // De feestdag van 06/11 valt binnen de uitzondering van de week: ook daar geldt nu de vakantielijst.
+    expect(per['2030-11-06']).toMatchObject({ dayType: 'vakantie', missing: ['41'] });
+    expect(per['2030-11-06'].bron).toEqual({ soort: 'uitzondering', from: '2030-11-04', to: '2030-11-08' });
+  });
+
   it('de dagtypekalender geeft een dag zonder code zijn lijst, en kolom B gaat voor op de kalender', async () => {
     mem.dagtypeKalender = [
       { datum: '2030-11-07', typedag: '34', maxVerlof: 7, bron: 'csv' },

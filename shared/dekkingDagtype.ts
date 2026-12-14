@@ -16,7 +16,19 @@ import { dagtypeLabel, dagtypeVanDag, isDagtypeCode, periodeUitNaam, type Dagtyp
  *   1. Een naam in kolom B wint, zoals vroeger.
  *   2. Zonder De Lijn-code (geen code in kolom B, dag niet in de
  *      dagtypekalender): de dekkingskalender, zoals vroeger.
- *   3. Met een code: de periode van de code uit de koppeling van Dienstopbouw ›
+ *   3. Een uitzondering van de planner (Instellen › Uitzonderingen) wint van
+ *      de code (14-12, keuze Jarno): staat er voor de dag een uitzondering en
+ *      bestaat haar lijst, dan geldt die lijst, ook als de code een andere
+ *      periode zegt (kolom B zegt examen, er rijden vakantiediensten). Past
+ *      de lijst bij de code, dan reist de code mee als bevestiging; wijkt ze
+ *      af, dan zegt de bron alleen "uitzondering". Bij meer uitzonderingen
+ *      op één dag telt de eerste in de opslagvolgorde (resolveDayTypeMetBron:
+ *      de voorzet zet een feestdag vóór zijn vakantieweek; wat later met de
+ *      hand bijkomt staat achteraan en verliest van een bereik dat de dag al
+ *      dekt); bestaat de lijst van die eerste niet, dan beslist de code zoals
+ *      in stap 4. Dit geldt voor elke dag van het bereik: ook een zaterdag,
+ *      zondag of feestdag binnen een meerdaagse uitzondering krijgt haar lijst.
+ *   4. Met een code: de periode van de code uit de koppeling van Dienstopbouw ›
  *      Dagtypes (kolom portaal_dagtype), anders uit de code zelf; een lijst
  *      past als ze dezelfde periode heeft (een lijst "feestdag" voor 28) of,
  *      daarna, dezelfde klasse (schooldag, vakantie, examen, zaterdag, zondag;
@@ -114,15 +126,21 @@ export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: s
     bron: standaard.bron.soort === 'geen' || standaard.bron.soort === 'excel' ? standaard.bron : { ...standaard.bron, ...extra },
   });
   const metCode = (naam: string): { dayType: string; bron: DayTypeBron } => ({ dayType: naam, bron: { soort: 'dagtype', code, label: dagtypeLabel(code), naam } });
+  // 3. Een uitzondering van de planner wint van de code, als haar lijst
+  //    bestaat. De code reist alleen mee als ze dezelfde periode of klasse
+  //    geeft: het scherm zegt bij `code` "geeft dezelfde periode".
+  if (standaard.bron.soort === 'uitzondering' && bestaat.has(standaard.dayType)) {
+    return past(standaard.dayType) === null ? standaard : metDekking({ code });
+  }
   // Eerst een lijst van exact dezelfde periode ("feestdag" voor 28), dan een
   // van dezelfde klasse (de zondaglijst voor 28); in elke stap die volgorde.
   for (const graad of [0, 1] as const) {
-    // 3a. De dekkingskalender geeft al zo'n lijst: die blijft (ook als ze leeg
+    // 4a. De dekkingskalender geeft al zo'n lijst: die blijft (ook als ze leeg
     //     is: dat is dan de keuze van de planner).
     if (standaard.dayType && bestaat.has(standaard.dayType) && past(standaard.dayType) === graad) return metDekking({ code });
     const dow = weekdagVan(datum);
     if (dow >= 0) {
-      // 3b. Wat de dekking voor deze weekdag kent: de nieuwste periode eerst
+      // 4b. Wat de dekking voor deze weekdag kent: de nieuwste periode eerst
       //     (ook een al aangemaakte toekomstige: de lijsten horen bij de
       //     nieuwste dienstregeling), dan de basis.
       const perioden = [...kalender.perioden].sort((a, b) => b.vanaf.localeCompare(a.vanaf));
@@ -135,7 +153,7 @@ export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: s
       for (const naam of kandidaten) {
         if (naam && bestaat.has(naam) && past(naam) === graad) return metCode(naam);
       }
-      // 3c. Elke lijst die past: een naam die deze weekdag noemt eerst, dan
+      // 4c. Elke lijst die past: een naam die deze weekdag noemt eerst, dan
       //     een zonder weekdag, dan pas een met een andere weekdag; bij
       //     gelijke stand de kortste naam. Zonder echte datum slaan we dit
       //     over: dan zou de kortste naam een willekeurige lijst kiezen.
@@ -147,7 +165,7 @@ export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: s
       }
     }
   }
-  // 4. Geen enkele lijst van die periode of klasse (examen zonder examenlijst):
+  // 5. Geen enkele lijst van die periode of klasse (examen zonder examenlijst):
   //    de dekkingskalender zoals vroeger; de bron zegt dat de code geen lijst heeft.
   return metDekking({ zonderLijst: { code, label: dagtypeLabel(code) } });
 }
