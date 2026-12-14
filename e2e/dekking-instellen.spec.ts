@@ -175,8 +175,10 @@ test.describe('Openstaande diensten, het paneel Instellen', () => {
     await page.evaluate(() => { (window as unknown as { merkteken?: string }).merkteken = 'eerste pagina'; });
     await instellen(page).click();
     await expect.poll(() => navigaties, { timeout: 15_000 }).toBe(1);
+    // De nieuwe pagina staat er pas als het merkteken van de oude weg is: in
+    // WebKit kan de oude pagina na de melding van de navigatie nog even antwoorden.
+    await expect.poll(() => merk().catch(() => 'onderweg'), { timeout: 15_000 }).toBeUndefined();
     await expect(kop).toBeVisible({ timeout: 15_000 });
-    expect(await merk()).toBeUndefined();
 
     // Tweede klik, op de herladen pagina: geen herlaad meer, wel de foutkaart.
     await page.evaluate(() => { (window as unknown as { merkteken?: string }).merkteken = 'na de herlaad'; });
