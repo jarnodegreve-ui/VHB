@@ -45,7 +45,8 @@ export const VLAAMSE_SCHOOLVAKANTIES: Schoolvakantie[] = [
   { naam: 'Paasvakantie', van: '2027-03-29', tot: '2027-04-11' }, // Pasen 28/03, controleren
   { naam: 'Zomervakantie', van: '2027-07-01', tot: '2027-08-31' },
   { naam: 'Herfstvakantie', van: '2027-11-01', tot: '2027-11-07' },
-  { naam: 'Kerstvakantie', van: '2027-12-20', tot: '2028-01-02' },
+  // 25/12/2027 valt op een zaterdag: de vakantie begint dan de maandag erna.
+  { naam: 'Kerstvakantie', van: '2027-12-27', tot: '2028-01-09' },
 ];
 
 export const isSchoolvakantie = (iso: string): boolean =>

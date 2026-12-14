@@ -33,6 +33,22 @@ describe('bouwKalenderUitzonderingen', () => {
     expect(kerstdag).toBeLessThan(kerstweek);
   });
 
+  it('kerstvakantie 2027: de voorzet begint op maandag 27/12, de week ervoor blijft school', () => {
+    const { uitzonderingen } = bouwKalenderUitzonderingen({ feestdagType: 'zondag', vakantieTypes: types, bestaande: [], vanafDatum: '2027-12-01' });
+    // Niets voor 20 t/m 24/12: dat is nog een schoolweek.
+    expect(uitzonderingen.filter((o) => o.from >= '2027-12-20' && o.from <= '2027-12-24')).toEqual([]);
+    // Kerstdag valt op zaterdag en rijdt de zondagsdienst.
+    expect(uitzonderingen).toContainEqual({ from: '2027-12-25', to: '2027-12-25', dayType: 'zondag' });
+    expect(uitzonderingen.filter((o) => o.from >= '2027-12-27')).toEqual([
+      { from: '2027-12-27', to: '2027-12-29', dayType: 'vakantieperiode ma/di/wo' },
+      { from: '2027-12-30', to: '2027-12-30', dayType: 'vakantieperiode donderdag' },
+      { from: '2027-12-31', to: '2027-12-31', dayType: 'vakantieperiode vrijdag' },
+      { from: '2028-01-03', to: '2028-01-05', dayType: 'vakantieperiode ma/di/wo' },
+      { from: '2028-01-06', to: '2028-01-06', dayType: 'vakantieperiode donderdag' },
+      { from: '2028-01-07', to: '2028-01-07', dayType: 'vakantieperiode vrijdag' },
+    ]);
+  });
+
   it('slaat over wat al door een bestaande uitzondering gedekt is, en telt dat', () => {
     const bestaande = [{ from: '2026-11-01', to: '2026-11-30', dayType: 'x' }];
     const { uitzonderingen, overgeslagen } = bouwKalenderUitzonderingen({ feestdagType: 'zondag', vakantieTypes: types, bestaande, vanafDatum: '2026-10-01' });
