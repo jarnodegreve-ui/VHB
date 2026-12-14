@@ -54,10 +54,33 @@ describe('maakLijstHerkenner, de voorspelde lijst blijft', () => {
     expect(herken(['2101', '7216', '4101'])).toMatchObject({ soort: 'geenLijst', vreemd: ['4101', '7216'] });
   });
 
-  it('een lijst die meer open laat dan de voorspelde wordt niet gekozen', () => {
+  it('een lijst die meer open laat dan de voorspelde wordt niet gekozen; "geen lijst past" zegt de dag dan niet', () => {
     const lijsten = { kort: ['2101', '2102'], lang: ['2101', '7216', '3001', '3002'] };
-    // "kort" laat 2102 open (1), "lang" kent alles maar laat 3001 en 3002 open (2).
-    expect(herken(['2101', '7216'], 'kort', PERIODE, lijsten)).toMatchObject({ dayType: 'kort', soort: 'geenLijst', vreemd: ['7216'] });
+    // "kort" laat 2102 open (1), "lang" kent alles maar laat 3001 en 3002 open (2):
+    // de voorspelde blijft, en omdat een lijst de dag wel kent is het "ook gepland".
+    const dag = herken(['2101', '7216'], 'kort', PERIODE, lijsten);
+    expect(dag).toMatchObject({ dayType: 'kort', soort: 'extra', vreemd: ['7216'] });
+    expect(opmerkingBij(dag, true)?.tekst).toBe('Ook gepland: 7216.');
+  });
+
+  it('schoolritten tellen mee in wat een lijst open laat, bij de kandidaat en bij de voorspelde', () => {
+    const zwemrit = ['2101', '2102', '7216', 'EEK1', 'EEK2', 'EEK3'];
+    // De voorspelde lijst laat alleen 2103 open (1). De zwemritlijst kent alles
+    // maar laat twee schoolritten open (2): de voorspelde blijft.
+    expect(herken(['2101', '2102', '7216', 'EEK1'], 'schooldag dinsdag', PERIODE, { ...LIJSTEN, 'dinsdag-zwemrit': zwemrit })).toMatchObject({ dayType: 'schooldag dinsdag', soort: 'extra', vreemd: ['7216'] });
+    // Met nog één schoolrit open staat het 1 tegen 1: herkend.
+    expect(herken(['2101', '2102', '7216', 'EEK1', 'EEK2'], 'schooldag dinsdag', PERIODE, { ...LIJSTEN, 'dinsdag-zwemrit': zwemrit })).toMatchObject({ dayType: 'dinsdag-zwemrit', soort: 'herkend' });
+    // De open schoolrit van de VOORSPELDE lijst telt ook: met EEK9 erbij laat
+    // ze er 2 open (2103, EEK9), evenveel als de zwemritlijst (EEK2, EEK3).
+    expect(herken(['2101', '2102', '7216', 'EEK1'], 'schooldag dinsdag', PERIODE, { ...LIJSTEN, 'schooldag dinsdag': [...LIJSTEN['schooldag dinsdag'], 'EEK9'], 'dinsdag-zwemrit': zwemrit })).toMatchObject({ dayType: 'dinsdag-zwemrit', soort: 'herkend' });
+  });
+
+  it('evenveel open als de voorspelde lijst (meer dan nul) is genoeg om herkend te worden, één meer niet', () => {
+    const lijsten = { voorspeld: ['2101', '2102', '2103'], andere: ['2101', '7216', '3001', '3002'] };
+    // 2 tegen 2 (2102 en 2103 tegen 3001 en 3002): de kandidaat kent wat er rijdt.
+    expect(herken(['2101', '7216'], 'voorspeld', PERIODE, lijsten)).toMatchObject({ dayType: 'andere', soort: 'herkend' });
+    // 2 tegen 3: de voorspelde blijft.
+    expect(herken(['2101', '7216'], 'voorspeld', PERIODE, { ...lijsten, andere: [...lijsten.andere, '3003'] })).toMatchObject({ dayType: 'voorspeld', soort: 'extra' });
   });
 });
 
@@ -77,22 +100,41 @@ describe('maakLijstHerkenner, een andere lijst herkennen', () => {
     expect(herken({ 'Chauffeur A': ' 2101 ', 'Chauffeur B': '7216', 'Chauffeur C': 'eek1', 'Chauffeur D': '2102' })).toMatchObject({ dayType: 'dinsdag-zwemrit', soort: 'herkend' });
   });
 
+  it('ook de nummers in een lijst worden genormaliseerd: een spatie of een getal in de lijst kent de dienst nog', () => {
+    const lijsten = { ...LIJSTEN, 'dinsdag-zwemrit': [' 2101', '2102 ', 7216, 'eek1'] };
+    expect(herken(['2101', '2102', '7216', 'EEK1'], 'schooldag dinsdag', PERIODE, lijsten)).toMatchObject({ dayType: 'dinsdag-zwemrit', soort: 'herkend', vreemd: ['7216'] });
+  });
+
   it('het minst open wint; bij gelijke stand de lijst van die weekdag, dan de kortste naam, dan het alfabet', () => {
     const basis = { voorspeld: ['2101', '2102'] };
     const cellen = ['2101', '7216'];
     // Minst open: "ruim" laat 1 open, "krap" niets.
     expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, ruim: ['2101', '7216', '3001'], krap: ['2101', '7216'] }).dayType).toBe('krap');
+    // Minst open gaat vóór al de rest: de lijst met niets open heeft hier de
+    // langste naam, staat achteraan in het alfabet en is geen weekdaglijst.
+    expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, vakantie: ['2101', '7216', '3001'], 'zzz de langste naam': ['2101', '7216'] }).dayType).toBe('zzz de langste naam');
     // Gelijke stand: "vakantie" is een lijst van de dinsdag (basis-toewijzing), "aaa" niet.
     expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, aaa: ['2101', '7216'], vakantie: ['2101', '7216'] }).dayType).toBe('vakantie');
+    // Ook een lijst die alleen in een periode aan de dinsdag hangt is een weekdaglijst.
+    expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, aaa: ['2101', '7216'], 'schooldag dinsdag': ['2101', '7216'] }).dayType).toBe('schooldag dinsdag');
     // Geen van beide een weekdaglijst: de kortste naam.
     expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, 'een lange naam': ['2101', '7216'], kort: ['2101', '7216'] }).dayType).toBe('kort');
     // Even lang: het alfabet.
     expect(herken(cellen, 'voorspeld', PERIODE, { ...basis, bbb: ['2101', '7216'], aaa: ['2101', '7216'] }).dayType).toBe('aaa');
   });
 
+  it('een naam in kolom B of een uitzondering naar een lijst die niet bestaat: stil, zoals vroeger', () => {
+    // Zonder lijst valt er niets te vergelijken: geen opmerking met elke dienst van de dag.
+    expect(herken(['2101', '2102', '7216'], 'geen lijst', { soort: 'excel' })).toEqual({ dayType: 'geen lijst', soort: 'voorspeld', voorspeld: 'geen lijst', vreemd: [] });
+    expect(herken(['2101'], 'weg', { soort: 'uitzondering', from: '2030-09-03', to: '2030-09-03' })).toMatchObject({ dayType: 'weg', soort: 'voorspeld' });
+  });
+
   it('een dag zonder voorspelde lijst (of met een lijst die niet bestaat) kan toch herkend worden', () => {
     expect(herken(['4101', '4102'], '', { soort: 'geen' })).toEqual({ dayType: 'vakantie', soort: 'herkend', voorspeld: '', vreemd: ['4101', '4102'] });
     expect(herken(['9999'], '', { soort: 'geen' })).toMatchObject({ dayType: '', soort: 'geenLijst', vreemd: ['9999'] });
+    // Een lijst kent alles maar laat een dienst open: niet gekozen (niets
+    // verwacht = niets open), en zonder voorspelde lijst rijdt er niets "bij".
+    expect(herken(['4101'], '', { soort: 'geen' }, { vakantie: ['4101', '4102'] })).toMatchObject({ dayType: '', soort: 'geenLijst', vreemd: ['4101'] });
   });
 });
 
@@ -109,6 +151,10 @@ describe('maakLijstHerkenner, gooit nooit', () => {
     // Een dag die niet bestaat: niets herkennen.
     expect(herkenner()('2030-02-30', { dayType: 'schooldag dinsdag', bron: PERIODE }, ['7216'])).toMatchObject({ dayType: 'schooldag dinsdag', soort: 'voorspeld', vreemd: [] });
     expect(() => maakLijstHerkenner({ lijsten: null as never, weekdays: null as never, perioden: null as never })('2030-09-03', { dayType: 'x', bron: PERIODE }, ['7216'])).not.toThrow();
+    // Een waarde waarop String() gooit (JSON kan ze geven): in een cel, in een lijst en als lijstnaam.
+    const gooit = { toString: 1 };
+    expect(() => herken([gooit, '7216'], 'schooldag dinsdag', PERIODE, { ...LIJSTEN, raar: [gooit, '7216'] })).not.toThrow();
+    expect(() => herkenner()(DINSDAG, { dayType: gooit as never, bron: PERIODE }, { a: gooit, b: '7216' })).not.toThrow();
   });
 
   it('zonder één verwachte dienst valt er niets te herkennen: geen opmerking op elke dag', () => {
@@ -134,13 +180,13 @@ describe('opmerkingBij', () => {
   it('noemt de diensten bij een uitzondering, een volledige lijst en een dag waar geen lijst past', () => {
     expect(opmerkingBij({ ...basis, soort: 'vast', vreemd: ['7216'] }, true)).toEqual({ soort: 'vast', tekst: 'Gepland maar niet op deze lijst: 7216.' });
     expect(opmerkingBij({ ...basis, soort: 'extra', vreemd: ['4111', '4112'] }, true)).toEqual({ soort: 'extra', tekst: 'Ook gepland: 4111, 4112.' });
-    expect(opmerkingBij({ ...basis, soort: 'geenLijst', vreemd: ['9999'] }, true)).toEqual({ soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag, onbekend: 9999.' });
+    expect(opmerkingBij({ ...basis, soort: 'geenLijst', vreemd: ['9999'] }, true)).toEqual({ soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag. Niet op deze lijst: 9999.' });
   });
 
   it('noemt hoogstens acht diensten en telt de rest; nooit een em dash', () => {
     const vreemd = ['4101', '4102', '4103', '4104', '4105', '4106', '4107', '4108', '4109', '4110'];
     const tekst = opmerkingBij({ ...basis, soort: 'geenLijst', vreemd }, true)!.tekst;
-    expect(tekst).toBe('Geen lijst past bij deze dag, onbekend: 4101, 4102, 4103, 4104, 4105, 4106, 4107, 4108 en nog 2.');
+    expect(tekst).toBe('Geen lijst past bij deze dag. Niet op deze lijst: 4101, 4102, 4103, 4104, 4105, 4106, 4107, 4108 en nog 2.');
     expect(tekst).not.toContain('—');
   });
 

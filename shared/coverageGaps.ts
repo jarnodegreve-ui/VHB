@@ -150,8 +150,9 @@ export const isUitDienstReden = (reden: string): boolean => reden === REDEN_UIT_
  *  de planning van die dag bevat een dienst die de voorspelde lijst niet kent.
  *  `herkend` = de dekking koos daarom een andere lijst; `vast` = een
  *  uitzondering of een naam in kolom B bleef staan; `extra` = de voorspelde
- *  lijst is volledig ingevuld en er rijdt iets bij; `geenLijst` = geen enkele
- *  lijst kent alle geplande diensten. `tekst` is de zin voor het scherm. Een
+ *  lijst blijft en er rijdt iets bij (ze is volledig ingevuld, of de lijst die
+ *  alles kent laat meer open); `geenLijst` = geen enkele lijst kent alle
+ *  geplande diensten. `tekst` is de zin voor het scherm. Een
  *  opmerking is geen gat: ze telt niet mee in de badge, de mail of de push. */
 export type DagOpmerking = { soort: 'herkend' | 'vast' | 'extra' | 'geenLijst'; tekst: string };
 

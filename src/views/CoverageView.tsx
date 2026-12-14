@@ -727,13 +727,18 @@ export function CoverageView() {
   // maand helemaal erna heeft geen dagen en is dus niet "alles ingevuld".
   const naGrens = !!planningTot && to > planningTot;
   const heleMaandNaGrens = !!planningTot && from > planningTot;
-  const visibleDays = onlyGaps ? gaps.filter((d) => d.missing.length > 0) : gaps;
+  // Een herkende dag staat altijd in de lijst, ook zonder open dienst: daar
+  // koos de dekking zelf een andere lijst en de opmerking is er het enige
+  // spoor van (tegenlezing 14-12). De andere opmerkingen ("Ook gepland", een
+  // uitzondering) houden hun voorspelde lijst: zonder open dienst blijven die
+  // dagen achter de filter, het zijvak telt ze.
+  const visibleDays = onlyGaps ? gaps.filter((d) => d.missing.length > 0 || d.opmerking?.soort === 'herkend') : gaps;
   // De dag uit het adres in beeld brengen met de focus erop, één keer per
   // dag en pas als zijn rij er staat (zelfde afspraak als `brengRecordInBeeld`,
   // src/lib/recordLink.ts). Tabel (breed) en lijst (smal) staan allebei in de
   // DOM en een container query toont er één: de zichtbare rij is het doel.
-  // Een dag zonder gat staat met "Alleen dagen met gaten" niet in de lijst;
-  // dan blijft het scherm gewoon op de maand staan.
+  // Een dag zonder gat (en niet herkend) staat met "Alleen dagen met gaten"
+  // niet in de lijst; dan blijft het scherm gewoon op de maand staan.
   const dagInLijst = !!dagParam && !zl.laden && visibleDays.some((d) => d.date === dagParam);
   const gebrachtRef = useRef<string | null>(null);
   useEffect(() => {
@@ -751,8 +756,8 @@ export function CoverageView() {
     ? { 'data-record': datum, tabIndex: -1, 'aria-current': 'true' as const }
     : { 'data-record': datum });
   const dagenMetGaten = useMemo(() => gaps.filter((d) => d.missing.length > 0).length, [gaps]);
-  // Een dag met een opmerking maar zonder open dienst staat niet in de lijst
-  // zolang "Alleen dagen met gaten" aan staat: het zijvak zegt dat ze er zijn.
+  // Hoeveel dagen een opmerking dragen: niet elk daarvan staat in de lijst
+  // zolang "Alleen dagen met gaten" aan staat, het zijvak zegt dat ze er zijn.
   const dagenMetOpmerking = useMemo(() => gaps.filter((d) => d.opmerking).length, [gaps]);
 
   // Zijvak "Deze maand": de cijfers die je anders uit de lijst moet tellen,

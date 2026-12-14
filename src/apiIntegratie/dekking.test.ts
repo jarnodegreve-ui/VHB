@@ -229,7 +229,7 @@ describe('dekking: de dag herkent zijn lijst uit de planning (14-12)', () => {
   it('een volledige lijst met een dienst erbij en een dag waar geen lijst past houden hun lijst, nooit stil', async () => {
     const per = await gaten();
     expect(per['2030-09-05']).toMatchObject({ dayType: 'schooldag', missing: [], opmerking: { soort: 'extra', tekst: 'Ook gepland: 4111.' } });
-    expect(per['2030-09-06']).toMatchObject({ dayType: 'schooldag', missing: ['2102'], opmerking: { soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag, onbekend: 9999.' } });
+    expect(per['2030-09-06']).toMatchObject({ dayType: 'schooldag', missing: ['2102'], opmerking: { soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag. Niet op deze lijst: 9999.' } });
   });
 
   it('de cel van een afwezige telt mee voor het herkennen, niet als invulling', async () => {

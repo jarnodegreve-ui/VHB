@@ -98,7 +98,9 @@ async function dekkingNamen(stored: Record<string, unknown>) {
   const voorRij = (r: DekkingRij) => {
     const datum = String(r.source_date ?? "");
     const voorspeld = dekkingDagtypeVanDag({ datum, rawDayType: r.day_type, kalender, lijstNamen, koppeling });
-    const herkend = herken(datum, voorspeld, r.assignments);
+    // Alleen een rij in de gewone vorm (naam → code): een lijst leest de
+    // gatenlus hieronder ook niet, en beide moeten dezelfde cellen zien.
+    const herkend = herken(datum, voorspeld, Array.isArray(r.assignments) ? null : r.assignments);
     const opmerking = opmerkingBij(herkend, String(r.day_type ?? "").trim() !== "");
     // De herkomst blijft die van de voorspelde lijst; bij een herkende lijst
     // zegt de opmerking wat de planning ervan maakte.

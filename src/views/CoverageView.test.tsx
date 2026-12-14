@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { fireEvent } from '@testing-library/react';
 import { CoverageView } from './CoverageView';
+import { voorrangVoor } from '../components/dekking/InstellenPaneel';
 import { fetchCoverageConfig, fetchCoverageGaps, saveCoverageConfig } from '../lib/coverage';
 
 // React's act(...) verwacht deze vlag in een testomgeving.
@@ -350,27 +351,37 @@ describe('CoverageView, de opmerking bij de lijst van een dag', () => {
     expect(container.querySelector('li[data-record="2027-01-06"]')!.textContent).toContain(VAST);
   });
 
-  it('een dag met een opmerking maar zonder open dienst: het zijvak telt ze, de lijst toont ze pas zonder de filter', async () => {
+  it('een herkende dag zonder open dienst staat toch in de lijst; een andere opmerking zonder open dienst telt alleen in het zijvak', async () => {
     gaten.mockResolvedValue({
       from: '2027-01-01', to: '2027-01-31', planningTot: '2027-01-31',
       days: [
         { date: '2027-01-05', dayType: 'vakantie', expected: 2, covered: 2, missing: [], bron: { soort: 'periode', vanaf: '2026-09-01', code: '22' }, opmerking: { soort: 'herkend', tekst: HERKEND } },
+        { date: '2027-01-06', dayType: 'schooldag', expected: 2, covered: 2, missing: [], bron: { soort: 'basis' } },
         { date: '2027-01-07', dayType: 'schooldag', expected: 2, covered: 1, missing: ['2102'], bron: { soort: 'basis' } },
+        { date: '2027-01-08', dayType: 'schooldag', expected: 2, covered: 2, missing: [], bron: { soort: 'basis' }, opmerking: { soort: 'extra', tekst: 'Ook gepland: 4111.' } },
       ],
     });
     window.history.replaceState(null, '', '/openstaande-diensten/2027-01');
     const { container } = await zetScherm();
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     await flush();
-    // Geen valse melding: de herkende dag staat niet tussen de dagen met gaten.
-    expect(container.querySelector('tr[data-record="2027-01-05"]')).toBeNull();
+    // "Alleen dagen met gaten" staat aan: de herkende dag heeft geen open
+    // dienst en staat er toch, want de opmerking is het enige spoor van de
+    // lijst die de dekking zelf koos.
+    expect(container.querySelector('tr[data-record="2027-01-05"]')!.textContent).toContain(HERKEND);
     expect(container.querySelector('tr[data-record="2027-01-07"]')).not.toBeNull();
-    // Maar ze is niet stil: het zijvak zegt dat er een dag met een opmerking is.
-    const label = [...container.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent === 'Dagen met een opmerking');
-    expect(label?.parentElement?.textContent).toBe('Dagen met een opmerking1');
+    // Een gewone volledige dag staat er niet, en een volledige dag waar iets
+    // bij rijdt ook niet: die hield haar voorspelde lijst.
+    expect(container.querySelector('tr[data-record="2027-01-06"]')).toBeNull();
+    expect(container.querySelector('tr[data-record="2027-01-08"]')).toBeNull();
+    // Het zijvak telt beide opmerkingen, en de herkende dag niet als dag met een gat.
+    const rijVan = (naam: string) => [...container.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent === naam)?.parentElement?.textContent;
+    expect(rijVan('Dagen met een opmerking')).toBe('Dagen met een opmerking2');
+    expect(rijVan('Dagen met gaten')).toBe('Dagen met gaten1');
+    // Zonder de filter staat ook de dag met "Ook gepland" er.
     await act(async () => { findBtn(container, /Alleen dagen met gaten/)!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
-    expect(container.querySelector('tr[data-record="2027-01-05"]')!.textContent).toContain(HERKEND);
+    expect(container.querySelector('tr[data-record="2027-01-08"]')!.textContent).toContain('Ook gepland: 4111.');
   });
 
   it('een herkende lijst krijgt geen uitleg van de voorspelde lijst; een uitzondering zegt dat ze voorgaat op kolom B', async () => {
@@ -392,9 +403,75 @@ describe('CoverageView, de opmerking bij de lijst van een dag', () => {
 // bewaarde, niet de bovenste op het scherm (de lijst staat op datum). Jarno
 // voegde een tweede uitzondering voor 17/12 toe onder een bestaande en zag
 // niets veranderen; de regel die verliest zegt het nu zelf.
+describe('voorrangVoor, per dag wint de eerst bewaarde regel', () => {
+  type U = { from: string; to: string; dayType: string };
+  // De bewaarde volgorde is de index; het scherm geeft de lijst op datum door.
+  const zin = (bewaard: U[], i: number, verlopen: number[] = []) => {
+    const alle = bewaard.map((o, n) => ({ o, i: n, verlopen: verlopen.includes(n) }));
+    const opDatum = [...alle].sort((a, b) => a.o.from.localeCompare(b.o.from) || a.i - b.i);
+    // De uitkomst mag niet van de volgorde op het scherm afhangen.
+    expect(voorrangVoor(bewaard[i], i, opDatum)).toBe(voorrangVoor(bewaard[i], i, alle));
+    return voorrangVoor(bewaard[i], i, opDatum);
+  };
+
+  it('twee eerdere regels op dezelfde dag: de eerst bewaarde wint, niet de eerste op datum', () => {
+    const bewaard = [
+      { from: '2031-12-25', to: '2031-12-25', dayType: 'zondag' },    // 0: de feestdag
+      { from: '2031-12-22', to: '2032-01-04', dayType: 'zaterdag' },  // 1: de vakantie, begint vroeger
+      { from: '2031-12-25', to: '2031-12-25', dayType: 'schooldag' }, // 2
+    ];
+    expect(zin(bewaard, 2)).toBe('Deze regel doet niets: op 25/12/2031 gaat de eerder toegevoegde uitzondering naar “zondag” voor. Pas de eerdere aan of haal deze weg.');
+    // De vakantie zelf verliest alleen op de feestdag.
+    expect(zin(bewaard, 1)).toBe('Op 25/12/2031 gaat de eerder toegevoegde uitzondering naar “zondag” voor.');
+    expect(zin(bewaard, 0)).toBe('');
+  });
+
+  it('een regel die helemaal achter twee eerdere valt noemt per stuk de lijst die er echt geldt', () => {
+    const bewaard = [
+      { from: '2027-03-29', to: '2027-03-29', dayType: 'zondag' },             // 0: paasmaandag
+      { from: '2027-03-29', to: '2027-04-09', dayType: 'vakantie ma/di/wo' },  // 1: de paasvakantie
+      { from: '2027-03-29', to: '2027-03-31', dayType: 'schooldag' },          // 2
+    ];
+    expect(zin(bewaard, 2)).toBe('Deze regel doet niets: eerder toegevoegde uitzonderingen gaan voor op 29/03/2027 (“zondag”) en 30/03/2027 t/m 31/03/2027 (“vakantie ma/di/wo”). Pas de eerdere aan of haal deze weg.');
+  });
+
+  it('wint er een eerdere regel met dezelfde lijst, dan krijgt de dag wat deze regel zegt: geen melding', () => {
+    const bewaard = [
+      { from: '2031-12-24', to: '2031-12-26', dayType: 'schooldag' }, // 0: dezelfde lijst als 2
+      { from: '2031-12-22', to: '2032-01-04', dayType: 'zaterdag' },  // 1: zou 2 overrulen, maar 0 gaat voor
+      { from: '2031-12-25', to: '2031-12-25', dayType: 'schooldag' }, // 2
+      { from: '2031-12-26', to: '2031-12-29', dayType: 'schooldag' }, // 3: 26/12 via 0, daarna verliest ze van 1
+    ];
+    expect(zin(bewaard, 2)).toBe('');
+    expect(zin(bewaard, 3)).toBe('Op 27/12/2031 t/m 29/12/2031 gaat de eerder toegevoegde uitzondering naar “zaterdag” voor.');
+  });
+
+  it('overlappende eerdere regels geven elk stuk één keer; losse stukken met dezelfde lijst blijven apart', () => {
+    const bewaard = [
+      { from: '2032-01-01', to: '2032-01-03', dayType: 'zondag' },
+      { from: '2032-01-02', to: '2032-01-05', dayType: 'zondag' },    // overlapt 0, zelfde lijst
+      { from: '2032-01-08', to: '2032-01-08', dayType: 'zondag' },
+      { from: '2032-01-01', to: '2032-01-09', dayType: 'schooldag' }, // 3
+    ];
+    expect(zin(bewaard, 3)).toBe('Eerder toegevoegde uitzonderingen gaan voor op 01/01/2032 t/m 05/01/2032 (“zondag”) en 08/01/2032 (“zondag”).');
+  });
+
+  it('een verlopen, onvolledige of latere regel gaat nooit voor; een omgekeerde eerdere telt zoals de dekking ze leest', () => {
+    const dag = { from: '2031-12-25', to: '2031-12-25', dayType: 'schooldag' };
+    const vakantie = { from: '2031-12-22', to: '2032-01-04', dayType: 'zaterdag' };
+    expect(zin([vakantie, dag], 1, [0])).toBe('');
+    expect(zin([{ ...vakantie, dayType: '' }, dag], 1)).toBe('');
+    expect(zin([dag, vakantie], 0)).toBe('');
+    expect(zin([{ ...vakantie, from: vakantie.to, to: vakantie.from }, dag], 1)).toContain('Deze regel doet niets: op 25/12/2031');
+    // Een regel die zelf onvolledig of omgekeerd is krijgt haar eigen foutregel, geen voorrangszin.
+    expect(zin([vakantie, { ...dag, to: '2031-12-24' }], 1)).toBe('');
+    expect(zin([vakantie, { ...dag, dayType: '' }], 1)).toBe('');
+  });
+});
+
 describe('CoverageView, een uitzondering die achter een eerdere komt zegt het zelf', () => {
-  const NIETS = 'Deze regel doet niets: op 25/12/2031 gaat de eerder toegevoegde uitzondering naar “zaterdag” voor. Pas die aan.';
-  const DEELS = 'Eerder toegevoegde uitzonderingen gaan voor op 01/01/2032 t/m 04/01/2032 (“zaterdag”).';
+  const NIETS = 'Deze regel doet niets: op 25/12/2031 gaat de eerder toegevoegde uitzondering naar “zaterdag” voor. Pas de eerdere aan of haal deze weg.';
+  const DEELS = 'Op 01/01/2032 t/m 04/01/2032 gaat de eerder toegevoegde uitzondering naar “zaterdag” voor.';
   const openPaneel = async () => {
     vi.mocked(fetchCoverageConfig).mockResolvedValueOnce({
       services: ['4101', '4102', '4103'],
@@ -429,7 +506,7 @@ describe('CoverageView, een uitzondering die achter een eerdere komt zegt het ze
     expect(container.textContent).toContain(DEELS);
     // Precies twee regels: geen bij de eerst bewaarde, de losse dag, dezelfde lijst of de verlopen regels.
     expect(telt(container, 'Deze regel doet niets')).toBe(1);
-    expect(telt(container, 'Eerder toegevoegde uitzonderingen gaan voor')).toBe(1);
+    expect(telt(container, 'gaat de eerder toegevoegde uitzondering naar')).toBe(2);
   });
 
   it('de regel verdwijnt zodra de uitzondering dezelfde lijst kiest, en opslaan bewaart de volgorde', async () => {
