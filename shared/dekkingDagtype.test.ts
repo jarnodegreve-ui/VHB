@@ -128,7 +128,8 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
     const kalender = metUitzonderingen({ from: '2026-12-17', to: '2026-12-17', dayType: 'vakantieperiode donderdag' });
     expect(los('2026-12-17', '54', { kalender, lijstNamen: MET_EXAMEN })).toEqual({
       dayType: 'vakantieperiode donderdag',
-      bron: { soort: 'uitzondering', from: '2026-12-17', to: '2026-12-17' },
+      // De code zegt een andere soort dag: ze reist mee als `anders`, voor de uitleg op het scherm.
+      bron: { soort: 'uitzondering', from: '2026-12-17', to: '2026-12-17', anders: { code: '54', label: 'Donderdag examen' } },
     });
     // Zonder de uitzondering kiest de code de examenlijst, zoals vroeger.
     expect(los('2026-12-17', '54', { lijstNamen: MET_EXAMEN })).toMatchObject({ dayType: 'examen', bron: { soort: 'dagtype', code: '54', naam: 'examen' } });
@@ -163,7 +164,7 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
     };
     expect(los('2027-12-21', '', { kalender })).toEqual({
       dayType: 'vakantieperiode ma/di/wo',
-      bron: { soort: 'uitzondering', from: '2027-12-20', to: '2027-12-22' },
+      bron: { soort: 'uitzondering', from: '2027-12-20', to: '2027-12-22', anders: { code: '22', label: 'Dinsdag schooldag' } },
     });
     // Zonder de uitzondering volgt de dag de code van de kalender, zoals vroeger.
     expect(los('2027-12-21', '', { kalender: { ...KALENDER, perDag: kalender.perDag } })).toMatchObject({ dayType: 'schooldag dinsdag', bron: { soort: 'periode', code: '22' } });
@@ -192,7 +193,7 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
     // De feestdag staat vóór zijn week: zondag wint.
     expect(los('2026-12-17', '54', { kalender: metUitzonderingen({ from: '2026-12-17', to: '2026-12-17', dayType: 'zondag' }, week), lijstNamen: MET_EXAMEN })).toEqual({
       dayType: 'zondag',
-      bron: { soort: 'uitzondering', from: '2026-12-17', to: '2026-12-17' },
+      bron: { soort: 'uitzondering', from: '2026-12-17', to: '2026-12-17', anders: { code: '54', label: 'Donderdag examen' } },
     });
     // Bestaat de lijst van de eerste niet, dan schuift de tweede niet naar voren: de code beslist.
     expect(los('2026-12-17', '54', { kalender: metUitzonderingen({ from: '2026-12-17', to: '2026-12-17', dayType: 'kerstregeling' }, week), lijstNamen: MET_EXAMEN })).toMatchObject({
@@ -208,7 +209,7 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
     const eigen = { from: '2026-12-26', to: '2026-12-26', dayType: 'zaterdag' };
     expect(los('2026-12-26', '26', { kalender: metUitzonderingen(bereik) })).toEqual({
       dayType: 'vakantieperiode ma/di/wo',
-      bron: { soort: 'uitzondering', from: '2026-12-21', to: '2027-01-03' },
+      bron: { soort: 'uitzondering', from: '2026-12-21', to: '2027-01-03', anders: { code: '26', label: 'Zaterdag' } },
     });
     // Zonder de uitzondering kiest de code de zaterdaglijst, zoals vroeger.
     expect(los('2026-12-26', '26').dayType).toBe('zaterdag');

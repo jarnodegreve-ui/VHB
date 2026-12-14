@@ -30,7 +30,7 @@ import { Badge, Button, FilterChip, IconButton, MicroLabel } from '../primitives
 import { Uitklap, uitklapChevron } from '../Uitklap';
 import { Card, CardHeader } from '../Card';
 import { DateInput, Input, Select } from '../Field';
-import { aantal, MONTH_NAMES } from '../../lib/format';
+import { aantal, formatDatumDMJ, MONTH_NAMES } from '../../lib/format';
 import type { CoverageConfig, CoverageDayType, CoverageOverride, CoverageWeekdayPeriod } from '../../lib/coverage';
 import type { VerwachtingVoorstel } from '../../../shared/coverageGaps';
 
@@ -44,6 +44,36 @@ const WEEKDAY_ORDER: { dow: number; label: string }[] = [
   { dow: 6, label: 'Zaterdag' },
   { dow: 0, label: 'Zondag' },
 ];
+
+/**
+ * Twee uitzonderingen op dezelfde dag (14-12): de dekking neemt de eerste in
+ * de bewaarde volgorde (`resolveDayTypeMetBron`), dus de regel met de laagste
+ * index `i`. Dat is NIET de bovenste op het scherm, want de lijst hier staat
+ * op datum. De regel die op een dag verliest zegt het zelf: Jarno voegde op
+ * 14-12 een tweede uitzondering voor 17/12 toe onder een bestaande en zag
+ * niets veranderen. De kalender-voorzet maakt zulke overlap ook met opzet (een
+ * feestdag vóór zijn vakantieweek), daarom is het een rustige regel en geen
+ * fout: opslaan blijft altijd mogelijk. Verlopen en onvolledige regels doen
+ * niet mee. Bewust hier en niet in een gedeelde module: het paneel is een
+ * eigen chunk en mag niets uit de chunk van het scherm lezen.
+ */
+function voorrangVoor(
+  o: CoverageOverride,
+  i: number,
+  alle: ReadonlyArray<{ o: CoverageOverride; i: number; verlopen: boolean }>,
+): string {
+  if (!o.from || !o.to || !o.dayType) return '';
+  const eerder = alle
+    .filter((x) => x.i < i && !x.verlopen && x.o.from && x.o.to && x.o.to >= x.o.from && x.o.dayType && x.o.dayType !== o.dayType && x.o.from <= o.to && o.from <= x.o.to)
+    .map((x) => ({ van: x.o.from > o.from ? x.o.from : o.from, tot: x.o.to < o.to ? x.o.to : o.to, dayType: x.o.dayType }));
+  if (eerder.length === 0) return '';
+  const dagen = (b: { van: string; tot: string }) => (b.van === b.tot ? formatDatumDMJ(b.van) : `${formatDatumDMJ(b.van)} t/m ${formatDatumDMJ(b.tot)}`);
+  const heel = eerder.find((b) => b.van === o.from && b.tot === o.to);
+  if (heel) return `Deze regel doet niets: op ${dagen(heel)} gaat de eerder toegevoegde uitzondering naar “${heel.dayType}” voor. Pas die aan.`;
+  const delen = eerder.map((b) => `${dagen(b)} (“${b.dayType}”)`);
+  const reeks = delen.length === 1 ? delen[0] : `${delen.slice(0, -1).join(', ')} en ${delen[delen.length - 1]}`;
+  return `Eerder toegevoegde uitzonderingen gaan voor op ${reeks}.`;
+}
 
 /** Een bewerkbare rij draagt een lokale sleutel `_k` (nooit opgeslagen). */
 type DagTypeRij = CoverageDayType & { _k: number };
@@ -391,6 +421,7 @@ export function InstellenPaneel({ staat, acties }: { staat: InstellenStaat; acti
                       const omgekeerd = !!o.from && !!o.to && o.to < o.from;
                       const rijFout = omgekeerd ? 'Tot en met ligt vóór Van.' : onvolledig ?? '';
                       const foutId = rijFout ? `${rijSleutel.uitzondering(o._k)}-fout` : undefined;
+                      const voorrang = !rijFout && !verlopen ? voorrangVoor(o, i, gesorteerdeOverrides) : '';
                       return (
                         <div key={o._k} className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -406,6 +437,7 @@ export function InstellenPaneel({ staat, acties }: { staat: InstellenStaat; acti
                             <IconButton label="Uitzondering verwijderen" variant="danger" size="sm" onClick={() => removeOverride(i)}><X size={16} /></IconButton>
                           </div>
                           {rijFout && <p id={foutId} className="text-xs font-medium text-red-700">{rijFout}</p>}
+                          {voorrang && <p className="text-xs font-medium text-slate-500">{voorrang}</p>}
                         </div>
                       );
                     })}

@@ -1,6 +1,7 @@
 import { dagtypeVanDag, kalenderUitDekking, type DagtypeKalender } from "../../shared/dagtype.js";
 import { perDagVan } from "../../shared/dagtypeKalender.js";
 import { dekkingDagtypeVanDag } from "../../shared/dekkingDagtype.js";
+import { maakLijstHerkenner, opmerkingBij } from "../../shared/dekkingHerkenning.js";
 import { dienstenOpDag } from "../../shared/dienstregeling.js";
 import type express from "express";
 import { authenticate, requireRole } from "./middleware.js";
@@ -65,7 +66,17 @@ const lijstNamenVan = (stored: Record<string, unknown>): string[] => Object.keys
  *  matrix of de dagtypekalender draagt een code, en die wijst naar een van de
  *  eigen lijsten van de dekking. Eén lezing van kalender en koppeling, dan
  *  per rij de naam. `metNaam` geeft de rijen terug met die naam in day_type,
- *  zodat de pure berekeningen (check, voorstel) er gewoon op rekenen. */
+ *  zodat de pure berekeningen (check, voorstel) er gewoon op rekenen.
+ *
+ *  Sinds 14-12 herkent de dag daarna zijn lijst uit wat er gepland staat
+ *  (shared/dekkingHerkenning.ts): staat er een dienst die de voorspelde lijst
+ *  niet kent, dan kan een andere lijst gelden, en dan reist er een opmerking
+ *  mee. Dit is de enige plek waar dat gebeurt, zodat het scherm, de check, het
+ *  import-voorbeeld, het lijstenvoorstel, de badge, Vandaag, de dagmail, de
+ *  push en het rapport dezelfde lijst zien. De herkenning leest de ruwe cellen
+ *  van de rij (`assignments`), ook die van afwezigen. */
+type DekkingRij = { source_date?: unknown; day_type?: unknown; assignments?: unknown };
+
 async function dekkingNamen(stored: Record<string, unknown>) {
   // De dekkingsconfig is al gelezen (`stored`): de kalender komt daaruit, de
   // dagtypekalender en de koppeling in één keer ernaast. Een leesfout van een
@@ -79,9 +90,21 @@ async function dekkingNamen(stored: Record<string, unknown>) {
   ]);
   const kalender: DagtypeKalender = { ...kalenderUitDekking(stored), perDag: perDagVan(dagen) };
   const lijstNamen = lijstNamenVan(stored);
-  const voorRij = (r: { source_date?: unknown; day_type?: unknown }) =>
-    dekkingDagtypeVanDag({ datum: String(r.source_date ?? ""), rawDayType: r.day_type, kalender, lijstNamen, koppeling });
-  const metNaam = <T extends { source_date?: unknown; day_type?: unknown }>(rows: T[]): T[] => rows.map((r) => ({ ...r, day_type: voorRij(r).dayType }));
+  const herken = maakLijstHerkenner({
+    lijsten: Object.fromEntries(lijstNamen.map((n) => [n, stored[n]])),
+    weekdays: kalender.weekdays,
+    perioden: kalender.perioden,
+  });
+  const voorRij = (r: DekkingRij) => {
+    const datum = String(r.source_date ?? "");
+    const voorspeld = dekkingDagtypeVanDag({ datum, rawDayType: r.day_type, kalender, lijstNamen, koppeling });
+    const herkend = herken(datum, voorspeld, r.assignments);
+    const opmerking = opmerkingBij(herkend, String(r.day_type ?? "").trim() !== "");
+    // De herkomst blijft die van de voorspelde lijst; bij een herkende lijst
+    // zegt de opmerking wat de planning ervan maakte.
+    return { dayType: herkend.dayType, bron: voorspeld.bron, ...(opmerking ? { opmerking } : {}) };
+  };
+  const metNaam = <T extends DekkingRij>(rows: T[]): T[] => rows.map((r) => ({ ...r, day_type: voorRij(r).dayType }));
   return { voorRij, metNaam };
 }
 
@@ -219,7 +242,9 @@ async function berekenDekking(from: string, to: string): Promise<{ days: DayGap[
       const date = String(r.source_date ?? "");
       // Mét herkomst: de dekking toont per dag wáárom dit het dag-type is
       // (Excel-kolom B, uitzondering, weekdagperiode of basis-toewijzing).
-      const { dayType, bron } = voorRij(r);
+      // De lijst kiest `voorRij` op de ruwe cellen van de rij; de open
+      // diensten hieronder rekenen zonder de cellen van afwezigen.
+      const { dayType, bron, opmerking } = voorRij(r);
       const expected = stored[dayType] || [];
       // Cellen van afwezigen tellen niet mee als invulling; onthoud per
       // weggefilterde code wie uitviel en waarom — de reden reist mee naar de
@@ -281,6 +306,7 @@ async function berekenDekking(from: string, to: string): Promise<{ days: DayGap[
       return {
         ...gap,
         bron,
+        ...(opmerking ? { opmerking } : {}),
         ...(Object.keys(uitval).length > 0 ? { uitval } : {}),
         ...(Object.keys(opgevangen).length > 0 ? { opgevangen } : {}),
       };

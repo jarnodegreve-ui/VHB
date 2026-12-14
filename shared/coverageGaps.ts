@@ -104,8 +104,10 @@ export type DayTypeBron =
   /** `code` (11-10): de De Lijn-code van die dag (kolom B of de dagtypekalender) die
    *  deze keuze bevestigt; de dekkingskalender gaf dezelfde periode.
    *  `zonderLijst`: de code heeft in de dekking geen enkele lijst van zijn
-   *  periode (examen zonder examenlijst), dus geldt de dekkingskalender. */
-  | { soort: 'uitzondering'; from: string; to: string; code?: string; zonderLijst?: DagtypeZonderLijst }
+   *  periode (examen zonder examenlijst), dus geldt de dekkingskalender.
+   *  `anders` (14-12, alleen bij een uitzondering): de code zegt een andere
+   *  soort dag dan de uitzondering; de uitzondering gaat voor. */
+  | { soort: 'uitzondering'; from: string; to: string; code?: string; zonderLijst?: DagtypeZonderLijst; anders?: DagtypeZonderLijst }
   | { soort: 'periode'; vanaf: string; code?: string; zonderLijst?: DagtypeZonderLijst }
   | { soort: 'basis'; code?: string; zonderLijst?: DagtypeZonderLijst }
   /** De De Lijn-code koos een andere lijst dan de dekkingskalender (shared/dekkingDagtype.ts). */
@@ -144,6 +146,15 @@ export const REDEN_UIT_DIENST = "uit dienst";
 export const REDEN_ACCOUNT_VERWIJDERD = "account verwijderd";
 export const isUitDienstReden = (reden: string): boolean => reden === REDEN_UIT_DIENST || reden === REDEN_ACCOUNT_VERWIJDERD;
 
+/** De opmerking bij de lijst van een dag (shared/dekkingHerkenning.ts, 14-12):
+ *  de planning van die dag bevat een dienst die de voorspelde lijst niet kent.
+ *  `herkend` = de dekking koos daarom een andere lijst; `vast` = een
+ *  uitzondering of een naam in kolom B bleef staan; `extra` = de voorspelde
+ *  lijst is volledig ingevuld en er rijdt iets bij; `geenLijst` = geen enkele
+ *  lijst kent alle geplande diensten. `tekst` is de zin voor het scherm. Een
+ *  opmerking is geen gat: ze telt niet mee in de badge, de mail of de push. */
+export type DagOpmerking = { soort: 'herkend' | 'vast' | 'extra' | 'geenLijst'; tekst: string };
+
 export type DayGap = {
   date: string;
   dayType: string;
@@ -166,8 +177,12 @@ export type DayGap = {
    *  en later, zoals `uitval`. Voedt het rapport Openstaande diensten
    *  ("ingevuld door"); de dekking zelf toont alleen wat nog open staat. */
   opgevangen?: Record<string, { name: string; reason: string; door: string }>;
-  /** Herkomst van het dag-type (uitleg-tooltip); ouder cachemateriaal mist dit veld. */
+  /** Herkomst van het dag-type (uitleg-tooltip); ouder cachemateriaal mist dit veld.
+   *  Bij een herkende lijst (`opmerking.soort === 'herkend'`) beschrijft de
+   *  herkomst de voorspelde lijst, niet de lijst in `dayType`. */
   bron?: DayTypeBron;
+  /** Alleen op een dag waar een dienst gepland staat die de voorspelde lijst niet kent. */
+  opmerking?: DagOpmerking;
 };
 
 /** Eén dag-type waarvan de verwachtingslijst niet spoort met wat er in de
