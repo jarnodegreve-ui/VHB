@@ -80,7 +80,7 @@ for (const breedte of [320, 340, 375, 390]) {
   });
 }
 
-test('aanpassen in Instellingen: de balk volgt meteen, het getal schuift naar Meer, één PATCH', async ({ page }) => {
+test('aanpassen in Instellingen: de balk volgt meteen, het getal schuift naar Meer, de eindstand wordt bewaard', async ({ page }) => {
   const patches: unknown[] = [];
   await seed(page, {
     user: adminMetBalk(),
@@ -125,13 +125,23 @@ test('aanpassen in Instellingen: de balk volgt meteen, het getal schuift naar Me
   await expect.poll(() => teller(page, 'Meer')).toBe(verlofGetal);
   expect(await teller(page, 'Dienstruil'), 'Dienstruil houdt zijn eigen getal').not.toBeNull();
 
-  // Klaar bewaart meteen: één PATCH met de eindstand.
-  await expect.poll(() => patches.length).toBe(1);
-  expect(patches[0]).toEqual({ dashboard: { onderbalk: ['vandaag', 'ruil-verzoeken', 'vervaldata', 'bezetting'] } });
+  // Bewaard wordt 400 ms na de laatste keuze, en Klaar bewaart meteen wat
+  // nog wacht. Liggen de twee tikken verder dan 400 ms uit elkaar (een trage
+  // machine: WebKit in CI op 14-12), dan vertrekt eerst de tussenstand. Dat
+  // mag; wat moet: de laatste PATCH is de eindstand en er gaat niets dubbel of
+  // extra. Dat twee keuzes vlak na elkaar één PATCH geven, legt de unitproef
+  // vast (src/views/instellingen/OnderbalkAanpassen.test.tsx).
+  const tussenstand = { dashboard: { onderbalk: ['vandaag', 'ruil-verzoeken', 'vervaldata'] } };
+  const eindstand = { dashboard: { onderbalk: ['vandaag', 'ruil-verzoeken', 'vervaldata', 'bezetting'] } };
+  const toegelaten = [[eindstand], [tussenstand, eindstand]];
+  await expect.poll(() => patches[patches.length - 1]).toEqual(eindstand);
+  expect(toegelaten).toContainEqual(patches);
   await expect(inhoud.getByText(/staan Dashboard, Vandaag, Dienstruil, Vervaldata, Maandplanning en Meer\./)).toBeVisible();
 
   await balk(page).getByRole('button', { name: 'Maandplan', exact: true }).click();
   await expect(page).toHaveURL(/\/maandplanning/);
+  // Instellingen verlaten bewaart niets meer: alles was al weg.
+  expect(toegelaten).toContainEqual(patches);
 });
 
 test('Bekijk als chauffeur toont de balk van de chauffeur, daarna komt de eigen balk terug', async ({ page }) => {
