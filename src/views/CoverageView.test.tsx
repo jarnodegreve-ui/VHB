@@ -90,6 +90,51 @@ describe('CoverageView, dag-type toevoegen', () => {
   });
 });
 
+// Het paneel Instellen is een eigen chunk (14-12). Is de module er al (het
+// scherm haalt ze op zodra het openstaat), dan staat het paneel er in de klik
+// zelf, zonder skelet ertussen. Daarom meet deze proef synchroon, zonder te
+// wachten: een opzet die bij elke opening eerst op de import wacht (een
+// belofte, dus altijd een tel later) toont hier het skelet en gaat rood.
+describe('CoverageView, het paneel Instellen staat er meteen zodra de module geladen is', () => {
+  const skelet = (c: HTMLElement) => c.querySelector('[aria-busy="true"]');
+  /** Eén synchrone klik: wat er daarna staat is wat de klik zelf tekende. */
+  const klikSynchroon = (el: Element | undefined) => {
+    act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  };
+
+  it('heropenen en een volgend bezoek tonen het paneel in de klik zelf, en een bewerking overleeft sluiten en heropenen', async () => {
+    const { container: eerste } = await zetScherm();
+    // De eerste opening: wachten tot de module binnen is.
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    await paneelStaatEr(eerste);
+
+    // Een nieuw dag-type met een naam, nog niet opgeslagen.
+    klikSynchroon(findBtn(eerste, /Dag-type/i));
+    await act(async () => { fireEvent.change(nameInputs(eerste)[0], { target: { value: 'vakantie' } }); });
+    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
+
+    // Sluiten en heropenen, synchroon gemeten: geen skelet, het paneel staat
+    // er, en de bewerking ook, want de toestand woont in het scherm.
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    expect(nameInputs(eerste)).toHaveLength(0);
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    expect(skelet(eerste)).toBeNull();
+    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
+
+    // Een volgend bezoek aan het scherm: het paneel staat er bij de eerste
+    // klik, ook synchroon gemeten.
+    const { container: tweede } = await zetScherm();
+    klikSynchroon(findBtn(tweede, /Instellen/i));
+    expect(skelet(tweede)).toBeNull();
+    expect(findBtn(tweede, /^Opslaan$/)).toBeTruthy();
+    // De instellingen van dit bezoek komen zoals altijd van de server.
+    await vi.waitFor(async () => {
+      await flush();
+      expect(nameInputs(tweede).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
+    }, { timeout: 10_000, interval: 10 });
+  });
+});
+
 describe('CoverageView, onvolledige rijen blokkeren Opslaan', () => {
   const klik = async (el: Element | undefined) => {
     await act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

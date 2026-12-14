@@ -51,17 +51,36 @@ import { useRecordParam, useRouteParam } from '../app/router';
 // (`laadInstellenPaneel` in een effect); is de module er, dan staat het
 // paneel er bij de klik zelf, zonder skelet.
 let geladenPaneel: typeof import('../components/dekking/InstellenPaneel') | null = null;
+/** Staat er zodra het vangnet voor dit paneel herlaadde, en gaat weg als het
+ *  paneel binnen is. De vlag van het vangnet zelf volstaat hier niet: elke
+ *  geslaagde import wist die, dus ook dit scherm na de herlaad, en dan zou
+ *  elke klik op Instellen opnieuw herladen zolang de chunk wegblijft. */
+const PANEEL_HERLADEN = 'vhb-dekking-paneel-herladen';
 const laadInstellenPaneel = () =>
   import('../components/dekking/InstellenPaneel').then((m) => {
     geladenPaneel = m;
+    try { sessionStorage.removeItem(PANEEL_HERLADEN); } catch { /* geen opslag: niets te wissen */ }
     return m;
   });
+/** Mag het vangnet herladen? Alleen met bereik (zonder bereik neemt een
+ *  herlaad de hele app weg: de shell-cache gaat eerst weg) en hoogstens één
+ *  keer zolang het paneel niet binnen is. Zonder werkende opslag nooit, want
+ *  dan is er geen rem. */
+function magPaneelHerladen(): boolean {
+  if (!isOnlineNu()) return false;
+  try {
+    if (sessionStorage.getItem(PANEEL_HERLADEN) !== null) return false;
+    sessionStorage.setItem(PANEEL_HERLADEN, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
 // Ophalen na een klik, met het vangnet van de luie schermen: één stille
 // herkansing, en zit deze shell op een oudere versie waarvan de chunk niet
-// meer bestaat, dan de verse shell en herladen. Alleen met bereik: zonder
-// bereik neemt een herlaad de hele app weg (de shell-cache gaat eerst weg),
-// en dan toont de plaats van het paneel haar eigen foutkaart.
-const haalInstellenPaneel = metRetry(laadInstellenPaneel, { magHerladen: () => isOnlineNu() });
+// meer bestaat, dan de verse shell en herladen. Mag dat niet of hielp het
+// niet, dan toont de plaats van het paneel haar eigen foutkaart.
+const haalInstellenPaneel = metRetry(laadInstellenPaneel, { magHerladen: magPaneelHerladen });
 
 /** Wat er staat zolang het paneel nog onderweg is. Lager dan het paneel zelf
  *  (de kop met Opslaan ontbreekt): het skelet staat er alleen als iemand op
@@ -80,9 +99,12 @@ const instellenSkelet = (
  * De plaats van het paneel: het paneel zelf zodra de module er is, het skelet
  * zolang ze onderweg is, en een foutkaart als ze niet binnenkomt. Bewust geen
  * React.lazy: die onthoudt een mislukte import voor altijd, terwijl hier
- * "Opnieuw proberen" en elke nieuwe opening een verse poging doen. De rest
- * van het scherm blijft staan; een fout in het paneel zelf valt zoals vroeger
- * op de foutgrens van het scherm.
+ * "Opnieuw proberen" en elke nieuwe opening een verse poging doen. Chromium
+ * vraagt de chunk bij zo'n poging opnieuw op. De WebKit van Playwright doet
+ * dat niet meer zodra de modulepreload-link van Vite voor die chunk mislukte,
+ * ook niet na een herlaad (gemeten 14-12; echte Safari is niet nagekeken):
+ * daar blijft de foutkaart staan. De rest van het scherm blijft staan; een
+ * fout in het paneel zelf valt zoals vroeger op de foutgrens van het scherm.
  */
 function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat; acties: InstellenActies; online: boolean }) {
   const [fout, setFout] = useState(false);

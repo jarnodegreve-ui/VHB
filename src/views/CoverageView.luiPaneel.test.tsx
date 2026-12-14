@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { fireEvent } from '@testing-library/react';
 import { CoverageView } from './CoverageView';
 
 // React's act(...) verwacht deze vlag in een testomgeving.
@@ -9,9 +8,15 @@ import { CoverageView } from './CoverageView';
 
 /**
  * Het paneel Instellen is een eigen chunk (14-12): het scherm haalt het op
- * zodra het zelf openstaat, toont het skelet zolang het onderweg is, en gaat
- * daarna nooit meer langs Suspense. Hier komt de module pas binnen als de
- * proef de poort opent, zodat het trage pad vast te leggen is.
+ * zodra het zelf openstaat en toont het skelet zolang het onderweg is. Hier
+ * komt de module pas binnen als de proef de poort opent, zodat het trage pad
+ * vast te leggen is.
+ *
+ * Bewust één proef in dit bestand: de poort gaat één keer open en het scherm
+ * onthoudt de geladen module, dus een tweede proef zou van de volgorde
+ * afhangen. Het snelle pad (de module is er al) staat in
+ * CoverageView.test.tsx, een chunk die niet binnenkomt in
+ * CoverageView.paneelFout.test.tsx.
  */
 const poort = vi.hoisted(() => {
   let laatDoor!: () => void;
@@ -64,6 +69,7 @@ const paneelStaatEr = async (c: HTMLElement) => {
   }, { timeout: 10_000, interval: 10 });
 };
 
+// Het scherm gaat altijd weer weg, ook als de proef halverwege faalt.
 const schermen: { root: ReturnType<typeof createRoot>; container: HTMLElement }[] = [];
 const zetScherm = async () => {
   const container = document.createElement('div');
@@ -81,8 +87,8 @@ afterEach(async () => {
   }
 });
 
-describe('CoverageView, het paneel Instellen als eigen chunk', () => {
-  it('het scherm vraagt het paneel al bij het openen, en toont het skelet tot het binnen is', async () => {
+describe('CoverageView, het paneel Instellen als eigen chunk: de chunk is nog onderweg', () => {
+  it('het scherm vraagt het paneel al bij het openen, toont het skelet tot het binnen is, en daarna werkt de focus zoals altijd', async () => {
     const container = await zetScherm();
     // Vóór iemand op Instellen tikt: de module is al gevraagd (voorladen).
     await vi.waitFor(() => expect(poort.gevraagd).toBe(true), { timeout: 10_000, interval: 10 });
@@ -101,32 +107,11 @@ describe('CoverageView, het paneel Instellen als eigen chunk', () => {
     await paneelStaatEr(container);
     expect(skelet(container)).toBeNull();
     expect(nameInputs(container).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
-  });
 
-  it('eens geladen staat het paneel er meteen, en een bewerking overleeft sluiten en heropenen', async () => {
-    poort.open();
-    const eerste = await zetScherm();
-    await klik(findBtn(eerste, /Instellen/i));
-    await paneelStaatEr(eerste);
-
-    // Een nieuw dag-type met een naam, nog niet opgeslagen.
-    await klik(findBtn(eerste, /Dag-type/i));
-    await act(async () => { fireEvent.change(nameInputs(eerste)[0], { target: { value: 'vakantie' } }); });
-    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
-
-    // Sluiten en heropenen: geen skelet meer (de module is er), en de
-    // bewerking staat er nog, want de toestand woont in het scherm.
-    await klik(findBtn(eerste, /Instellen/i));
-    expect(nameInputs(eerste)).toHaveLength(0);
-    await klik(findBtn(eerste, /Instellen/i));
-    expect(skelet(eerste)).toBeNull();
-    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
-
-    // Een volgend bezoek aan het scherm: het paneel staat er bij de eerste
-    // klik, zonder wachten en zonder skelet.
-    const tweede = await zetScherm();
-    await klik(findBtn(tweede, /Instellen/i));
-    expect(skelet(tweede)).toBeNull();
-    expect(nameInputs(tweede).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
+    // Ook langs het trage pad hangen de refs van het scherm aan het paneel:
+    // een nieuw dag-type krijgt de focus in zijn naamveld.
+    await klik(findBtn(container, /Dag-type/i));
+    await vi.waitFor(() => expect(document.activeElement).toBe(nameInputs(container)[0]), { timeout: 5_000, interval: 10 });
+    expect(nameInputs(container)[0].value).toBe('');
   });
 });
