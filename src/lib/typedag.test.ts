@@ -34,4 +34,14 @@ describe('typedag, De Lijn-regelingen', () => {
     expect(isSchoolvakantie('2027-01-03')).toBe(true);
     expect(isSchoolvakantie('2027-01-04')).toBe(false);
   });
+
+  it('kerstvakantie 2027 begint de maandag ná kerstdag (25/12 valt op een zaterdag)', () => {
+    // Tot 14-12-2026 stond ze hier een week te vroeg (20/12 t/m 02/01).
+    expect(isSchoolvakantie('2027-12-20')).toBe(false);
+    expect(typedag('2027-12-24')).toBe('schooldag'); // vrijdag, nog school
+    expect(isSchoolvakantie('2027-12-27')).toBe(true);
+    expect(typedag('2027-12-27')).toBe('vakantiedag');
+    expect(isSchoolvakantie('2028-01-09')).toBe(true);
+    expect(isSchoolvakantie('2028-01-10')).toBe(false);
+  });
 });
