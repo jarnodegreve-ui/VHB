@@ -9,8 +9,20 @@ import { CoverageView } from './CoverageView';
 /**
  * Het paneel Instellen is een eigen chunk (14-12): het scherm haalt het op
  * zodra het zelf openstaat en toont het skelet zolang het onderweg is. Hier
- * komt de module pas binnen als de proef de poort opent, zodat het trage pad
- * vast te leggen is.
+ * houdt een poort de module tegen, zodat het trage pad vast te leggen is.
+ *
+ * De poort houdt in vitest alleen de EERSTE import tegen (die van het scherm
+ * bij het openen). Zolang haar fabriek wacht, staat de mock in de keten van
+ * het importerende bestand, en een tweede `import()` van dezelfde module uit
+ * dat bestand leest vitest dan als een import van de mock zelf: hij slaat de
+ * fabriek over en laadt de echte module. Het paneel start bij de klik op
+ * Instellen zo'n tweede import, dus de echte module komt daarna vanzelf
+ * binnen, ook als de poort dicht blijft (gemeten 14-12: 53 tot 175 ms na de
+ * klik). In een browser bestaat dat verschil niet: twee imports van dezelfde
+ * chunk wachten daar op hetzelfde antwoord. Daarom staat wat "nog onderweg"
+ * moet aantonen in dezelfde beurt als de klik, zonder await ertussen; met een
+ * await stond het paneel er op een snelle runner al vóór de controle (main,
+ * 14-12, na #884).
  *
  * Bewust één proef in dit bestand: de poort gaat één keer open en het scherm
  * onthoudt de geladen module, dus een tweede proef zou van de volgorde
@@ -95,7 +107,8 @@ describe('CoverageView, het paneel Instellen als eigen chunk: de chunk is nog on
     expect(skelet(container)).toBeNull();
 
     // Instellen terwijl het paneel nog onderweg is: het skelet, geen paneel.
-    await klik(findBtn(container, /Instellen/i));
+    // Eén beurt, zonder await: zie de kop van dit bestand.
+    act(() => { findBtn(container, /Instellen/i)!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(findBtn(container, /Instellen/i)!.getAttribute('aria-pressed')).toBe('true');
     expect(skelet(container)).not.toBeNull();
     expect(nameInputs(container)).toHaveLength(0);
