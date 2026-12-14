@@ -1,10 +1,14 @@
 import type { ReactNode } from 'react';
 import { Menu } from 'lucide-react';
 import { routeVan } from '../app/routes';
+import { STANDAARD_ONDERBALK_STAF } from '../app/onderbalk';
 import { prefetchView } from '../app/viewLoaders';
 import type { Role, View } from '../types';
 import { cn } from '../lib/ui';
 import { CountUp } from './CountUp';
+
+/** Dashboard en Meer in een eigen balk: krimpen niet, minstens een tikmaat breed. */
+const VAST = 'shrink-0 min-w-11';
 
 type NavSlot = {
   view: View;
@@ -26,6 +30,11 @@ type NavSlot = {
  * - Actief item heeft een direct zichtbare neutrale achtergrond
  * - Badges (bv. openstaande aanvragen) tonen rechtsboven
  * - Alleen rendered op md:hidden (mobile/tablet portrait)
+ *
+ * Een admin kan de vier plekken tussen Dashboard en Meer zelf kiezen
+ * (Instellingen › Onderbalk, 14-12; src/app/onderbalk.ts). Het getal volgt
+ * het scherm: staat Verlof of Dienstruil niet in zijn balk, dan telt hun
+ * getal mee op Meer, zoals bij een chauffeur.
  */
 export function BottomNav({
   currentView,
@@ -36,6 +45,7 @@ export function BottomNav({
   pendingSwapsCount = 0,
   onMore,
   moreBadge = 0,
+  eigenPlekken = null,
   hidden = false,
 }: {
   currentView: View;
@@ -54,6 +64,10 @@ export function BottomNav({
    *  (voor een chauffeur de ruilen die op zijn antwoord wachten). Was tot
    *  03-10 een stip; het getal zegt ook hoevéél, zoals op de andere tabs. */
   moreBadge?: number;
+  /** Eigen plekken van een admin tussen Dashboard en Meer, al nagekeken
+   *  (eigenOnderbalk). Alleen voor de echte admin buiten "Bekijk als
+   *  chauffeur"; null = de standaardbalk van de rol. */
+  eigenPlekken?: readonly View[] | null;
   /** Verberg de balk wanneer er bv. een sidebar/sheet open is, zodat
    *  hij niet onder de overlay door piept. */
   hidden?: boolean;
@@ -67,11 +81,19 @@ export function BottomNav({
     const Icoon = r.icoon;
     return { view, label: r.kort ?? r.label, icon: <Icoon size={18} />, badge };
   };
+  // Staf: Dashboard plus vier plekken, de standaard (src/app/onderbalk.ts) of
+  // de eigen keuze van een admin. De getallen horen bij hun scherm.
+  const eigen = role === 'admin' && eigenPlekken && eigenPlekken.length > 0 ? eigenPlekken : null;
+  const stafPlekken = eigen ?? STANDAARD_ONDERBALK_STAF;
+  const stafGetal = (view: View): number | undefined =>
+    view === 'verlof' ? pendingLeaveCount : view === 'ruil-verzoeken' ? pendingSwapsCount : undefined;
+  // Wat niet in de eigen balk staat, telt mee op Meer.
+  const opMeer = eigen
+    ? (eigen.includes('verlof') ? 0 : pendingLeaveCount) + (eigen.includes('ruil-verzoeken') ? 0 : pendingSwapsCount)
+    : 0;
+  const meerGetal = moreBadge + opMeer;
   const slots: NavSlot[] = isPlanner
-    // Vandaag i.p.v. Open diensten (Jarno 22-09): de dagbriefing bevat de open
-    // diensten van de dag én afwezigen, ruilen en omleidingen; het volledige
-    // scherm Openstaande diensten blijft via "Meer".
-    ? [tab('dashboard'), tab('vandaag'), tab('verlof', pendingLeaveCount), tab('ruil-verzoeken', pendingSwapsCount), tab('vervaldata')]
+    ? [tab('dashboard'), ...stafPlekken.map((view) => tab(view, stafGetal(view)))]
     : role === 'technieker'
       // Technieker heeft geen diensten: geen Mijn dag, Rooster of Omleidingen,
       // die schermen staan ook niet in zijn menu (Jarno 09-09).
@@ -114,11 +136,16 @@ export function BottomNav({
           (Galaxy Fold 280, oude iPhones 320, Androids 360) de "Meer"-tab
           deels of volledig buiten de kaart. Nu leveren de breedste labels
           het eerst in (ellipsis) en blijft elke tab zichtbaar en tikbaar. */}
+      {/* Eigen balk van de admin (14-12): Dashboard en Meer krimpen niet en
+          zijn minstens 44 px breed. Met vier lange namen (Beheer omleidingen,
+          Werkprestaties, …) leverde op 375 px anders elke tab in, ook "M…"
+          (gemeten in e2e/onderbalk.spec.ts); nu kappen alleen de eigen namen
+          af. De andere balken krijgen deze klassen niet. */}
       <ul className="flex items-center justify-around">
         {slots.map((slot) => {
           const isActive = currentView === slot.view;
           return (
-            <li key={slot.view} className="flex-auto min-w-0">
+            <li key={slot.view} className={cn('flex-auto', eigen && slot.view === 'dashboard' ? VAST : 'min-w-0')}>
               <button
                 onClick={() => onSelect(slot.view)}
                 // Voorladen bij aanraken/hover: de chunk is binnen vóór de tik landt.
@@ -161,24 +188,28 @@ export function BottomNav({
           );
         })}
         {onMore && (
-          <li className="flex-auto min-w-0">
+          <li className={cn('flex-auto', eigen ? VAST : 'min-w-0')}>
             <button
               onClick={onMore}
               aria-label="Meer"
               // Het getal als beschrijving, niet in de naam: de naam blijft
               // "Meer" (specs en schermlezers zoeken erop), de beschrijving
               // zegt wat er wacht.
-              aria-describedby={moreBadge > 0 ? 'dock-meer-wacht' : undefined}
+              aria-describedby={meerGetal > 0 ? 'dock-meer-wacht' : undefined}
               className="tikbaar relative flex flex-col items-center justify-center gap-0.5 w-full py-1 min-h-11 rounded-lg text-slate-500 pointer-fine:hover:text-slate-700"
             >
               <span className="relative z-10">
                 <Menu size={18} />
-                {moreBadge > 0 && (
+                {meerGetal > 0 && (
                   <>
                     <span aria-hidden="true" className="absolute -top-1.5 -right-3 inline-flex items-center justify-center min-w-[16px] h-4 px-1 text-2xs font-bold bg-oker-500 text-slate-950 rounded-full">
-                      <CountUp value={moreBadge} badge format={(n) => (n > 9 ? '9+' : n)} />
+                      <CountUp value={meerGetal} badge format={(n) => (n > 9 ? '9+' : n)} />
                     </span>
-                    <span id="dock-meer-wacht" className="sr-only">{`${moreBadge} ${moreBadge === 1 ? 'ruil wacht' : 'ruilen wachten'} op jouw antwoord`}</span>
+                    <span id="dock-meer-wacht" className="sr-only">
+                      {eigen
+                        ? `${meerGetal} ${meerGetal === 1 ? 'aanvraag wacht' : 'aanvragen wachten'} op een beslissing`
+                        : `${meerGetal} ${meerGetal === 1 ? 'ruil wacht' : 'ruilen wachten'} op jouw antwoord`}
+                    </span>
                   </>
                 )}
               </span>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellRing, CalendarPlus, Clock, HeartPulse, Home, Info, KeyRound, LifeBuoy, LogOut, Monitor, Moon, ShieldCheck, Smartphone, Tablet, Users } from 'lucide-react';
+import { Bell, BellRing, CalendarPlus, Clock, HeartPulse, Home, Info, KeyRound, LifeBuoy, LogOut, Monitor, Moon, PanelBottom, ShieldCheck, Smartphone, Tablet, Users } from 'lucide-react';
 import { MELDING_SOORT_LABEL, type MeldingSoort } from '../../shared/meldingSoorten';
 import { UITZETBARE_MELDING_SOORTEN } from '../../shared/dashboardVoorkeuren';
 import { TOESTEL_STATUS } from '../../shared/status';
@@ -10,10 +10,11 @@ import { Badge, Button, Chip, StatusBadge, Switch } from '../components/primitiv
 import { Select } from '../components/Field';
 import { ActieMenu } from '../components/ActieMenu';
 import { TweeStapsCode, TweeStapsInschrijving } from '../components/TweeStapsInschrijving';
-import { ROUTES } from '../app/routes';
+import { ROUTES, routeVan } from '../app/routes';
+import type { WerkVoorkeurenBij } from '../app/useSessie';
 import { apiJson } from '../lib/api';
 import { BUILD_INFO } from '../lib/appVersion';
-import { bewaarVoorkeurDeel, spiegelStartscherm } from '../lib/dashboardVoorkeuren';
+import { bewaarVoorkeurDeel } from '../lib/dashboardVoorkeuren';
 import { formatRelatief, formatTijdstip } from '../lib/format';
 import { isGedeeldToestel, zetGedeeldToestel } from '../lib/inactiviteit';
 import { STARTSCHERMEN, onthoudStartschermLokaal, type Startscherm } from '../lib/startscherm';
@@ -23,6 +24,7 @@ import { schakelUit } from '../lib/tweeStapsBeheer';
 import { notify } from '../lib/ui';
 import { ROL_LABEL, type User, type View } from '../types';
 import { OnderhoudBeheer } from './instellingen/OnderhoudBeheer';
+import { OnderbalkAanpassen, opsomming, useEigenOnderbalk } from './instellingen/OnderbalkAanpassen';
 import { meldSchrijffout } from '../lib/fouten';
 
 // --- Toestellen en sessies (GET /api/me/toestellen) ---
@@ -320,7 +322,11 @@ export function BeveiligingSectie({ user, onChangePassword }: { user: User; onCh
 function StartschermRij({ user }: { user: User }) {
   const [keuze, setKeuze] = useState<Startscherm | ''>(user.dashboardVoorkeuren?.startscherm ?? '');
   const [bezig, setBezig] = useState(false);
-  useEffect(() => { spiegelStartscherm(user); }, [user]);
+  // Spiegelen op de waarde, niet op het gebruikersobject: de onderbalk
+  // (14-12) werkt het profiel in de sessie bij, en dan zette deze spiegel de
+  // keuze van bij het aanmelden terug over een keuze van daarnet.
+  const startschermProfiel = user.dashboardVoorkeuren?.startscherm;
+  useEffect(() => { onthoudStartschermLokaal(startschermProfiel ?? null); }, [startschermProfiel]);
 
   const opties = STARTSCHERMEN
     .map((view) => ROUTES.find((r) => r.view === view))
@@ -362,6 +368,32 @@ function StartschermRij({ user }: { user: User }) {
         </Select>
       )}
     />
+  );
+}
+
+// --- Onderbalk (users.dashboardvoorkeuren.onderbalk, alleen admin, 14-12) ---
+
+function OnderbalkRij({ user, onVoorkeuren }: { user: User; onVoorkeuren: WerkVoorkeurenBij }) {
+  const [open, setOpen] = useState(false);
+  const balk = useEigenOnderbalk(user, onVoorkeuren);
+  const namen = ['Dashboard', ...balk.plekken.map((view) => routeVan(view).label), 'Meer'];
+  return (
+    <>
+      <Rij
+        icoon={<PanelBottom size={16} />}
+        titel="Onderbalk"
+        uitleg={`Onderaan je telefoon staan ${opsomming(namen)}. Je kiest zelf de schermen tussen Dashboard en Meer.`}
+        rechts={<Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Aanpassen</Button>}
+      />
+      <OnderbalkAanpassen
+        open={open}
+        onClose={() => { setOpen(false); void balk.bewaarNu(); }}
+        user={user}
+        plekken={balk.plekken}
+        isStandaard={balk.isStandaard}
+        onChange={balk.kies}
+      />
+    </>
   );
 }
 
@@ -449,6 +481,7 @@ export function InstellingenView({
   onProbleem,
   onLogout,
   onNavigate,
+  onVoorkeuren,
 }: {
   user: User;
   theme: 'light' | 'dark';
@@ -461,6 +494,8 @@ export function InstellingenView({
   onProbleem: () => void;
   onLogout: () => void;
   onNavigate: (view: View) => void;
+  /** Voorkeuren in de sessie bijwerken (useSessie): de eigen onderbalk. */
+  onVoorkeuren?: WerkVoorkeurenBij;
 }) {
   const rolLabel = ROL_LABEL[user.role];
   const isAdmin = user.role === 'admin';
@@ -478,6 +513,7 @@ export function InstellingenView({
             rechts={<Switch checked={theme === 'dark'} onChange={onToggleTheme} label="Donkere modus" />}
           />
           <StartschermRij user={user} />
+          {isAdmin && onVoorkeuren && <OnderbalkRij user={user} onVoorkeuren={onVoorkeuren} />}
         </div>
       </Card>
 

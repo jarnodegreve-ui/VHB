@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { Toast } from '../components/ToastStack';
-import type { User, View } from '../types';
+import type { DashboardVoorkeuren, User, View } from '../types';
 import { supabase } from '../lib/supabase';
 import { UITNODIGING_HASH } from '../../shared/uitnodigingHash';
 import { heeftOpgeslagenSessie } from './AppSkeleton';
@@ -57,6 +57,9 @@ export type Sessie = ReturnType<typeof useSessie>;
  * niet herschreven. De toasts lezen de twee vlaggen `sessieBeeindigdRef` en
  * `toestelGeblokkeerdRef` die hier wonen.
  */
+/** Werkt de voorkeuren van de aangemelde gebruiker bij (zie werkVoorkeurenBij). */
+export type WerkVoorkeurenBij = (userId: string, wijzig: (huidig: DashboardVoorkeuren | undefined) => DashboardVoorkeuren) => void;
+
 export function useSessie(koppelingen: { readonly current: SessieKoppelingen | null }) {
   const k = (): SessieKoppelingen => {
     const c = koppelingen.current;
@@ -865,11 +868,19 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
     void forceSignOut('inactief');
   });
 
+  // Eigen voorkeuren bijwerken zonder /api/me opnieuw te laden: de eigen
+  // onderbalk van een admin (14-12) verschijnt meteen in de balk. Alleen de
+  // voorkeuren, en alleen voor dezelfde gebruiker: een laat antwoord na het
+  // afmelden of voor een ander account schrijft niets in die sessie.
+  const werkVoorkeurenBij: WerkVoorkeurenBij = useCallback((userId, wijzig) => {
+    setCurrentUser((u) => (u && String(u.id) === userId ? { ...u, dashboardVoorkeuren: wijzig(u.dashboardVoorkeuren) } : u));
+  }, []);
+
   return {
     session, setSession, authReady, warmeStart, currentUser,
     isPasswordRecovery, setRecoveryMode, uitnodiging, setUitnodiging,
     deviceBlocked, setDeviceBlocked, uitlogMelding, tweeStaps, setTweeStaps, gedeeldToestel,
     sessieBeeindigdRef, toestelGeblokkeerdRef, profielGeladenRef,
-    forceSignOut, handleLogin, handleLogout, naTweeStaps, controleerToestelOpnieuw,
+    forceSignOut, handleLogin, handleLogout, naTweeStaps, controleerToestelOpnieuw, werkVoorkeurenBij,
   };
 }

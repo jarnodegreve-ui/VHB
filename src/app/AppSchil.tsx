@@ -26,6 +26,8 @@ import { Callout } from '../components/Callout';
 import { ToastStack, type Toast } from '../components/ToastStack';
 import { InstallPrompt } from '../components/PwaChrome';
 import { BottomNav } from '../components/BottomNav';
+import { eigenOnderbalk } from './onderbalk';
+import type { WerkVoorkeurenBij } from './useSessie';
 import { BrandLogo } from '../components/BrandLogo';
 import { OmgevingLabel } from '../components/OmgevingLabel';
 import { OnderhoudBanner } from '../components/OnderhoudBanner';
@@ -141,6 +143,7 @@ export type AppSchilProps = {
   ruilDataKlaar: boolean;
   swapPreselectShiftId: string | null;
   setSwapPreselectShiftId: Dispatch<SetStateAction<string | null>>;
+  werkVoorkeurenBij: WerkVoorkeurenBij;
 };
 
 export function AppSchil({
@@ -203,6 +206,7 @@ export function AppSchil({
   ruilDataKlaar,
   swapPreselectShiftId,
   setSwapPreselectShiftId,
+  werkVoorkeurenBij,
 }: AppSchilProps) {
   const ladeTransitie = scrimTransitie(isSidebarOpen && verminderdeBeweging());
   return (
@@ -571,6 +575,7 @@ export function AppSchil({
                 setShowChangePassword={setShowChangePassword}
                 setShowAgenda={setShowAgenda}
                 currentUser={currentUser}
+                werkVoorkeurenBij={werkVoorkeurenBij}
               />
             </Suspense>
             </ErrorBoundary>
@@ -589,6 +594,8 @@ export function AppSchil({
         pendingSwapsCount={pendingSwapsCount}
         onMore={() => setIsSidebarOpen(true)}
         moreBadge={isPlanner ? 0 : targetedSwapsCount}
+        // Eigen onderbalk (14-12): alleen de echte admin, niet in "Bekijk als chauffeur".
+        eigenPlekken={isRealAdmin && effectiveRole === 'admin' ? eigenOnderbalk(currentUser.dashboardVoorkeuren?.onderbalk, currentUser) : null}
         hidden={isSidebarOpen}
       />
 

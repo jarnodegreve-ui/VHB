@@ -391,6 +391,7 @@ export default function App() {
       ruilDataKlaar={ruilDataKlaar}
       swapPreselectShiftId={swapPreselectShiftId}
       setSwapPreselectShiftId={setSwapPreselectShiftId}
+      werkVoorkeurenBij={sessie.werkVoorkeurenBij}
     />
   );
 }

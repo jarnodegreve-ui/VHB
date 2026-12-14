@@ -451,7 +451,7 @@ export function mountAccountRoutes(app: express.Express) {
     }
   });
 
-  // --- Eigen voorkeuren (dashboardindeling, startscherm, meldingssoorten) ---
+  // --- Eigen voorkeuren (dashboardindeling, startscherm, meldingssoorten, onderbalk) ---
   // Alleen het eigen profiel; de jsonb-kolom users.dashboardvoorkeuren komt
   // via toPublicUser terug in /api/me (niet in /api/users — persoonlijke
   // UI-staat). Ongeldige body → 400 (zod, shared/schemas/dashboardVoorkeuren).
@@ -462,6 +462,13 @@ export function mountAccountRoutes(app: express.Express) {
   app.patch("/api/me/voorkeuren", authenticate, async (req: AuthenticatedRequest, res) => {
     const body = valideerRecord(res, meVoorkeurenBodySchema, req.body);
     if (!body) return;
+    // De eigen onderbalk is alleen voor een admin (14-12, keuze Jarno). Ook
+    // `null` (standaard herstellen) wijzigt die sleutel, dus ook dat niet.
+    // De rol is die van het account: "Bekijk als chauffeur" bestaat alleen
+    // in de app.
+    if (body.dashboard.onderbalk !== undefined && req.appUser!.role !== "admin") {
+      return res.status(403).json({ error: "Alleen een beheerder kan de onderbalk aanpassen." });
+    }
     try {
       // req.appUser komt uit de gebruikerscache, die bij elke save hieronder
       // geleegd wordt; opeenvolgende PATCHes zien dus elkaars resultaat.

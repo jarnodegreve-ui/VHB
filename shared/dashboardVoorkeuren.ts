@@ -21,6 +21,11 @@ export type Startscherm = (typeof STARTSCHERMEN)[number];
 /** Soorten die een gebruiker kan uitzetten; 'systeem' komt altijd. */
 export const UITZETBARE_MELDING_SOORTEN: readonly MeldingSoort[] = MELDING_SOORTEN.filter((s) => s !== 'systeem');
 
+/** Hoeveel sleutels een opgeslagen onderbalk hoogstens draagt. Ruimer dan de
+ *  vier vrije plekken van nu (src/app/onderbalk.ts), zodat een balk met meer
+ *  plekken later geen opgeslagen keuze ongeldig maakt. */
+export const ONDERBALK_MAX_OPGESLAGEN = 12;
+
 export type DashboardVoorkeuren = {
   /** Tegels die de gebruiker verbergt (essentiële tegels negeren dit). */
   verborgen: string[];
@@ -32,6 +37,8 @@ export type DashboardVoorkeuren = {
   meldingssoortenUit?: MeldingSoort[];
   documentenGezienOp?: string;
   verlofGezienOp?: string;
+  /** Eigen onderbalk van een admin: de schermen tussen Dashboard en Meer. */
+  onderbalk?: string[];
 };
 
 /** Deelwijziging vanuit één scherm: alleen de meegegeven sleutels tellen;
@@ -43,6 +50,7 @@ export type DashboardVoorkeurenPatch = {
   meldingssoortenUit?: MeldingSoort[] | null;
   documentenGezienOp?: string | null;
   verlofGezienOp?: string | null;
+  onderbalk?: string[] | null;
 };
 
 export const LEGE_DASHBOARD_VOORKEUREN: DashboardVoorkeuren = { verborgen: [], volgorde: [] };
@@ -51,9 +59,9 @@ const TEGEL_ID = /^[a-z0-9-]+$/;
 // Zelfde vorm als z.iso.datetime(): UTC met Z, seconden verplicht, fractie vrij.
 const ISO_TIJDSTIP = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z$/;
 
-const tegelIds = (waarde: unknown): string[] | null => {
+const tegelIds = (waarde: unknown, max = 50): string[] | null => {
   if (waarde === undefined) return [];
-  if (!Array.isArray(waarde) || waarde.length > 50) return null;
+  if (!Array.isArray(waarde) || waarde.length > max) return null;
   const uit: string[] = [];
   for (const ruw of waarde) {
     if (typeof ruw !== 'string') return null;
@@ -102,6 +110,11 @@ export const parseDashboardVoorkeurenLos = (waarde: unknown): DashboardVoorkeure
     if (bron[sleutel] === undefined) continue;
     if (!isTijdstip(bron[sleutel])) return null;
     uit[sleutel] = bron[sleutel] as string;
+  }
+  if (bron.onderbalk !== undefined) {
+    const onderbalk = tegelIds(bron.onderbalk, ONDERBALK_MAX_OPGESLAGEN);
+    if (!onderbalk) return null;
+    uit.onderbalk = onderbalk;
   }
   return uit;
 };
