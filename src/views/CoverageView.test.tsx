@@ -34,17 +34,47 @@ const findBtn = (c: HTMLElement, re: RegExp) =>
   [...c.querySelectorAll('button')].find((b) => re.test(b.textContent || ''));
 const nameInputs = (c: HTMLElement) =>
   [...c.querySelectorAll('input[placeholder="Naam dag-type"]')] as HTMLInputElement[];
+// Het paneel Instellen is een eigen chunk (14-12): na de klik op Instellen
+// staat eerst het skelet er, het paneel zelf zodra de module binnen is. Op een
+// drukke machine is dat niet binnen twee microtaken, dus wachten we erop.
+const paneelStaatEr = async (c: HTMLElement) => {
+  // De module binnen act laten binnenkomen (zo ziet React het laden).
+  await act(async () => {
+    await import('../components/dekking/InstellenPaneel');
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  });
+  await vi.waitFor(async () => {
+    await flush();
+    expect(findBtn(c, /Dag-type/i)).toBeTruthy();
+  }, { timeout: 10_000, interval: 10 });
+};
+
+// Elke proef ruimt haar scherm op, ook als ze halverwege faalt. Bleef er een
+// scherm staan, dan vochten twee schermen om de maand in het adres (het ene
+// zet ze, het andere haalt ze weg) en liep de volgende proef vast in een lus.
+const schermen: { root: ReturnType<typeof createRoot>; container: HTMLElement }[] = [];
+const zetScherm = async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  schermen.push({ root, container });
+  await act(async () => { root.render(<CoverageView />); });
+  await flush();
+  return { container, root };
+};
+afterEach(async () => {
+  for (const { root, container } of schermen.splice(0)) {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
 
 describe('CoverageView, dag-type toevoegen', () => {
   it('voegt een leeg dag-type bovenaan de lijst toe', async () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
 
     await act(async () => { findBtn(container, /Instellen/i)!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await flush();
+    await paneelStaatEr(container);
 
     expect(nameInputs(container).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
 
@@ -66,12 +96,9 @@ describe('CoverageView, onvolledige rijen blokkeren Opslaan', () => {
     await flush();
   };
   const opent = async () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
     await klik(findBtn(container, /Instellen/i));
+    await paneelStaatEr(container);
     return { container, root };
   };
 
@@ -127,11 +154,7 @@ describe('CoverageView, de grens van de planning', () => {
   afterEach(() => { gaten.mockReset(); gaten.mockResolvedValue({ from: '', to: '', days: [] }); });
   const open = async (maand: string) => {
     window.history.replaceState(null, '', `/openstaande-diensten/${maand}`);
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
     return { container, root, sluit: async () => { await act(async () => { root.unmount(); }); container.remove(); } };
   };
   const wacht = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); await flush(); };
