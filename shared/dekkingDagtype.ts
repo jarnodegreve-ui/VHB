@@ -23,8 +23,11 @@ import { dagtypeLabel, dagtypeVanDag, isDagtypeCode, periodeUitNaam, type Dagtyp
  *      de lijst bij de code, dan reist de code mee als bevestiging; wijkt ze
  *      af, dan zegt de bron alleen "uitzondering". Bij meer uitzonderingen
  *      op één dag telt de eerste in de opslagvolgorde (resolveDayTypeMetBron:
- *      een feestdag staat vóór zijn vakantieweek); bestaat de lijst van die
- *      eerste niet, dan beslist de code zoals in stap 4.
+ *      de voorzet zet een feestdag vóór zijn vakantieweek; wat later met de
+ *      hand bijkomt staat achteraan en verliest van een bereik dat de dag al
+ *      dekt); bestaat de lijst van die eerste niet, dan beslist de code zoals
+ *      in stap 4. Dit geldt voor elke dag van het bereik: ook een zaterdag,
+ *      zondag of feestdag binnen een meerdaagse uitzondering krijgt haar lijst.
  *   4. Met een code: de periode van de code uit de koppeling van Dienstopbouw ›
  *      Dagtypes (kolom portaal_dagtype), anders uit de code zelf; een lijst
  *      past als ze dezelfde periode heeft (een lijst "feestdag" voor 28) of,

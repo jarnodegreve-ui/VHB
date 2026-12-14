@@ -155,7 +155,8 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
   });
 
   it('de code uit de dagtypekalender verliest net zo goed van een uitzondering', () => {
-    // Vorm van 20-24/12/2027: de kalender zegt schooldag (22), de planner zet vakantie.
+    // Vorm van 20-24/12/2027: de kalender geeft een andere periode dan de uitzondering (in het echt
+    // examen, code 52; hier een schooldagcode omdat deze lijsten geen examenlijst hebben).
     const kalender: DagtypeKalender = {
       ...metUitzonderingen({ from: '2027-12-20', to: '2027-12-22', dayType: 'vakantieperiode ma/di/wo' }),
       perDag: { '2027-12-21': { typedag: '22', maxVerlof: 7 } },
@@ -198,5 +199,25 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
       dayType: 'examen',
       bron: { soort: 'dagtype', code: '54' },
     });
+  });
+
+  it('een zaterdag binnen een meerdaagse uitzondering volgt die uitzondering; alleen een eigen uitzondering ervóór houdt de dag apart', () => {
+    // Bewust zo (14-12, keuze Jarno: elke uitzondering wint): 26-12-2026 is een zaterdag met code 26
+    // en valt in één uitzondering over twee weken, weekend inbegrepen.
+    const bereik = { from: '2026-12-21', to: '2027-01-03', dayType: 'vakantieperiode ma/di/wo' };
+    const eigen = { from: '2026-12-26', to: '2026-12-26', dayType: 'zaterdag' };
+    expect(los('2026-12-26', '26', { kalender: metUitzonderingen(bereik) })).toEqual({
+      dayType: 'vakantieperiode ma/di/wo',
+      bron: { soort: 'uitzondering', from: '2026-12-21', to: '2027-01-03' },
+    });
+    // Zonder de uitzondering kiest de code de zaterdaglijst, zoals vroeger.
+    expect(los('2026-12-26', '26').dayType).toBe('zaterdag');
+    // Een eigen uitzondering van één dag die vóór het bereik staat wint.
+    expect(los('2026-12-26', '26', { kalender: metUitzonderingen(eigen, bereik) })).toEqual({
+      dayType: 'zaterdag',
+      bron: { soort: 'uitzondering', from: '2026-12-26', to: '2026-12-26', code: '26' },
+    });
+    // Staat ze erachter (later met de hand toegevoegd), dan telt ze niet: de opslagvolgorde beslist.
+    expect(los('2026-12-26', '26', { kalender: metUitzonderingen(bereik, eigen) }).dayType).toBe('vakantieperiode ma/di/wo');
   });
 });
