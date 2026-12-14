@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { metRetry } from '../lib/lazyRetry';
+import { isOnlineNu } from '../lib/useOnline';
+import type { InstellenActies, InstellenStaat } from '../components/dekking/InstellenPaneel';
 import { useVeldfouten, useVerlaatWaarschuwing, useVuil } from '../lib/formulier';
 import { focusEersteFout } from '../components/Formulier';
 import { onvolledigeRijen, rijSleutel } from '../lib/dekkingRijen';
 import { meldSchrijffout } from '../lib/fouten';
-import { CalendarPlus, ChevronDown, Settings2, AlertTriangle, Check, X, UserCheck, UserX, Plus, ListChecks } from 'lucide-react';
+import { Settings2, AlertTriangle, Check, UserCheck, UserX, ListChecks } from 'lucide-react';
 import { useOptioneleAppData } from '../app/AppDataContext';
 import { bulkUitvoeren, meldBulkResultaat } from '../lib/bulk';
 import { adviesSleutel, haalBatchAdvies, vulVervangersVoor, type BatchAdvies } from '../lib/herverdeel';
@@ -16,13 +19,12 @@ import { Skeleton, SkeletonTile } from '../components/Skeleton';
 import { ConfirmationModal, EmptyState, Foutkaart, ModalHeader, PageHeader, PageShell, VersheidRegel } from '../components/ui';
 import { useZelfLadend } from '../lib/zelfLadend';
 import { apiFetch } from '../lib/api';
-import { Badge, Button, FilterChip, IconButton, MicroLabel } from '../components/primitives';
+import { Badge, Button, FilterChip, MicroLabel } from '../components/primitives';
 import { Tabel, TableShell, Td, Th } from '../components/TabelBasis';
 import { StickyThead } from '../components/Table';
-import { Uitklap, uitklapChevron } from '../components/Uitklap';
 import { MaandNavigatie } from '../components/MaandNavigatie';
-import { Card, CardHeader } from '../components/Card';
-import { DateInput, Input, Select } from '../components/Field';
+import { Card } from '../components/Card';
+import { Select } from '../components/Field';
 import { Modal } from '../components/Modal';
 import { fetchCoverageAdvies, kandidaatMeta, segmentenLabel, type CoverageAdvies } from '../lib/advisor';
 import { aantal, formatDateHuman, formatDatumDMJ, formatShortDay, hoofdletter, MONTH_NAMES } from '../lib/format';
@@ -44,6 +46,84 @@ import { VerwachtingAfwijkingLijst } from '../components/planningSignalen';
 import { bouwKalenderUitzonderingen } from '../lib/schoolkalender';
 import { useRecordParam, useRouteParam } from '../app/router';
 
+// Het paneel Instellen is een eigen chunk (14-12): zo zit het niet in de
+// warmup van de staf. Het scherm haalt het op zodra het zelf openstaat
+// (`laadInstellenPaneel` in een effect); is de module er, dan staat het
+// paneel er bij de klik zelf, zonder skelet.
+let geladenPaneel: typeof import('../components/dekking/InstellenPaneel') | null = null;
+/** Staat er zodra het vangnet voor dit paneel herlaadde, en gaat weg als het
+ *  paneel binnen is. De vlag van het vangnet zelf volstaat hier niet: elke
+ *  geslaagde import wist die, dus ook dit scherm na de herlaad, en dan zou
+ *  elke klik op Instellen opnieuw herladen zolang de chunk wegblijft. */
+const PANEEL_HERLADEN = 'vhb-dekking-paneel-herladen';
+const laadInstellenPaneel = () =>
+  import('../components/dekking/InstellenPaneel').then((m) => {
+    geladenPaneel = m;
+    try { sessionStorage.removeItem(PANEEL_HERLADEN); } catch { /* geen opslag: niets te wissen */ }
+    return m;
+  });
+/** Mag het vangnet herladen? Alleen met bereik (zonder bereik neemt een
+ *  herlaad de hele app weg: de shell-cache gaat eerst weg) en hoogstens één
+ *  keer zolang het paneel niet binnen is. Zonder werkende opslag nooit, want
+ *  dan is er geen rem. */
+function magPaneelHerladen(): boolean {
+  if (!isOnlineNu()) return false;
+  try {
+    if (sessionStorage.getItem(PANEEL_HERLADEN) !== null) return false;
+    sessionStorage.setItem(PANEEL_HERLADEN, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+// Ophalen na een klik, met het vangnet van de luie schermen: één stille
+// herkansing, en zit deze shell op een oudere versie waarvan de chunk niet
+// meer bestaat, dan de verse shell en herladen. Mag dat niet of hielp het
+// niet, dan toont de plaats van het paneel haar eigen foutkaart.
+const haalInstellenPaneel = metRetry(laadInstellenPaneel, { magHerladen: magPaneelHerladen });
+
+/** Wat er staat zolang het paneel nog onderweg is. Lager dan het paneel zelf
+ *  (de kop met Opslaan ontbreekt): het skelet staat er alleen als iemand op
+ *  Instellen tikt vóór de chunk binnen is. */
+const instellenSkelet = (
+  <Card padding="md" aria-busy="true">
+    <div className="space-y-2.5">
+      <Skeleton className="h-9 w-full" rounded="2xl" />
+      <Skeleton className="h-9 w-4/5" rounded="2xl" />
+      <Skeleton className="h-9 w-3/5" rounded="2xl" />
+    </div>
+  </Card>
+);
+
+/**
+ * De plaats van het paneel: het paneel zelf zodra de module er is, het skelet
+ * zolang ze onderweg is, en een foutkaart als ze niet binnenkomt. Bewust geen
+ * React.lazy: die onthoudt een mislukte import voor altijd, terwijl hier
+ * "Opnieuw proberen" en elke nieuwe opening een verse poging doen. Chromium
+ * vraagt de chunk bij zo'n poging opnieuw op. De WebKit van Playwright doet
+ * dat niet meer zodra de modulepreload-link van Vite voor die chunk mislukte,
+ * ook niet na een herlaad (gemeten 14-12; echte Safari is niet nagekeken):
+ * daar blijft de foutkaart staan. De rest van het scherm blijft staan; een
+ * fout in het paneel zelf valt zoals vroeger op de foutgrens van het scherm.
+ */
+function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat; acties: InstellenActies; online: boolean }) {
+  const [fout, setFout] = useState(false);
+  const [, herteken] = useState(0);
+  const haal = () => haalInstellenPaneel().then(
+    () => { setFout(false); herteken((n) => n + 1); },
+    () => setFout(true),
+  );
+  useEffect(() => { if (!geladenPaneel) void haal(); }, []);
+  const Paneel = geladenPaneel?.InstellenPaneel;
+  if (Paneel) return <Paneel staat={staat} acties={acties} />;
+  if (!fout) return instellenSkelet;
+  return (
+    <Card padding="md">
+      <Foutkaart compact titel="Dit kon niet laden" boodschap="De dekkingsinstellingen konden niet laden." offline={!online} onOpnieuw={haal} />
+    </Card>
+  );
+}
+
 /** Lokale rijsleutel voor de bewerkbare lijsten (nooit opgeslagen). */
 let sleutelTeller = 0;
 const sleutel = () => ++sleutelTeller;
@@ -57,17 +137,6 @@ const maandNaarParam = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 
 /** Optionele dag na de maand (`/openstaande-diensten/2026-10/2026-10-14`). */
 const DAG_PARAM = /^\d{4}-\d{2}-\d{2}$/;
 
-
-// Weergave-volgorde maandag-eerst; dow = JS getUTCDay (0=zondag..6=zaterdag).
-const WEEKDAY_ORDER: { dow: number; label: string }[] = [
-  { dow: 1, label: 'Maandag' },
-  { dow: 2, label: 'Dinsdag' },
-  { dow: 3, label: 'Woensdag' },
-  { dow: 4, label: 'Donderdag' },
-  { dow: 5, label: 'Vrijdag' },
-  { dow: 6, label: 'Zaterdag' },
-  { dow: 0, label: 'Zondag' },
-];
 
 /**
  * Openstaande diensten — planner/admin: welke verwachte diensten zijn op een
@@ -111,6 +180,10 @@ export function CoverageView() {
   const instellingenRef = useRef<HTMLElement | null>(null);
   const [focusFout, setFocusFout] = useState(0);
   const [showConfig, setShowConfig] = useState(false);
+  // Het paneel alvast ophalen zodra dit scherm openstaat: zo gaat Instellen
+  // open zoals vroeger, zonder wachten. Een mislukte poging is stil; de klik
+  // zelf probeert het opnieuw, met het vangnet (`haalInstellenPaneel`).
+  useEffect(() => { laadInstellenPaneel().catch(() => {}); }, []);
   const [onlyGaps, setOnlyGaps] = useState(true);
   // Klik op een ontbrekende dienst → advies: wie is vrij én bij wie past dit?
   const [pick, setPick] = useState<{ date: string; code: string } | null>(null);
@@ -856,355 +929,15 @@ export function CoverageView() {
 
       {/* === Instellingen === */}
       {showConfig && (
-        <Card ref={instellingenRef} padding="md" className="space-y-6">
-          <CardHeader
-            title="Dekkingsinstellingen"
-            description="Beheer je dag-types, de verwachte diensten per type, welk type elke weekdag is, en uitzonderingen."
-            aside={(
-              <Button variant="primary" size="md" className="shrink-0" disabled={saving} onClick={handleSave}>
-                {saving ? 'Opslaan…' : 'Opslaan'}
-              </Button>
-            )}
-          />
-
-          {!config ? (
-            <div className="space-y-2.5">
-              <Skeleton className="h-9 w-full" rounded="2xl" />
-              <Skeleton className="h-9 w-4/5" rounded="2xl" />
-              <Skeleton className="h-9 w-3/5" rounded="2xl" />
-            </div>
-          ) : config.services.length === 0 ? (
-            <EmptyState kaal title="Geen diensten in het dienstoverzicht om uit te kiezen." />
-          ) : (
-            <>
-              {/* 1. Dag-types + verwachte diensten */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <MicroLabel className="text-slate-500">Dag-types &amp; verwachte diensten</MicroLabel>
-                  <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={addDayType}>
-                    Dag-type
-                  </Button>
-                </div>
-                {dayTypes.length === 0 ? (
-                  <p className="text-sm text-slate-500">Nog geen dag-types. Kies “Dag-type” om er een toe te voegen (bv. schooldag, vakantie, zaterdag, zondag).</p>
-                ) : (
-                  <div className="space-y-3">
-                    {dayTypes.map((dt, i) => {
-                      const selected = new Set(dt.services);
-                      const fout = rijFouten.fouten[rijSleutel.dagtype(dt._k)];
-                      const foutId = fout ? `${rijSleutel.dagtype(dt._k)}-fout` : undefined;
-                      return (
-                        <Card key={dt._k} tone="muted" padding="sm">
-                          <div className="flex items-center gap-2">
-                            <IconButton
-                              label={openDayTypes.has(i) ? `Dag-type ${dt.name || ''} inklappen` : `Dag-type ${dt.name || ''} uitklappen`}
-                              variant="ghost"
-                              size="sm"
-                              aria-expanded={openDayTypes.has(i)}
-                              onClick={() => toggleDayTypeOpen(i)}
-                            >
-                              <ChevronDown size={16} className={uitklapChevron(openDayTypes.has(i))} />
-                            </IconButton>
-                            <Input
-                              ref={i === 0 ? firstNameRef : undefined}
-                              value={dt.name}
-                              onChange={(e) => updateDayTypeName(i, e.target.value)}
-                              onFocus={() => beginDayTypeNameEdit(i)}
-                              onBlur={() => finishDayTypeNameEdit(i)}
-                              placeholder="Naam dag-type"
-                              aria-label="Naam dag-type"
-                              aria-describedby={foutId}
-                              invalid={Boolean(fout)}
-                              className="flex-1 font-semibold"
-                            />
-                            <Badge tone="slate" className="shrink-0 tabular-nums">{dt.services.length} {dt.services.length === 1 ? 'dienst' : 'diensten'}</Badge>
-                            <IconButton label="Dag-type verwijderen" variant="danger" size="sm" onClick={() => removeDayType(i)}><X size={16} /></IconButton>
-                          </div>
-                          {fout && <p id={foutId} className="mt-2 text-xs font-medium text-red-700">{fout}</p>}
-                          <Uitklap open={openDayTypes.has(i)}>
-                          <div className="mt-3 flex flex-wrap gap-1.5">
-                            {config.services.map((svc) => {
-                              const on = selected.has(svc);
-                              return (
-                                <FilterChip key={svc} active={on} onClick={() => toggleService(i, svc)} className="font-mono tabular-nums">
-                                  {svc}
-                                </FilterChip>
-                              );
-                            })}
-                          </div>
-                          </Uitklap>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 1b. Lijsten uit de planning: voorstel per dag-type uit wat er
-                  deze maand echt gereden wordt (verbeterronde 22-08, nr. 2). */}
-              <div className="border-t border-hairline-subtle pt-5">
-                {/* rauw: accordeonkop over de volle breedte (micro-label + omschrijving + chevron) */}
-                <button
-                  type="button"
-                  onClick={() => setVoorstelOpen((v) => !v)}
-                  aria-expanded={voorstelOpen}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
-                >
-                  <div>
-                    <MicroLabel className="text-slate-500">Lijsten uit de planning</MicroLabel>
-                    <p className="text-xs font-medium text-slate-500 mt-0.5">Stel de dienstenlijsten voor op basis van wat er deze maand echt rijdt, de kortste weg na een dienstregelingswissel.</p>
-                  </div>
-                  <ChevronDown size={16} className={uitklapChevron(voorstelOpen, 180, 'shrink-0 text-slate-400')} />
-                </button>
-                <Uitklap open={voorstelOpen}>
-                <div className="space-y-3 pt-3">
-                <Button variant="secondary" size="sm" disabled={voorstelLaden} onClick={() => void haalVoorstelOp()}>
-                  {voorstelLaden ? 'Berekenen…' : `Haal voorstel op (${MONTH_NAMES[monthIndex].toLowerCase()} ${year})`}
-                </Button>
-                {voorstellen !== null && (voorstellen.length === 0 ? (
-                  <p className="text-sm text-slate-500">Geen voorstel mogelijk, te weinig dagen per dag-type in deze maand.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {voorstellen.map((v) => {
-                      const huidig = dayTypes.find((dt) => dt.name.trim().toLowerCase() === v.dayType.trim().toLowerCase())?.services ?? null;
-                      const lijstKloptAl = huidig !== null && huidig.length === v.codes.length
-                        && v.codes.every((c) => huidig.some((h) => h.trim().toLowerCase() === c.code.trim().toLowerCase()));
-                      return (
-                        <Card key={v.dayType} tone="muted" padding="sm">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-slate-700 capitalize">{v.dayType}</span>
-                            <Badge tone="slate" className="tabular-nums">{aantal(v.codes.length, 'dienst', 'diensten')} · {aantal(v.dagen, 'dag', 'dagen')}</Badge>
-                            {lijstKloptAl ? (
-                              <Badge tone="emerald" stil className="ml-auto shrink-0">Lijst klopt al</Badge>
-                            ) : (
-                              <Button variant="secondary" size="sm" className="ml-auto shrink-0" onClick={() => pasVoorstelToe(v)}>
-                                {huidig === null ? 'Maak dag-type met deze lijst' : `Vervang lijst (nu ${huidig.length})`}
-                              </Button>
-                            )}
-                          </div>
-                          <p className="mt-2 text-xs font-mono font-medium text-slate-500 tabular-nums">{v.codes.map((c) => c.code).join(' · ')}</p>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                ))}
-                </div>
-                </Uitklap>
-              </div>
-
-              {/* 2. Standaard dag-type per weekdag */}
-              <div className="border-t border-hairline-subtle pt-5">
-                {/* rauw: accordeonkop over de volle breedte (micro-label + omschrijving + chevron) */}
-                <button
-                  type="button"
-                  onClick={() => setWeekdagenOpen((v) => !v)}
-                  aria-expanded={weekdagenOpen}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
-                >
-                  <div>
-                    <MicroLabel className="text-slate-500">Standaard per weekdag</MicroLabel>
-                    <p className="text-xs font-medium text-slate-500 mt-0.5 tabular-nums">{weekdayPeriods.length > 0 ? `Basis + ${weekdayPeriods.length} ${weekdayPeriods.length === 1 ? 'periode' : 'periodes'}` : 'Basis-toewijzing'}, welk dag-type elke weekdag standaard is.</p>
-                  </div>
-                  <ChevronDown size={16} className={uitklapChevron(weekdagenOpen, 180, 'shrink-0 text-slate-400')} />
-                </button>
-                <Uitklap open={weekdagenOpen}>
-                <div className="space-y-3 pt-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {WEEKDAY_ORDER.map(({ dow, label }) => (
-                    <div key={dow} className="flex items-center justify-between gap-3 rounded-xl bg-surface-white ring-1 ring-hairline px-3 py-2">
-                      <span className="text-label">{label}</span>
-                      <Select
-                        value={weekdays[dow] || ''}
-                        onChange={(e) => setWeekday(dow, e.target.value)}
-                        aria-label={`Dag-type voor ${label}`}
-                        className="w-auto max-w-[55%]"
-                      >
-                        <option value="">geen</option>
-                        {dayTypeNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                      </Select>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Weekdag-periodes: bij een dienstregelingswissel (bv. schooljaar
-                    vanaf 1 september) verandert wat elke weekdag is — zonder
-                    ingangsdatum bleef de dekking eeuwig het oude regime
-                    verwachten (melding Jarno 19-08). */}
-                <div className="mt-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="text-xs font-medium text-slate-500">
-                      Vanaf een datum kan een ándere toewijzing gelden, bv. het schooljaar-regime vanaf 1 september. De recentste ingangsdatum vóór een dag wint; uitzonderingen hieronder gaan altijd voor.
-                    </p>
-                    <Button variant="secondary" size="sm" icon={<Plus size={14} />} className="shrink-0" onClick={addWeekdayPeriod}>
-                      Periode
-                    </Button>
-                  </div>
-                  {weekdayPeriods.map((p, i) => {
-                    const fout = rijFouten.fouten[rijSleutel.periode(p._k)];
-                    const foutId = fout ? `${rijSleutel.periode(p._k)}-fout` : undefined;
-                    return (
-                    <Card key={p._k} tone="muted" padding="sm" className="space-y-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <MicroLabel className="text-slate-600">Vanaf</MicroLabel>
-                        <DateInput
-                          size="sm"
-                          value={p.vanaf}
-                          onChange={(v) => setPeriodVanaf(i, v)}
-                          aria-label="Ingangsdatum van deze weekdag-toewijzing"
-                          aria-describedby={foutId}
-                          invalid={Boolean(fout)}
-                        />
-                        {fout && <span id={foutId} className="text-xs font-medium text-red-700">{fout}</span>}
-                        <IconButton label="Periode verwijderen" variant="danger" size="sm" className="ml-auto" onClick={() => removeWeekdayPeriod(i)}><X size={16} /></IconButton>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {WEEKDAY_ORDER.map(({ dow, label }) => (
-                          <div key={dow} className="flex items-center justify-between gap-3 rounded-xl bg-surface-white ring-1 ring-hairline px-3 py-2">
-                            <span className="text-label">{label}</span>
-                            <Select
-                              value={p.weekdays[dow] || ''}
-                              onChange={(e) => setPeriodWeekday(i, dow, e.target.value)}
-                              aria-label={`Dag-type voor ${label} vanaf ${p.vanaf || 'de ingangsdatum'}`}
-                              className="w-auto max-w-[55%]"
-                            >
-                              <option value="">geen</option>
-                              {dayTypeNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                            </Select>
-                          </div>
-                        ))}
-                      </div>
-                    </Card>
-                    );
-                  })}
-                </div>
-                </div>
-                </Uitklap>
-              </div>
-
-              {/* 3. Uitzonderingen */}
-              <div className="border-t border-hairline-subtle pt-5">
-                {/* rauw: accordeonkop over de volle breedte (micro-label + omschrijving + chevron) */}
-                <button
-                  type="button"
-                  onClick={() => setUitzonderingenOpen((v) => !v)}
-                  aria-expanded={uitzonderingenOpen}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
-                >
-                  <div>
-                    <MicroLabel className="text-slate-500">Uitzonderingen</MicroLabel>
-                    <p className="text-xs font-medium text-slate-500 mt-0.5 tabular-nums">
-                      {overrides.length === 0 ? 'Nog geen uitzonderingen' : `${overrides.length} ingesteld${verlopenAantal > 0 ? ` · ${verlopenAantal} verlopen` : ''}`}, een periode die afwijkt van de weekdag-standaard.
-                    </p>
-                  </div>
-                  <ChevronDown size={16} className={uitklapChevron(uitzonderingenOpen, 180, 'shrink-0 text-slate-400')} />
-                </button>
-                <Uitklap open={uitzonderingenOpen}>
-                <div className="space-y-3 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="min-w-0 text-xs font-medium text-slate-500">Bv. een schoolvakantie of feestdag (van = tot voor één dag). Chronologisch gesorteerd; verlopen uitzonderingen doen niets meer.</p>
-                  <div className="flex shrink-0 gap-2">
-                    {verlopenAantal > 0 && (
-                      <Button variant="ghost" size="sm" onClick={ruimVerlopenOp}>
-                        Ruim {verlopenAantal} verlopen op
-                      </Button>
-                    )}
-                    <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={addOverride}>
-                      Uitzondering
-                    </Button>
-                  </div>
-                </div>
-                {overrides.length === 0 ? (
-                  <p className="text-sm text-slate-500">Geen uitzonderingen, elke dag volgt de weekdag-standaard.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {gesorteerdeOverrides.map(({ o, i, verlopen }) => {
-                      // Onvolledig blokkeert Opslaan en staat dan hier (tranche
-                      // 3A); omgekeerde datums zegt de rij meteen.
-                      const onvolledig = rijFouten.fouten[rijSleutel.uitzondering(o._k)];
-                      const omgekeerd = !!o.from && !!o.to && o.to < o.from;
-                      const rijFout = omgekeerd ? 'Tot en met ligt vóór Van.' : onvolledig ?? '';
-                      const foutId = rijFout ? `${rijSleutel.uitzondering(o._k)}-fout` : undefined;
-                      return (
-                        <div key={o._k} className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <DateInput size="sm" value={o.from} max={o.to || undefined} onChange={(v) => updateOverride(i, 'from', v)} aria-label="Van" aria-describedby={foutId} invalid={(Boolean(onvolledig) && !o.from) || omgekeerd} />
-                            <span className="text-label">t/m</span>
-                            <DateInput size="sm" value={o.to} min={o.from || undefined} onChange={(v) => updateOverride(i, 'to', v)} aria-label="Tot en met" aria-describedby={foutId} invalid={(Boolean(onvolledig) && !o.to) || omgekeerd} />
-                            <span className="text-slate-400 font-semibold">→</span>
-                            <Select value={o.dayType} onChange={(e) => updateOverride(i, 'dayType', e.target.value)} aria-label="Dag-type" aria-describedby={foutId} invalid={Boolean(onvolledig) && !dayTypeNames.includes(o.dayType)} className="w-auto">
-                              <option value="">kies type</option>
-                              {dayTypeNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                            </Select>
-                            {verlopen && <Badge tone="slate">Verlopen</Badge>}
-                            <IconButton label="Uitzondering verwijderen" variant="danger" size="sm" onClick={() => removeOverride(i)}><X size={16} /></IconButton>
-                          </div>
-                          {rijFout && <p id={foutId} className="text-xs font-medium text-red-700">{rijFout}</p>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                </div>
-                </Uitklap>
-              </div>
-
-              {/* 4. Kalender-voorzet: feestdagen + schoolvakanties in één klik */}
-              <div className="border-t border-hairline-subtle pt-5">
-                {/* rauw: accordeonkop over de volle breedte (micro-label + omschrijving + chevron) */}
-                <button
-                  type="button"
-                  onClick={() => setKalenderOpen((v) => !v)}
-                  aria-expanded={kalenderOpen}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 text-left"
-                >
-                  <div>
-                    <MicroLabel className="text-slate-500">Kalender 2026–2027</MicroLabel>
-                    <p className="text-xs font-medium text-slate-500 mt-0.5">Feestdagen en schoolvakanties in één klik voorzetten als uitzonderingen.</p>
-                  </div>
-                  <ChevronDown size={16} className={uitklapChevron(kalenderOpen, 180, 'shrink-0 text-slate-400')} />
-                </button>
-                <Uitklap open={kalenderOpen}>
-                <div className="space-y-3 pt-3">
-                <p className="text-xs font-medium text-slate-500">
-                  Zet de Belgische feestdagen (zondagsdienst) en de Vlaamse schoolvakanties (herfst, kerst, krokus, Pasen) in één keer voor als uitzonderingen. Je kiest hieronder welk dag-type elke groep krijgt; daarna gewoon controleren en opslaan. De zomervakantie stel je in via een weekdagperiode, zoals vanaf 1 september.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {([
-                    { label: 'Feestdagen', waarde: kalFeest, zet: setKalFeest },
-                    { label: 'Vakantie ma/di/wo', waarde: kalMaDiWo, zet: setKalMaDiWo },
-                    { label: 'Vakantie donderdag', waarde: kalDo, zet: setKalDo },
-                    { label: 'Vakantie vrijdag', waarde: kalVr, zet: setKalVr },
-                  ] as const).map(({ label, waarde, zet }) => (
-                    <div key={label} className={cn('flex items-center justify-between gap-3 rounded-xl bg-surface-white ring-1 px-3 py-2', kalFout && !waarde ? 'ring-red-200' : 'ring-hairline')}>
-                      <span className="text-label">{label}</span>
-                      <Select
-                        value={waarde}
-                        onChange={(e) => { zet(e.target.value); setKalFout(''); }}
-                        aria-label={`Dag-type voor ${label.toLowerCase()}`}
-                        aria-describedby={kalFout ? 'kalender-fout' : undefined}
-                        invalid={!!kalFout && !waarde}
-                        className="w-auto max-w-[55%]"
-                      >
-                        <option value="">overslaan</option>
-                        {dayTypeNames.map((n) => <option key={n} value={n}>{n}</option>)}
-                      </Select>
-                    </div>
-                  ))}
-                </div>
-                {kalFout && (
-                  <p id="kalender-fout" role="alert" className="text-xs font-medium text-red-700">{kalFout}</p>
-                )}
-                <Button variant="secondary" size="sm" icon={<CalendarPlus size={14} />} onClick={voegKalenderToe}>
-                  Zet voor in de lijst
-                </Button>
-                </div>
-                </Uitklap>
-              </div>
-
-              <p className="text-xs font-medium text-slate-500">Vergeet niet op <span className="font-bold">Opslaan</span> te klikken.</p>
-            </>
-          )}
-        </Card>
+        <InstellenPlek
+          online={zl.online}
+          staat={{
+            config, dayTypes, dayTypeNames, weekdays, weekdayPeriods, overrides, gesorteerdeOverrides, verlopenAantal, openDayTypes, weekdagenOpen, uitzonderingenOpen, kalenderOpen, kalFeest, kalMaDiWo, kalDo, kalVr, kalFout, voorstelOpen, voorstelLaden, voorstellen, saving, rijFouten, rijSleutel, year, monthIndex, instellingenRef, firstNameRef,
+          }}
+          acties={{
+            addDayType, updateDayTypeName, beginDayTypeNameEdit, finishDayTypeNameEdit, toggleService, toggleDayTypeOpen, removeDayType, setWeekday, addWeekdayPeriod, setPeriodVanaf, setPeriodWeekday, removeWeekdayPeriod, addOverride, updateOverride, removeOverride, ruimVerlopenOp, voegKalenderToe, setKalFeest, setKalMaDiWo, setKalDo, setKalVr, setKalFout, setKalenderOpen, setWeekdagenOpen, setUitzonderingenOpen, setVoorstelOpen, haalVoorstelOp, pasVoorstelToe, handleSave,
+          }}
+        />
       )}
 
       {/* Verwachtingen-vs-praktijk: structurele afwijkingen tussen de dag-

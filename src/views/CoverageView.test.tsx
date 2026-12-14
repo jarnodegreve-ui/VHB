@@ -34,17 +34,47 @@ const findBtn = (c: HTMLElement, re: RegExp) =>
   [...c.querySelectorAll('button')].find((b) => re.test(b.textContent || ''));
 const nameInputs = (c: HTMLElement) =>
   [...c.querySelectorAll('input[placeholder="Naam dag-type"]')] as HTMLInputElement[];
+// Het paneel Instellen is een eigen chunk (14-12): na de klik op Instellen
+// staat eerst het skelet er, het paneel zelf zodra de module binnen is. Op een
+// drukke machine is dat niet binnen twee microtaken, dus wachten we erop.
+const paneelStaatEr = async (c: HTMLElement) => {
+  // De module binnen act laten binnenkomen (zo ziet React het laden).
+  await act(async () => {
+    await import('../components/dekking/InstellenPaneel');
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  });
+  await vi.waitFor(async () => {
+    await flush();
+    expect(findBtn(c, /Dag-type/i)).toBeTruthy();
+  }, { timeout: 10_000, interval: 10 });
+};
+
+// Elke proef ruimt haar scherm op, ook als ze halverwege faalt. Bleef er een
+// scherm staan, dan vochten twee schermen om de maand in het adres (het ene
+// zet ze, het andere haalt ze weg) en liep de volgende proef vast in een lus.
+const schermen: { root: ReturnType<typeof createRoot>; container: HTMLElement }[] = [];
+const zetScherm = async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  schermen.push({ root, container });
+  await act(async () => { root.render(<CoverageView />); });
+  await flush();
+  return { container, root };
+};
+afterEach(async () => {
+  for (const { root, container } of schermen.splice(0)) {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
+});
 
 describe('CoverageView, dag-type toevoegen', () => {
   it('voegt een leeg dag-type bovenaan de lijst toe', async () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
 
     await act(async () => { findBtn(container, /Instellen/i)!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await flush();
+    await paneelStaatEr(container);
 
     expect(nameInputs(container).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
 
@@ -60,18 +90,60 @@ describe('CoverageView, dag-type toevoegen', () => {
   });
 });
 
+// Het paneel Instellen is een eigen chunk (14-12). Is de module er al (het
+// scherm haalt ze op zodra het openstaat), dan staat het paneel er in de klik
+// zelf, zonder skelet ertussen. Daarom meet deze proef synchroon, zonder te
+// wachten: een opzet die bij elke opening eerst op de import wacht (een
+// belofte, dus altijd een tel later) toont hier het skelet en gaat rood.
+describe('CoverageView, het paneel Instellen staat er meteen zodra de module geladen is', () => {
+  const skelet = (c: HTMLElement) => c.querySelector('[aria-busy="true"]');
+  /** Eén synchrone klik: wat er daarna staat is wat de klik zelf tekende. */
+  const klikSynchroon = (el: Element | undefined) => {
+    act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  };
+
+  it('heropenen en een volgend bezoek tonen het paneel in de klik zelf, en een bewerking overleeft sluiten en heropenen', async () => {
+    const { container: eerste } = await zetScherm();
+    // De eerste opening: wachten tot de module binnen is.
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    await paneelStaatEr(eerste);
+
+    // Een nieuw dag-type met een naam, nog niet opgeslagen.
+    klikSynchroon(findBtn(eerste, /Dag-type/i));
+    await act(async () => { fireEvent.change(nameInputs(eerste)[0], { target: { value: 'vakantie' } }); });
+    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
+
+    // Sluiten en heropenen, synchroon gemeten: geen skelet, het paneel staat
+    // er, en de bewerking ook, want de toestand woont in het scherm.
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    expect(nameInputs(eerste)).toHaveLength(0);
+    klikSynchroon(findBtn(eerste, /Instellen/i));
+    expect(skelet(eerste)).toBeNull();
+    expect(nameInputs(eerste).map((i) => i.value)).toEqual(['vakantie', 'schooldag', 'zaterdag']);
+
+    // Een volgend bezoek aan het scherm: het paneel staat er bij de eerste
+    // klik, ook synchroon gemeten.
+    const { container: tweede } = await zetScherm();
+    klikSynchroon(findBtn(tweede, /Instellen/i));
+    expect(skelet(tweede)).toBeNull();
+    expect(findBtn(tweede, /^Opslaan$/)).toBeTruthy();
+    // De instellingen van dit bezoek komen zoals altijd van de server.
+    await vi.waitFor(async () => {
+      await flush();
+      expect(nameInputs(tweede).map((i) => i.value)).toEqual(['schooldag', 'zaterdag']);
+    }, { timeout: 10_000, interval: 10 });
+  });
+});
+
 describe('CoverageView, onvolledige rijen blokkeren Opslaan', () => {
   const klik = async (el: Element | undefined) => {
     await act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush();
   };
   const opent = async () => {
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
     await klik(findBtn(container, /Instellen/i));
+    await paneelStaatEr(container);
     return { container, root };
   };
 
@@ -127,11 +199,7 @@ describe('CoverageView, de grens van de planning', () => {
   afterEach(() => { gaten.mockReset(); gaten.mockResolvedValue({ from: '', to: '', days: [] }); });
   const open = async (maand: string) => {
     window.history.replaceState(null, '', `/openstaande-diensten/${maand}`);
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => { root.render(<CoverageView />); });
-    await flush();
+    const { container, root } = await zetScherm();
     return { container, root, sluit: async () => { await act(async () => { root.unmount(); }); container.remove(); } };
   };
   const wacht = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); await flush(); };
