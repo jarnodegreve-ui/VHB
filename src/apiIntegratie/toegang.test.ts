@@ -1377,6 +1377,20 @@ describe('eigen voorkeuren (PATCH /api/me/voorkeuren)', () => {
     expect(wis.json.dashboardVoorkeuren).toEqual({ verborgen: [], volgorde: [], startscherm: 'rooster' });
   });
 
+  it('tijd op portaal: de keuze blijft staan als de onderbalk, het dashboard of een gezien-moment bewaard wordt, en omgekeerd', async () => {
+    await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard: { tijdNietMee: ['1'] } } });
+    // Elk ander scherm stuurt alleen zijn eigen sleutels (onderbalk, tegelindeling, verlof gezien).
+    for (const dashboard of [{ onderbalk: ['bezetting', 'vandaag', 'verlof'] }, { verborgen: ['x'], volgorde: ['y'] }, { verlofGezienOp: '2026-12-15T10:00:00.000Z' }]) {
+      const res = await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard } });
+      expect(res.status).toBe(200);
+      expect(res.json.dashboardVoorkeuren.tijdNietMee).toEqual(['1']);
+    }
+    // En omgekeerd: een nieuwe keuze laat de rest staan.
+    const res = await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard: { tijdNietMee: ['1', '3'] } } });
+    expect(res.json.dashboardVoorkeuren).toMatchObject({ verborgen: ['x'], volgorde: ['y'], onderbalk: ['bezetting', 'vandaag', 'verlof'], verlofGezienOp: '2026-12-15T10:00:00.000Z', tijdNietMee: ['1', '3'] });
+    expect((await api('GET', '/api/me', { token: 'tok-admin' })).json.dashboardVoorkeuren.tijdNietMee).toEqual(['1', '3']);
+  });
+
   it('tijd op portaal: elke andere rol krijgt 403, ook voor wissen, en er verandert niets', async () => {
     for (const token of ['tok-planner', 'tok-a']) {
       const zet = await api('PATCH', '/api/me/voorkeuren', { token, body: { dashboard: { tijdNietMee: ['1'] } } });

@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import AxeBuilder from '@axe-core/playwright';
+import { ADMIN, AXE_TAGS, seed, wachtOpAnimaties } from './helpers';
 
 test('het activiteitenlogboek volgt de Brusselse dag rond middernacht', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, timezoneId: 'UTC', serviceWorkers: 'block' });
@@ -331,7 +332,7 @@ for (const profiel of PROFIELEN) {
  * openstaat, dreef het totaal op). De keuze gaat naar zijn voorkeuren.
  */
 for (const profiel of [PROFIELEN[0], PROFIELEN[3]]) {
-  test(`activiteit · ${profiel.naam}: tijd op portaal, wie meetelt en de gekozen dag`, async ({ browser, baseURL }) => {
+  test(`activiteit · ${profiel.naam}: tijd op portaal, wie meetelt en de gekozen dag`, async ({ browser, baseURL, browserName }) => {
     test.slow();
     const context = await browser.newContext({
       baseURL, viewport: { width: profiel.width, height: profiel.height },
@@ -380,6 +381,10 @@ for (const profiel of [PROFIELEN[0], PROFIELEN[3]]) {
         const vak = await vlak.boundingBox();
         return Boolean(vak && vak.x >= 0 && vak.x + vak.width <= profiel.width + 1 && vak.y + vak.height <= profiel.height + 1);
       }, { message: 'het keuzevlak staat volledig in beeld' }).toBe(true);
+      // Het open keuzevlak door axe (WCAG 2.1 AA): het enige nieuwe bedienbare stuk.
+      await wachtOpAnimaties(page);
+      const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('[role="dialog"]').analyze();
+      expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`), 'a11y-fouten in het keuzevlak').toEqual([]);
 
       // Testgebruiker 2 (120 minuten) uitvinken, met een tik op de naam zoals
       // een mens het doet: 13 u 35 wordt 11 u 35.
@@ -404,13 +409,13 @@ for (const profiel of [PROFIELEN[0], PROFIELEN[3]]) {
       await expect.poll(() => bewaard.length).toBe(3);
       expect(bewaard[2]).toBeNull();
 
-      // Escape sluit het vlak. Op een breed scherm zet het vlak de focus zelf
-      // terug op de tegel (useDropdown). De sheet geeft ze terug aan wat de
-      // focus had bij het openen, en WebKit geeft een knop bij een tik geen
-      // focus: daar valt niets terug te geven.
+      // Escape sluit het vlak en de focus gaat terug naar de tegel. Op de
+      // telefoon geeft de sheet ze terug aan wat de focus had bij het openen,
+      // en WebKit geeft een knop bij een tik geen focus: daar valt niets
+      // terug te geven, dus daar alleen het sluiten.
       await page.keyboard.press('Escape');
       await expect(vlak).toBeHidden();
-      if (profiel.width >= 640) await expect(knop).toBeFocused();
+      if (profiel.width >= 640 || browserName !== 'webkit') await expect(knop).toBeFocused();
 
       // De tegel volgt de dag in de strip: gisteren 5 × 60 minuten.
       await aanwezigheid.getByRole('button', { name: /^gisteren: \d+ actief$/ }).click();
