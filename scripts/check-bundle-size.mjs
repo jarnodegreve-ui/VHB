@@ -356,9 +356,10 @@ const DEELBUDGET_KB = {
   // 15-12 (keuze Jarno, #876: een melding als het push-abonnement van dit
   // toestel wegviel): 82,5 → 83. Die melding komt bij de start, dus haar
   // controle zit in usePush in de startbundel. Gemeten zoals de runner:
-  // 82,31 → 82,53. Het aanmaken van het abonnement lui laden (pas na de tik)
-  // spaarde maar 0,07 kB en zette een laadstap in de vraag om toestemming;
-  // niet gedaan.
+  // 82,31 → 82,53. Eerst besparen geprobeerd: het aanmaken van het abonnement
+  // pas na de tik laden gaf 82,46, maar 0,04 kB onder 82,5 valt binnen wat
+  // twee bouwsels van dezelfde code verschillen, en die variant voegt een
+  // foutweg toe (toestemming gegeven, stuk code laadt niet). Niet gedaan.
   index: 83,
   'react-vendor': 68, // 61 kB
   'ui-vendor': 68, // 62 kB (lucide + motion; zit bewust in het kritieke pad, zie vite.config.ts)
