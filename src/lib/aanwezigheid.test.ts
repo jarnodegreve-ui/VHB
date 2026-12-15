@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { balkenVoorDag, duurKort, isBuitenland, knipPerDag, landNaam, nuOnline, periodeRegels, plaatsLabel, rijStaatOpen, telBuitenlandPerDag, telPerDag, voegSamen, type AanwezigheidSessie } from './aanwezigheid';
+import { balkenVoorDag, duurKort, isBuitenland, knipPerDag, landNaam, nuOnline, periodeRegels, personenVoorKeuze, plaatsLabel, rijStaatOpen, telBuitenlandPerDag, telPerDag, tijdOpPortaal, voegSamen, type AanwezigheidSessie } from './aanwezigheid';
 
 /**
  * Tijdstippen zonder zone: JS leest die als lokale tijd, dus de test meet de
@@ -268,5 +268,63 @@ describe('rijStaatOpen', () => {
   it('een tik keert de standaard om, in beide richtingen', () => {
     expect(rijStaatOpen(thuis, false, new Set(['a']))).toBe(true);
     expect(rijStaatOpen(weg, true, new Set(['b']))).toBe(false);
+  });
+});
+
+describe('tijdOpPortaal (15-12)', () => {
+  const dag = '2026-12-15';
+  const sessies = [
+    // Twee toestellen tegelijk: overlapt, telt één keer (08:00 tot 10:00).
+    sessie('Jarno', `${dag}T08:00:00`, `${dag}T09:30:00`, '1'),
+    sessie('Jarno', `${dag}T09:00:00`, `${dag}T10:00:00`, '1'),
+    // Over middernacht: alleen het stuk van vandaag telt (00:00 tot 00:40).
+    sessie('Rudi', '2026-12-14T23:30:00', `${dag}T00:40:00`, '199'),
+    // Zelfde naam, andere persoon: twee aparte rijen.
+    sessie('Rudy', `${dag}T06:00:00`, `${dag}T06:45:00`, '200'),
+    sessie('Rudy', `${dag}T14:00:00`, `${dag}T14:30:00`, '200'),
+  ];
+
+  it('is altijd precies de som van de tijden in de rijen', () => {
+    const balken = balkenVoorDag(sessies, dag);
+    const som = balken.reduce((t, b) => t + b.totaalMin, 0);
+    expect(tijdOpPortaal(balken, new Set())).toEqual({ totaalMin: som, personen: 3, nietMee: 0 });
+    expect(som).toBe(120 + 40 + 75);
+  });
+
+  it('laat wie niet meetelt weg, op id en niet op naam', () => {
+    const balken = balkenVoorDag(sessies, dag);
+    expect(tijdOpPortaal(balken, new Set(['1']))).toEqual({ totaalMin: 115, personen: 2, nietMee: 1 });
+    // Rudi (199) weg laat Rudy (200) staan.
+    expect(tijdOpPortaal(balken, new Set(['199']))).toEqual({ totaalMin: 195, personen: 2, nietMee: 1 });
+  });
+
+  it('een id van iemand die die dag niet actief was, verandert niets', () => {
+    const balken = balkenVoorDag(sessies, dag);
+    expect(tijdOpPortaal(balken, new Set(['bestaat-niet']))).toEqual({ totaalMin: 235, personen: 3, nietMee: 0 });
+    expect(tijdOpPortaal([], new Set(['1']))).toEqual({ totaalMin: 0, personen: 0, nietMee: 0 });
+  });
+});
+
+describe('personenVoorKeuze (15-12)', () => {
+  it('één keer per id, de kijker bovenaan, daarna op naam', () => {
+    const lijst = personenVoorKeuze([
+      sessie('Zoë', 'x', 'x', '7'),
+      sessie('Rudy', 'x', 'x', '200'),
+      sessie('Jarno', 'x', 'x', '1'),
+      sessie('Rudy', 'x', 'x', '200'),
+      sessie('Rudi', 'x', 'x', '199'),
+      sessie('Anna', 'x', 'x', '3'),
+    ], '1');
+    expect(lijst).toEqual([
+      { userId: '1', naam: 'Jarno' },
+      { userId: '3', naam: 'Anna' },
+      { userId: '199', naam: 'Rudi' },
+      { userId: '200', naam: 'Rudy' },
+      { userId: '7', naam: 'Zoë' },
+    ]);
+  });
+
+  it('zonder kijker gewoon op naam', () => {
+    expect(personenVoorKeuze([sessie('B', 'x', 'x', '2'), sessie('A', 'x', 'x', '1')]).map((p) => p.naam)).toEqual(['A', 'B']);
   });
 });

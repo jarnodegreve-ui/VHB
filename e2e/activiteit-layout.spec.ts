@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import AxeBuilder from '@axe-core/playwright';
+import { ADMIN, AXE_TAGS, seed, wachtOpAnimaties } from './helpers';
 
 test('het activiteitenlogboek volgt de Brusselse dag rond middernacht', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, timezoneId: 'UTC', serviceWorkers: 'block' });
@@ -141,9 +142,10 @@ for (const profiel of PROFIELEN) {
       await expect(aanwezigheid).toBeVisible({ timeout: 15_000 });
 
       // De vier kengetallen: nu online, vandaag actief, uniek deze week, en
-      // wie zich van buiten België aanmeldde.
+      // de tijd op het portaal van vandaag (sinds 15-12 in de plaats van
+      // "Buiten België"): 3 × 120 + 9 × 45 + 50 minuten.
       const kpis = aanwezigheid.locator('dl');
-      for (const waarde of ['3', '12', '37', '1']) {
+      for (const waarde of ['3', '12', '37', '13 u 35']) {
         await expect(kpis.getByText(waarde, { exact: true })).toBeVisible();
       }
       await page.evaluate(() => document.fonts.ready);
@@ -323,3 +325,149 @@ for (const profiel of PROFIELEN) {
     }
   });
 }
+
+/**
+ * Tijd op portaal (15-12, vraag Jarno): de tegel telt de tijd van de gekozen
+ * dag op, en de admin kiest wie meetelt (zijn eigen venster dat de hele dag
+ * openstaat, dreef het totaal op). De keuze gaat naar zijn voorkeuren.
+ */
+for (const profiel of [PROFIELEN[0], PROFIELEN[3]]) {
+  test(`activiteit · ${profiel.naam}: tijd op portaal, wie meetelt en de gekozen dag`, async ({ browser, baseURL, browserName }) => {
+    test.slow();
+    const context = await browser.newContext({
+      baseURL, viewport: { width: profiel.width, height: profiel.height },
+      isMobile: profiel.width < 768, hasTouch: profiel.width < 768,
+      timezoneId: 'Europe/Brussels', serviceWorkers: 'block',
+    });
+    try {
+      const page = await context.newPage();
+      await page.clock.setFixedTime(NU);
+      const bewaard: unknown[] = [];
+      await seed(page, {
+        user: ADMIN, view: 'activiteit',
+        extra: (pad, request) => {
+          if (pad.endsWith('/api/activity/logins')) return { logins: LOGINS };
+          if (pad.endsWith('/api/activity/presence')) return { days: 14, sessies: SESSIES };
+          if (pad.endsWith('/api/me/voorkeuren') && request.method() === 'PATCH') {
+            const { dashboard } = request.postDataJSON() as { dashboard: { tijdNietMee?: string[] | null } };
+            bewaard.push(dashboard.tijdNietMee);
+            return { success: true, dashboardVoorkeuren: { verborgen: [], volgorde: [], ...(dashboard.tijdNietMee ? { tijdNietMee: dashboard.tijdNietMee } : {}) } };
+          }
+          return undefined;
+        },
+      });
+      await page.goto('/beheer/activiteit');
+      const aanwezigheid = page.locator('section').filter({
+        has: page.getByRole('heading', { name: 'Wie was wanneer actief', exact: true }),
+      });
+      const kpis = aanwezigheid.locator('dl');
+      const tegel = kpis.locator('div').filter({ has: page.getByText('Tijd op portaal', { exact: true }) });
+      await expect(tegel.getByText('13 u 35', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+      // De keuze opent vanaf de hele tegel.
+      const knop = aanwezigheid.getByRole('button', { name: 'Tijd op portaal, vandaag, 12 personen. Kies wie meetelt', exact: true });
+      await expect(knop).toHaveAttribute('aria-expanded', 'false');
+      await knop.click();
+      // Breed scherm: een vlak onder de tegel; telefoon: een sheet van onder,
+      // want daar staat de tegel onderaan en viel een vlak achter de onderbalk.
+      const vlak = page.getByRole('dialog', { name: /^Wie telt mee/ });
+      await expect(vlak).toBeVisible();
+      if (profiel.width < 640) await expect(vlak).toHaveAttribute('aria-modal', 'true');
+      // Iedereen van de laatste 14 dagen staat erin, ook wie vandaag niet actief was.
+      await expect(vlak.getByRole('checkbox')).toHaveCount(37);
+      await expect(vlak.getByRole('checkbox', { checked: false })).toHaveCount(0);
+      // Gemeten zodra het vlak stilstaat: de sheet schuift eerst van onder in.
+      await expect.poll(async () => {
+        const vak = await vlak.boundingBox();
+        return Boolean(vak && vak.x >= 0 && vak.x + vak.width <= profiel.width + 1 && vak.y + vak.height <= profiel.height + 1);
+      }, { message: 'het keuzevlak staat volledig in beeld' }).toBe(true);
+      // Het open keuzevlak door axe (WCAG 2.1 AA): het enige nieuwe bedienbare stuk.
+      await wachtOpAnimaties(page);
+      const axe = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('[role="dialog"]').analyze();
+      expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`), 'a11y-fouten in het keuzevlak').toEqual([]);
+
+      // Testgebruiker 2 (120 minuten) uitvinken, met een tik op de naam zoals
+      // een mens het doet: 13 u 35 wordt 11 u 35.
+      await vlak.getByText('Testgebruiker 2', { exact: true }).click();
+      await expect(vlak.getByRole('checkbox', { name: 'Testgebruiker 2 telt mee', exact: true })).not.toBeChecked();
+      await expect(tegel.getByText('11 u 35', { exact: true })).toBeVisible();
+      await expect(aanwezigheid.getByRole('button', { name: 'Tijd op portaal, vandaag, 11 personen, zonder 1. Kies wie meetelt', exact: true })).toBeVisible();
+      await expect.poll(() => bewaard).toEqual([['gebruiker-1']]);
+      // De rest van het scherm telt iedereen, zoals vroeger.
+      await expect(aanwezigheid.getByText('12 personen', { exact: true })).toBeVisible();
+      await expect(kpis.getByText('12', { exact: true })).toBeVisible();
+
+      // Iemand die vandaag niet actief was: geen verschil in de tijd.
+      await vlak.getByText('Testgebruiker 13', { exact: true }).click();
+      await expect(tegel.getByText('11 u 35', { exact: true })).toBeVisible();
+      await expect.poll(() => bewaard.length).toBe(2);
+      expect(bewaard[1]).toEqual(['gebruiker-1', 'gebruiker-12']);
+
+      // "Iedereen" zet alles terug en wist de voorkeur.
+      await vlak.getByRole('button', { name: /^Iedereen/ }).click();
+      await expect(tegel.getByText('13 u 35', { exact: true })).toBeVisible();
+      await expect.poll(() => bewaard.length).toBe(3);
+      expect(bewaard[2]).toBeNull();
+
+      // Escape sluit het vlak en de focus gaat terug naar de tegel. Op de
+      // telefoon geeft de sheet ze terug aan wat de focus had bij het openen,
+      // en WebKit geeft een knop bij een tik geen focus: daar valt niets
+      // terug te geven, dus daar alleen het sluiten.
+      await page.keyboard.press('Escape');
+      await expect(vlak).toBeHidden();
+      if (profiel.width >= 640 || browserName !== 'webkit') await expect(knop).toBeFocused();
+
+      // De tegel volgt de dag in de strip: gisteren 5 × 60 minuten.
+      await aanwezigheid.getByRole('button', { name: /^gisteren: \d+ actief$/ }).click();
+      await expect(tegel.getByText('5 u', { exact: true })).toBeVisible();
+      await expect(aanwezigheid.getByRole('button', { name: 'Tijd op portaal, gisteren, 5 personen. Kies wie meetelt', exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('activiteit · mobiel 320: een lange tijd op portaal past in de tegel', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    baseURL, viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true,
+    timezoneId: 'Europe/Brussels', serviceWorkers: 'block',
+  });
+  try {
+    const page = await context.newPage();
+    await page.clock.setFixedTime(NU);
+    // 13 mensen de hele dag (13 × 24 u) en één van 45 minuten: 312 u 45.
+    const begin = new Date('2026-09-15T00:00:00+02:00');
+    const sessies = [
+      ...Array.from({ length: 13 }, (_, p) => sessie(p, begin, 24 * 60)),
+      sessie(13, new Date(NU.getTime() - UUR), 45),
+    ];
+    await seed(page, {
+      user: ADMIN, view: 'activiteit',
+      extra: (pad) => {
+        if (pad.endsWith('/api/activity/logins')) return { logins: [] };
+        if (pad.endsWith('/api/activity/presence')) return { days: 14, sessies };
+        return undefined;
+      },
+    });
+    await page.goto('/beheer/activiteit');
+    const waarde = page.locator('dl').getByText('312 u 45', { exact: true });
+    await expect(waarde).toBeVisible({ timeout: 15_000 });
+    await page.evaluate(() => document.fonts.ready);
+    expect(await tekstBinnenVak(waarde), 'de tijd past in zijn vak').toBe(true);
+    const tegelVak = await waarde.locator('..').boundingBox();
+    // Eén regel: het grote getal en het kleine "u 45" hebben een andere
+    // letterhoogte, dus niet op gelijke bovenkant toetsen maar op overlap.
+    const opEenRegel = await waarde.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+      return Math.max(...rects.map((r) => r.top)) < Math.min(...rects.map((r) => r.bottom));
+    });
+    expect(opEenRegel, 'de tijd blijft op één regel').toBe(true);
+    expect(tegelVak && tegelVak.x + tegelVak.width <= 320).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  } finally {
+    await context.close();
+  }
+});

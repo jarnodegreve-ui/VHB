@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChevronDown, Download } from 'lucide-react';
-import type { ActivityLogEntry } from '../../types';
+import type { ActivityLogEntry, DashboardVoorkeuren, User } from '../../types';
+import type { WerkVoorkeurenBij } from '../../app/useSessie';
 import { cn, downloadBlob } from '../../lib/ui';
 import { csvTekst } from '../../lib/csv';
 import { isoDate, addDagen } from '../../lib/datum';
@@ -11,14 +12,19 @@ import { EmptyState, PageShell, PageHeader } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 import { Badge, Button, FilterChip, Segmented, Switch } from '../../components/primitives';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
-import { Paginering, TableToolbar } from '../../components/Table';
+import { Checkbox, Paginering, TableToolbar } from '../../components/Table';
+import { Popover, PopoverKop } from '../../components/Popover';
+import { Sheet } from '../../components/Sheet';
+import { useDropdown } from '../../components/useDropdown';
+import { bewaarVoorkeurDeel } from '../../lib/dashboardVoorkeuren';
+import { meldSchrijffout } from '../../lib/fouten';
 import { useQueryParam } from '../../app/router';
 import { Card, CardHeader } from '../../components/Card';
 import { Avatar } from '../../components/Avatar';
 import { Select } from '../../components/Field';
 import { InfoTip } from '../../components/InfoTip';
 import { LegeLijst, NietGevonden } from '../../components/illustraties';
-import { balkenVoorDag, duurKort, isBuitenland, nuOnline, periodeRegels, rijStaatOpen, telBuitenlandPerDag, telPerDag, type AanwezigheidSessie, type DagBalk } from '../../lib/aanwezigheid';
+import { balkenVoorDag, duurKort, nuOnline, periodeRegels, personenVoorKeuze, rijStaatOpen, telBuitenlandPerDag, telPerDag, tijdOpPortaal, type AanwezigheidSessie, type DagBalk } from '../../lib/aanwezigheid';
 import { asMarkeringen, asVenster, blokOpAs, labelStapVoor } from '../../lib/tijdAs';
 import { useMinWidth } from '../../lib/useMinWidth';
 
@@ -37,7 +43,10 @@ import { useMinWidth } from '../../lib/useMinWidth';
  *     de dichte rij zichtbaar als amber stip bij de totale tijd, en met het
  *     filter "Buiten België" aan staan die rijen meteen open. "Recente
  *     aanmeldingen" blijft over de échte logins gaan, een andere vraag met een
- *     andere bron.
+ *     andere bron. De vierde tegel is sinds 15-12 "Tijd op portaal" (vraag
+ *     Jarno; hij verving de tegel "Buiten België", die hij overbodig vond):
+ *     de opgetelde tijd van de gekozen dag, zonder wie de admin niet laat
+ *     meetellen.
  *  2. Activiteit: het auditspoor als feed per dag i.p.v. een platte tabel
  *     met volledige tijdstempels. Cron-hartslagen (±1.000 regels per maand)
  *     staan standaard uit, herhaalde acties van dezelfde persoon binnen tien
@@ -116,6 +125,16 @@ const TIJDBALK_CHEVRON = 'col-start-3 row-start-1 justify-self-end text-slate-40
 /** Het uitgeklapte paneel lijnt vanaf sm uit op de kolom van de balk (naamkolom + gap). */
 const TIJDBALK_PANEEL = 'sm:pl-[calc(10.5rem+0.75rem)]';
 
+/** Het keuzevlak van "Tijd op portaal": naam en uitleg, op elk formaat dezelfde. */
+const KEUZE_LABEL = 'Wie telt mee in tijd op portaal';
+const KEUZE_UITLEG = 'Vink uit wie niet meetelt, bijvoorbeeld een venster dat de hele dag openstaat. Dit bewaart op je account.';
+
+/** De vier kengetallen boven de aanwezigheid: vlak, label, onderschrift. */
+const TEGEL = 'relative min-w-0 rounded-xl bg-surface-soft p-3 ring-1 ring-hairline sm:p-4';
+const TEGEL_LABEL = 'text-label inline-flex min-h-8 items-center gap-1.5 break-words sm:min-h-0';
+/* slate-600: op het zachte tegelvlak haalt slate-500 maar 4,3:1 (axe, 20-09). */
+const TEGEL_ONDER = 'mt-1 text-xs font-medium break-words text-slate-600';
+
 /**
  * Zoveel tijdbalken staan meteen open; de rest zit achter "Toon alle N".
  * Op een gewone werkdag zijn er twaalf tot veertig mensen actief, en dan werd
@@ -160,13 +179,96 @@ const bundel = (entries: ActivityLogEntry[]): Bundel[] => {
   return uit;
 };
 
-export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwezigheidMigratie = null, locatieMigratie = null }: {
+/** Zelfde voorkeuren met een andere lijst "telt niet mee"; null = iedereen telt mee. */
+const metTijdNietMee = (huidig: DashboardVoorkeuren | undefined, lijst: string[] | null | undefined): DashboardVoorkeuren => {
+  const { tijdNietMee: _vorige, ...rest } = huidig ?? { verborgen: [], volgorde: [] };
+  return lijst?.length ? { ...rest, tijdNietMee: lijst } : rest;
+};
+
+/**
+ * Wie niet meetelt in "Tijd op portaal" (15-12), bewaard in de voorkeuren van
+ * het account (sleutel `tijdNietMee`), dus op elk toestel van de admin.
+ * Optimistisch zoals de eigen onderbalk (OnderbalkAanpassen): een vinkje telt
+ * meteen, de keuzes gaan gebundeld naar de server (400 ms), alleen het
+ * antwoord op de laatste keuze zet het profiel gelijk met de server. Mislukt
+ * bewaren, dan gaat de keuze terug naar wat de server het laatst bevestigde
+ * en meldt een toast de fout, met opnieuw proberen. Zonder gebruiker (een
+ * voorbeeld in het designsysteem) telt de keuze alleen zolang het scherm open is.
+ */
+function useTijdNietMee(user: User | undefined, werkVoorkeurenBij: WerkVoorkeurenBij | undefined) {
+  const userId = user ? String(user.id) : '';
+  const [lokaal, setLokaal] = useState<string[] | null>(null);
+  const opgeslagen = user ? user.dashboardVoorkeuren?.tijdNietMee : lokaal ?? undefined;
+  const nietMee = useMemo(() => new Set(opgeslagen ?? []), [opgeslagen]);
+  const bevestigd = useRef<{ nr: number; waarde: string[] | undefined }>({ nr: 0, waarde: opgeslagen });
+  const teller = useRef(0);
+  const wacht = useRef<{ nr: number; waarde: string[] | null } | null>(null);
+  const timer = useRef<number | null>(null);
+
+  const zet = (waarde: string[] | null | undefined) => {
+    if (user && werkVoorkeurenBij) werkVoorkeurenBij(userId, (huidig) => metTijdNietMee(huidig, waarde));
+    else setLokaal(waarde ?? null);
+  };
+
+  const bewaarNu = async () => {
+    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
+    const stuk = wacht.current;
+    if (!stuk || !user || !werkVoorkeurenBij) return;
+    wacht.current = null;
+    try {
+      const server = await bewaarVoorkeurDeel({ tijdNietMee: stuk.waarde });
+      if (stuk.nr > bevestigd.current.nr) bevestigd.current = { nr: stuk.nr, waarde: server ? server.tijdNietMee : stuk.waarde ?? undefined };
+      if (stuk.nr === teller.current && server) werkVoorkeurenBij(userId, () => server);
+    } catch (err) {
+      // Een nieuwere keuze is al onderweg: die bewaart de eindstand en meldt zelf een fout.
+      if (stuk.nr !== teller.current) return;
+      zet(bevestigd.current.waarde);
+      meldSchrijffout('Keuze bewaren', err, () => {
+        if (stuk.nr !== teller.current) return;
+        stuur(stuk.waarde);
+        void bewaarNu();
+      });
+    }
+  };
+
+  const stuur = (waarde: string[] | null) => {
+    zet(waarde);
+    teller.current += 1;
+    wacht.current = { nr: teller.current, waarde };
+  };
+
+  const kies = (nieuw: ReadonlySet<string>) => {
+    stuur(nieuw.size > 0 ? [...nieuw].sort() : null);
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { void bewaarNu(); }, 400);
+  };
+
+  // Weg van Activiteit terwijl er nog iets wacht: meteen bewaren.
+  const bewaarNuRef = useRef(bewaarNu);
+  bewaarNuRef.current = bewaarNu;
+  useEffect(() => () => { void bewaarNuRef.current(); }, []);
+
+  return { nietMee, kies };
+}
+
+/** De delen van een duur voor de tegel: het grote getal en de rest klein ernaast ("38" en "u 20"). */
+const duurDelen = (minuten: number): [string, string] => {
+  const m = Math.max(0, Math.round(minuten));
+  if (m < 60) return [String(m), 'min'];
+  const rest = m % 60;
+  return [String(Math.floor(m / 60)), rest === 0 ? 'u' : `u ${rest}`];
+};
+
+export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwezigheidMigratie = null, locatieMigratie = null, currentUser, werkVoorkeurenBij }: {
   entries: ActivityLogEntry[];
   logins?: ActivityLogEntry[];
   aanwezigheid?: AanwezigheidSessie[];
   aanwezigheidMigratie?: string | null;
   /** Naam van de migratie voor de plaats van aanmelden, zolang die nog moet draaien. */
   locatieMigratie?: string | null;
+  /** De admin die kijkt: zijn keuze voor "Tijd op portaal" staat in zijn voorkeuren. */
+  currentUser?: User;
+  werkVoorkeurenBij?: WerkVoorkeurenBij;
 }) {
   const nu = new Date();
   const vandaag = isoDate(nu);
@@ -213,7 +315,6 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
   const getoondeBalken = filterAan ? balken.filter((b) => b.buitenland) : balken;
   const zichtbareBalken = getoondeBalken.slice(0, BALKEN_INGEKLAPT);
   const restBalken = getoondeBalken.slice(BALKEN_INGEKLAPT);
-  const tijdbalkenRef = useRef<HTMLDivElement>(null);
 
   // De as: uurlijnen altijd, labels om de 2 uur op een breed scherm, om de 3
   // op een tablet en om de 6 op een telefoon. Het venster volgt álle balken
@@ -274,8 +375,8 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
           </span>
           <span className={TIJDBALK_DUUR}>
             {/* Het veiligheidssignaal blijft in de dichte rij staan: dezelfde amber
-                stip als op de tegel en in de dagstrip, zodat je weet wie je moet
-                openklappen. Amber is hier waarschuwing, nooit goud. */}
+                stip als in de dagstrip en op de filterknop, zodat je weet wie je
+                moet openklappen. Amber is hier waarschuwing, nooit goud. */}
             {buitenland && <span data-buitenland role="img" aria-label="Aanmelding van buiten België" title="Aanmelding van buiten België" className="size-2 shrink-0 rounded-full bg-amber-600" />}
             <span className="text-xs font-medium whitespace-nowrap text-slate-600" title={aantal}>{duurKort(b.totaalMin)}</span>
           </span>
@@ -327,26 +428,53 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
     // dag rijdt telt één keer mee.
     const weekGrens = addDagen(vandaag, -6);
     const week = new Set<string>();
-    const buitenland = new Set<string>();
     for (const s of aanwezigheid) {
       if (isoDate(new Date(s.tot)) < weekGrens) continue;
       week.add(s.userId);
-      if (isBuitenland(s.land)) buitenland.add(s.userId);
     }
-    return { vandaag: perDagTelling.get(vandaag) ?? 0, week: week.size, online: online.length, buitenland: buitenland.size };
+    return { vandaag: perDagTelling.get(vandaag) ?? 0, week: week.size, online: online.length };
   }, [perDagTelling, aanwezigheid, online, vandaag]);
 
-  /** Vanuit de tegel: naar de recentste dag met een sessie van buiten België, filter aan. */
-  const toonBuitenland = () => {
-    const recentste = [...buitenlandPerDag.keys()].filter((d) => d >= addDagen(vandaag, -13)).sort().pop();
-    if (!recentste) return;
-    setGekozenDag(recentste);
-    setAlleenBuitenland(true);
-    setAlleBalken(false);
-    setOmgezet(new Set());
-    const rustig = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    requestAnimationFrame(() => tijdbalkenRef.current?.scrollIntoView({ block: 'nearest', behavior: rustig ? 'auto' : 'smooth' }));
+  // ---- Tijd op portaal (15-12): de gekozen dag, zonder wie niet meetelt ----
+  const { nietMee, kies: kiesNietMee } = useTijdNietMee(currentUser, werkVoorkeurenBij);
+  const tijd = useMemo(() => tijdOpPortaal(balken, nietMee), [balken, nietMee]);
+  const [tijdGroot, tijdKlein] = duurDelen(tijd.totaalMin);
+  const keuzePersonen = useMemo(() => personenVoorKeuze(aanwezigheid, currentUser ? String(currentUser.id) : undefined), [aanwezigheid, currentUser]);
+  const minutenOpDag = useMemo(() => new Map(balken.map((b) => [b.userId, b.totaalMin])), [balken]);
+  // Kiezen wie meetelt: een vlak onder de tegel op een breed scherm, een
+  // sheet van onder op de telefoon. Daar staat de tegel onderaan het beeld
+  // en zou een vlak eronder achter de onderbalk vallen (zoals het datumveld).
+  const { open: vlakOpen, setOpen: setVlakOpen, wortel: tijdWortel } = useDropdown();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const keuzeOpen = isSm ? vlakOpen : sheetOpen;
+  const zetMee = (userId: string, mee: boolean) => {
+    const nieuw = new Set(nietMee);
+    if (mee) nieuw.delete(userId); else nieuw.add(userId);
+    kiesNietMee(nieuw);
   };
+  const keuzeLijst = (
+    keuzePersonen.length === 0 ? (
+      <p className="px-3 pb-2 text-sm text-slate-500">Nog niemand actief in de laatste 14 dagen.</p>
+    ) : (
+      <ul aria-label="Personen">
+        {keuzePersonen.map((p) => {
+          const inputId = `tijd-mee-${p.userId}`;
+          const min = minutenOpDag.get(p.userId);
+          return (
+            <li key={p.userId} className="flex items-center gap-1.5 rounded-lg pr-2 pl-1 transition-colors hover:bg-surface-soft-hover">
+              <Checkbox id={inputId} checked={!nietMee.has(p.userId)} onChange={(mee) => zetMee(p.userId, mee)} label={`${p.naam} telt mee`} />
+              <label htmlFor={inputId} className="flex min-w-0 flex-1 cursor-pointer items-baseline gap-2 py-1.5 select-none">
+                <span className="min-w-0 truncate text-sm font-medium text-slate-700" title={p.naam}>{p.naam}</span>
+                {currentUser && p.userId === String(currentUser.id) && <span className="shrink-0 text-xs text-slate-500">jij</span>}
+                <span className="ml-auto shrink-0 pl-1 text-xs whitespace-nowrap text-slate-500">{min === undefined ? 'niet actief' : duurKort(min)}</span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    )
+  );
+  const tijdOnderschrift = `${dagKort(gekozenDag, vandaag)}, ${tijd.personen} ${tijd.personen === 1 ? 'persoon' : 'personen'}${tijd.nietMee > 0 ? `, zonder ${tijd.nietMee}` : ''}`;
 
   // ---- Activiteit: venster, filters, bundeling ----
   const [activeCategory, setActiveCategory] = useState<'all' | Categorie>('all');
@@ -472,37 +600,71 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
           </div>
         ) : (
           <>
-            <dl className={cn('mt-5 grid grid-cols-2 gap-3', metPlaats ? 'sm:grid-cols-4' : 'sm:grid-cols-3')}>
+            <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {([
                 { label: 'Nu online', value: kpi.online, sub: 'op dit moment', live: true },
                 { label: 'Vandaag', value: kpi.vandaag, sub: 'actieve gebruikers' },
-                // Zonder de plaats zijn het er drie en krijgt de derde op een
-                // telefoon de volle breedte; met vier is het een net 2×2.
-                { label: 'Laatste 7 dagen', value: kpi.week, sub: 'unieke gebruikers', breed: !metPlaats },
-                ...(metPlaats ? [{
-                  label: 'Buiten België',
-                  value: kpi.buitenland,
-                  waarschuwing: kpi.buitenland > 0,
-                  sub: kpi.buitenland > 0 ? (
-                    // rauw: uitgerekte knop over de hele tegel (after:inset-0); de tegel zelf is een dl-groep en kan geen button zijn
-                    <button type="button" onClick={toonBuitenland} aria-label="Bekijk wie buiten België aanmeldde" className="cursor-pointer text-left font-medium after:absolute after:inset-0 after:rounded-xl">
-                      laatste 7 dagen, <span className="font-semibold text-amber-700 underline decoration-amber-700/40 underline-offset-2">bekijk</span>
-                    </button>
-                  ) : 'laatste 7 dagen',
-                }] : []),
-              ] as Array<{ label: string; value: number; sub: ReactNode; live?: boolean; breed?: boolean; waarschuwing?: boolean }>).map(({ label, value, sub, breed, live, waarschuwing }) => (
-                <div key={label} className={cn('relative min-w-0 rounded-xl bg-surface-soft p-3 ring-1 ring-hairline sm:p-4', waarschuwing && 'transition-colors hover:bg-surface-soft-hover', breed && 'col-span-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 sm:col-span-1 sm:block')}>
-                  <dt className={cn('text-label inline-flex items-center gap-1.5 break-words', breed ? 'col-start-1 row-start-1' : 'min-h-8 sm:min-h-0')}>
+                { label: 'Laatste 7 dagen', value: kpi.week, sub: 'unieke gebruikers' },
+              ] as Array<{ label: string; value: number; sub: ReactNode; live?: boolean }>).map(({ label, value, sub, live }) => (
+                <div key={label} className={TEGEL}>
+                  <dt className={TEGEL_LABEL}>
                     {live && value > 0 && <span className="size-1.5 shrink-0 rounded-full bg-oker-500 vhb-nu" aria-hidden="true" />}
-                    {waarschuwing && <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />}
                     {label}
                   </dt>
-                  <dd className={cn('text-stat break-words', live && value > 0 ? 'text-oker-700' : waarschuwing ? 'text-amber-700' : 'text-slate-900', breed ? 'col-start-2 row-span-2 row-start-1 sm:mt-2' : 'mt-2')}>{value}</dd>
-                  {/* slate-600: op het zachte tegelvlak haalt slate-500 maar 4,3:1 (axe, 20-09). */}
-                  <dd className={cn('mt-1 text-xs font-medium break-words text-slate-600', breed && 'col-start-1 row-start-2')}>{sub}</dd>
+                  <dd className={cn('mt-2 text-stat break-words', live && value > 0 ? 'text-oker-700' : 'text-slate-900')}>{value}</dd>
+                  <dd className={TEGEL_ONDER}>{sub}</dd>
                 </div>
               ))}
+              {/* Tijd op portaal (15-12, vraag Jarno, in de plaats van "Buiten
+                  België"): de opgetelde tijd van de gekozen dag, dezelfde
+                  getallen als rechts in de rijen. De hele tegel opent de keuze
+                  wie meetelt; neutraal, want het is een gegeven en geen "nu". */}
+              <div ref={tijdWortel} className={cn(TEGEL, 'transition-colors hover:bg-surface-soft-hover')}>
+                {/* Het pijltje staat in de labelregel zelf (niet los in een hoek), zodat het binnen het vak van zijn regel blijft. */}
+                <dt className={cn(TEGEL_LABEL, 'flex items-start justify-between')}>
+                  <span>Tijd op portaal</span>
+                  <ChevronDown size={16} className={uitklapChevron(keuzeOpen, 180, 'mt-px shrink-0 text-slate-400')} aria-hidden="true" />
+                </dt>
+                <dd className="mt-2 text-stat break-words text-slate-900">
+                  {tijdGroot}{' '}<span className="text-sm font-semibold tracking-normal text-slate-600">{tijdKlein}</span>
+                </dd>
+                <dd className={TEGEL_ONDER}>
+                  {/* rauw: uitgerekte knop over de hele tegel (after:inset-0); de tegel zelf is een dl-groep en kan geen button zijn */}
+                  <button
+                    type="button"
+                    onClick={() => (isSm ? setVlakOpen((v) => !v) : setSheetOpen(true))}
+                    aria-haspopup="dialog"
+                    aria-expanded={keuzeOpen}
+                    aria-label={`Tijd op portaal, ${tijdOnderschrift}. Kies wie meetelt`}
+                    className="cursor-pointer text-left font-medium after:absolute after:inset-0 after:rounded-xl"
+                  >
+                    {tijdOnderschrift}
+                  </button>
+                  {isSm && (
+                    <Popover open={vlakOpen} label={KEUZE_LABEL} breedte="lg">
+                      <PopoverKop
+                        titel="Telt mee"
+                        aside={nietMee.size > 0 ? <Button variant="ghost" size="sm" onClick={() => kiesNietMee(new Set())}>Iedereen</Button> : undefined}
+                      />
+                      <p className="px-3 pb-2 text-xs text-slate-500">{KEUZE_UITLEG}</p>
+                      <div className="max-h-72 overflow-y-auto">{keuzeLijst}</div>
+                    </Popover>
+                  )}
+                </dd>
+              </div>
             </dl>
+            {!isSm && (
+              <Sheet
+                open={sheetOpen}
+                onClose={() => setSheetOpen(false)}
+                title="Wie telt mee"
+                subtitle={`Tijd op portaal, ${dagKort(gekozenDag, vandaag)}`}
+                footer={nietMee.size > 0 ? <Button variant="secondary" full onClick={() => kiesNietMee(new Set())}>Iedereen telt mee</Button> : undefined}
+              >
+                <p className="pb-2 text-xs text-slate-500">{KEUZE_UITLEG}</p>
+                {keuzeLijst}
+              </Sheet>
+            )}
 
             {aanwezigheid.length === 0 ? (
               <div className="mt-5">
@@ -589,7 +751,7 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
 
             {/* ---- Tijdbalken van de gekozen dag ---- */}
             {aanwezigheid.length > 0 && (
-              <div ref={tijdbalkenRef} className="mt-8 scroll-mt-24 border-t border-hairline pt-6">
+              <div className="mt-8 border-t border-hairline pt-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <h3 className="text-card-title">
                     {dagKop(gekozenDag, vandaag)}

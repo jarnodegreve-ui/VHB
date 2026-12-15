@@ -188,6 +188,48 @@ export const voegSamen = (periodes: Periode[]): Periode[] => {
   return uit;
 };
 
+/**
+ * Tijd op portaal (15-12, vraag Jarno): de opgetelde tijd van één dag, zonder
+ * wie de kijker niet laat meetellen (zijn eigen venster dat de hele dag
+ * openstaat, dreef het totaal op). Bewust de som van `totaalMin` van de
+ * rijen en niet van de ruwe sessies: twee toestellen tegelijk tellen zo één
+ * keer, en de tegel is altijd precies de som van de tijden in de rijen.
+ * `nietMee` = hoeveel van wie die dag actief was, er niet in zit.
+ */
+export const tijdOpPortaal = (
+  balken: ReadonlyArray<Pick<DagBalk, 'userId' | 'totaalMin'>>,
+  nietMee: ReadonlySet<string>,
+): { totaalMin: number; personen: number; nietMee: number } => {
+  const uit = { totaalMin: 0, personen: 0, nietMee: 0 };
+  for (const b of balken) {
+    if (nietMee.has(b.userId)) {
+      uit.nietMee += 1;
+      continue;
+    }
+    uit.totaalMin += b.totaalMin;
+    uit.personen += 1;
+  }
+  return uit;
+};
+
+/**
+ * Wie er in de keuzelijst van "Tijd op portaal" staat: iedereen die in het
+ * venster (14 dagen) actief was, één keer per id, ook wie op de gekozen dag
+ * niet actief was. Zo blijft een keuze zichtbaar en terug te draaien op een
+ * dag dat die persoon er niet was. De kijker zelf bovenaan (hij is de reden
+ * dat de lijst bestaat), daarna op naam.
+ */
+export const personenVoorKeuze = (
+  sessies: ReadonlyArray<Pick<AanwezigheidSessie, 'userId' | 'naam'>>,
+  kijkerId?: string,
+): Array<{ userId: string; naam: string }> => {
+  const perId = new Map<string, string>();
+  for (const s of sessies) if (!perId.has(s.userId)) perId.set(s.userId, s.naam);
+  return [...perId]
+    .map(([userId, naam]) => ({ userId, naam }))
+    .sort((a, b) => Number(b.userId === kijkerId) - Number(a.userId === kijkerId) || a.naam.localeCompare(b.naam, 'nl') || a.userId.localeCompare(b.userId));
+};
+
 /** Aantal verschillende personen dat op die dag actief was. */
 export const telPerDag = (sessies: AanwezigheidSessie[]): Map<string, number> => {
   const uit = new Map<string, Set<string>>();
