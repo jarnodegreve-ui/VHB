@@ -134,7 +134,7 @@ export function SchermInhoud(props: SchermInhoudProps) {
         <LazyDevicesView users={users} currentUserId={currentUser!.id} />
       </Suspense>
     )}
-    {resolvedCurrentView === 'activiteit' && <Verwissel laden={isInitialLoad || !activityLogGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyActivityLogView entries={activityLog} logins={loginActivity} aanwezigheid={aanwezigheid} aanwezigheidMigratie={aanwezigheidMigratie} locatieMigratie={aanwezigheidLocatieMigratie} /></Suspense></Verwissel>}
+    {resolvedCurrentView === 'activiteit' && <Verwissel laden={isInitialLoad || !activityLogGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyActivityLogView entries={activityLog} logins={loginActivity} aanwezigheid={aanwezigheid} aanwezigheidMigratie={aanwezigheidMigratie} locatieMigratie={aanwezigheidLocatieMigratie} currentUser={currentUser!} werkVoorkeurenBij={werkVoorkeurenBij} /></Suspense></Verwissel>}
     {resolvedCurrentView === 'ocpi-monitoring' && <Suspense fallback={skelet}><LazyOcpiDashboardView /></Suspense>}
     {resolvedCurrentView === 'vervaldata' && <Suspense fallback={skelet}><LazyVervaldataView users={users} /></Suspense>}
     {resolvedCurrentView === 'vandaag' && <Verwissel laden={isInitialLoad} skelet={skelet}><Suspense fallback={skelet}><LazyVandaagView onNavigate={(view, params) => navigeer(view, { params })} /></Suspense></Verwissel>}

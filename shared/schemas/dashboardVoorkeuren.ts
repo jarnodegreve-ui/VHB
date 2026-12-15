@@ -3,8 +3,8 @@ import type { MeldingSoort } from '../meldingSoorten.js';
 // Constanten en de lege waarde wonen zod-vrij in shared/dashboardVoorkeuren.ts
 // (de startschermen lezen ze zonder zod); hier doorgeëxporteerd zodat
 // bestaande imports, ook die van `api/`, gelijk blijven.
-import { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm } from '../dashboardVoorkeuren.js';
-export { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, UITZETBARE_MELDING_SOORTEN, type Startscherm };
+import { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, TIJD_NIET_MEE_MAX, UITZETBARE_MELDING_SOORTEN, type Startscherm } from '../dashboardVoorkeuren.js';
+export { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, TIJD_NIET_MEE_MAX, UITZETBARE_MELDING_SOORTEN, type Startscherm };
 
 /**
  * Dashboardvoorkeuren — "Dashboard aanpassen" (next-level 2, 06-09-2026):
@@ -37,8 +37,17 @@ export { LEGE_DASHBOARD_VOORKEUREN, ONDERBALK_MAX_OPGESLAGEN, STARTSCHERMEN, UIT
  * hele object), de client laat zo'n sleutel gewoon weg (src/app/onderbalk.ts).
  * Alleen een admin mag hem bewaren: de PATCH weigert de sleutel voor elke
  * andere rol.
+ *
+ * `tijdNietMee` (15-12, keuze Jarno): de gebruikers-id's die een admin niet
+ * meetelt in de tegel "Tijd op portaal" op Activiteit (zijn eigen venster
+ * dat de hele dag openstaat, dreef het totaal op). Id's en geen namen: twee
+ * mensen kunnen bijna dezelfde naam dragen. Een id van iemand die vertrok is
+ * geen fout, de tegel kent hem gewoon niet meer. Zelfde regel als de
+ * onderbalk: alleen een admin bewaart hem.
  */
 const tegelId = z.string().trim().min(1).max(40).regex(/^[a-z0-9-]+$/, 'Ongeldig tegel-id');
+/** users.id is vrije tekst (personeelsnummer); alleen de lengte begrenzen. */
+const gebruikerId = z.string().trim().min(1).max(64);
 
 const meldingSoortUit = z.enum(UITZETBARE_MELDING_SOORTEN as [MeldingSoort, ...MeldingSoort[]]);
 
@@ -61,6 +70,8 @@ export const dashboardVoorkeurenSchema = z.object({
   verlofGezienOp: gezienOp.optional(),
   /** Eigen onderbalk van een admin: view-sleutels van de vrije plekken. */
   onderbalk: z.array(tegelId).max(ONDERBALK_MAX_OPGESLAGEN).optional(),
+  /** Wie een admin niet meetelt in "Tijd op portaal" (gebruikers-id's). */
+  tijdNietMee: z.array(gebruikerId).max(TIJD_NIET_MEE_MAX).optional(),
 });
 
 export type DashboardVoorkeuren = z.output<typeof dashboardVoorkeurenSchema>;
@@ -75,6 +86,7 @@ export const dashboardVoorkeurenPatchSchema = z.object({
   documentenGezienOp: gezienOp.nullable().optional(),
   verlofGezienOp: gezienOp.nullable().optional(),
   onderbalk: z.array(tegelId).max(ONDERBALK_MAX_OPGESLAGEN).nullable().optional(),
+  tijdNietMee: z.array(gebruikerId).max(TIJD_NIET_MEE_MAX).nullable().optional(),
 });
 export type DashboardVoorkeurenPatch = z.input<typeof dashboardVoorkeurenPatchSchema>;
 

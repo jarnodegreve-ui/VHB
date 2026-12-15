@@ -28,6 +28,16 @@ describe('dashboardVoorkeuren: schema-uitbreiding (startscherm, meldingssoortenU
     expect(parseDashboardVoorkeuren({ verborgen: [], volgorde: [], meldingssoortenUit: ['systeem'] })).toBeNull();
   });
 
+  it('tijdNietMee (15-12): patch zet en wist, de andere sleutels blijven staan', () => {
+    const huidig = { verborgen: ['a'], volgorde: [], onderbalk: ['vandaag'] };
+    const zet = dashboardVoorkeurenPatchSchema.parse({ tijdNietMee: ['2', ' 199 '] });
+    expect(pasVoorkeurenPatchToe(huidig, zet)).toEqual({ ...huidig, tijdNietMee: ['2', '199'] });
+    const wis = dashboardVoorkeurenPatchSchema.parse({ tijdNietMee: null });
+    expect(pasVoorkeurenPatchToe({ ...huidig, tijdNietMee: ['2'] }, wis)).toEqual(huidig);
+    expect(meVoorkeurenBodySchema.safeParse({ dashboard: { tijdNietMee: [''] } }).success).toBe(false);
+    expect(meVoorkeurenBodySchema.safeParse({ dashboard: { tijdNietMee: Array.from({ length: 301 }, (_, i) => `u-${i}`) } }).success).toBe(false);
+  });
+
   it('patch: alleen genoemde sleutels wijzigen, null wist', () => {
     const huidig = { verborgen: ['a'], volgorde: ['b'], startscherm: 'mijn-dag' as const, meldingssoortenUit: ['ruil' as const] };
     const p1 = dashboardVoorkeurenPatchSchema.parse({ verborgen: [], volgorde: ['b', 'a'] });
@@ -155,6 +165,20 @@ describe('dashboardVoorkeuren: zod-vrije parser geeft hetzelfde als het schema',
     { verborgen: [], volgorde: [], onderbalk: Array.from({ length: 12 }, (_, i) => `v-${i}`) },
     { verborgen: [], volgorde: [], onderbalk: Array.from({ length: 13 }, (_, i) => `v-${i}`) },
     { verborgen: ['a'], volgorde: [], startscherm: 'rooster', onderbalk: ['vandaag', 'verlof'] },
+    // Tijd op portaal (15-12): gebruikers-id's, vrije tekst, hoogstens 300.
+    { verborgen: [], volgorde: [], tijdNietMee: [] },
+    { verborgen: [], volgorde: [], tijdNietMee: ['2', 'gebruiker-0', 'Jarno.200'] },
+    { verborgen: [], volgorde: [], tijdNietMee: [' 199 '] }, // trim
+    { verborgen: [], volgorde: [], tijdNietMee: [''] },
+    { verborgen: [], volgorde: [], tijdNietMee: ['   '] },
+    { verborgen: [], volgorde: [], tijdNietMee: ['x'.repeat(64)] },
+    { verborgen: [], volgorde: [], tijdNietMee: ['x'.repeat(65)] },
+    { verborgen: [], volgorde: [], tijdNietMee: [200] },
+    { verborgen: [], volgorde: [], tijdNietMee: '200' },
+    { verborgen: [], volgorde: [], tijdNietMee: null },
+    { verborgen: [], volgorde: [], tijdNietMee: Array.from({ length: 300 }, (_, i) => `u-${i}`) },
+    { verborgen: [], volgorde: [], tijdNietMee: Array.from({ length: 301 }, (_, i) => `u-${i}`) },
+    { verborgen: [], volgorde: [], onderbalk: ['vandaag'], tijdNietMee: ['2'] },
   ];
 
   it.each(gevallen.map((g, i) => [i, g] as const))('geval %i', (_i, invoer) => {

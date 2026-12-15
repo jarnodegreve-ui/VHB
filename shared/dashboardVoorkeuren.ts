@@ -26,6 +26,10 @@ export const UITZETBARE_MELDING_SOORTEN: readonly MeldingSoort[] = MELDING_SOORT
  *  plekken later geen opgeslagen keuze ongeldig maakt. */
 export const ONDERBALK_MAX_OPGESLAGEN = 12;
 
+/** Hoeveel personen een admin hoogstens uit "Tijd op portaal" laat (15-12).
+ *  Ruim boven het personeelsbestand: een te lange lijst is een fout. */
+export const TIJD_NIET_MEE_MAX = 300;
+
 export type DashboardVoorkeuren = {
   /** Tegels die de gebruiker verbergt (essentiële tegels negeren dit). */
   verborgen: string[];
@@ -39,6 +43,8 @@ export type DashboardVoorkeuren = {
   verlofGezienOp?: string;
   /** Eigen onderbalk van een admin: de schermen tussen Dashboard en Meer. */
   onderbalk?: string[];
+  /** Gebruikers-id's die een admin niet meetelt in "Tijd op portaal" (Activiteit). */
+  tijdNietMee?: string[];
 };
 
 /** Deelwijziging vanuit één scherm: alleen de meegegeven sleutels tellen;
@@ -51,6 +57,7 @@ export type DashboardVoorkeurenPatch = {
   documentenGezienOp?: string | null;
   verlofGezienOp?: string | null;
   onderbalk?: string[] | null;
+  tijdNietMee?: string[] | null;
 };
 
 export const LEGE_DASHBOARD_VOORKEUREN: DashboardVoorkeuren = { verborgen: [], volgorde: [] };
@@ -115,6 +122,18 @@ export const parseDashboardVoorkeurenLos = (waarde: unknown): DashboardVoorkeure
     const onderbalk = tegelIds(bron.onderbalk, ONDERBALK_MAX_OPGESLAGEN);
     if (!onderbalk) return null;
     uit.onderbalk = onderbalk;
+  }
+  if (bron.tijdNietMee !== undefined) {
+    const lijst = bron.tijdNietMee;
+    if (!Array.isArray(lijst) || lijst.length > TIJD_NIET_MEE_MAX) return null;
+    const ids: string[] = [];
+    for (const ruw of lijst) {
+      if (typeof ruw !== 'string') return null;
+      const id = ruw.trim();
+      if (id.length < 1 || id.length > 64) return null;
+      ids.push(id);
+    }
+    uit.tijdNietMee = ids;
   }
   return uit;
 };

@@ -1364,6 +1364,31 @@ describe('eigen voorkeuren (PATCH /api/me/voorkeuren)', () => {
     const gewoon = await api('PATCH', '/api/me/voorkeuren', { token: 'tok-planner', body: { dashboard: { startscherm: 'dashboard' } } });
     expect(gewoon.status).toBe(200);
   });
+
+  it('tijd op portaal (15-12): een admin bewaart en wist wie niet meetelt, naast zijn andere voorkeuren', async () => {
+    await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard: { startscherm: 'rooster' } } });
+    const res = await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard: { tijdNietMee: ['1', '3'] } } });
+    expect(res.status).toBe(200);
+    expect(res.json.dashboardVoorkeuren).toEqual({ verborgen: [], volgorde: [], startscherm: 'rooster', tijdNietMee: ['1', '3'] });
+    const me = await api('GET', '/api/me', { token: 'tok-admin' });
+    expect(me.json.dashboardVoorkeuren.tijdNietMee).toEqual(['1', '3']);
+    const wis = await api('PATCH', '/api/me/voorkeuren', { token: 'tok-admin', body: { dashboard: { tijdNietMee: null } } });
+    expect(wis.status).toBe(200);
+    expect(wis.json.dashboardVoorkeuren).toEqual({ verborgen: [], volgorde: [], startscherm: 'rooster' });
+  });
+
+  it('tijd op portaal: elke andere rol krijgt 403, ook voor wissen, en er verandert niets', async () => {
+    for (const token of ['tok-planner', 'tok-a']) {
+      const zet = await api('PATCH', '/api/me/voorkeuren', { token, body: { dashboard: { tijdNietMee: ['1'] } } });
+      expect(zet.status).toBe(403);
+      const wis = await api('PATCH', '/api/me/voorkeuren', { token, body: { dashboard: { tijdNietMee: null } } });
+      expect(wis.status).toBe(403);
+      const mee = await api('PATCH', '/api/me/voorkeuren', { token, body: { dashboard: { verborgen: ['x'], tijdNietMee: ['1'] } } });
+      expect(mee.status).toBe(403);
+    }
+    expect(mem.users.find((u: any) => u.id === '2').dashboardVoorkeuren).toBeUndefined();
+    expect(mem.users.find((u: any) => u.id === '3').dashboardVoorkeuren).toBeUndefined();
+  });
 });
 
 describe('twee-stapsverificatie voor staf (MFA_STAF=aan, verbeterronde 07-09 nr. 8)', () => {
