@@ -353,7 +353,13 @@ const DEELBUDGET_KB = {
   // (src/app/onderbalk.ts), de getallen die naar Meer schuiven (BottomNav) en
   // de setter van de voorkeuren in useSessie. Het venster om te kiezen laadt
   // lui met Instellingen. Gemeten zoals de runner: 81,82 → 82,30.
-  index: 82.5,
+  // 15-12 (keuze Jarno, #876: een melding als het push-abonnement van dit
+  // toestel wegviel): 82,5 → 83. Die melding komt bij de start, dus haar
+  // controle zit in usePush in de startbundel. Gemeten zoals de runner:
+  // 82,31 → 82,53. Het aanmaken van het abonnement lui laden (pas na de tik)
+  // spaarde maar 0,07 kB en zette een laadstap in de vraag om toestemming;
+  // niet gedaan.
+  index: 83,
   'react-vendor': 68, // 61 kB
   'ui-vendor': 68, // 62 kB (lucide + motion; zit bewust in het kritieke pad, zie vite.config.ts)
   'supabase-vendor': 64, // 57 kB
