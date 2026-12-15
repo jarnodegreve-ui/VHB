@@ -11,6 +11,7 @@ import { beslisSchrijfblok, isSchrijfmethode, ONDERHOUD_FOUT } from "./onderhoud
 import { bijUsersCacheWissel, epochStand, getUsersCached, invalidateUsersCache } from "./userCache.js";
 import { maakSwrCache, SWR_STALE_MS } from "./swrCache.js";
 import { markeer } from "./serverTiming.js";
+import { controleerFactorBijAal2 } from "./tweedeStapZonderFactor.js";
 import { isStafRol } from "./types.js";
 import type { AppUser, AppUserIntern, AuthenticatedRequest, Role } from "./types.js";
 import { heeftRol } from "../../shared/toegang.js";
@@ -395,6 +396,23 @@ export const authenticate = async (req: AuthenticatedRequest, res: express.Respo
   req.aal = check.aal;
   registreerAanwezigheid(appUser, req.headers);
   markeer(res, "toestel");
+  // Melding bij een sessie op aal2 van een account zonder bevestigde factor
+  // (controle-ronde 09-12, nr. 2): melden, niet weigeren, de poort hierboven
+  // blijft zoals ze is. Zie api/_lib/tweedeStapZonderFactor.ts: de stap gooit
+  // nooit, en alleen het verzoek dat de lezing van de factoren start wacht,
+  // hoogstens 1,5 s; staat de factor van dit account in het geheugen, of is
+  // deze aanmelding net nagekeken, dan wacht er niets.
+  if (mfaStafVerplicht() && isStafRol(appUser.role) && check.aal === "aal2") {
+    const wacht = controleerFactorBijAal2({
+      authId: check.id,
+      account: appUser,
+      sessie: sessieUitJwt(accessToken),
+    });
+    if (wacht) {
+      await wacht;
+      markeer(res, "tweedestap");
+    }
+  }
   next();
 };
 

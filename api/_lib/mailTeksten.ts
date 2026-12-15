@@ -243,16 +243,19 @@ export const bouwRestoreProefMail = (o: { filename: string | null | undefined; b
   return { onderwerp: `Restore-proef gefaald${o.filename ? `, ${o.filename}` : ""}`, html, text };
 };
 
+/** Een ISO-moment als "04/12/2026 om 14:02" in Belgische tijd, voor de twee
+ *  mails van de tweede stap hieronder. */
+const momentInBrussel = (iso: string | null): string => {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!iso || !Number.isFinite(t)) return "moment onbekend";
+  return `${DAG_DMJ(brusselsDay(iso))} om ${new Date(t).toLocaleTimeString("nl-BE", { timeZone: "Europe/Brussels", hour: "2-digit", minute: "2-digit" })}`;
+};
+
 /** Op het account van een planner of admin is een twee-stapsverificatie
  *  bevestigd die er bij de vorige lezing niet was (05-12,
  *  api/_lib/tweedeStapBewaking.ts). `bevestigdOp` is een ISO-moment, of null
  *  als Supabase er geen gaf; `eerste` = het account had er nog geen. */
 export const bouwTweedeStapMail = (o: { inschrijvingen: Array<{ naam: string; rol: string; bevestigdOp: string | null; eerste: boolean }> }): MailTekst => {
-  const moment = (iso: string | null): string => {
-    const t = iso ? Date.parse(iso) : NaN;
-    if (!iso || !Number.isFinite(t)) return "moment onbekend";
-    return `${DAG_DMJ(brusselsDay(iso))} om ${new Date(t).toLocaleTimeString("nl-BE", { timeZone: "Europe/Brussels", hour: "2-digit", minute: "2-digit" })}`;
-  };
   const aantal = o.inschrijvingen.length;
   const een = aantal === 1 ? o.inschrijvingen[0]! : null;
   const { html, text } = mailOpbouw({
@@ -271,14 +274,45 @@ export const bouwTweedeStapMail = (o: { inschrijvingen: Array<{ naam: string; ro
         feiten: [
           { label: "Account", waarde: een.naam },
           { label: "Rol", waarde: een.rol },
-          { label: "Bevestigd", waarde: moment(een.bevestigdOp) },
+          { label: "Bevestigd", waarde: momentInBrussel(een.bevestigdOp) },
           { label: "Soort", waarde: een.eerste ? "Eerste twee-stapsverificatie van dit account" : "Extra twee-stapsverificatie, het account had er al een" },
         ],
       }
-      : { lijst: { kop: "Accounts", items: o.inschrijvingen.map((i) => `${i.naam} (${i.rol}), ${moment(i.bevestigdOp)}, ${i.eerste ? "eerste" : "extra"} twee-stapsverificatie`) } }),
+      : { lijst: { kop: "Accounts", items: o.inschrijvingen.map((i) => `${i.naam} (${i.rol}), ${momentInBrussel(i.bevestigdOp)}, ${i.eerste ? "eerste" : "extra"} twee-stapsverificatie`) } }),
     knop: { tekst: "Open Gebruikers", url: `${portalUrl()}/beheer/gebruikers${een ? `?zoek=${encodeURIComponent(een.naam)}` : ""}` },
   });
   return { onderwerp: een ? `Twee-stapsverificatie ingeschreven, ${een.naam}` : `Twee-stapsverificatie ingeschreven op ${aantal} accounts`, html, text };
+};
+
+/** Een planner of admin werkt met een sessie die met de code bevestigd is
+ *  (aal2), terwijl de aanmelding van dat account op dat moment geen
+ *  bevestigde twee-stapsverificatie heeft (controle-ronde 09-12, nr. 2,
+ *  api/_lib/tweedeStapZonderFactor.ts). Zelfde soort en ontvangers als de
+ *  mail hierboven, hoogstens één per aanmelding per dag en vijf per account.
+ *  `moment` = het verzoek
+ *  waarbij het gezien is (ISO). De knoppen in de tekst zijn die van het
+ *  portaal: Gebruiker pauzeren en Nieuw tijdelijk wachtwoord in Gebruikers,
+ *  Blokkeer in Toestellen. */
+export const bouwTweedeStapZonderFactorMail = (o: { naam: string; rol: string; moment: string }): MailTekst => {
+  const { html, text } = mailOpbouw({
+    kicker: "Beveiliging",
+    titel: `Twee-stapsverificatie ontbreekt: ${o.naam}`,
+    doelgroep: "beheer",
+    status: { label: "Kijk na of dit klopt", toon: "aandacht" },
+    alineas: [
+      `${o.naam} (${o.rol}) werkte in het portaal met een sessie die met een code van de twee-stapsverificatie bevestigd is, maar het account heeft nu geen bevestigde twee-stapsverificatie.`,
+      "Dit gebeurt ook vlak nadat een admin de twee-stapsverificatie van dit account resette: een sessie die toen al openstond, blijft nog even bevestigd. Weet je dat het zo ging, dan hoef je niets te doen.",
+      "Herken je het niet, log het account dan uit op al zijn toestellen en laat het wachtwoord wijzigen: pauzeer het account in Gebruikers (dat blokkeert al zijn toestellen en beëindigt hun sessies), geef het daar een nieuw tijdelijk wachtwoord en activeer het pas weer als alles klopt. Daarna keur je de toestellen opnieuw goed in Toestellen. Gaat het om één toestel dat je niet kent, blokkeer dat dan in Toestellen.",
+      "Je krijgt hierover hoogstens één mail per aanmelding per dag, en hoogstens vijf per account per dag.",
+    ],
+    feiten: [
+      { label: "Account", waarde: o.naam },
+      { label: "Rol", waarde: o.rol },
+      { label: "Gezien", waarde: momentInBrussel(o.moment) },
+    ],
+    knop: { tekst: "Open Gebruikers", url: `${portalUrl()}/beheer/gebruikers?zoek=${encodeURIComponent(o.naam)}` },
+  });
+  return { onderwerp: `Twee-stapsverificatie ontbreekt, ${o.naam}`, html, text };
 };
 
 /** Wachtwoord vergeten: Supabase verstuurt hem (scripts/auth-mails.mjs bouwt

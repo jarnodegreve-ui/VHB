@@ -137,8 +137,10 @@ const zelfdeAccounts = (a: TweedeStapStand["accounts"], b: TweedeStapStand["acco
 const ROL_LABEL: Record<string, string> = { admin: "admin", planner: "planner" };
 
 /** Ontvangers van de melding: ALERT_EMAIL en elke actieve admin met een
- *  adres. De vink "systeemmail" geldt hier niet: deze mail staat altijd aan. */
-const meldingOntvangers = (users: AppUserIntern[]): string[] => {
+ *  adres. De vink "systeemmail" geldt hier niet: deze mail staat altijd aan.
+ *  Ook de melding bij het verzoek zelf (tweedeStapZonderFactor.ts) gaat naar
+ *  deze ontvangers. */
+export const meldingOntvangers = (users: AppUserIntern[]): string[] => {
   const uitOmgeving = (process.env.ALERT_EMAIL || "").split(",").map((e) => e.trim()).filter(Boolean);
   const admins = users.filter((u) => u.role === "admin" && u.isActive !== false && u.email).map((u) => String(u.email).trim());
   const gezien = new Set<string>();

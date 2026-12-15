@@ -51,7 +51,8 @@ type Staat = {
   geladen: number;
 };
 
-const wieVan = (route: Route): Wie => (route.request().headers().authorization === 'Bearer tok-b' ? 'b' : 'a');
+// Een ververst token van B (tok-b-2) blijft van B.
+const wieVan = (route: Route): Wie => ((route.request().headers().authorization ?? '').startsWith('Bearer tok-b') ? 'b' : 'a');
 
 async function zetOp(page: Page, begin: Partial<Staat> = {}): Promise<Staat> {
   const staat: Staat = { volgende: 'a', houdVast: false, wachtend: [], geladen: 0, ...begin };
@@ -580,6 +581,170 @@ test.describe('gedeeld toestel: de start na een stilte', () => {
     await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toBeVisible();
     await expect(page.getByText(UITLEG)).toHaveCount(0);
     expect(bereiken, 'de verse, eenmalige herstelsessie is niet afgemeld').toEqual([]);
+  });
+
+  /**
+   * Alleen de sessie uit de link start gewoon (10-12). Mislukt de aanmelding
+   * met de link, dan houdt supabase-js de sessie die er al stond (zie
+   * `_initialize` in @supabase/auth-js), en die valt onder de regel van het
+   * half uur zoals bij elke start. src/lib/inactiviteit.ts vergelijkt daarom
+   * het token van de sessie met dat van de link.
+   */
+  const aanmeldingMislukt = (page: Page, token: string) => page.route('**/auth/v1/user**', async (route) => {
+    if (route.request().headers().authorization === `Bearer ${token}`) {
+      await route.fulfill({ status: 401, json: { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' } }).catch(() => undefined);
+      return;
+    }
+    await route.fulfill({ json: sessie(wieVan(route)).user }).catch(() => undefined);
+  });
+  const LINK_ONBEKEND = '/#access_token=tok-onbekend&refresh_token=ververs-onbekend&expires_in=3600&token_type=bearer&type=recovery';
+
+  test('een herstellink waarvan de aanmelding mislukt: de sessie die er al stond gaat er na de stilte uit', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    await aanmeldingMislukt(page, 'tok-onbekend');
+    const paden = metTokenVanA(page);
+    const bereiken = afmeldingen(page);
+    await page.goto('about:blank');
+    await page.goto(LINK_ONBEKEND);
+
+    await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 15_000 });
+    await expect(loginKnop(page)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Accountmenu' })).toHaveCount(0);
+    expect(bereiken).toEqual(['global']);
+    expect(paden, 'geen enkel verzoek met het token van de vorige gebruiker').toEqual([]);
+    await expect.poll(() => lees(page, SESSION_KEY)).toBeNull();
+  });
+
+  test('dezelfde link terwijl de opgeslagen sessie verlopen is: ook de ververste sessie, met een nieuw token, gaat eruit', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    await verlooptBijDeVolgendeStart(page);
+    // De verversing bij de start geeft een ander token dan dat in de opslag:
+    // nog altijd de sessie van de vorige gebruiker.
+    const verversingen: string[] = [];
+    await page.route('**/auth/v1/token**', async (route) => {
+      verversingen.push(new URL(route.request().url()).searchParams.get('grant_type') ?? '');
+      await route.fulfill({ json: { ...sessie('a'), access_token: 'tok-a-vers' } });
+    });
+    await aanmeldingMislukt(page, 'tok-onbekend');
+    const bereiken = afmeldingen(page);
+    await page.goto('about:blank');
+    await page.goto(LINK_ONBEKEND);
+
+    await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: 'Accountmenu' })).toHaveCount(0);
+    expect(verversingen, 'de start verving het verlopen token').toContain('refresh_token');
+    expect(bereiken).toEqual(['global']);
+    await expect.poll(() => lees(page, SESSION_KEY)).toBeNull();
+  });
+
+  test('een herstellink met het token van de sessie die al op het toestel stond: geen herstelscherm, de sessie gaat eruit', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    // Zie de proef "wachtwoordherstel" hierboven: een echte auth-server doet
+    // er langer over dan een mock.
+    await page.route('**/auth/v1/user**', async (route) => {
+      if (route.request().method() === 'GET') await new Promise((klaar) => setTimeout(klaar, 400));
+      await route.fulfill({ json: sessie(wieVan(route)).user }).catch(() => undefined);
+    });
+    const bereiken = afmeldingen(page);
+    await page.goto('about:blank');
+    await page.goto('/#access_token=tok-a&refresh_token=ververs-a&expires_in=3600&token_type=bearer&type=recovery');
+
+    await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toHaveCount(0);
+    await expect(loginKnop(page)).toBeVisible();
+    expect(bereiken).toEqual(['global']);
+  });
+
+  /**
+   * Verscheen de kop van het herstelscherm ooit, ook maar even? Een waarnemer
+   * in de pagina zelf, vanaf de eerste regel van elk document: ook een kop die
+   * tussen twee lezingen van de proef komt en weer gaat, telt. De vlag staat
+   * in sessionStorage, zodat een herlaad haar niet wist.
+   */
+  const HERSTEL_GEZIEN = 'proef-herstelscherm-gezien';
+  const bewaakHerstelscherm = (page: Page) => page.addInitScript((vlag) => {
+    new MutationObserver(() => {
+      if (!Array.from(document.querySelectorAll('h1, h2, h3')).some((kop) => kop.textContent?.trim() === 'Nieuw wachtwoord')) return;
+      try { window.sessionStorage.setItem(vlag, '1'); } catch { /* about:blank */ }
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, HERSTEL_GEZIEN);
+  const herstelschermGezien = (page: Page) => page.evaluate((vlag) => window.sessionStorage.getItem(vlag) === '1', HERSTEL_GEZIEN);
+
+  test('dezelfde link terwijl de afmelding bij de start traag antwoordt: ook in die tijd geen herstelscherm', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    // Zie de proef "wachtwoordherstel" hierboven: een echte auth-server doet
+    // er langer over dan een mock.
+    await page.route('**/auth/v1/user**', async (route) => {
+      if (route.request().method() === 'GET') await new Promise((klaar) => setTimeout(klaar, 400));
+      await route.fulfill({ json: sessie(wieVan(route)).user }).catch(() => undefined);
+    });
+    // De afmelding duurt een seconde: zo lang staat de sessie nog in de
+    // opslag, en in die tijd kondigt supabase-js het herstel af.
+    await page.route('**/auth/v1/logout**', async (route) => {
+      await new Promise((klaar) => setTimeout(klaar, 1000));
+      await route.fulfill({ status: 204, body: '' }).catch(() => undefined);
+    });
+    await bewaakHerstelscherm(page);
+    const paden = metTokenVanA(page);
+    const bereiken = afmeldingen(page);
+    await page.goto('about:blank');
+    const afmelding = page.waitForRequest('**/auth/v1/logout**');
+    await page.goto('/#access_token=tok-a&refresh_token=ververs-a&expires_in=3600&token_type=bearer&type=recovery');
+    await afmelding;
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' }), 'terwijl de afmelding loopt').toHaveCount(0);
+
+    await expect(page.getByText(UITLEG)).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toHaveCount(0);
+    await expect(loginKnop(page)).toBeVisible();
+    expect(await herstelschermGezien(page), 'het herstelscherm verscheen geen enkele keer').toBe(false);
+    expect(paden, 'geen enkel verzoek met het token van de vorige gebruiker').toEqual([]);
+    expect(bereiken).toEqual(['global']);
+    await expect.poll(() => lees(page, SESSION_KEY)).toBeNull();
+  });
+
+  test('een sessie uit een aanmeldlink blijft aangemeld als ze later ververst wordt', async ({ page }) => {
+    await zetOp(page);
+    await gedeeld(page);
+    await meldAanAlsA(page);
+    await zetActiviteit(page, 45);
+    // Een link die geen herstel is: supabase-js meldt SIGNED_IN, en de app
+    // start gewoon voor B.
+    await page.route('**/auth/v1/token**', (route) => route.fulfill({ json: { ...sessie('b'), access_token: 'tok-b-2' } }));
+    const bereiken = afmeldingen(page);
+    await page.goto('about:blank');
+    await page.goto('/#access_token=tok-b&refresh_token=ververs-b&expires_in=3600&token_type=bearer&type=magiclink');
+    await expect(bel(page, 'Meldingen')).toBeVisible({ timeout: 15_000 });
+    expect(bereiken).toEqual([]);
+
+    // Het token loopt bijna af; supabase-js ververst het zodra de pagina weer
+    // in beeld komt, en dan draagt de sessie een ander token dan de link.
+    const ververst = page.waitForRequest('**/auth/v1/token**');
+    await page.evaluate((sleutel) => {
+      const bewaard = JSON.parse(window.localStorage.getItem(sleutel) ?? 'null');
+      window.localStorage.setItem(sleutel, JSON.stringify({ ...bewaard, expires_at: Math.floor(Date.now() / 1000) + 60 }));
+      window.dispatchEvent(new Event('visibilitychange'));
+    }, SESSION_KEY);
+    await ververst;
+    await expect.poll(() => page.evaluate((sleutel) => JSON.parse(window.localStorage.getItem(sleutel) ?? 'null')?.access_token, SESSION_KEY)).toBe('tok-b-2');
+    await page.waitForTimeout(1000);
+    await expect(bel(page, 'Meldingen')).toBeVisible();
+    await expect(page.getByText(UITLEG)).toHaveCount(0);
+    expect(bereiken, 'de ververste sessie uit de link is niet afgemeld').toEqual([]);
   });
 
   test('een uitnodiging op een toestel met een oude sessie: de vorige gaat eruit en de landing opent', async ({ page }) => {

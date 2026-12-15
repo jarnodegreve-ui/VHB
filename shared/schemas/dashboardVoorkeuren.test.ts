@@ -38,6 +38,16 @@ describe('dashboardVoorkeuren: schema-uitbreiding (startscherm, meldingssoortenU
     expect(pasVoorkeurenPatchToe(null, p3)).toEqual({ verborgen: [], volgorde: [], meldingssoortenUit: ['update', 'omleiding'] });
   });
 
+  it('onderbalk: patch zet en wist, de andere sleutels blijven staan', () => {
+    const huidig = { verborgen: ['a'], volgorde: [], startscherm: 'rooster' as const };
+    const zet = dashboardVoorkeurenPatchSchema.parse({ onderbalk: ['vandaag', 'bezetting'] });
+    expect(pasVoorkeurenPatchToe(huidig, zet)).toEqual({ ...huidig, onderbalk: ['vandaag', 'bezetting'] });
+    const wis = dashboardVoorkeurenPatchSchema.parse({ onderbalk: null });
+    expect(pasVoorkeurenPatchToe({ ...huidig, onderbalk: ['vandaag'] }, wis)).toEqual(huidig);
+    expect(meVoorkeurenBodySchema.safeParse({ dashboard: { onderbalk: Array.from({ length: 13 }, () => 'vandaag') } }).success).toBe(false);
+    expect(meVoorkeurenBodySchema.safeParse({ dashboard: { onderbalk: ['Niet geldig'] } }).success).toBe(false);
+  });
+
   it('body-schema: het dashboard stuurt tegels, Instellingen alleen zijn eigen sleutel', () => {
     expect(meVoorkeurenBodySchema.safeParse({ dashboard: { verborgen: [], volgorde: [] } }).success).toBe(true);
     expect(meVoorkeurenBodySchema.safeParse({ dashboard: { startscherm: 'dashboard' } }).success).toBe(true);
@@ -131,6 +141,20 @@ describe('dashboardVoorkeuren: zod-vrije parser geeft hetzelfde als het schema',
     { verborgen: [], volgorde: [], verlofGezienOp: 1757925000000 },
     { verborgen: [], volgorde: [], verlofGezienOp: null },
     { verborgen: ['a'], volgorde: ['b'], startscherm: 'dashboard', meldingssoortenUit: ['ruil'], documentenGezienOp: '2026-09-01T00:00:00Z', verlofGezienOp: '2026-09-02T23:59:59.9Z' },
+    // Eigen onderbalk (14-12): losse view-sleutels, hoogstens 12.
+    { verborgen: [], volgorde: [], onderbalk: [] },
+    { verborgen: [], volgorde: [], onderbalk: ['vandaag', 'ruil-verzoeken', 'beheer-debug'] },
+    { verborgen: [], volgorde: [], onderbalk: [' bezetting '] }, // trim
+    { verborgen: [], volgorde: [], onderbalk: ['bestaat-niet-meer'] }, // onbekend is geen fout
+    { verborgen: [], volgorde: [], onderbalk: ['Vandaag'] },
+    { verborgen: [], volgorde: [], onderbalk: [''] },
+    { verborgen: [], volgorde: [], onderbalk: [lang] },
+    { verborgen: [], volgorde: [], onderbalk: [4] },
+    { verborgen: [], volgorde: [], onderbalk: 'vandaag' },
+    { verborgen: [], volgorde: [], onderbalk: null },
+    { verborgen: [], volgorde: [], onderbalk: Array.from({ length: 12 }, (_, i) => `v-${i}`) },
+    { verborgen: [], volgorde: [], onderbalk: Array.from({ length: 13 }, (_, i) => `v-${i}`) },
+    { verborgen: ['a'], volgorde: [], startscherm: 'rooster', onderbalk: ['vandaag', 'verlof'] },
   ];
 
   it.each(gevallen.map((g, i) => [i, g] as const))('geval %i', (_i, invoer) => {

@@ -152,3 +152,62 @@ describe('ToastStack, beweging', () => {
     expect(screen.getByRole('status').style.transform).toContain('translateY(-8px)');
   });
 });
+
+// Controle-ronde 09-12, nr. 4: iOS krimpt de layout-viewport niet als het
+// toetsenbord opkomt, dus de stapel boven het dock lag erachter. De stapel
+// leest de hoogte van het toetsenbord uit visualViewport (useKeyboardInset)
+// en hangt zolang erboven. Of dat op het scherm klopt, toetst
+// e2e/toast-toetsenbord.spec.ts; hier de koppeling tussen meting en klasse.
+describe('ToastStack, toetsenbord', () => {
+  const echt = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+  let nep: EventTarget & { height: number; offsetTop: number };
+  beforeEach(() => {
+    nep = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { value: nep, configurable: true });
+  });
+  afterEach(() => {
+    if (echt) Object.defineProperty(window, 'visualViewport', echt);
+    else delete (window as { visualViewport?: unknown }).visualViewport;
+  });
+  const toetsenbord = (hoogte: number) => act(() => {
+    nep.height = window.innerHeight - hoogte;
+    nep.dispatchEvent(new Event('resize'));
+  });
+  const stapelVan = (container: HTMLElement) => container.firstElementChild as HTMLElement;
+  const toast: Toast = { id: 9, message: 'Versturen is niet gelukt.', tone: 'error' };
+
+  it('hangt boven het toetsenbord zolang het open staat, daarna weer boven het dock', () => {
+    const { container } = render(<ToastStack toasts={[toast]} onDismiss={() => {}} />);
+    const stapel = stapelVan(container);
+    expect(stapel.className).toContain('bottom-boven-dock');
+    expect(stapel.style.getPropertyValue('--toetsenbord-h')).toBe('');
+
+    toetsenbord(300);
+    expect(stapel.className).toContain('bottom-boven-toetsenbord');
+    expect(stapel.className).not.toContain('bottom-boven-dock');
+    expect(stapel.style.getPropertyValue('--toetsenbord-h')).toBe('300px');
+    // Vanaf md blijft ze rechtsboven: die klassen blijven staan.
+    expect(stapel.className).toContain('md:bottom-auto');
+    expect(stapel.className).toContain('md:top-4');
+
+    toetsenbord(0);
+    expect(stapel.className).toContain('bottom-boven-dock');
+    expect(stapel.className).not.toContain('bottom-boven-toetsenbord');
+    expect(stapel.style.getPropertyValue('--toetsenbord-h')).toBe('');
+  });
+
+  it('meet ook zonder toast: een toast die komt terwijl het toetsenbord open staat, staat er meteen boven', () => {
+    const { container, rerender } = render(<ToastStack toasts={[]} onDismiss={() => {}} />);
+    toetsenbord(280);
+    rerender(<ToastStack toasts={[toast]} onDismiss={() => {}} />);
+    const stapel = stapelVan(container);
+    expect(stapel.className).toContain('bottom-boven-toetsenbord');
+    expect(stapel.style.getPropertyValue('--toetsenbord-h')).toBe('280px');
+  });
+
+  it('een kleine afwijking (adresbalk, afronding) is geen toetsenbord', () => {
+    const { container } = render(<ToastStack toasts={[toast]} onDismiss={() => {}} />);
+    toetsenbord(60);
+    expect(stapelVan(container).className).toContain('bottom-boven-dock');
+  });
+});

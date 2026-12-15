@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { Toast } from '../components/ToastStack';
-import type { User, View } from '../types';
+import type { DashboardVoorkeuren, User, View } from '../types';
 import { supabase } from '../lib/supabase';
 import { UITNODIGING_HASH } from '../../shared/uitnodigingHash';
 import { heeftOpgeslagenSessie } from './AppSkeleton';
@@ -9,7 +9,7 @@ import { neemStartDoel } from './router';
 import { prefetchView } from './viewLoaders';
 import { antwoordUitCache } from './data/kern';
 import { beslisTweeStaps, leesTweeStapsStatus, type TweeStapsStatus } from '../lib/tweeStaps';
-import { GEDEELD_TOESTEL_EVENT, isGedeeldToestel, startNaStilte, useInactiviteitsUitlog, vergeetLaatsteActiviteit } from '../lib/inactiviteit';
+import { GEDEELD_TOESTEL_EVENT, isGedeeldToestel, komtUitAanmeldlink, startNaStilte, useInactiviteitsUitlog, vergeetLaatsteActiviteit } from '../lib/inactiviteit';
 import { naOpruimen } from '../lib/lagen';
 import { LOGIN_MELDING_KEY, vergeetEffectiefThema } from '../lib/ui';
 import { AFGEMELD, type AfmeldBereik, bereikVanAfmelding, bevestigGebruiker, borgGebruiker, kanHerladen, magProfiel, meldAfBijSupabase, onthoudGebruiker, wisPriveCaches } from '../lib/afmelden';
@@ -57,6 +57,9 @@ export type Sessie = ReturnType<typeof useSessie>;
  * niet herschreven. De toasts lezen de twee vlaggen `sessieBeeindigdRef` en
  * `toestelGeblokkeerdRef` die hier wonen.
  */
+/** Werkt de voorkeuren van de aangemelde gebruiker bij (zie werkVoorkeurenBij). */
+export type WerkVoorkeurenBij = (userId: string, wijzig: (huidig: DashboardVoorkeuren | undefined) => DashboardVoorkeuren) => void;
+
 export function useSessie(koppelingen: { readonly current: SessieKoppelingen | null }) {
   const k = (): SessieKoppelingen => {
     const c = koppelingen.current;
@@ -154,6 +157,17 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
   // (geen bereik) en het half uur was nog niet om: ze kan later alsnog
   // binnenkomen, zie de auth-luisteraar.
   const hangendeSessieRef = useRef(false);
+  /** Moet deze sessie eruit omdat de pagina na een half uur stilte startte?
+   *  Niet als ze uit de aanmeldlink komt waarmee de pagina opende: die is
+   *  vers, en vanaf dan geldt de start als gewoon (een latere verversing
+   *  draagt een ander token). Elke andere sessie wel, ook met een link in
+   *  het adres. */
+  const naStilteAfmelden = (s: Session | null): boolean => {
+    if (!s || !startVerlopenRef.current) return false;
+    if (!komtUitAanmeldlink(s)) return true;
+    startVerlopenRef.current = false;
+    return false;
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -180,7 +194,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
 
         // Gedeeld toestel, meer dan een half uur stil: eerst afmelden. Vóór
         // setSession, zodat er van deze sessie niets in de state komt.
-        if (data.session && startVerlopenRef.current) {
+        if (naStilteAfmelden(data.session)) {
           await meldAfNaStilte();
           return;
         }
@@ -224,6 +238,12 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
       if (!isMounted) return;
 
       if (event === 'PASSWORD_RECOVERY') {
+        // Ook het herstelscherm alleen voor een sessie uit de link van deze
+        // start (zie naStilteAfmelden).
+        if (naStilteAfmelden(nextSession)) {
+          void meldAfNaStilte();
+          return;
+        }
         setRecoveryMode(true);
         setSession(nextSession);
         setAuthReady(true);
@@ -243,7 +263,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
       // INITIAL_SESSION: supabase-js stuurt bij het herstellen van een sessie
       // ook SIGNED_IN of TOKEN_REFRESHED, en die mogen de sessie die net
       // afgemeld wordt niet alsnog opstarten.
-      if (nextSession && startVerlopenRef.current) {
+      if (naStilteAfmelden(nextSession)) {
         void meldAfNaStilte();
         return;
       }
@@ -851,11 +871,19 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
     void forceSignOut('inactief');
   });
 
+  // Eigen voorkeuren bijwerken zonder /api/me opnieuw te laden: de eigen
+  // onderbalk van een admin (14-12) verschijnt meteen in de balk. Alleen de
+  // voorkeuren, en alleen voor dezelfde gebruiker: een laat antwoord na het
+  // afmelden of voor een ander account schrijft niets in die sessie.
+  const werkVoorkeurenBij: WerkVoorkeurenBij = useCallback((userId, wijzig) => {
+    setCurrentUser((u) => (u && String(u.id) === userId ? { ...u, dashboardVoorkeuren: wijzig(u.dashboardVoorkeuren) } : u));
+  }, []);
+
   return {
     session, setSession, authReady, warmeStart, currentUser,
     isPasswordRecovery, setRecoveryMode, uitnodiging, setUitnodiging,
     deviceBlocked, setDeviceBlocked, uitlogMelding, tweeStaps, setTweeStaps, gedeeldToestel,
     sessieBeeindigdRef, toestelGeblokkeerdRef, profielGeladenRef,
-    forceSignOut, handleLogin, handleLogout, naTweeStaps, controleerToestelOpnieuw,
+    forceSignOut, handleLogin, handleLogout, naTweeStaps, controleerToestelOpnieuw, werkVoorkeurenBij,
   };
 }
