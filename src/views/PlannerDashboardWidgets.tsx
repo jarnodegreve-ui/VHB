@@ -34,7 +34,6 @@ import { fetchMonthPlanning } from '../lib/monthPlanning';
 import { useBordCellen } from '../lib/bordCellen';
 import { apiFetch } from '../lib/api';
 import { Skeleton, SkeletonRow } from '../components/Skeleton';
-import { Verwissel } from '../components/Verwissel';
 import { Modal } from '../components/Modal';
 import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
@@ -44,7 +43,7 @@ import { OpsPanel, OpsRow, OpsStat, relTime } from '../components/ops';
 import { Button, Chip, microLabelClass, Segmented } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
-import { FeedRow } from '../components/dashboard/FeedRow';
+import { LiveActiviteit } from '../components/dashboard/LiveActiviteit';
 import { PLANNER_TEGELS, pasVoorkeurenToe, stripKlassen, useDashboardVoorkeuren } from '../lib/dashboardVoorkeuren';
 import { Card } from '../components/Card';
 import { markeerBeeld } from '../lib/startMeting';
@@ -859,6 +858,8 @@ export function PlannerDashboardWidgets({
   // Het log laadt voor een admin ná de poort (useAppData): tot het er is
   // staat het paneel er al met een skelet, zodat het raster niet verspringt
   // en "geen activiteit" nooit "nog niet geladen" betekent.
+  // Beide takken houden hetzelfde OpsPanel zodat de knop zijn focus
+  // behoudt als een leeg logboek plaatsmaakt voor recente updates.
   const paneelActiviteit: ReactNode = isAdmin && (!activityLogGeladen || activityLog.length > 0) ? (
     <OpsPanel
       className="flex-1"
@@ -868,20 +869,7 @@ export function PlannerDashboardWidgets({
       onSeeAll={() => onNavigate('activiteit')}
       seeAllLabel="Volledige log"
     >
-      <Verwissel
-        laden={!activityLogGeladen}
-        skelet={(
-          <div className="space-y-1.5" role="status" aria-busy="true" aria-label="Activiteit wordt geladen">
-            <SkeletonRow /><SkeletonRow /><SkeletonRow />
-          </div>
-        )}
-      >
-        <div className="space-y-0.5">
-          {activityLog.slice(0, 6).map((entry) => (
-            <Fragment key={entry.id}><FeedRow entry={entry} /></Fragment>
-          ))}
-        </div>
-      </Verwissel>
+      <LiveActiviteit activityLog={activityLog} activityLogGeladen={activityLogGeladen} />
     </OpsPanel>
   ) : (
     updates.length > 0 && (
