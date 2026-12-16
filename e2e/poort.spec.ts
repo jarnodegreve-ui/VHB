@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import type { ActivityLogEntry } from '../src/types';
 import { ADMIN, CHAUFFEUR, seed } from './helpers';
 
 /**
@@ -73,6 +74,70 @@ test('admin: de cockpit staat er vóór matrix en activiteitenlog; het activitei
   // De feed toont de details van de logregel (FeedRow).
   await expect(page.getByText('56 dagen verwerkt').first()).toBeVisible();
   await expect(page.locator('[aria-label="Activiteit wordt geladen"]')).toHaveCount(0);
+});
+
+test('admin: Live activiteit toont de eerste zes acties, ook zonder details, en opent de volledige log', async ({ page }) => {
+  // Ruim binnen "gisteren" (24 tot 48 uur geleden), ook rond middernacht.
+  const acties: ActivityLogEntry[] = Array.from({ length: 7 }, (_, i) => ({
+    id: `log-${i + 1}`,
+    createdAt: new Date(Date.now() - (30 + i) * 3_600_000).toISOString(),
+    actorName: 'Testbeheerder',
+    actorRole: 'admin',
+    category: 'planning',
+    action: `Actie ${i + 1}`,
+    details: i === 1 ? '' : `Detail ${i + 1}`,
+  }));
+  await seed(page, { user: ADMIN, view: 'dashboard', extra: (pad) => pad === '/api/activity' ? acties : undefined });
+  await page.goto('/');
+
+  await expect(page.getByRole('heading', { name: 'Live activiteit' })).toBeVisible();
+  await expect(page.getByText(/^Testbeheerder · /).filter({ visible: true })).toHaveText([
+    'Testbeheerder · Detail 1',
+    'Testbeheerder · Actie 2',
+    'Testbeheerder · Detail 3',
+    'Testbeheerder · Detail 4',
+    'Testbeheerder · Detail 5',
+    'Testbeheerder · Detail 6',
+  ]);
+  await expect(page.getByText('gisteren', { exact: true })).toHaveCount(6);
+  await expect(page.getByRole('heading', { name: 'Recente updates' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Volledige log' }).click();
+  await expect(page).toHaveURL(/\/beheer\/activiteit$/);
+  await expect(page.getByText('Actie 7', { exact: true })).toBeVisible();
+});
+
+async function verwachtUpdatesZonderLog(page: Page) {
+  await expect(page.getByRole('heading', { name: 'Recente updates' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Nieuwe zomeruniformen beschikbaar/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Live activiteit' })).toHaveCount(0);
+  await expect(page.getByRole('status', { name: 'Activiteit wordt geladen' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Volledige log' })).toHaveCount(0);
+}
+
+test('admin: pas na een leeg logboek maken de laadregels plaats voor recente updates', async ({ page }) => {
+  await seed(page, { user: ADMIN, view: 'dashboard', extra: (pad) => pad === '/api/activity' ? [] : undefined });
+  const log = await houdTegen(page, '/api/activity');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await log.aangevraagd;
+  await expect(page.getByRole('status', { name: 'Activiteit wordt geladen' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Recente updates' })).toHaveCount(0);
+  log.laatLos();
+
+  await verwachtUpdatesZonderLog(page);
+});
+
+test('planner: de cockpit toont recente updates zonder het activiteitenlog op te vragen', async ({ page }) => {
+  const planner = { ...ADMIN, id: '7', role: 'planner', name: 'Testplanner', email: 'planner@example.test' };
+  let logGevraagd = false;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/activity') logGevraagd = true;
+  });
+  await seed(page, { user: planner, view: 'dashboard' });
+  await page.goto('/');
+  await verwachtUpdatesZonderLog(page);
+  expect(logGevraagd).toBe(false);
 });
 
 // Sinds 15-10 (snelheidsonderzoek) zitten de omleidingen voor geen enkele rol
