@@ -115,7 +115,7 @@ async function verwachtUpdatesZonderLog(page: Page) {
   await expect(page.getByRole('button', { name: 'Volledige log' })).toHaveCount(0);
 }
 
-test('admin: pas na een leeg logboek maken de laadregels plaats voor recente updates', async ({ page }) => {
+test('admin: bij een leeg logboek blijft de focus op de knop voor recente updates', async ({ page }) => {
   await seed(page, { user: ADMIN, view: 'dashboard', extra: (pad) => pad === '/api/activity' ? [] : undefined });
   const log = await houdTegen(page, '/api/activity');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -123,9 +123,16 @@ test('admin: pas na een leeg logboek maken de laadregels plaats voor recente upd
   await log.aangevraagd;
   await expect(page.getByRole('status', { name: 'Activiteit wordt geladen' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Recente updates' })).toHaveCount(0);
+  const volledigeLog = page.getByRole('button', { name: 'Volledige log' });
+  await volledigeLog.focus();
+  await expect(volledigeLog).toBeFocused();
   log.laatLos();
 
   await verwachtUpdatesZonderLog(page);
+  await expect(page.getByRole('button', { name: 'Alle updates' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/updates$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Updates' })).toBeVisible();
 });
 
 test('planner: de cockpit toont recente updates zonder het activiteitenlog op te vragen', async ({ page }) => {
