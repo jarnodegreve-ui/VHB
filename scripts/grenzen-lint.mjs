@@ -2,7 +2,7 @@
 /**
  * Grenzen-lint (05-10, audit punt 6): houdt de lagen uit elkaar. Faalt op een
  * import die een grens oversteekt. Draait via `npm run lint:grenzen` en in de
- * CI-job `checks`. Zonder dependencies, zoals design-lint.
+ * CI-job `checks`.
  *
  *  1. shared/ staat op zichzelf: geen import uit src/ of api/.
  *  2. src/ (de browser) importeert niets uit api/ (de server).
@@ -11,11 +11,15 @@
  *  4. De opslaglaag (api/_lib/opslag/) is alleen bereikbaar via api/_lib/storage.ts.
  *     De integratietests bootsen dat ene bestand na; een route die een
  *     domeinbestand rechtstreeks importeert, valt daar stil buiten.
+ *  5. Alleen api/index.ts importeert HTTP-routemodules. Bestaande uitzonderingen
+ *     staan per bron en doel in route-imports.mjs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { controleerRouteImports } from './route-imports.mjs';
 
-const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Ook het gedeelde harnas van de API-integratietests telt als test.
 const IS_TEST = /\.(test|spec)\.tsx?$|\/__fixtures__\/|^src\/apiIntegratie\/harnas\.ts$/;
 
@@ -48,12 +52,16 @@ const bestanden = (map) => {
 
 const IMPORT = /(?:from\s+|import\s*\(\s*|import\s+)["'](\.{1,2}\/[^"']+)["']/g;
 const fouten = [];
+const productie = new Map();
 for (const regel of REGELS) {
   for (const vol of bestanden(regel.map)) {
     const rel = path.relative(ROOT, vol).split(path.sep).join('/');
     if (!regel.tests && IS_TEST.test(rel)) continue;
     if (regel.behalve?.(rel)) continue;
-    const regels = fs.readFileSync(vol, 'utf8').split('\n');
+    const inhoud = fs.readFileSync(vol, 'utf8');
+    // Regels 1 tot 3 selecteren precies de productiebestanden van de drie lagen.
+    if (!regel.tests) productie.set(rel, inhoud);
+    const regels = inhoud.split('\n');
     regels.forEach((tekst, i) => {
       for (const m of tekst.matchAll(IMPORT)) {
         const doel = path.relative(ROOT, path.resolve(path.dirname(vol), m[1])).split(path.sep).join('/');
@@ -63,6 +71,7 @@ for (const regel of REGELS) {
   }
 }
 
+fouten.push(...controleerRouteImports(productie));
 if (fouten.length > 0) {
   console.error(`Grenzen-lint: ${fouten.length} overtreding(en)\n\n${fouten.join('\n')}`);
   process.exit(1);
