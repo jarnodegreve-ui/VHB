@@ -13,11 +13,14 @@
  *     domeinbestand rechtstreeks importeert, valt daar stil buiten.
  *  5. Alleen api/index.ts importeert HTTP-routemodules. Bestaande uitzonderingen
  *     staan per bron en doel in route-imports.mjs.
+ *  6. Gewone imports en heruitvoer mogen geen nieuwe kring sluiten.
+ *     De bestaande verbindingen staan per richting in kringverwijzingen.mjs.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { controleerRouteImports } from './route-imports.mjs';
+import { controleerKringen } from './kringverwijzingen.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Ook het gedeelde harnas van de API-integratietests telt als test.
@@ -72,6 +75,7 @@ for (const regel of REGELS) {
 }
 
 fouten.push(...controleerRouteImports(productie));
+fouten.push(...controleerKringen(productie));
 if (fouten.length > 0) {
   console.error(`Grenzen-lint: ${fouten.length} overtreding(en)\n\n${fouten.join('\n')}`);
   process.exit(1);
