@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LeaveRequest, User } from '../types';
 
 // Een eigen openstaande aanvraag intrekken (controle 04-11, punt 40): één
@@ -34,12 +34,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('Verlof: eigen aanvraag intrekken', () => {
-  it('verwijdert meteen en zet de aanvraag terug via Ongedaan maken, zonder bevestigvenster', async () => {
+  const andere = { ...AANVRAAG, id: 'l2', startDate: '2026-12-10', endDate: '2026-12-10' };
+  it.each([
+    { geval: 'de enige aanvraag', over: [] },
+    { geval: 'één van twee aanvragen', over: [andere] },
+  ])('trekt $geval in zonder bevestigvenster en herstelt alleen die aanvraag', async ({ over }) => {
     const toasts: Toast[] = [];
     const opToast = (e: Event) => { toasts.push((e as CustomEvent<Toast>).detail); };
     window.addEventListener('vhb-toast', opToast);
+    onTestFinished(() => window.removeEventListener('vhb-toast', opToast));
     const onSave = vi.fn().mockResolvedValue(true);
-    render(<LeaveManagementView user={CHAUFFEUR} leaveRequests={[AANVRAAG]} users={[CHAUFFEUR]} onSave={onSave} />);
+    const scherm = (lijst: LeaveRequest[]) => <LeaveManagementView user={CHAUFFEUR} leaveRequests={lijst} users={[CHAUFFEUR]} onSave={onSave} />;
+    const { rerender } = render(scherm([...over, AANVRAAG]));
 
     // De rij openklappen (de periode is de titel), dan intrekken.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /07\/12 – 08\/12\/2026/ })); });
@@ -47,7 +53,7 @@ describe('Verlof: eigen aanvraag intrekken', () => {
 
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(onSave.mock.calls[0][0]).toEqual([]);
+    expect(onSave.mock.calls[0][0]).toEqual(over);
     const toast = await waitFor(() => {
       const t = toasts.find((x) => x.message === 'Aanvraag ingetrokken.');
       expect(t).toBeTruthy();
@@ -55,10 +61,133 @@ describe('Verlof: eigen aanvraag intrekken', () => {
     });
     expect(toast.action?.label).toBe('Ongedaan maken');
 
+    // Ongedaan maken moet de laatste lijst gebruiken, ook na een tussentijdse wijziging.
+    const bijgewerkt = over.map((r) => ({ ...r, comment: 'Intussen aangepast' }));
+    rerender(scherm(bijgewerkt));
     await act(async () => { toast.action!.run(); });
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
-    expect(onSave.mock.calls[1][0]).toEqual([AANVRAAG]);
-    window.removeEventListener('vhb-toast', opToast);
+    expect(onSave.mock.calls[1][0]).toEqual([...bijgewerkt, AANVRAAG]);
+  });
+});
+
+describe('Verlof: eigen verlofrij', () => {
+  const klik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
+
+  // Alleen de eigen rij. Bij de staf kan dezelfde aanvraag ook in de teamlijst staan.
+  const openRij = async (id: string) => {
+    const element = document.querySelector(`[data-record="${id}"]`)?.closest('li');
+    if (!element) throw new Error(`Eigen verlofrij ${id} ontbreekt`);
+    const rij = within(element);
+    const knop = rij.getByRole('button', { expanded: false });
+    await klik(knop);
+    expect(knop.getAttribute('aria-expanded')).toBe('true');
+    return rij;
+  };
+
+  it.each(['chauffeur', 'technieker', 'planner', 'admin'] as const)(
+    '%s ziet de juiste acties op openstaand en op goedgekeurd verlof tot vandaag',
+    async (role) => {
+      const user = { ...CHAUFFEUR, role };
+      const vandaag: LeaveRequest = { ...AANVRAAG, id: 'nu', status: 'approved', startDate: '2026-11-05', endDate: '2026-11-05' };
+      const onSave = vi.fn();
+      const onDecide = vi.fn().mockResolvedValue(true);
+      render(<LeaveManagementView user={user} users={[user]} leaveRequests={[AANVRAAG, vandaag]} onSave={onSave} onDecide={onDecide} />);
+
+      const openstaand = await openRij(AANVRAAG.id);
+      expect(openstaand.getByText('Betaald verlof · 2 dagen')).toBeTruthy();
+      expect(openstaand.queryByText('In behandeling')).toBeNull();
+      expect(openstaand.getByRole('button', { name: 'Aanvraag intrekken' })).toBeTruthy();
+      expect(openstaand.queryByRole('button', { name: 'Verlof annuleren' })).toBeNull();
+
+      const gepland = await openRij(vandaag.id);
+      expect(gepland.getByText('05/11/2026')).toBeTruthy();
+      expect(gepland.getByText('Betaald verlof · 1 dag')).toBeTruthy();
+      expect(gepland.queryByText('Goedgekeurd')).toBeNull();
+      expect(gepland.queryByRole('button', { name: 'Aanvraag intrekken' })).toBeNull();
+      expect(onSave).not.toHaveBeenCalled();
+      expect(onDecide).not.toHaveBeenCalled();
+      if (role === 'chauffeur' || role === 'technieker') {
+        expect(gepland.queryByRole('button', { name: 'Verlof annuleren' })).toBeNull();
+        return;
+      }
+
+      const annuleer = gepland.getByRole('button', { name: 'Verlof annuleren' });
+      const dialoog = () => screen.getByRole('dialog', { name: 'Verlof annuleren' });
+      // Beide knoppen heten nu ‘Annuleren’. De eerste sluit, de tweede bevestigt.
+      const knoppen = () => within(dialoog()).getAllByRole('button', { name: 'Annuleren' });
+      await klik(annuleer);
+      expect(within(dialoog()).getByText('Eigen verlofaanvraag annuleren?')).toBeTruthy();
+      expect(knoppen()).toHaveLength(2);
+      await klik(knoppen()[0]);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(onDecide).not.toHaveBeenCalled();
+      await klik(annuleer);
+      expect(onDecide).not.toHaveBeenCalled();
+      await klik(knoppen()[1]);
+      expect(onDecide.mock.calls).toEqual([['nu', 'cancelled']]);
+      expect(onSave).not.toHaveBeenCalled();
+    },
+  );
+
+  it('toont de status en alleen bij een afwijzing met reden de uitleg, zonder acties', async () => {
+    const gisteren = { ...AANVRAAG, startDate: '2026-11-04', endDate: '2026-11-04' };
+    const aanvragen: LeaveRequest[] = [
+      { ...gisteren, id: 'voorbij', status: 'approved' },
+      { ...gisteren, id: 'geannuleerd', status: 'cancelled', beslisReden: 'Oude tekst' },
+      { ...gisteren, id: 'zonder', status: 'rejected' },
+      { ...gisteren, id: 'met', status: 'rejected', comment: 'Familiefeest', beslisReden: 'Te weinig bezetting' },
+    ];
+    const onSave = vi.fn();
+    const onDecide = vi.fn();
+    render(<LeaveManagementView user={CHAUFFEUR} users={[CHAUFFEUR]} leaveRequests={aanvragen} onSave={onSave} onDecide={onDecide} />);
+
+    for (const [id, status] of [['voorbij', 'Goedgekeurd'], ['geannuleerd', 'Geannuleerd'], ['zonder', 'Afgewezen'], ['met', 'Afgewezen']]) {
+      const rij = await openRij(id);
+      expect(rij.getByText(status)).toBeTruthy();
+      expect(rij.queryByRole('button', { name: /intrekken|annuleren/i })).toBeNull();
+      expect(rij.getByText(/^Aangevraagd op .*1 november/)).toBeTruthy();
+      if (id === 'met') {
+        expect(rij.getByText('“Familiefeest”')).toBeTruthy();
+        expect(rij.getByText('Reden van afwijzing:')).toBeTruthy();
+        expect(rij.getByText('Te weinig bezetting')).toBeTruthy();
+      } else {
+        expect(rij.queryByText(/Reden van afwijzing|Oude tekst/)).toBeNull();
+      }
+    }
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('telt een feestdag en een zondag niet mee in de rij', async () => {
+    // 10 t/m 12 november omvat de feestdag van de 11e. De 8e is zondag.
+    const aanvragen: LeaveRequest[] = [
+      { ...AANVRAAG, id: 'feestdag', type: 'klein_verlet', status: 'approved', startDate: '2026-11-10', endDate: '2026-11-12' },
+      { ...AANVRAAG, id: 'zondag', status: 'approved', startDate: '2026-11-07', endDate: '2026-11-08' },
+    ];
+    render(<LeaveManagementView user={CHAUFFEUR} users={[CHAUFFEUR]} leaveRequests={aanvragen} onSave={vi.fn()} />);
+    const rij = await openRij('feestdag');
+    expect(rij.getByText('10/11 – 12/11/2026')).toBeTruthy();
+    expect(rij.getByText('Klein verlet · 2 dagen')).toBeTruthy();
+    const weekend = await openRij('zondag');
+    expect(weekend.getByText('Betaald verlof · 1 dag')).toBeTruthy();
+    expect(weekend.queryByText('Nieuw')).toBeNull();
+  });
+
+  it.each([
+    ['09:59:59', false],
+    ['10:00:00', false],
+    ['10:00:01', true],
+  ] as const)('beslissing om %s met laatst gezien om 10 uur krijgt Nieuw = %s', async (tijd, nieuw) => {
+    const beslist: LeaveRequest = { ...AANVRAAG, status: 'approved', decidedAt: `2026-11-03T${tijd}Z` };
+    const onSave = vi.fn();
+    const gezien = vi.fn();
+    render(<LeaveManagementView user={CHAUFFEUR} users={[CHAUFFEUR]} leaveRequests={[beslist]} onSave={onSave}
+      lastSeenDecisionAt="2026-11-03T10:00:00Z" onMarkDecisionsSeen={gezien} />);
+
+    const rij = await openRij(beslist.id);
+    expect(!!rij.queryByText('Nieuw')).toBe(nieuw);
+    expect(gezien).toHaveBeenCalledTimes(nieuw ? 1 : 0);
+    expect(onSave).not.toHaveBeenCalled();
   });
 });
 
