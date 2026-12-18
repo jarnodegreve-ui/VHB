@@ -249,9 +249,11 @@ export function useDataKern(basis: DataBasis): DataCtx {
     loadedCollectionsRef.current.add(key);
   };
   const isGeladen = (key: string) => loadedCollectionsRef.current.has(key);
+  // `label` draagt zijn eigen werkwoord ("De planning is", "De dienstruilen
+  // zijn"): tot 29-11 plakte de bewaker er nog " is" achter ("zijn is").
   const guardCollectionLoaded = (key: string, label: string): boolean => {
     if (loadedCollectionsRef.current.has(key)) return true;
-    showToast(`${label} is nog niet geladen, opslaan is geblokkeerd om dataverlies te voorkomen. Vernieuw de pagina en probeer het opnieuw.`, 'error');
+    showToast(`${label} nog niet geladen, opslaan is geblokkeerd om dataverlies te voorkomen. Vernieuw de pagina en probeer het opnieuw.`, 'error');
     return false;
   };
   // Reactieve tegenhanger van de ref hierboven: de ref beschermt het

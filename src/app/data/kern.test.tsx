@@ -171,4 +171,19 @@ describe('laadstaat per collectie (noteerCollectie)', () => {
     act(() => ctx!.clearLoadedCollections());
     expect(ctx!.collectieStaat).toEqual({});
   });
+
+  it('de melding van een nog niet geladen collectie zegt het werkwoord één keer', () => {
+    const toasts: string[] = [];
+    let ctx: DataCtx | null = null;
+    function Proef() {
+      ctx = useDataKern({ session: null, currentUser: null, dataKlaar: false, showToast: (t: string) => { toasts.push(t); }, meldLaadfout: () => {}, fetchActivityLog: async () => {} });
+      return null;
+    }
+    act(() => root.render(<Proef />));
+    expect(ctx!.guardCollectionLoaded('leave', 'De verlofaanvragen zijn')).toBe(false);
+    expect(ctx!.guardCollectionLoaded('planning', 'De planning is')).toBe(false);
+    expect(toasts[0]).toMatch(/^De verlofaanvragen zijn nog niet geladen, opslaan is geblokkeerd/);
+    expect(toasts[1]).toMatch(/^De planning is nog niet geladen, opslaan is geblokkeerd/);
+    expect(toasts.join(' ')).not.toMatch(/\b(is|zijn) is\b/);
+  });
 });
