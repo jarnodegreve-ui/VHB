@@ -51,7 +51,7 @@ async function controleerOpenRij(page: Page, id: string) {
 async function controleerDoel(page: Page, id: string) {
   const { knop, periode } = await controleerOpenRij(page, id);
   await expect(knop).toBeFocused();
-  await expect(periode).toBeInViewport();
+  await expect(periode).toBeInViewport({ ratio: 1 });
 }
 
 test('eigen lijsten: de juiste volgorde, zonder een collega of een ziekmelding', async ({ page }) => {
@@ -130,24 +130,14 @@ test('eigen historiek: een link brengt de elfde aanvraag in het open jaar in bee
 });
 
 async function controleerOudereAanvraag(page: Page) {
-  // Bij een aanvankelijk gesloten jaar kan de rij tijdens het uitklappen uit beeld
-  // schuiven. Het openen en de paginering werken wel. Focus en positie vragen apart herstel.
-  await controleerOpenRij(page, oudDoel);
+  await controleerDoel(page, oudDoel);
   await expect(jaarknop(page, 2025)).toHaveAttribute('aria-expanded', 'true');
   await expect(jaarrijen(page, 2025)).toHaveCount(12);
   await expect(jaarrijen(page, 2025).nth(10)).toContainText('02/10/2025');
   await expect(jaarrijen(page, 2026)).toHaveCount(10);
 }
 
-test('eigen historiek: een directe link opent de elfde aanvraag in het oudere jaar, ook na herladen', async ({ page }) => {
-  await start(page, tweeJaren);
-  await page.goto('/verlof/' + oudDoel);
-  await controleerOudereAanvraag(page);
-  await page.reload();
-  await controleerOudereAanvraag(page);
-});
-
-test('eigen historiek: vanuit een melding naar de oudere rij, terug en opnieuw vooruit', async ({ page }) => {
+async function openVanuitMelding(page: Page) {
   const titel = 'Verlof goedgekeurd';
   await start(page, tweeJaren, CHAUFFEUR, (pad) => pad === '/api/meldingen' ? {
     meldingen: [{ id: 'm1', titel, tekst: 'Aanvraag van oktober', soort: 'verlof', doel: 'verlof/' + oudDoel, createdAt: '2026-11-12T08:00:00Z' }],
@@ -155,10 +145,28 @@ test('eigen historiek: vanuit een melding naar de oudere rij, terug en opnieuw v
   } : undefined);
   await page.goto('/meldingen');
   await page.getByText(titel, { exact: true }).click();
-  await controleerOudereAanvraag(page);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/meldingen$/);
-  await expect(page.getByText(titel, { exact: true })).toBeVisible();
-  await page.goForward();
-  await controleerOudereAanvraag(page);
-});
+  return titel;
+}
+
+for (const beweging of ['no-preference', 'reduce'] as const) {
+  const profiel = beweging === 'reduce' ? 'verminderde beweging' : 'normale beweging';
+  test(`eigen historiek met ${profiel}: de elfde aanvraag in het oudere jaar blijft in beeld na herladen`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: beweging });
+    await start(page, tweeJaren);
+    await page.goto('/verlof/' + oudDoel);
+    await controleerOudereAanvraag(page);
+    await page.reload();
+    await controleerOudereAanvraag(page);
+  });
+
+  test(`eigen historiek met ${profiel}: vanuit een melding naar de oudere rij, terug en opnieuw vooruit`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: beweging });
+    const titel = await openVanuitMelding(page);
+    await controleerOudereAanvraag(page);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/meldingen$/);
+    await expect(page.getByText(titel, { exact: true })).toBeVisible();
+    await page.goForward();
+    await controleerOudereAanvraag(page);
+  });
+}

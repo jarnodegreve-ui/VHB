@@ -1584,20 +1584,43 @@ function MyLeaveSection({ title, count, emptyText, requests, isNew, onCancel, on
   const [omgeklapt, setOmgeklapt] = useState<string[]>([]);
   const jaarOpen = (jaar: string, index: number) => (index === 0) !== omgeklapt.includes(jaar);
   const klapJaar = (jaar: string) => setOmgeklapt((cur) => (cur.includes(jaar) ? cur.filter((j) => j !== jaar) : [...cur, jaar]));
-  // Deeplink naar een eigen aanvraag: de rij (en haar jaar) open, dan in beeld
-  // met de focus erop. Eén keer per id; daarna klapt de gebruiker zelf.
-  const gebrachtRef = useRef<string | null>(null);
+  // Open de aanvraag en haar jaar één keer per link. Daarna klapt de gebruiker zelf.
+  const doel = doelId && requests.some((r) => r.id === doelId) ? doelId : null;
+  const doelIndex = doel && perJaar ? groepen.findIndex((g) => g.items.some((r) => r.id === doel)) : -1;
+  const doelJaar = groepen[doelIndex]?.jaar;
+  const [geopendId, setGeopendId] = useState<string | null>(null);
   useEffect(() => {
-    if (!doelId || gebrachtRef.current === doelId || !requests.some((r) => r.id === doelId)) return;
-    gebrachtRef.current = doelId;
-    setOpenIds((cur) => (cur.includes(doelId) ? cur : [...cur, doelId]));
-    if (perJaar) {
-      const i = groepen.findIndex((g) => g.items.some((r) => r.id === doelId));
-      if (i >= 0 && !jaarOpen(groepen[i].jaar, i)) klapJaar(groepen[i].jaar);
+    if (doel === geopendId) return;
+    setGeopendId(doel);
+    if (!doel) return;
+    setOpenIds((cur) => (cur.includes(doel) ? cur : [...cur, doel]));
+    if (doelJaar) {
+      // Het jongste jaar is standaard open, de andere zijn standaard dicht.
+      setOmgeklapt((cur) => {
+        if (doelIndex === 0) return cur.filter((jaar) => jaar !== doelJaar);
+        return cur.includes(doelJaar) ? cur : [...cur, doelJaar];
+      });
     }
-    requestAnimationFrame(() => { brengRecordInBeeld(doelId); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doelId, requests, groepen]);
+  }, [doel, geopendId, doelIndex, doelJaar]);
+
+  // Uitklap monteert een ouder jaar pas bij het openen. Scroll na die render
+  // en na de hoogteovergang, anders schuift de rij opnieuw buiten beeld.
+  const doelJaarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!doel || geopendId !== doel) return;
+    let vervallen = false;
+    const frame = requestAnimationFrame(async () => {
+      const jaar = doelJaarRef.current;
+      if (perJaar && !jaar) return;
+      const overgangen = jaar?.getAnimations({ subtree: true }).filter(
+        (a) => 'transitionProperty' in a && a.transitionProperty === 'grid-template-rows',
+      );
+      if (overgangen?.length) await Promise.allSettled(overgangen.map((a) => a.finished));
+      if (vervallen || jaar !== doelJaarRef.current) return;
+      brengRecordInBeeld(doel);
+    });
+    return () => { vervallen = true; cancelAnimationFrame(frame); };
+  }, [doel, geopendId, perJaar]);
 
   const rij = (req: LeaveRequest) => (
     <MyLeaveRow
@@ -1627,7 +1650,7 @@ function MyLeaveSection({ title, count, emptyText, requests, isNew, onCancel, on
           {groepen.map((groep, i) => {
             const open = jaarOpen(groep.jaar, i);
             return (
-              <div key={groep.jaar} className="space-y-1.5">
+              <div key={groep.jaar} ref={i === doelIndex && open ? doelJaarRef : null} className="space-y-1.5">
                 {/* rauw: jaarkop als schakelaar (jaartal + aantal + chevron),
                     hele regel klikbaar; Button maakt er een knopvlak van */}
                 <button
