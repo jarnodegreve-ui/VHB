@@ -200,7 +200,8 @@ test.describe('afmelden op een gedeeld toestel', () => {
     expect(await page.evaluate(() => caches.keys())).toEqual(['vhb-portaal-e2e']);
     // Niet zelf afgemeld: het inlogscherm zegt waarom je hier staat.
     await expect(page.getByText(/sessie is verlopen omdat je een tijdje weg was/i)).toBeVisible();
-    expect(staat.geladen).toBe(2);
+    // Het inlogscherm van de herladen pagina staat er soms al vóór haar load-event.
+    await expect.poll(() => staat.geladen).toBe(2);
   });
 
   test('gedwongen uitlog midden in de app: de uitleg staat na de herlaad op het inlogscherm', async ({ page }) => {
@@ -226,7 +227,8 @@ test.describe('afmelden op een gedeeld toestel', () => {
     await expect(page.getByText(/sessie is verlopen omdat je een tijdje weg was/i)).toBeVisible({ timeout: 15_000 });
     await expect(loginKnop(page)).toBeVisible();
     expect(await gemerkt(page), 'de pagina is herladen').toBe(false);
-    expect(staat.geladen).toBe(2);
+    // Het inlogscherm van de herladen pagina staat er soms al vóór haar load-event.
+    await expect.poll(() => staat.geladen).toBe(2);
     // Geen stapel rode meldingen van de calls die mee strandden.
     await expect(page.getByText(/Kon .* niet laden/)).toHaveCount(0);
   });
@@ -244,7 +246,8 @@ test.describe('afmelden op een gedeeld toestel', () => {
     await expect(page.getByText(/Automatisch afgemeld: dit is een gedeeld toestel/)).toBeVisible({ timeout: 15_000 });
     await expect(loginKnop(page)).toBeVisible();
     expect(await gemerkt(page), 'de pagina is herladen').toBe(false);
-    expect(staat.geladen).toBe(2);
+    // Het inlogscherm van de herladen pagina staat er soms al vóór haar load-event.
+    await expect.poll(() => staat.geladen).toBe(2);
   });
 
   test('verlopen token en de aanmeldserver onbereikbaar: afmelden haalt de sessie toch uit de opslag', async ({ page }) => {
