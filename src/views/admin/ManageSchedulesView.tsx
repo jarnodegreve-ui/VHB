@@ -12,6 +12,8 @@ import { matrixVerzoek, pakBestandIn, teGrootFout, type IngepaktBestand } from '
 import { Modal } from '../../components/Modal';
 import { HeropbouwPlanChauffeurs, HeropbouwPlanModal, type HeropbouwPlanStand } from '../../components/HeropbouwPlanModal';
 import { ToonMeer, useToonMeer } from '../../components/ToonMeer';
+import { ImportDienstconflicten } from '../../components/ImportDienstconflicten';
+import type { ImportDienstconflict } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlan, HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
 import { Badge, Button, MicroLabel } from '../../components/primitives';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
@@ -119,7 +121,9 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   const [isPreviewVerversen, setIsPreviewVerversen] = useState(false);
   // Volgnummer tegen out-of-order preview-antwoorden bij snel datum-klikken.
   const previewVolgnummerRef = useRef(0);
+  const voorbeeldInhoud = useRef<HTMLDivElement>(null);
   const [matrixPreview, setMatrixPreview] = useState<null | {
+    dienstConflicten: ImportDienstconflict[];
     importedDays: number;
     detectedDrivers: number;
     generatedShifts: number;
@@ -172,7 +176,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
      *  beeld zolang dat de periode is die de import zou versturen. */
     planPeriode: { van: string; tot: string };
   }>(null);
-  const matrixPreviewHasIssues = !!matrixPreview && (matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0 || matrixPreview.verlofConflicts.length > 0);
+  const dubbelIngepland = !!matrixPreview?.dienstConflicten.length;
+  const matrixPreviewHasIssues = !!matrixPreview && (dubbelIngepland || matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0 || matrixPreview.verlofConflicts.length > 0);
 
   // Wijzigingen sinds laatste matrix-import (in-app verlof + dienstruil
   // beslissingen die nog niet in Excel verwerkt zijn).
@@ -250,7 +255,9 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       if (response.status === 413 && !data.error) throw teGrootFout(bestand);
-      throw Object.assign(new Error(data.details || data.error || ''), { status: response.status });
+      throw Object.assign(new Error(data.details || data.error || ''), {
+        status: response.status, dienstConflicten: data.blocked ? data.dienstConflicten : undefined,
+      });
     }
     return data;
   };
@@ -259,6 +266,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     verstuurMatrix('/api/planning-matrix/preview', bestand, periode ? { periode } : undefined);
 
   const previewToState = (data: any, periode: { van: string; tot: string }) => ({
+    dienstConflicten: Array.isArray(data.dienstConflicten) ? data.dienstConflicten : [],
     importedDays: data.importedDays || 0,
     detectedDrivers: data.detectedDrivers || 0,
     generatedShifts: data.generatedShifts || 0,
@@ -433,6 +441,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   };
 
   const confirmMatrixImport = async () => {
+    if (matrixPreviewHasIssues || isPreviewVerversen || isMatrixImporting) return;
     if (!pendingMatrixBestand) {
       notify('Er is geen matrixbestand klaar om te importeren.', 'error');
       return;
@@ -444,6 +453,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       return;
     }
 
+    const volgnummer = previewVolgnummerRef.current;
     try {
       setIsMatrixImporting(true);
       const data = await verstuurMatrix('/api/planning-matrix/import', pendingMatrixBestand, {
@@ -491,6 +501,15 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       await onMatrixImported();
       await fetchChangesSince();
     } catch (error) {
+      // Een ruil kan sinds het voorbeeld zijn goedgekeurd. Houd de reden in
+      // beeld en trek het verouderde plan in, ook nadat de melding verdwijnt.
+      if (volgnummer === previewVolgnummerRef.current && error instanceof Error && 'dienstConflicten' in error) {
+        const conflicten = error.dienstConflicten;
+        if (Array.isArray(conflicten) && conflicten.length) {
+          setMatrixPreview(vorige => vorige && { ...vorige, dienstConflicten: conflicten, plan: null });
+          if (voorbeeldInhoud.current) voorbeeldInhoud.current.scrollTop = 0;
+        }
+      }
       meldSchrijffout('Excel-import', error);
     } finally {
       setIsMatrixImporting(false);
@@ -1001,18 +1020,27 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                 description="Deze stap schrijft nog niets weg. Alleen de periode die je kiest wordt vervangen, planning daarbuiten blijft staan."
               />
 
-              <div className="p-6 md:p-7 space-y-6 overflow-y-auto flex-1">
+              <div ref={voorbeeldInhoud} className="p-6 md:p-7 space-y-6 overflow-y-auto flex-1">
                 <Card tone={matrixPreviewHasIssues ? 'danger' : 'success'} padding="sm" className="flex items-start gap-3">
                   <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', matrixPreviewHasIssues ? 'bg-red-500' : 'bg-emerald-500')} />
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <p className={cn('text-sm font-semibold', matrixPreviewHasIssues ? 'text-red-700' : 'text-emerald-700')}>
                       {matrixPreviewHasIssues ? 'Import geblokkeerd' : 'Klaar voor import'}
                     </p>
                     <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : 'text-emerald-800')}>
-                      {matrixPreviewHasIssues
+                      {dubbelIngepland
+                        ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Een gesplitste dienst met hetzelfde nummer mag.'
+                        : matrixPreviewHasIssues
                         ? 'Los eerst de onbekende codes, niet-gematchte chauffeurs of verlofconflicten op (planningscodes toevoegen, naam corrigeren, Excel aanpassen of verlof annuleren).'
                         : `Geen onbekende codes, niet-gematchte chauffeurs of verlofconflicten.${matrixPreview.ruilenNietToepasbaar.length > 0 ? ` Wel ${matrixPreview.ruilenNietToepasbaar.length === 1 ? 'een doorgevoerde ruil die' : `${matrixPreview.ruilenNietToepasbaar.length} doorgevoerde ruilen die`} niet in deze Excel ${matrixPreview.ruilenNietToepasbaar.length === 1 ? 'past' : 'passen'}, zie de waarschuwing hieronder.` : ''}`}
                     </p>
+                    {dubbelIngepland && (
+                      <ImportDienstconflicten
+                        key={matrixPreview.planPeriode.van + matrixPreview.planPeriode.tot}
+                        conflicten={matrixPreview.dienstConflicten}
+                      />
+                    )}
+                    <p className="mt-2 text-body-sm text-slate-700">De controle op dubbele diensten telt alleen diensten met uren. Kijk opdrachten zonder uren en hun ruilen apart na, ook voor schoolritten, bureau en garage.</p>
                   </div>
                 </Card>
 
@@ -1169,7 +1197,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                   <InklapSectie title="Ziek gemelde chauffeurs in deze Excel" aantal={matrixPreview.ziekteDiensten.length} tone="amber">
                     <p className="text-sm font-medium text-amber-900">
                       {matrixPreview.ziekteDiensten.length} dienst{matrixPreview.ziekteDiensten.length === 1 ? ' staat' : 'en staan'} op een chauffeur die ziek gemeld is.
-                      De import gaat gewoon door; daarna staan ze als "nog te herverdelen" op het dashboard en in de maandplanning.
+                      Ziekte op zich houdt de import niet tegen. Na een geslaagde import staan deze diensten als "nog te herverdelen" op het dashboard en in de maandplanning.
                     </p>
                     <ul className="mt-3 space-y-1 text-xs text-amber-900">
                       {matrixPreview.ziekteDiensten.slice(0, 6).map((c, i) => (
@@ -1193,12 +1221,12 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                 <div className="grid gap-4 md:grid-cols-4">
                   <Stat label="Dagen" value={matrixPreview.importedDays} />
                   <Stat label="Chauffeurs" value={matrixPreview.detectedDrivers} />
-                  <Stat label="Diensten" value={matrixPreview.generatedShifts} />
+                  <Stat label="Roosterregels" value={matrixPreview.generatedShifts} />
                   <Stat label="Afwezigheden" value={matrixPreview.skippedAbsences} />
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Card>
+                <div className="grid gap-4 md:grid-cols-[1.3fr_1fr]">
+                  <Card className="@container">
                     <div className="flex items-center justify-between gap-3">
                       <MicroLabel>Importperiode</MicroLabel>
                       {isPreviewVerversen && <MicroLabel className="text-oker-700">Bijwerken…</MicroLabel>}
@@ -1206,10 +1234,11 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                     <p className="mt-2 text-sm font-medium text-slate-500">
                       Het bestand loopt van {matrixPreview.fileStartDate ? formatDatumDMJ(matrixPreview.fileStartDate) : '?'} t/m {matrixPreview.fileEndDate ? formatDatumDMJ(matrixPreview.fileEndDate) : '?'}. Alleen de periode die je hieronder kiest wordt geïmporteerd en vervangen; latere maanden die nog niet vaststaan laat je erbuiten.
                     </p>
-                    <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div className="mt-3 grid gap-3 @xs:grid-cols-2">
                       <Field label="Van" htmlFor="import-periode-van">
                         <DateInput
                           id="import-periode-van"
+                          disabled={isMatrixImporting}
                           value={periodeVan}
                           min={matrixPreview.fileStartDate ?? undefined}
                           max={periodeTot || matrixPreview.fileEndDate || undefined}
@@ -1219,6 +1248,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                       <Field label="Tot en met" htmlFor="import-periode-tot">
                         <DateInput
                           id="import-periode-tot"
+                          disabled={isMatrixImporting}
                           value={periodeTot}
                           min={periodeVan || matrixPreview.fileStartDate || undefined}
                           max={matrixPreview.fileEndDate ?? undefined}
@@ -1294,7 +1324,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                         <MicroLabel className="text-amber-700">De periodes sluiten niet aan</MicroLabel>
                         <p className="mt-1 text-sm font-medium text-amber-900">
                           Tussen {formatDatumDMJ(matrixOverwriteSummary.gap.van)} en {formatDatumDMJ(matrixOverwriteSummary.gap.tot)} {matrixOverwriteSummary.gap.dagen === 1 ? 'valt 1 dag' : `vallen ${matrixOverwriteSummary.gap.dagen} dagen`} zonder planning.
-                          Klopt dat niet, controleer dan of je het juiste bestand uploadt, de import gaat anders gewoon door.
+                          Controleer of je het juiste bestand uploadt. Een gat tussen periodes houdt de import op zich niet tegen.
                         </p>
                       </div>
                     </div>
@@ -1481,7 +1511,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                   className={cn('flex-1', matrixPreviewHasIssues && 'bg-slate-400 hover:bg-slate-400 shadow-none')}
                   onClick={confirmMatrixImport}
                   disabled={isMatrixImporting || isPreviewVerversen || matrixPreviewHasIssues || !periodeGekozen}
-                  title={matrixPreviewHasIssues ? 'Los eerst de fouten op in de Excel of in de planningscodes/chauffeurslijst.' : undefined}
+                  title={matrixPreviewHasIssues ? 'Los eerst de gemelde conflicten of fouten op.' : undefined}
                 >
                   {isMatrixImporting ? 'Importeren…' : matrixPreviewHasIssues ? 'Eerst fouten oplossen' : !periodeIngevuld ? 'Kies eerst de periode' : 'Vervang deze periode'}
                 </Button>

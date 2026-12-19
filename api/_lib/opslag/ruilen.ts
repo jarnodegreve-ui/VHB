@@ -273,11 +273,13 @@ export type RuilReplayMismatch<T> = {
 };
 
 export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
-  rows: Array<Pick<ShiftRecord, 'date' | 'line' | 'driverId'>>,
+  rows: Array<Pick<ShiftRecord, 'date' | 'line' | 'driverId'> & { id?: string }>,
   swaps: T[],
   /** Toets "is dit een code-dienst?" (api/_lib/codeDienst.ts). Zonder toets
    *  telt een ruil zonder rijen als overgeslagen, zoals voorheen. */
   isCodeDienst?: (line: unknown) => boolean,
+  /** Bij de import alleen de werkelijk verplaatste delen volgen, ook bij doorgeven. */
+  bijVerplaatsing?: (regelId: string, ruil: T, van: string, naar: string, dienst: string) => void,
 ): { applied: number; skipped: number; alVerwerkt: number; opBord: number; nietToepasbaar: Array<RuilReplayMismatch<T>> } => {
   let applied = 0;
   let skipped = 0;
@@ -310,6 +312,7 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
         if (row.date !== date || String(row.line) !== line) continue;
         if (String(row.driverId) === van) {
           row.driverId = naar;
+          if (row.id) bijVerplaatsing?.(row.id, swap, van, naar, line);
           touched = true;
           gevonden = true;
         } else if (String(row.driverId) === naar) {

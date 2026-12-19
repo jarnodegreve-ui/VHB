@@ -1,5 +1,5 @@
 import { variantenAfdruk } from "../../shared/dagtype.js";
-import type { AuthenticatedRequest } from "./types.js";
+import type { AuthenticatedRequest, SwapRecord } from "./types.js";
 import { DAG_DMJ, brusselsDay, isHandmatigeWissel, toLookupToken } from "./helpers.js";
 import { ROOSTER_MELDING_RUST_MINUTEN } from "../../shared/roosterMelding.js";
 import {
@@ -86,6 +86,7 @@ export type AutoHeropbouwUitkomst = HeropbouwUitkomst | { status: "mislukt"; mel
 export const reapplyApprovedSwaps = async (
   shifts: Array<{ date: string; line: string; driverId: string }>,
   bereik?: { van: string | null; tot: string | null },
+  bijVerplaatsing?: Parameters<typeof applySwapsToPlanningRows<SwapRecord>>[3],
 ) => {
   // Ook 'completed': een voltooide ruil is gereden zoals gewisseld (zelfde
   // regel als de maandplanning-weergave). Zonder 'completed' draaide een
@@ -107,7 +108,7 @@ export const reapplyApprovedSwaps = async (
   // Code-diensten hebben geen rijen om te verhuizen; zonder deze toets telde
   // elke wissel van een schoolrit bij elke import als "niet toepasbaar".
   const [services, codes] = await Promise.all([getServicesData(), getPlanningCodesData()]);
-  const uit = applySwapsToPlanningRows(shifts, relevant, maakCodeDienstToets(services as any[], codes as any[]));
+  const uit = applySwapsToPlanningRows(shifts, relevant, maakCodeDienstToets(services as any[], codes as any[]), bijVerplaatsing);
   // De gemiste ruilen bij naam, zodat voorbeeld en log zeggen wie, welke
   // dienst, welke dag en bij wie de dienst dan wel staat (06-11: een
   // telling "(7 niet toepasbaar)" verborg een wissel die stil verloren ging).

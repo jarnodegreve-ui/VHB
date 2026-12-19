@@ -108,10 +108,14 @@ function leesRuilcodes(afwijkingen: Invoer['nietToepasbaar']) {
   return codes;
 }
 
-export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
-  const uit: ControleEindplanning = { conflicten: [], teControleren: [], bordverschillen: [] };
-  const { kolommen, zonderTijdregels } = leesKolommen(invoer, uit.teControleren);
-  const ruilcodes = leesRuilcodes(invoer.nietToepasbaar);
+type Rooster = Pick<Invoer, 'voorRuilen' | 'naRuilen'>;
+
+/** Alleen de uiteindelijke tijdregels kunnen een conflict tussen twee
+ * dienstnummers bewijzen. De uitgebreide analyse voegt de bronkolommen toe. */
+function verdeelDiensten(invoer: Rooster, analyse?: {
+  kolommen: Map<string, Kolom[]>;
+  punten: ControleEindplanning['teControleren'];
+}) {
   const bron = new Map(invoer.voorRuilen.map(r => [r.id, r]));
   const dagen = new Map<string, Dag & { diensten: Map<string, Deel[]> }>();
   const dagVan = (date: string, driverId: string) => {
@@ -130,13 +134,13 @@ export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
     const origineel = bron.get(id);
     const bronChauffeur = origineel?.date === date && toLookupToken(origineel.line) === nummer
       ? origineel.driverId : null;
-    const herkomst = bronChauffeur === null ? [] : kolommen.get(dagSleutel(date, bronChauffeur)) ?? [];
+    const herkomst = bronChauffeur === null ? [] : analyse?.kolommen.get(dagSleutel(date, bronChauffeur)) ?? [];
     const deel = {
       id, line, startTime, endTime, loopnr, bronChauffeur,
       kolommen: herkomst.filter(k => toLookupToken(k.code) === nummer),
     };
     if (!nummer || !deel.kolommen.length) {
-      uit.teControleren.push({ soort: 'bron-ontbreekt', date, driverId, delen: [deel] });
+      analyse?.punten.push({ soort: 'bron-ontbreekt', date, driverId, delen: [deel] });
     }
     if (!nummer) continue;
     const { diensten } = dagVan(date, driverId);
@@ -144,6 +148,26 @@ export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
     delen.push(deel);
     diensten.set(nummer, delen);
   }
+
+  const conflicten: ControleEindplanning['conflicten'] = [];
+  for (const { date, driverId, diensten } of dagen.values()) {
+    if (diensten.size < 2) continue;
+    const nummers = Array.from(diensten.values(), delen => delen[0].line);
+    conflicten.push({ date, driverId, diensten: nummers, delen: [...diensten.values()].flat() });
+  }
+  return { dagen, dagVan, conflicten };
+}
+
+export function dienstconflictenNaRuilen(invoer: Rooster) {
+  return verdeelDiensten(invoer).conflicten;
+}
+
+export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
+  const teControleren: ControleEindplanning['teControleren'] = [];
+  const { kolommen, zonderTijdregels } = leesKolommen(invoer, teControleren);
+  const { dagen, dagVan, conflicten } = verdeelDiensten(invoer, { kolommen, punten: teControleren });
+  const uit: ControleEindplanning = { conflicten, teControleren, bordverschillen: [] };
+  const ruilcodes = leesRuilcodes(invoer.nietToepasbaar);
 
   // Ook iemand met alleen een dienst op het bord kan afwijken van het rooster.
   const datums = new Set(invoer.rows.map(r => r.source_date));
@@ -155,9 +179,6 @@ export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
 
   for (const { date, driverId, diensten } of dagen.values()) {
     const nummers = Array.from(diensten.values(), delen => delen[0].line);
-    if (diensten.size > 1) {
-      uit.conflicten.push({ date, driverId, diensten: nummers, delen: [...diensten.values()].flat() });
-    }
     for (const [nummer, delen] of diensten) {
       const lijn = delen[0].line;
       const anders = Array.from(ruilcodes.get(date + ':' + nummer) ?? []).filter(code => code !== lijn);

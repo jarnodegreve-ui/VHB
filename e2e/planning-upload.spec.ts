@@ -265,6 +265,69 @@ test('een geblokkeerde import toont geen plan', async ({ page }) => {
   await expect(venster(page).getByText('Het verschil per chauffeur kon niet berekend worden.')).toHaveCount(0);
 });
 
+const dubbel = {
+  date: '2030-09-16', driverId: '4', driverName: 'Chauffeur B', diensten: ['2101', '2102'],
+  ruilen: [{ id: 's1', dienst: '2101', van: 'Chauffeur A', naar: 'Chauffeur B' }],
+};
+
+test('dubbele diensten tonen de ruil en blokkeren alleen de betrokken periode', async ({ page }) => {
+  await openBeheerPlanning(page);
+  let aanvragen = 0;
+  await page.route('**/api/planning-matrix/import', route => {
+    aanvragen++;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.route('**/api/planning-matrix/preview', route => {
+    const vrij = route.request().postDataJSON().periode?.van === '2030-09-17';
+    return route.fulfill({ json: { ...VOORBEELD, dienstConflicten: vrij ? [] : [dubbel], plan: vrij ? PLAN : null } });
+  });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  const vak = venster(page).getByRole('region', { name: 'Dubbele diensten' });
+  await expect(vak).toContainText('Chauffeur B · 16/09/2030');
+  await expect(vak).toContainText('Dienstnummers 2101, 2102');
+  await expect(vak).toContainText('Ruil van 2101 · Chauffeur A → Chauffeur B');
+  for (const veld of [veldVan(page), veldTot(page)]) {
+    expect(await veld.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  await expect(importKnopElk(page)).toBeDisabled();
+  await expect(planVak(page)).toHaveCount(0);
+  await typDatum(veldVan(page), '2030-09-17');
+  await expect(importKnop(page)).toBeEnabled();
+  await expect(vak).toHaveCount(0);
+  await expect(venster(page).getByText(/De controle op dubbele diensten telt alleen/)).toBeVisible();
+  expect(aanvragen).toBe(0);
+});
+
+test('een nieuwe dubbele dienst bij bevestiging trekt het oude plan in en laat de reden in beeld', async ({ page }) => {
+  await openBeheerPlanning(page);
+  await voorbeeldMet(page, { ...VOORBEELD, dienstConflicten: [], plan: PLAN });
+  await page.route('**/api/planning-matrix/import', route => route.fulfill({
+    status: 400, json: { error: 'Import geblokkeerd door een nieuwe ruil.', blocked: true, dienstConflicten: [dubbel] },
+  }));
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(planVak(page)).toBeVisible();
+  await importKnop(page).click();
+  await expect(venster(page).getByText('Import geblokkeerd', { exact: true })).toBeVisible();
+  await expect(venster(page).getByRole('region', { name: 'Dubbele diensten' })).toContainText('Chauffeur B · 16/09/2030');
+  await expect(importKnopElk(page)).toBeDisabled();
+  await expect(planVak(page)).toHaveCount(0);
+});
+
+test('bij meerdere dubbele diensten blijft elke conflictdag bereikbaar', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const dienstConflicten = Array.from({ length: 5 }, (_, i) => ({ ...dubbel, date: '2030-09-' + (16 + i) }));
+  await voorbeeldMet(page, { ...VOORBEELD, dienstConflicten, plan: null });
+  await kiesBestand(page, KLEIN);
+  const vak = venster(page).getByRole('region', { name: 'Dubbele diensten' });
+  await expect(vak.getByRole('listitem')).toHaveCount(4);
+  await vak.getByRole('button', { name: /Toon 1 meer/ }).click();
+  await expect(vak.getByRole('listitem')).toHaveCount(5);
+  await expect(vak).toContainText('Chauffeur B · 20/09/2030');
+  await expect(importKnopElk(page)).toBeDisabled();
+});
+
 test('een lang plan: de eerste tien chauffeurs, de rest met Toon meer', async ({ page }) => {
   const chauffeurs = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i + 1}`, naam: `Testchauffeur ${String(i + 1).padStart(2, '0')}`,
