@@ -116,7 +116,7 @@ const preconnectSupabase = (supabaseUrl: string) => ({
 // scripts/chunk-kaart-kern.mjs): met elke view erbij woog de kaart ±1,7 kB
 // gzip in de startbundel, en elke nieuwe gedeelde chunk maakte haar zwaarder.
 // Is de lijst niet te lezen, dan de volledige kaart (de warmup valt nooit op
-// evalueren terug) en faalt check-bundle-size. Achteraan toevoegen, vóór de
+// evalueren terug) en faalt check-bundle-size. Achteraan toevoegen, vóór een eventuele
 // sourceMappingURL-regel, houdt de sourcemap kloppend: er schuift geen
 // bestaande regel op. Zelfde moment als Vite's eigen preload-kaart
 // (generateBundle), dus de hashes zijn dan al definitief en de kaart beweegt
@@ -191,7 +191,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       // Sourcemaps mee-deployen: de foutendigest vertaalt geminifieerde
-      // stack-posities terug naar src/-bestanden (api/symbolicate.ts). Die
+      // stack-posities terug naar src/-bestanden (api/_lib/symbolicate.ts). Die
       // heeft alleen de mappings + bronpaden nodig, niet de brontekst — dus
       // zonder `sourcesContent` (sourcemapExcludeSources hieronder): de maps
       // worden een fractie zo groot en er gaat geen kopie van de volledige
@@ -199,7 +199,10 @@ export default defineConfig(({ mode }) => {
       // repo is publiek, maar env-afhankelijke build-paden en toekomstige
       // private code horen niet via dist/ te lekken). .map-bestanden tellen
       // niet mee in scripts/check-bundle-size.mjs (die telt alleen .js).
-      sourcemap: true,
+      // Lever de .map-bestanden nog steeds naast de JS voor symbolicate.ts.
+      // Zonder de automatische verwijzing per bestand is de bundel kleiner.
+      // In DevTools kan je de kaart nog handmatig koppelen via de .js.map-URL.
+      sourcemap: 'hidden',
       // Enige chunk boven de standaard-500kB is xlsx (~500 kB min.) — die is
       // al lazy (alleen geladen bij een Excel-import in Beheer) en zit vast
       // op de SheetJS-CDN-versie. De échte bewaker is de CI-gzip-budgetcheck
