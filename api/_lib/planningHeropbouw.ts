@@ -10,6 +10,7 @@ import {
   getServicesData, getSwapsData, getUsersData, logActivity, replacePlanningData, setAppSetting, summarizeTokens, swapRaaktBereik,
 } from "./storage.js";
 import { maakCodeDienstToets } from "./codeDienst.js";
+import { dienstconflictenNaRuilen } from "./eindplanning.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
 import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from "../../shared/ruilNietToepasbaar.js";
 
@@ -65,7 +66,7 @@ export type HeropbouwUitkomst =
   | { status: "overgeslagen"; reden: "geen-matrix" | "lege-planning"; melding: string }
   | {
     status: "geblokkeerd";
-    reden: "onbekende-codes" | "toewijzing";
+    reden: "onbekende-codes" | "dubbele-diensten" | "toewijzing";
     melding: string;
     unknownCodes: string[];
     unmatchedDrivers: string[];
@@ -364,7 +365,9 @@ export const heropbouwPlanning = async (
       return { status: "overgeslagen", reden: "geen-matrix", melding: "er is nog geen planning geïmporteerd, er valt niets bij te werken." };
     }
 
-    // Goedgekeurde ruilen opnieuw toepassen — de matrix kent ze niet.
+    // De replay wijzigt de houder ter plaatse. Bewaar net als bij de import
+    // de oorspronkelijke verdeling van deze poging, ook bij een herlezing.
+    const voorRuilen = shifts.map(({ id, date, line, driverId }) => ({ id, date, line, driverId }));
     const reapplied = await reapplyApprovedSwaps(shifts);
 
     // Zelfde vangrails als /import: zonder deze guard liet een naamswijziging
@@ -382,6 +385,21 @@ export const heropbouwPlanning = async (
       };
       if (automatisch) await logNietBijgewerkt(req, uitkomst.melding);
       return uitkomst;
+    }
+
+    // Pas na de laatste overdracht. Een dubbel rooster kan ook exact dezelfde
+    // houders hebben als het opgeslagen rooster en zo de toewijzingstoets passeren.
+    const conflicten = dienstconflictenNaRuilen({ voorRuilen, naRuilen: shifts });
+    if (conflicten.length > 0) {
+      const namen = new Map((await getUsersData()).map(u => [String(u.id), u.name] as const));
+      const details = (automatisch ? conflicten.slice(0, 1) : conflicten)
+        .map(({ driverId, date, diensten }) =>
+          `${namen.get(driverId) || "Onbekende chauffeur"} zou op ${DAG_DMJ(date)} de diensten ${diensten.join(", ")} krijgen`)
+        .join(". ");
+      const meer = automatisch && conflicten.length > 1 ? ` In totaal zijn er ${conflicten.length} conflicten.` : "";
+      const melding = `De roosters blijven ongewijzigd. ${details}.${meer} Controleer de matrix en de ruilen.`;
+      if (automatisch) await logNietBijgewerkt(req, `dubbele diensten na de ruilen (${conflicten.length}). De roosters blijven ongewijzigd.`);
+      return { status: "geblokkeerd", reden: "dubbele-diensten", melding, unknownCodes: [], unmatchedDrivers: [] };
     }
 
     // Droge run vóór de knop (09-10, keuze Jarno): dezelfde opbouw en replay,

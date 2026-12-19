@@ -92,7 +92,9 @@ export function HeropbouwPlanModal({ open, stand, bezig, onClose, onBevestig, on
           </div>
           <h2 className="text-section-title">Planning opnieuw opbouwen?</h2>
           <p className="mt-1.5 text-body font-normal text-slate-500">
-            Dit is een droge run: er is nog niets gewijzigd. Hieronder staat wat de heropbouw uit de matrix en het dienstoverzicht zou veranderen.
+            {stand.status === 'geblokkeerd'
+              ? 'Los de gemelde problemen op en bereken daarna een nieuw voorbeeld.'
+              : 'Dit is een droge run. Hieronder staat wat de heropbouw uit de matrix en het dienstoverzicht zou veranderen.'}
           </p>
         </div>
 
