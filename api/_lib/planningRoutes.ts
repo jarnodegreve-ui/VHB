@@ -15,7 +15,8 @@ import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
 import { berekenCelWaarheid } from "./celWaarheid.js";
 import { dagenTotGrens, naGrens } from "./dagenTotGrens.js";
-import { heropbouwPlanning, reapplyApprovedSwaps, replayTekst } from "./planningHeropbouw.js";
+import { heropbouwPlanning, replayTekst } from "./planningHeropbouw.js";
+import { verwerkImportRuilen } from "./importDiensten.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
 import { berekenVerwachtingsCheck } from "./coverageRoutes.js";
@@ -738,7 +739,7 @@ export function mountPlanningRoutes(app: express.Express) {
       const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userNameForConflict);
 
       // Goedgekeurde ruilen opnieuw toepassen — de matrix kent ze niet.
-      const reapplied = await reapplyApprovedSwaps(generatedPlanning.shifts, { van: startDate, tot: endDate });
+      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning.shifts, importedDates, userNameForConflict);
 
       // Alles ná de replay; het verschil komt dus uit een doorgevoerde ruil.
       // Dat onderscheid is belangrijk: zo'n conflict staat NIET in de Excel — de
@@ -756,9 +757,15 @@ export function mountPlanningRoutes(app: express.Express) {
       if (
         generatedPlanning.summary.unknownCodes.length > 0 ||
         generatedPlanning.summary.unmatchedDrivers.length > 0 ||
-        verlofConflictsForImport.length > 0
+        verlofConflictsForImport.length > 0 ||
+        dienstConflicten.length > 0
       ) {
         const delen: string[] = [];
+        if (dienstConflicten.length) {
+          const eerste = dienstConflicten[0];
+          delen.push(`${eerste.driverName} krijgt op ${DAG_DMJ(eerste.date)} meerdere diensten (${eerste.diensten.join(", ")})`
+            + (dienstConflicten.length > 1 ? ` en er zijn nog ${dienstConflicten.length - 1} andere gevallen` : ""));
+        }
         if (generatedPlanning.summary.unknownCodes.length > 0 || generatedPlanning.summary.unmatchedDrivers.length > 0) {
           delen.push("onbekende codes of niet-gematchte chauffeurs");
         }
@@ -774,6 +781,7 @@ export function mountPlanningRoutes(app: express.Express) {
           unknownCodes: generatedPlanning.summary.unknownCodes,
           unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
           verlofConflicts: verlofConflictsForImport,
+          dienstConflicten,
           matrixVerlofConflicts: matrixConflicts,
           ruilVerlofConflicts: replayConflicts,
           ziekteDiensten,
@@ -998,7 +1006,7 @@ export function mountPlanningRoutes(app: express.Express) {
       // onderscheid tussen conflicten uit de Excel en conflicten die pas door een
       // doorgevoerde ruil ontstaan.
       const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
-      const reapplied = await reapplyApprovedSwaps(generatedPlanning.shifts, { van: startDate, tot: endDate });
+      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning.shifts, importedDates, userName);
       const verlofConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
       const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
       const replayConflicts = verlofConflicts.filter((c) => !matrixKeys.has(verlofConflictKey(c)));
@@ -1023,7 +1031,8 @@ export function mountPlanningRoutes(app: express.Express) {
       let plan: HeropbouwPlan | null = null;
       const importGeblokkeerd = generatedPlanning.summary.unknownCodes.length > 0
         || generatedPlanning.summary.unmatchedDrivers.length > 0
-        || verlofConflicts.length > 0;
+        || verlofConflicts.length > 0
+        || dienstConflicten.length > 0;
       const dagenLopenOp = importedDates.every((dag, i) => i === 0 || String(importedDates[i - 1]) < String(dag));
       if (!importGeblokkeerd && dagenLopenOp) {
         try {
@@ -1130,6 +1139,7 @@ export function mountPlanningRoutes(app: express.Express) {
         replacedExistingDays,
         retainedDays,
         verlofConflicts,
+        dienstConflicten,
         matrixVerlofConflicts: matrixConflicts,
         ruilVerlofConflicts: replayConflicts,
         ziekteDiensten,

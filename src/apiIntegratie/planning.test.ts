@@ -3559,16 +3559,23 @@ describe('roostermelding: wie welke melding krijgt, per weg (ronde 6, punt 11 st
 
       it('een goedgekeurde ruil die de import opnieuw doorvoert: de tekst noemt de stand ná de ruil', async () => {
         await importeer(BASIS);
-        // Overname: dienst 14 van 03/08 gaat van B naar A. Dezelfde Excel
-        // opnieuw: de import voert de ruil opnieuw door, A rijdt die dag twee
-        // diensten en B geen meer.
+        // De oude proef liet A na overname zowel 12 als 14 rijden. Die
+        // herimport moet stoppen zonder een roosterbericht te versturen.
         mem.swaps = [{ id: 's-ov', shiftId: 'x', requesterId: '4', targetDriverId: '3', status: 'approved', reason: '', createdAt: '2030-07-20T08:00:00Z', decidedAt: '2030-07-21T08:00:00Z', swapType: 'overname', shiftDate: '2030-08-03', shiftLine: '14' }];
-        await importeer(BASIS);
+        mem.pushesSent = [];
+        mem.meldingen = [];
+        const fout = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(BASIS) } });
+        expect(fout.status).toBe(400);
+        expect(fout.json.dienstConflicten).toMatchObject([{ driverId: '3', diensten: ['12', '14'] }]);
+        expect(mem.pushesSent).toEqual([]);
+        expect(mem.meldingen).toEqual([]);
+        // De gecorrigeerde Excel laat A vrij, de overname brengt 14 bij A.
+        await importeer([KOP, [serial('2030-08-03'), 'W', '', '14', 1], BASIS[2]]);
         expect(teksten()).toEqual([
-          [['3'], 'Je rooster is gewijzigd op za 03/08: dienst 12, 08:00–16:00 en dienst 14, 10:00–18:00.'],
+          [['3'], 'Je rooster is gewijzigd op za 03/08: dienst 14, 10:00–18:00.'],
           [['4'], 'Je rooster is gewijzigd op za 03/08: je hebt die dag geen dienst meer in de planning. Bekijk je rooster.'],
         ]);
-        expect(mem.planning.filter((p: any) => p.date === '2030-08-03').map((p: any) => `${p.driverId}:${p.line}`).sort()).toEqual(['3:12', '3:14']);
+        expect(mem.planning.filter((p: any) => p.date === '2030-08-03').map((p: any) => `${p.driverId}:${p.line}`)).toEqual(['3:14']);
       });
     });
   });
@@ -3945,14 +3952,20 @@ describe('import-voorbeeld: het plan per chauffeur per dag is wat de import doet
         shiftDate: '2030-08-30', shiftLine: '12', returnDate: '2030-09-01', returnCode: '14',
         reason: '', createdAt: '2030-07-20T16:00:00Z', decidedAt: '2030-07-21T08:00:00Z',
       }];
-      await importeer([KOP, ...DAGEN.map((d) => rij(d, '12', '14', ''))]);
+      // Als beiden al op beide dagen rijden, levert elk been een conflict op.
+      const vol = await voorbeeld([KOP, ...DAGEN.map((d) => rij(d, '12', '14', ''))]);
+      expect(vol.json.dienstConflicten).toMatchObject([
+        { date: '2030-08-30', driverId: B }, { date: '2030-09-01', driverId: A },
+      ]);
+      const geldig = [KOP, ...DAGEN.map(d => rij(d, d === '2030-09-01' ? 'vrij' : '12', d === '2030-08-30' ? 'vrij' : '14', ''))];
+      await importeer(geldig);
       const op = (dag: string, lijn: string) => mem.planning.find((p: any) => p.date === dag && String(p.line) === lijn)?.driverId;
       expect([op('2030-08-30', '12'), op('2030-09-01', '14')]).toEqual([B, A]);
       const augustus = () => JSON.stringify(mem.planning.filter((p: any) => p.date < '2030-09-01'));
       const augustusVoor = augustus();
       // September opnieuw, de Excel kent de ruil niet: de import legt de
       // terugdienst er weer over, augustus (met de aangeboden dienst) blijft staan.
-      const { plan } = await voorspelEnImporteer([KOP, ...DAGEN.map((d) => rij(d, '12', '14', ''))], { periode: { van: '2030-09-01', tot: '2030-09-02' } });
+      const { plan } = await voorspelEnImporteer(geldig, { periode: { van: '2030-09-01', tot: '2030-09-02' } });
       expect(plan.totaal.chauffeurs).toBe(0);
       expect(augustus()).toBe(augustusVoor);
       expect([op('2030-08-30', '12'), op('2030-09-01', '14')]).toEqual([B, A]);
