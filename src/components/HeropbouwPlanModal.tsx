@@ -81,6 +81,7 @@ export function HeropbouwPlanModal({ open, stand, bezig, onClose, onBevestig, on
   if (!stand) return null;
   const plan = stand.status === 'klaar' ? stand.plan : null;
   const nietsTeDoen = plan !== null && plan.totaal.chauffeurs === 0;
+  const nakijken = !!(plan?.controleMelding || plan?.ruilen.lijst?.length);
   const kanBevestigen = plan !== null && !nietsTeDoen && !bezig;
 
   return (
@@ -133,9 +134,12 @@ export function HeropbouwPlanModal({ open, stand, bezig, onClose, onBevestig, on
                   </ul>
                 </Callout>
               )}
+              {plan.controleMelding && (
+                <Callout tone="warning" title="Controle nodig" role="status">{plan.controleMelding}</Callout>
+              )}
               {nietsTeDoen ? (
-                <Callout tone="success" title="Niets te doen" role="status">
-                  De planning is al gelijk aan de matrix en het dienstoverzicht. Opnieuw opbouwen verandert niets.
+                <Callout tone={nakijken ? 'warning' : 'success'} title={nakijken ? 'Geen gewijzigde roosterregels' : 'Niets te doen'} role="status">
+                  Opnieuw opbouwen verandert de diensten met uren niet.
                 </Callout>
               ) : (
                 <>

@@ -105,6 +105,9 @@ export interface LeaveRecord {
   beslisReden?: string;
 }
 
+/** Alleen voor de controle van de nieuwe matrix. Geen tijdregel of opslagsleutel. */
+export type CodeOpdracht = { sleutel: string; date: string; driverId: string; line: string };
+
 export interface PlanningMatrixRow {
   id: string;
   source_date: string;

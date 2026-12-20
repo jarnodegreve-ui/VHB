@@ -9,6 +9,7 @@ export type PlanningNaDienstoverzicht = {
   status?: string;
   reden?: string;
   melding?: string;
+  controleMelding?: string;
   gewijzigdeChauffeurs?: number;
   meldingUitgesteld?: boolean;
   meldingNaMinuten?: number;
@@ -25,6 +26,10 @@ const OPGESLAGEN = 'Dienstoverzicht opgeslagen.';
 
 export const dienstoverzichtToast = (planning: PlanningNaDienstoverzicht): DienstoverzichtToast => {
   const status = planning?.status;
+  if (planning?.controleMelding && (status === 'bijgewerkt' || status === 'ongewijzigd')) {
+    const stand = status === 'bijgewerkt' ? 'Roosters bijgewerkt.' : 'Roosters ongewijzigd.';
+    return { tekst: `${OPGESLAGEN} ${stand} ${planning.controleMelding}`, toon: 'info', naarRoosters: false };
+  }
   if (status === 'bijgewerkt') {
     const aantal = Number(planning?.gewijzigdeChauffeurs) || 0;
     if (aantal === 0) return { tekst: `${OPGESLAGEN} Planning bijgewerkt, voor geen enkele chauffeur wijzigt het rooster.`, toon: 'success', naarRoosters: false };

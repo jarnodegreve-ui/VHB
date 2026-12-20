@@ -1,5 +1,5 @@
-import type { AppUser, PlanningCodeRecord, PlanningMatrixRow, ServiceRecord, ShiftRecord } from "../types.js";
-import { sortedNameToken, toLookupToken } from "../helpers.js";
+import type { AppUser, CodeOpdracht, PlanningCodeRecord, PlanningMatrixRow, ServiceRecord, ShiftRecord } from "../types.js";
+import { isTakeoverCode, sortedNameToken, toLookupToken } from "../helpers.js";
 import { dienstenOpDag } from "../../../shared/dienstregeling.js";
 import { dagtypeVanDag, tijdenOpDag, type DagtypeKalender } from "../../../shared/dagtype.js";
 import { getServicesPerVersie, laadDagtypeKalender } from "./diensten.js";
@@ -100,6 +100,16 @@ export const bouwPlanningUitMatrix = ({ rows, users, services, planningCodes, ve
   const servicesOpDag = (datum: string): Map<string, ServiceRecord> => diensten.index(datum);
   const planningCodesByCode = new Map(planningCodes.map((code): [string, PlanningCodeRecord] => [toLookupToken(code.code), code]));
 
+  // Gebruik voor de ruilcontrole exact dezelfde namen, codes en dagversie
+  // als bij het opbouwen van de uren. Een dienst met ontbrekende tijden
+  // blijft een dienst uit het overzicht, ook als er een gelijknamige code is.
+  const isCodeDienst = (line: unknown, date: string) => {
+    const code = String(line ?? "");
+    const token = toLookupToken(code);
+    return !!token && !isTakeoverCode(code) && planningCodesByCode.get(token)?.category === "service"
+      && !servicesOpDag(date).has(token);
+  };
+  const codeOpdrachten: CodeOpdracht[] = [];
   const generatedShifts: ShiftRecord[] = [];
   const unknownCodes = new Set<string>();
   const unmatchedDrivers = new Set<string>();
@@ -108,6 +118,8 @@ export const bouwPlanningUitMatrix = ({ rows, users, services, planningCodes, ve
   // voorheen telden die als "matched" maar produceerden 0 planning-rijen.
   // Dit is precies de silent gap waar het Yves-incident door ontstond.
   const servicesWithoutSegments = new Set<string>();
+  const onduidelijk = new Set<string>();
+  let ontbrekendOverzicht = false;
   // Per-chauffeur counters voor de preview-breakdown.
   const perDriver = new Map<
     string,
@@ -200,6 +212,12 @@ export const bouwPlanningUitMatrix = ({ rows, users, services, planningCodes, ve
 
       const matchedCode = planningCodesByCode.get(normalizedCode);
       if (matchedCode) {
+        if (isCodeDienst(rawCode, row.source_date)) {
+          codeOpdrachten.push({ sleutel: "code:" + codeOpdrachten.length, date: row.source_date, driverId: driver.id, line: rawCode });
+          if (!servicesByNumber.size) ontbrekendOverzicht = true;
+        } else if (matchedCode.category === "unknown" && normalizedCode && !isTakeoverCode(rawCode)) {
+          onduidelijk.add(rawCode);
+        }
         if (!matchedCode.isDayOff && !matchedCode.countsAsShift) {
           skippedAbsences += 1;
         }
@@ -217,9 +235,20 @@ export const bouwPlanningUitMatrix = ({ rows, users, services, planningCodes, ve
     return left.localeCompare(right);
   });
 
+  // De planner moet dit ook zien bij een heropbouw zonder gewijzigde tijden.
+  // Een ontbrekend uur bewijst op zichzelf geen tweede toewijzing.
+  const controleMelding = [
+    servicesWithoutSegments.size && "Controleer de diensten zonder geldige uren in het Dienstoverzicht (" + [...servicesWithoutSegments].sort().join(", ") + ").",
+    onduidelijk.size && "Controleer de categorie in Planningscodes (" + [...onduidelijk].sort().join(", ") + ").",
+    ontbrekendOverzicht && "Het dienstoverzicht is leeg voor een dag met codediensten. Controleer de geldende dienstregeling.",
+  ].filter(Boolean).join(" ");
+
   return {
     shifts: generatedShifts,
+    // Interne invoer voor de controle. Alleen shifts worden roosterregels.
+    codeStand: { opdrachten: codeOpdrachten, dagen: new Set(rows.map(r => r.source_date)), isCodeDienst },
     summary: {
+      ...(controleMelding ? { controleMelding } : {}),
       importedDays: rows.length,
       generatedShifts: generatedShifts.length,
       matchedServices,

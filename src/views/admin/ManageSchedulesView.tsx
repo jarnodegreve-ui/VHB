@@ -150,10 +150,12 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     retainedDays: number;
     unknownCodes: string[];
     unmatchedDrivers: string[];
+    verlofBijCodediensten: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string }>;
     verlofConflicts: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string; leaveStart: string; leaveEnd: string }>;
     /** Diensten op ziek gemelde chauffeurs — informatief, blokkeert niet:
      *  ziekte is onvoorzien en de herverdeel-flow vangt dit na de import op. */
     ziekteDiensten: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string; leaveStart: string; leaveEnd: string }>;
+    controleMelding?: string;
     servicesWithoutSegments: string[];
     perDriver: Array<{
       driverName: string;
@@ -184,6 +186,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     planPeriode: { van: string; tot: string };
   }>(null);
   const dubbelIngepland = !!matrixPreview?.dienstConflicten.length;
+  const nakijken = !!(matrixPreview?.controleMelding || matrixPreview?.servicesWithoutSegments.length
+    || matrixPreview?.ruilenNietToepasbaar.length || matrixPreview?.verlofBijCodediensten.length || matrixPreview?.ziekteDiensten.length);
   const matrixPreviewHasIssues = !!matrixPreview && (dubbelIngepland || matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0 || matrixPreview.verlofConflicts.length > 0);
 
   // Wijzigingen sinds laatste matrix-import (in-app verlof + dienstruil
@@ -290,8 +294,10 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     retainedDays: data.retainedDays || 0,
     unknownCodes: Array.isArray(data.unknownCodes) ? data.unknownCodes : [],
     unmatchedDrivers: Array.isArray(data.unmatchedDrivers) ? data.unmatchedDrivers : [],
+    verlofBijCodediensten: Array.isArray(data.verlofBijCodediensten) ? data.verlofBijCodediensten : [],
     verlofConflicts: Array.isArray(data.verlofConflicts) ? data.verlofConflicts : [],
     ziekteDiensten: Array.isArray(data.ziekteDiensten) ? data.ziekteDiensten : [],
+    controleMelding: typeof data.controleMelding === 'string' ? data.controleMelding : undefined,
     servicesWithoutSegments: Array.isArray(data.servicesWithoutSegments) ? data.servicesWithoutSegments : [],
     perDriver: Array.isArray(data.perDriver) ? data.perDriver : [],
     parserWaarschuwingen: Array.isArray(data.parserWaarschuwingen) ? data.parserWaarschuwingen : [],
@@ -485,8 +491,14 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         : '';
       notify(
         `Matrixplanning geïmporteerd: ${data.importedDays || 0} dagen${periode}, ${data.generatedShifts || 0} roosterregels opgebouwd${syncNotes.length ? `, ${syncNotes.join(', ')}` : ''}.`,
-        'success'
+        data.controleMelding || data.ruilenNietToepasbaar?.length || data.verlofBijCodediensten?.length ? 'info' : 'success'
       );
+      if (data.controleMelding) notify(data.controleMelding, 'info');
+      if (data.verlofBijCodediensten?.length) {
+        const eerste = data.verlofBijCodediensten[0];
+        const meer = data.verlofBijCodediensten.length - 1;
+        notify(`Gepland verlof bij ${eerste.driverName} op ${formatDatumDMJ(eerste.date)} voor ${eerste.serviceNumber}.${meer ? ` Nog ${meer} te controleren.` : ''} Controleer de verdeling.`, 'info');
+      }
       // De gemiste ruilen nog eens bij naam na het importeren: het voorbeeld
       // toonde ze al, het log draagt ze ook, maar wie doorklikte ziet zo
       // meteen wie vandaag een dienst van de verkeerde persoon heeft (06-11).
@@ -582,7 +594,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         if (Array.isArray(data.unmatchedDrivers) && data.unmatchedDrivers.length > 0) {
           syncNotes.push(`${data.unmatchedDrivers.length} niet-gematchte chauffeur${data.unmatchedDrivers.length === 1 ? '' : 's'}`);
         }
-        notify(`Planning opnieuw opgebouwd: ${data.generatedShifts || 0} roosterregels${syncNotes.length ? `, ${syncNotes.join(', ')}` : ''}.`, 'success');
+        notify(`Planning opnieuw opgebouwd: ${data.generatedShifts || 0} roosterregels${syncNotes.length ? `, ${syncNotes.join(', ')}` : ''}.`, data.controleMelding ? 'info' : 'success');
+        if (data.controleMelding) notify(data.controleMelding, 'info');
         await onMatrixImported();
       } else {
         meldSchrijffout('Synchronisatie', { status: response.status, message: data.error });
@@ -1031,18 +1044,19 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
               />
 
               <div ref={voorbeeldInhoud} className="p-6 md:p-7 space-y-6 overflow-y-auto flex-1">
-                <Card tone={matrixPreviewHasIssues ? 'danger' : 'success'} padding="sm" className="flex items-start gap-3">
-                  <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', matrixPreviewHasIssues ? 'bg-red-500' : 'bg-emerald-500')} />
+                <Card tone={matrixPreviewHasIssues ? 'danger' : nakijken ? 'warning' : 'success'} padding="sm" className="flex items-start gap-3">
+                  <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', matrixPreviewHasIssues ? 'bg-red-500' : nakijken ? 'bg-amber-500' : 'bg-emerald-500')} />
                   <div className="min-w-0 flex-1">
-                    <p className={cn('text-sm font-semibold', matrixPreviewHasIssues ? 'text-red-700' : 'text-emerald-700')}>
-                      {matrixPreviewHasIssues ? 'Import geblokkeerd' : 'Klaar voor import'}
+                    <p className={cn('text-sm font-semibold', matrixPreviewHasIssues ? 'text-red-700' : nakijken ? 'text-amber-800' : 'text-emerald-700')}>
+                      {matrixPreviewHasIssues ? 'Import geblokkeerd' : nakijken ? 'Controle nodig vóór import' : 'Klaar voor import'}
                     </p>
-                    <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : 'text-emerald-800')}>
+                    <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : nakijken ? 'text-amber-900' : 'text-emerald-800')}>
                       {dubbelIngepland
                         ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Een gesplitste dienst met hetzelfde nummer mag.'
                         : matrixPreviewHasIssues
                         ? 'Los eerst de onbekende codes, niet-gematchte chauffeurs of verlofconflicten op (planningscodes toevoegen, naam corrigeren, Excel aanpassen of verlof annuleren).'
-                        : `Geen onbekende codes, niet-gematchte chauffeurs of verlofconflicten.${matrixPreview.ruilenNietToepasbaar.length > 0 ? ` Wel ${matrixPreview.ruilenNietToepasbaar.length === 1 ? 'een doorgevoerde ruil die' : `${matrixPreview.ruilenNietToepasbaar.length} doorgevoerde ruilen die`} niet in deze Excel ${matrixPreview.ruilenNietToepasbaar.length === 1 ? 'past' : 'passen'}, zie de waarschuwing hieronder.` : ''}`}
+                        : nakijken ? 'Bekijk de waarschuwingen en controleer de toewijzingen voordat je de periode vervangt.'
+                        : 'Geen onbekende codes, niet-gematchte chauffeurs of verlofconflicten.'}
                     </p>
                     {dubbelIngepland && (
                       <ImportDienstconflicten
@@ -1050,9 +1064,21 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                         conflicten={matrixPreview.dienstConflicten}
                       />
                     )}
-                    <p className="mt-2 text-body-sm text-slate-700">De controle op dubbele diensten telt alleen diensten met uren. Kijk opdrachten zonder uren en hun ruilen apart na, ook voor schoolritten, bureau en garage.</p>
+                    {matrixPreview.controleMelding && <p className="mt-2 text-body-sm text-amber-900">{matrixPreview.controleMelding}</p>}
+                    <p className="mt-2 text-body-sm text-slate-700">Ook schoolritten, bureau en garage tellen mee als ze als dienst zijn ingesteld. Controleer ontbrekende uren apart.</p>
                   </div>
                 </Card>
+
+                {matrixPreview.verlofBijCodediensten.length > 0 && (
+                  <InklapSectie title="Gepland verlof bij een codedienst" aantal={matrixPreview.verlofBijCodediensten.length} tone="amber" defaultOpen>
+                    <p className="text-sm text-amber-900">Dit verlof houdt de import niet tegen. Controleer wie deze opdrachten uitvoert.</p>
+                    <ul className="mt-2 space-y-1 text-sm text-amber-900">
+                      {matrixPreview.verlofBijCodediensten.map(c => (
+                        <li key={c.driverId + ':' + c.date + ':' + c.serviceNumber}>{c.driverName} · {formatDatumDMJ(c.date)} · {c.serviceNumber}</li>
+                      ))}
+                    </ul>
+                  </InklapSectie>
+                )}
 
                 {matrixPreview.verlofConflicts.length > 0 && (
                   <Card tone="danger" padding="sm">
@@ -1435,7 +1461,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                 {matrixPreview.servicesWithoutSegments.length > 0 && (
                   <InklapSectie title="Services zonder geldige uren" aantal={matrixPreview.servicesWithoutSegments.length} tone="amber" defaultOpen>
                     <p className="text-sm font-medium text-amber-900">
-                      {matrixPreview.servicesWithoutSegments.length} service{matrixPreview.servicesWithoutSegments.length === 1 ? '' : 's'} word{matrixPreview.servicesWithoutSegments.length === 1 ? 't' : 'en'} in de Excel toegewezen, maar heb{matrixPreview.servicesWithoutSegments.length === 1 ? 't' : 'ben'} geen valid HH:MM-segmenten in de dienstoverzicht-tabel. Voor deze dagen wordt géén shift opgebouwd, vul de uren aan via Dienstoverzicht.
+                      Voor deze nummers ontbreken geldige uren. Er komen geen tijdregels in het rooster. Vul de uren aan in het Dienstoverzicht en controleer de ruilen van deze diensten.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {matrixPreview.servicesWithoutSegments.map((code) => (
@@ -1532,5 +1558,3 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     </PageShell>
   );
 }
-
-
