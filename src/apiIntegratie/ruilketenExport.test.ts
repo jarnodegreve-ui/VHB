@@ -90,6 +90,13 @@ async function verwerk(stap: 'preview' | 'import', xlsxBase64: string, tot: stri
   return res.json;
 }
 
+async function voorbeeldMetConflict(xlsxBase64: string) {
+  const res = await api('POST', '/api/planning-matrix/preview', { token, body: { xlsxBase64, periode: { van: dag, tot: dag } } });
+  expect(res.status).toBe(200);
+  expect(res.json.dienstConflicten).toHaveLength(1);
+  return res.json;
+}
+
 async function exporteer() {
   const res = await fetch(baseUrl + maand + '&format=xlsx', {
     headers: { Authorization: 'Bearer ' + token, 'X-Device-Token': 'dev-ok' },
@@ -330,12 +337,13 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
     expect(vb.codeWijzigingen).toEqual([{ dag: morgen, code: 'EEK6', nu: [], straks: [namen[0]] }]);
   });
 
-  it('gebruikt de bordverdeling als gever en ontvanger allebei dezelfde code in Excel hebben', async () => {
-    mem.swaps = [school];
+  it('behoudt het oude maandbord met twee keer EEK6 maar blokkeert dezelfde Excel na de ruil', async () => {
     const xlsx = bestand([dagrij('EEK6', 'EEK6')]);
-    const vb = await verwerk('preview', xlsx, dag);
-    expect(vb.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [], straks: [namen[0], namen[1]] }]);
     await verwerk('import', xlsx, dag);
+    mem.swaps = [school];
+    const vb = await voorbeeldMetConflict(xlsx);
+    expect(vb.dienstConflicten[0].dubbeleSchoolritten).toEqual([{ dienst: 'EEK6', kolommen: namen.slice(0, 2) }]);
+    expect(vb.codeWijzigingen).toBeNull();
     const bord = (await api('GET', maand, { token })).json.cells;
     expect(ids.slice(0, 2).map(id => bord[id][dag].code)).toEqual(['EEK6', 'EEK6']);
     const minder = await verwerk('preview', bestand([dagrij('EEK6', 'vrij')]), dag);
@@ -367,6 +375,11 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
 });
 
 describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () => {
+  const garage = { ...school, shiftLine: 'GAR' };
+  beforeEach(() => {
+    mem.planningCodes.push({ ...mem.planningCodes[1], code: 'GAR', description: 'Garage' });
+  });
+
   const afwezig = (userId: string, type: string, date = dag) => ({
     id: userId + type + date, userId, type, status: 'approved', startDate: date, endDate: date,
   });
@@ -376,28 +389,37 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
 
   it.each(['approved', 'pending', 'completed'].flatMap(status =>
     ['ziekte', 'betaald_verlof', 'klein_verlet'].flatMap(type =>
-      ids.slice(0, 2).map(userId => ({ status, type, userId })))))
-  ('volgt de cel van $userId bij twee keer EEK6, $type en een overname met status $status', async ({ status, type, userId }) => {
-    mem.swaps = [{ ...school, status }];
+      ids.slice(0, 2).flatMap(userId => ['GAR', 'EEK6'].map(code => ({ status, type, userId, code }))))))
+  ('volgt de cel van $userId bij twee keer $code, $type en een overname met status $status', async ({ status, type, userId, code }) => {
+    mem.swaps = [{ ...school, status, shiftLine: code }];
     mem.leave = [afwezig(userId, type)];
-    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
-    const vb = await verwerk('preview', invoer, dag);
-    expect(vb.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [], straks: namen.slice(0, 2) }]);
+    const invoer = bestand([dagrij(code, code)]);
+    const blokkeer = code === 'EEK6' && status !== 'pending';
+    const vb = blokkeer ? await voorbeeldMetConflict(invoer) : await verwerk('preview', invoer, dag);
+    expect(vb.codeWijzigingen).toEqual(blokkeer ? null : [{ dag, code, nu: [], straks: namen.slice(0, 2) }]);
     expect(vb.verlofConflicts).toEqual([]);
     const melding = { driverId: userId, driverName: namen[ids.indexOf(userId)], date: dag,
-      serviceNumber: 'EEK6', leaveStart: dag, leaveEnd: dag };
+      serviceNumber: code, leaveStart: dag, leaveEnd: dag };
     expect(waarschuwingen(vb)).toEqual(type === 'ziekte'
       ? { ziekte: [melding], verlof: [] } : { ziekte: [], verlof: [melding] });
+    if (blokkeer) {
+      const res = await api('POST', '/api/planning-matrix/import', { token, body: { xlsxBase64: invoer } });
+      expect(res.status).toBe(400);
+      expect(res.json.dienstConflicten[0].dubbeleSchoolritten).toHaveLength(1);
+      expect(waarschuwingen(res.json)).toEqual(waarschuwingen(vb));
+      expect(mem.planningMatrix).toEqual([]);
+      return;
+    }
     const resultaat = await verwerk('import', invoer, dag);
     expect(waarschuwingen(resultaat)).toEqual(waarschuwingen(vb));
     const bord = (await api('GET', maand, { token })).json.cells;
-    expect(bord[userId][dag].hiddenService).toBe('EEK6');
+    expect(bord[userId][dag].hiddenService).toBe(code);
   });
 
   it('houdt beide lijsten volledig bij ziekte tijdens verlof, ook zonder wijziging bij herimport', async () => {
-    mem.swaps = [school];
+    mem.swaps = [garage];
     mem.leave = ids.slice(0, 2).flatMap(id => [afwezig(id, 'ziekte'), afwezig(id, 'betaald_verlof')]);
-    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const invoer = bestand([dagrij('GAR', 'GAR')]);
     const vb = await verwerk('preview', invoer, dag);
     const houders = vb.codeWijzigingen[0].straks;
     expect(houders).toEqual(namen.slice(0, 2));
@@ -406,7 +428,7 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
     }
     expect(waarschuwingen(await verwerk('import', invoer, dag))).toEqual(waarschuwingen(vb));
     const bord = (await api('GET', maand, { token })).json.cells;
-    for (const id of ids.slice(0, 2)) expect(bord[id][dag]).toMatchObject({ hiddenService: 'EEK6', code: 'ziek' });
+    for (const id of ids.slice(0, 2)) expect(bord[id][dag]).toMatchObject({ hiddenService: 'GAR', code: 'ziek' });
     const opnieuw = await verwerk('preview', invoer, dag);
     expect(opnieuw.codeWijzigingen).toEqual([]);
     expect(waarschuwingen(opnieuw)).toEqual(waarschuwingen(vb));
@@ -437,10 +459,10 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
   });
 
   it('toont de waarschuwingen ook als de oude matrix niet te vergelijken is', async () => {
-    mem.planningMatrix = [{ source_date: dag, assignments: { Onbekend: 'EEK6' } }];
-    mem.swaps = [school];
+    mem.planningMatrix = [{ source_date: dag, assignments: { Onbekend: 'GAR' } }];
+    mem.swaps = [garage];
     mem.leave = [afwezig(ids[0], 'betaald_verlof')];
-    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const invoer = bestand([dagrij('GAR', 'GAR')]);
     const vb = await verwerk('preview', invoer, dag);
     expect(vb.codeWijzigingen).toBeNull();
     expect(vb.verlofBijCodediensten).toMatchObject([{ driverId: ids[0] }]);
@@ -449,7 +471,6 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
 
   it('houdt de waarschuwingen binnen de geselecteerde periode en volgt een tegenruil over de maandgrens', async () => {
     const februari = '2027-02-01';
-    mem.planningCodes.push({ ...mem.planningCodes[1], code: 'gar' });
     mem.swaps = [{ ...school, swapType: 'ruil', returnCode: 'GAR', returnDate: februari }];
     mem.leave = [afwezig(ids[1], 'ziekte'), afwezig(ids[0], 'ziekte', februari),
       { ...afwezig(ids[0], 'klein_verlet', februari), status: 'pending' }];
@@ -466,10 +487,10 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
   });
 
   it('houdt ziekte en verlof bij de planner, ook wanneer beide chauffeurs dezelfde codedienst hebben', async () => {
-    mem.swaps = [school];
+    mem.swaps = [garage];
     mem.leave = [afwezig(ids[0], 'ziekte'), afwezig(ids[1], 'klein_verlet')];
     const voor = structuredClone([mem.swaps, mem.leave]);
-    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const invoer = bestand([dagrij('GAR', 'GAR')]);
     const diensten = mem.servicesLezingen;
     for (const stap of ['preview', 'import'] as const) {
       expect(waarschuwingen(await verwerk(stap, invoer, dag))).toMatchObject({
