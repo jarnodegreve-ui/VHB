@@ -332,7 +332,16 @@ describe('planning automatisch bijwerken na het dienstoverzicht', () => {
       { id: 's-goed', shiftId: 'x', requesterId: '3', targetDriverId: '4', status: 'approved', reason: '', createdAt: '2026-06-20T08:00:00', decidedAt: '2026-06-21T08:00:00', swapType: 'overname', shiftDate: '2026-07-08', shiftLine: '12' },
       { id: 's-klaar', shiftId: 'y', requesterId: '4', targetDriverId: '3', status: 'completed', reason: '', createdAt: '2026-06-22T08:00:00', decidedAt: '2026-06-23T08:00:00', swapType: 'overname', shiftDate: '2026-07-01', shiftLine: '14' },
     ];
-    await api('POST', '/api/planning/sync-from-matrix', { token: 'tok-admin' });
+    // Als overname zou A op 01/07 zowel 12 als 14 krijgen. De geldige
+    // handmatige wissel geeft 12 in ruil voor 14.
+    const voor = structuredClone(mem.planning);
+    const dubbel = await api('POST', '/api/planning/sync-from-matrix', { token: 'tok-admin' });
+    expect(dubbel.status).toBe(400);
+    expect(dubbel.json.error).toContain('01/07/2026');
+    expect(mem.planning).toEqual(voor);
+    mem.swaps[1] = { ...mem.swaps[1], swapType: 'ruil', returnDate: '2026-07-01', returnCode: '12' };
+    const geldig = await api('POST', '/api/planning/sync-from-matrix', { token: 'tok-admin' });
+    expect(geldig.status).toBe(200);
     mem.pushesSent = [];
     mem.appSettings = {};
     expect(mem.planning.find((p: any) => p.date === '2026-07-08' && String(p.line) === '12').driverId).toBe('4');
@@ -346,7 +355,7 @@ describe('planning automatisch bijwerken na het dienstoverzicht', () => {
     // Nieuwe tijden, en de gewisselde diensten staan nog bij de overnemer.
     expect(mem.planning.find((p: any) => p.date === '2026-07-08' && String(p.line) === '12')).toMatchObject({ driverId: '4', startTime: '08:30' });
     expect(mem.planning.find((p: any) => p.date === '2026-07-01' && String(p.line) === '14')).toMatchObject({ driverId: '3', endTime: '18:30' });
-    expect(mem.planning.find((p: any) => p.date === '2026-07-01' && String(p.line) === '12')).toMatchObject({ driverId: '3', startTime: '08:30' });
+    expect(mem.planning.find((p: any) => p.date === '2026-07-01' && String(p.line) === '12')).toMatchObject({ driverId: '4', startTime: '08:30' });
   });
 
   it('de knop meldt alleen wie iets ziet veranderen, met de dagen en wat er nu staat (09-10, ronde 6)', async () => {

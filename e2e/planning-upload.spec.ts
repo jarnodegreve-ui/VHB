@@ -127,6 +127,32 @@ const PLAN = {
   totaal: { chauffeurs: 3, dagen: 4, erbij: 1, weg: 1, gewijzigd: 2 },
 };
 const GEEN_WIJZIGINGEN = { ...PLAN, chauffeurs: [], totaal: { chauffeurs: 0, dagen: 0, erbij: 0, weg: 0, gewijzigd: 0 } };
+
+for (const moment of ['voorbeeld', 'bevestiging']) {
+  test(`heropbouw bij dubbele dienst tijdens ${moment} toont de reden en trekt het plan in`, async ({ page }) => {
+    await openBeheerPlanning(page);
+    const fout = 'De roosters blijven ongewijzigd. Testchauffeur 04 zou op 16/09/2030 de diensten 2101, 2102 krijgen. Controleer de matrix en de ruilen.';
+    const verzoeken: string[] = [];
+    await page.route('**/api/planning/sync-from-matrix*', route => {
+      const droog = new URL(route.request().url()).searchParams.get('droog') === '1';
+      verzoeken.push(droog ? 'voorbeeld' : 'bevestiging');
+      if (droog && moment === 'bevestiging') {
+        return route.fulfill({ json: { droog: true, plan: { ...PLAN, ruilen: { toegepast: 1, nietToepasbaar: 0 } } } });
+      }
+      return route.fulfill({ status: 400, json: { blocked: true, error: fout, unknownCodes: [], unmatchedDrivers: [] } });
+    });
+    await page.getByRole('button', { name: 'Planning opnieuw opbouwen', exact: true }).click();
+    const dialoog = page.getByRole('dialog', { name: 'Planning opnieuw opbouwen' });
+    const bevestig = dialoog.getByRole('button', { name: 'Opnieuw opbouwen', exact: true });
+    if (moment === 'bevestiging') await bevestig.click();
+    await expect(dialoog.getByRole('alert')).toContainText(fout);
+    await expect(bevestig).toBeDisabled();
+    await expect(dialoog.getByText('Testchauffeur 01', { exact: true })).toHaveCount(0);
+    await dialoog.getByRole('button', { name: 'Annuleren' }).click();
+    await expect(dialoog).toHaveCount(0);
+    expect(verzoeken).toEqual(moment === 'voorbeeld' ? ['voorbeeld'] : ['voorbeeld', 'bevestiging']);
+  });
+}
 const planVan = (naam: string) => ({
   ...PLAN,
   chauffeurs: [{ id: naam, naam, dagen: [{ dag: '2030-09-16', was: [], wordt: [dienst('2101', '05:42', '13:10')], soort: 'erbij' }] }],

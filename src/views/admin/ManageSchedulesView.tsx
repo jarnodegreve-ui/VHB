@@ -33,6 +33,13 @@ import { MaandInput } from '../../components/MaandInput';
  *  de dagen die veranderen. */
 type ImportPlan = Pick<HeropbouwPlan, 'totaal' | 'chauffeurs'>;
 
+const geblokkeerdPlan = (data: { error?: unknown; unknownCodes?: unknown; unmatchedDrivers?: unknown }): HeropbouwPlanStand => ({
+  status: 'geblokkeerd',
+  melding: String(data.error ?? ''),
+  unknownCodes: Array.isArray(data.unknownCodes) ? data.unknownCodes : [],
+  unmatchedDrivers: Array.isArray(data.unmatchedDrivers) ? data.unmatchedDrivers : [],
+});
+
 const GEEN_CHAUFFEURS: HeropbouwPlanChauffeur[] = [];
 const ISO_DAG = /^\d{4}-\d{2}-\d{2}$/;
 const isTekstLijst = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -530,7 +537,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       if (response.ok && data?.plan) {
         setPlanStand({ status: 'klaar', plan: data.plan });
       } else if (response.status === 400 && data?.blocked) {
-        setPlanStand({ status: 'geblokkeerd', melding: String(data.error ?? ''), unknownCodes: Array.isArray(data.unknownCodes) ? data.unknownCodes : [], unmatchedDrivers: Array.isArray(data.unmatchedDrivers) ? data.unmatchedDrivers : [] });
+        setPlanStand(geblokkeerdPlan(data));
       } else {
         setPlanStand({ status: 'fout', melding: String(data?.error ?? `De server antwoordde met ${response.status}.`) });
       }
@@ -564,6 +571,9 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         throw Object.assign(new Error(''), { status: response.status });
       }
 
+      // Een ruil kan na het voorbeeld zijn goedgekeurd. Trek het oude plan
+      // dan in en houd de reden zichtbaar tot de gebruiker zelf sluit.
+      if (response.status === 400 && data?.blocked) return geblokkeerdPlan(data);
       if (data.success) {
         const syncNotes: string[] = [];
         if (Array.isArray(data.unknownCodes) && data.unknownCodes.length > 0) {
@@ -993,7 +1003,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
           bezig={isSyncing}
           onClose={() => { if (!isSyncing) setPlanStand(null); }}
           onOpnieuw={() => void openPlan()}
-          onBevestig={async () => { await handleSync(); setPlanStand(null); }}
+          onBevestig={async () => { setPlanStand((await handleSync()) ?? null); }}
         />
       ) : null}
 
