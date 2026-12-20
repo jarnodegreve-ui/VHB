@@ -6,10 +6,9 @@ import {
   type DagAfdrukken, gewijzigdeDagen, gewijzigdeDagenPerChauffeur, roosterAfdrukken, roosterDagAfdrukken, verstuurRoosterPushes,
 } from "./roosterMelding.js";
 import {
-  applySwapsToPlanningRows, buildPlanningFromMatrix, getAppSetting, getPlanningCodesData, getPlanningData, getPlanningVersion,
-  getServicesData, getSwapsData, getUsersData, logActivity, replacePlanningData, setAppSetting, summarizeTokens, swapRaaktBereik,
+  applySwapsToPlanningRows, buildPlanningFromMatrix, getAppSetting, getPlanningData, getPlanningVersion,
+  getSwapsData, getUsersData, logActivity, replacePlanningData, setAppSetting, summarizeTokens, swapRaaktBereik,
 } from "./storage.js";
-import { maakCodeDienstToets } from "./codeDienst.js";
 import { dienstconflictenNaRuilen } from "./eindplanning.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
 import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from "../../shared/ruilNietToepasbaar.js";
@@ -85,7 +84,7 @@ export type AutoHeropbouwUitkomst = HeropbouwUitkomst | { status: "mislukt"; mel
  *  weer weg (en moest de planner ze in Excel overtypen). Volgorde op
  *  decidedAt zodat een latere ruil op het resultaat van een eerdere werkt. */
 export const reapplyApprovedSwaps = async (
-  shifts: Array<{ date: string; line: string; driverId: string }>,
+  { shifts, codeStand }: Awaited<ReturnType<typeof buildPlanningFromMatrix>>,
   bereik?: { van: string | null; tot: string | null },
   bijVerplaatsing?: Parameters<typeof applySwapsToPlanningRows<SwapRecord>>[3],
 ) => {
@@ -106,10 +105,9 @@ export const reapplyApprovedSwaps = async (
   const relevant = bereik?.van && bereik?.tot
     ? approved.filter((sw) => swapRaaktBereik(sw, { van: bereik.van!, tot: bereik.tot! }))
     : approved;
-  // Code-diensten hebben geen rijen om te verhuizen; zonder deze toets telde
-  // elke wissel van een schoolrit bij elke import als "niet toepasbaar".
-  const [services, codes] = await Promise.all([getServicesData(), getPlanningCodesData()]);
-  const uit = applySwapsToPlanningRows(shifts, relevant, maakCodeDienstToets(services as any[], codes as any[]), bijVerplaatsing);
+  // De dagversie en de gecodeerde opdrachten komen uit dezelfde opbouw
+  // als de tijdregels. Ook een terugruil kan in een andere versie vallen.
+  const uit = applySwapsToPlanningRows(shifts, relevant, codeStand.isCodeDienst, bijVerplaatsing, codeStand);
   // De gemiste ruilen bij naam, zodat voorbeeld en log zeggen wie, welke
   // dienst, welke dag en bij wie de dienst dan wel staat (06-11: een
   // telling "(7 niet toepasbaar)" verborg een wissel die stil verloren ging).
@@ -368,7 +366,7 @@ export const heropbouwPlanning = async (
     // De replay wijzigt de houder ter plaatse. Bewaar net als bij de import
     // de oorspronkelijke verdeling van deze poging, ook bij een herlezing.
     const voorRuilen = shifts.map(({ id, date, line, driverId }) => ({ id, date, line, driverId }));
-    const reapplied = await reapplyApprovedSwaps(shifts);
+    const reapplied = await reapplyApprovedSwaps(generatedPlanning);
 
     // Zelfde vangrails als /import: zonder deze guard liet een naamswijziging
     // in gebruikersbeheer ("unmatched driver") hier stilletjes alle diensten
@@ -389,7 +387,9 @@ export const heropbouwPlanning = async (
 
     // Pas na de laatste overdracht. Een dubbel rooster kan ook exact dezelfde
     // houders hebben als het opgeslagen rooster en zo de toewijzingstoets passeren.
-    const conflicten = dienstconflictenNaRuilen({ voorRuilen, naRuilen: shifts });
+    const conflicten = dienstconflictenNaRuilen({
+      voorRuilen, naRuilen: shifts, codeOpdrachten: generatedPlanning.codeStand.opdrachten,
+    });
     if (conflicten.length > 0) {
       const namen = new Map((await getUsersData()).map(u => [String(u.id), u.name] as const));
       const details = (automatisch ? conflicten.slice(0, 1) : conflicten)
@@ -417,6 +417,7 @@ export const heropbouwPlanning = async (
         periode: { van: dagen[0] ?? null, tot: dagen[dagen.length - 1] ?? null },
         ruilen: { toegepast: reapplied.applied, nietToepasbaar: reapplied.skipped, lijst: reapplied.nietToepasbaar ?? [] },
       });
+      if (summary.controleMelding) plan.controleMelding = summary.controleMelding;
       return { status: "droog", plan };
     }
 
@@ -553,13 +554,14 @@ export const planningUitkomstVoorAntwoord = (uit: AutoHeropbouwUitkomst) => {
   if (uit.status === "bijgewerkt") {
     return {
       status: uit.status,
+      controleMelding: uit.summary.controleMelding,
       generatedShifts: uit.summary.generatedShifts,
       gewijzigdeChauffeurs: uit.gewijzigdeChauffeurs,
       meldingUitgesteld: uit.meldingUitgesteld,
       meldingNaMinuten: ROOSTER_MELDING_RUST_MINUTEN,
     };
   }
-  if (uit.status === "ongewijzigd") return { status: uit.status };
+  if (uit.status === "ongewijzigd") return { status: uit.status, controleMelding: uit.summary.controleMelding };
   if (uit.status === "geblokkeerd") {
     return { status: uit.status, reden: uit.reden, melding: uit.melding, unknownCodes: uit.unknownCodes, unmatchedDrivers: uit.unmatchedDrivers };
   }

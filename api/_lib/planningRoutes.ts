@@ -109,6 +109,20 @@ type VerlofConflict = {
   leaveStart: string; leaveEnd: string;
 };
 
+// Alleen gepland verlof bij tijdregels kan de import blokkeren. Bij een
+// codedienst telt de uiteindelijke ontvanger voor de waarschuwing.
+// Ziekte blijft zichtbaar voor beide soorten opdrachten.
+function waarschuwingenNaRuilen(
+  { shifts, codeStand }: Awaited<ReturnType<typeof buildPlanningFromMatrix>>,
+  gepland: Parameters<typeof verlofConflictsIn>[1], ziekte: Parameters<typeof verlofConflictsIn>[1],
+  naamVan: (id: string) => string,
+) {
+  return {
+    verlofBijCodediensten: verlofConflictsIn(codeStand.opdrachten, gepland, naamVan),
+    ziekteDiensten: verlofConflictsIn([...shifts, ...codeStand.opdrachten], ziekte, naamVan),
+  };
+}
+
 const verlofConflictKey = (c: VerlofConflict) => `${c.driverId}|${c.date}`;
 
 const verlofConflictsIn = (
@@ -117,6 +131,7 @@ const verlofConflictsIn = (
   naamVan: (id: string) => string,
 ): VerlofConflict[] => {
   const uit: VerlofConflict[] = [];
+  if (!approvedLeave.length) return uit;
   // Dedupe per (chauffeur, dag, dienst): een gesplitste dienst is meerdere
   // planning-rijen en telde als 2-3 "conflicten" voor wat één dienst is —
   // zelfde segmenten-zijn-geen-diensten-les als #389 (gevonden door de
@@ -739,7 +754,7 @@ export function mountPlanningRoutes(app: express.Express) {
       const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userNameForConflict);
 
       // Goedgekeurde ruilen opnieuw toepassen — de matrix kent ze niet.
-      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning.shifts, importedDates, userNameForConflict);
+      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userNameForConflict);
 
       // Alles ná de replay; het verschil komt dus uit een doorgevoerde ruil.
       // Dat onderscheid is belangrijk: zo'n conflict staat NIET in de Excel — de
@@ -752,7 +767,9 @@ export function mountPlanningRoutes(app: express.Express) {
       // Informatief, niet blokkerend: diensten die op een ziek gemelde chauffeur
       // staan. Na de import vangt de herverdeel-flow ze op (maandplanning,
       // dashboard, dekking).
-      const ziekteDiensten = verlofConflictsIn(generatedPlanning.shifts, ziekteLeaveForCheck, userNameForConflict);
+      const { verlofBijCodediensten, ziekteDiensten } = waarschuwingenNaRuilen(
+        generatedPlanning, blokkerendVerlof, ziekteLeaveForCheck, userNameForConflict,
+      );
 
       if (
         generatedPlanning.summary.unknownCodes.length > 0 ||
@@ -784,6 +801,7 @@ export function mountPlanningRoutes(app: express.Express) {
           dienstConflicten,
           matrixVerlofConflicts: matrixConflicts,
           ruilVerlofConflicts: replayConflicts,
+          verlofBijCodediensten,
           ziekteDiensten,
           blocked: true,
         });
@@ -870,8 +888,10 @@ export function mountPlanningRoutes(app: express.Express) {
         skippedAbsences: generatedPlanning.summary.skippedAbsences,
         unknownCodes: generatedPlanning.summary.unknownCodes,
         unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
+        controleMelding: generatedPlanning.summary.controleMelding,
         servicesWithoutSegments: generatedPlanning.summary.servicesWithoutSegments,
         perDriver: generatedPlanning.summary.perDriver,
+        verlofBijCodediensten,
         ziekteDiensten,
         parserWaarschuwingen,
         // Gemiste ruilen bij naam (06-11), voor de melding na het importeren;
@@ -1006,11 +1026,13 @@ export function mountPlanningRoutes(app: express.Express) {
       // onderscheid tussen conflicten uit de Excel en conflicten die pas door een
       // doorgevoerde ruil ontstaan.
       const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
-      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning.shifts, importedDates, userName);
+      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userName);
       const verlofConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
       const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
       const replayConflicts = verlofConflicts.filter((c) => !matrixKeys.has(verlofConflictKey(c)));
-      const ziekteDiensten = verlofConflictsIn(generatedPlanning.shifts, ziekteLeave, userName);
+      const { verlofBijCodediensten, ziekteDiensten } = waarschuwingenNaRuilen(
+        generatedPlanning, blokkerendVerlof, ziekteLeave, userName,
+      );
 
       // Het verschil per chauffeur per dag (ronde 6, punt 18): wat de import
       // voor wie verandert, vóór het schrijven. Geen tweede afleiding: `nieuw`
@@ -1142,9 +1164,11 @@ export function mountPlanningRoutes(app: express.Express) {
         dienstConflicten,
         matrixVerlofConflicts: matrixConflicts,
         ruilVerlofConflicts: replayConflicts,
+        verlofBijCodediensten,
         ziekteDiensten,
         unknownCodes: generatedPlanning.summary.unknownCodes,
         unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
+        controleMelding: generatedPlanning.summary.controleMelding,
         servicesWithoutSegments: generatedPlanning.summary.servicesWithoutSegments,
         perDriver: perDriverNaRuilen,
         // De import meldde de replay wél in de log, het voorbeeld verzweeg hem —

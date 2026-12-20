@@ -133,11 +133,165 @@ describe('één dienstnummer per dag bij een nieuwe Excel', () => {
     expect(res.json.dienstConflicten).toMatchObject([{ driverId: '3', diensten: ['2101', '2102'], ruilen: [] }]);
   });
 
-  it('meldt bij een schoolrit zonder uren geen bewezen tweede nummer', async () => {
-    mem.planningCodes.push({ code: 'school', category: 'service', countsAsShift: true, description: 'Schoolrit' });
-    const vb = await voorbeeld(bestand([rij('2101', 'school')]));
-    expect(vb.json.dienstConflicten).toEqual([]);
-    expect(vb.json.unknownCodes).toEqual([]);
+  describe('opdrachten zonder roosterregels', () => {
+    beforeEach(() => {
+      for (const code of ['school', 'bureau', 'garage']) {
+        mem.planningCodes.push({ code, category: 'service', countsAsShift: true, description: code });
+      }
+    });
+
+    it.each([
+      ['2101', 'school'], ['school', '2102'], ['bureau', 'garage'],
+    ])('weigert overname van %s door B die al %s heeft, ook buiten de preview', async (a, b) => {
+      mem.swaps[0].shiftLine = a;
+      const invoer = bestand([rij(a, b)]);
+      const voor = stand();
+      const vb = await voorbeeld(invoer);
+      expect(vb.json.unknownCodes).toEqual([]);
+      expect(vb.json.dienstConflicten).toHaveLength(1);
+      expect(vb.json.dienstConflicten[0]).toMatchObject({
+        driverId: '4', date: dag, diensten: expect.arrayContaining([a, b]),
+        ruilen: [{ id: 's1', dienst: a, van: 'Chauffeur A', naar: 'Chauffeur B' }],
+      });
+      expect(vb.json.plan).toBeNull();
+      const res = await importeer(invoer);
+      expect(res.status).toBe(400);
+      expect(res.json).toMatchObject({ blocked: true, dienstConflicten: vb.json.dienstConflicten });
+      expect(stand()).toEqual(voor);
+    });
+
+    it('geeft alleen de afgesproken tegenprestatie en bewaart geen fictieve uren', async () => {
+      mem.swaps[0] = { ...overname, swapType: 'ruil', returnDate: dag, returnCode: 'school' };
+      const invoer = bestand([rij('2101', 'school')]);
+      expect((await voorbeeld(invoer)).json.dienstConflicten).toEqual([]);
+      expect((await importeer(invoer)).status).toBe(200);
+      expect(mem.planning.filter(p => p.date === dag).map(p => [p.driverId, p.line]))
+        .toEqual([['4', '2101'], ['4', '2101']]);
+      expect(mem.planningMatrix.find(r => r.source_date === dag).assignments['Chauffeur B']).toBe('school');
+      expect((await importeer(bestand([rij('school', '2101')]))).status).toBe(200);
+    });
+
+    it('volgt de schoolrit via B naar C en herberekent na een wijziging', async () => {
+      mem.swaps[0] = { ...overname, shiftLine: 'SCHOOL', status: 'completed' };
+      mem.swaps.unshift({ ...overname, id: 's2', shiftLine: 'school', requesterId: '4', targetDriverId: '7', decidedAt: '2027-01-05T13:00:00Z' });
+      const invoer = bestand([rij('school', '2102', 'vrij')]);
+      expect((await voorbeeld(invoer)).json.dienstConflicten).toEqual([]);
+      const naarC = await voorbeeld(bestand([rij('school', '2102', 'garage')]));
+      expect(naarC.json.dienstConflicten).toMatchObject([{ driverId: '7', ruilen: [{ id: 's1' }, { id: 's2' }] }]);
+      mem.swaps[0].status = 'cancelled';
+      const voor = stand();
+      const res = await importeer(invoer);
+      expect(res.status).toBe(400);
+      expect(res.json.dienstConflicten).toMatchObject([{ driverId: '4', ruilen: [{ id: 's1' }] }]);
+      expect(stand()).toEqual(voor);
+    });
+
+    it('controleert de terugdag ook als alleen die dag geselecteerd is', async () => {
+      mem.swaps[0] = { ...overname, swapType: 'ruil', returnDate: volgende, returnCode: 'garage' };
+      const invoer = bestand([rij('2102', 'garage', 'vrij', volgende)]);
+      const res = await importeer(invoer);
+      expect(res.status).toBe(400);
+      expect(res.json.dienstConflicten).toMatchObject([{
+        driverId: '3', date: volgende, ruilen: [{ dienst: 'garage', van: 'Chauffeur B', naar: 'Chauffeur A' }],
+      }]);
+      expect((await importeer(bestand([rij('2101', 'vrij')]))).status).toBe(200);
+    });
+
+    it('telt alleen de gekozen terugdag met een codedienst, de heenrit ligt buiten het bestand', async () => {
+      mem.swaps[0] = { ...overname, swapType: 'ruil', returnDate: volgende, returnCode: 'school' };
+      const vb = await voorbeeld(bestand([rij('vrij', 'school', 'vrij', volgende)]));
+      expect(vb.json.dienstConflicten).toEqual([]);
+      expect(vb.json.reappliedSwaps).toMatchObject({ opBord: 1, skipped: 0, nietToepasbaar: [] });
+    });
+
+    it('waarschuwt bij ziekte en gepland verlof van de eindontvanger van een codedienst', async () => {
+      mem.swaps[0].shiftLine = 'school';
+      mem.leave = [{ id: 'l', userId: '4', startDate: dag, endDate: dag, status: 'approved', type: 'ziekte' }];
+      const invoer = bestand([rij('school', 'vrij', '2102')]);
+      const vb = await voorbeeld(invoer);
+      expect(vb.json.ziekteDiensten).toMatchObject([{ driverId: '4', serviceNumber: 'school' }]);
+      expect(vb.json.verlofConflicts).toEqual([]);
+      expect((await importeer(invoer)).status).toBe(200);
+      mem.leave[0].type = 'betaald_verlof';
+      const aanvragen = structuredClone([mem.swaps, mem.leave]);
+      const plan = await voorbeeld(invoer);
+      expect(plan.json.verlofBijCodediensten).toMatchObject([{ driverId: '4', serviceNumber: 'school', date: dag }]);
+      expect(plan.json.verlofConflicts).toEqual([]);
+      expect(plan.json.ziekteDiensten).toEqual([]);
+      const res = await importeer(invoer);
+      expect(res.status).toBe(200);
+      expect(res.json.verlofBijCodediensten).toEqual(plan.json.verlofBijCodediensten);
+      expect([mem.swaps, mem.leave]).toEqual(aanvragen);
+    });
+
+    it('waarschuwt voor GAR op gepland verlof, maar blokkeert een dubbele dienst of een tijdregel op verlof', async () => {
+      mem.planningCodes.push({ code: 'gar', category: 'service', countsAsShift: true, description: 'Garage' });
+      mem.leave = [{ id: 'l', userId: '4', startDate: dag, endDate: dag, status: 'approved', type: 'klein_verlet' }];
+      mem.swaps = [];
+      const garage = bestand([rij('vrij', 'GAR', '2102')]);
+      const vb = await voorbeeld(garage);
+      expect(vb.json.verlofConflicts).toEqual([]);
+      expect(vb.json.verlofBijCodediensten).toMatchObject([{ driverName: 'Chauffeur B', serviceNumber: 'GAR' }]);
+      expect((await importeer(garage)).status).toBe(200);
+      const voor = stand();
+      const tijd = await importeer(bestand([rij('vrij', '2101')]));
+      expect(tijd.status).toBe(400);
+      expect(tijd.json.verlofConflicts).toMatchObject([{ driverId: '4', serviceNumber: '2101' }]);
+      expect(stand()).toEqual(voor);
+      mem.swaps = [{ ...overname, shiftLine: 'bureau' }];
+      const dubbel = await importeer(bestand([rij('bureau', 'GAR', '2102')]));
+      expect(dubbel.status).toBe(400);
+      expect(dubbel.json.dienstConflicten).toMatchObject([{ driverId: '4', diensten: ['bureau', 'GAR'] }]);
+      expect(dubbel.json.verlofBijCodediensten).toHaveLength(2);
+    });
+
+    it('waarschuwt bij een derde zonder de schoolrit opnieuw toe te wijzen, ook op een dag zonder tijdregels', async () => {
+      const dagLater = '2030-08-03';
+      mem.swaps[0] = { ...overname, shiftDate: dagLater, shiftLine: 'school' };
+      const vb = await voorbeeld(bestand([rij('vrij', 'bureau', 'school', dagLater)]));
+      expect(vb.json.dienstConflicten).toEqual([]);
+      expect(vb.json.ruilenNietToepasbaar).toMatchObject([{ id: 's1', dienst: 'school', dienstBij: ['Chauffeur C'] }]);
+    });
+
+    it('laat een dag met onduidelijke categorie of leeg overzicht niet stil passeren', async () => {
+      mem.swaps = [];
+      mem.planningCodes.push({ code: 'xx', category: 'unknown', description: 'Nog te bepalen' });
+      const vb = await voorbeeld(bestand([rij('xx', 'school')]));
+      expect(vb.json.controleMelding).toContain('xx');
+      mem.services = [];
+      const leeg = await voorbeeld(bestand([rij('school', 'vrij')]));
+      expect(leeg.json.controleMelding).toMatch(/dienstoverzicht is leeg/i);
+    });
+
+    it('telt een doorgegeven code alleen bij de eindontvanger, ook als Excel die al toont', async () => {
+      mem.swaps[0].shiftLine = 'school';
+      mem.swaps.push({ ...overname, shiftLine: 'school', id: 's2', requesterId: '4', targetDriverId: '7', decidedAt: '2027-01-05T13:00:00Z' });
+      const vb = await voorbeeld(bestand([rij('2101', 'bureau', 'school')]));
+      expect(vb.json.dienstConflicten).toEqual([]);
+      expect(vb.json.ruilenNietToepasbaar).toEqual([]);
+      expect((await importeer(bestand([rij('2101', 'bureau', 'school')]))).status).toBe(200);
+    });
+
+    it('controleert ook twee kolommen van dezelfde chauffeur en sluit opleiding en vrij uit', async () => {
+      mem.swaps = [];
+      mem.planningCodes.push({ code: 'opleiding', category: 'training', countsAsShift: true, description: 'Training' });
+      const titels = [...kop.slice(0, 3), 'A Chauffeur', ...kop.slice(4)];
+      const vb = await voorbeeld(bestand([rij('school', 'garage')], titels));
+      expect(vb.json.dienstConflicten).toMatchObject([{ driverId: '3', diensten: ['school', 'garage'] }]);
+      const vrij = await voorbeeld(bestand([rij('school', 'opleiding')], titels));
+      expect(vrij.json.dienstConflicten).toEqual([]);
+    });
+
+    it('onderscheidt een dienst zonder geldige uren en dezelfde code als schoolrit vanaf morgen', async () => {
+      mem.dienstregelingen = [{ id: 'v1', geldigVanaf: '2026-01-01' }, { id: 'v2', geldigVanaf: volgende }];
+      mem.services.push({ id: 's', serviceNumber: 'school', startTime: '', endTime: '', dienstregelingId: 'v1' });
+      mem.services.push({ id: 't', serviceNumber: '2101', startTime: '07:00', endTime: '14:00', dienstregelingId: 'v2' });
+      mem.swaps = [dag, volgende].map(d => ({ ...overname, id: d, shiftDate: d, shiftLine: 'school' }));
+      const vb = await voorbeeld(bestand([rij('school', '2101'), rij('school', '2101', 'vrij', volgende)]));
+      expect(vb.json.servicesWithoutSegments).toEqual(['school']);
+      expect(vb.json.dienstConflicten).toMatchObject([{ date: volgende, driverId: '4' }]);
+      expect(vb.json.reappliedSwaps).toMatchObject({ opBord: 1, skipped: 1 });
+    });
   });
 
   it('beoordeelt ook een geselecteerde historische dag en laat andere periodes ongemoeid', async () => {

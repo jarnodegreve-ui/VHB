@@ -233,7 +233,7 @@ test('het voorbeeld toont per chauffeur de dagen die veranderen, de waarschuwing
   await expect(vak).toContainText(GRENS);
   // De bestaande waarschuwing en de knop staan er zoals altijd.
   await expect(venster(page).getByText('Doorgevoerde ruilen die niet in deze Excel passen')).toBeVisible();
-  await expect(venster(page).getByText('Klaar voor import')).toBeVisible();
+  await expect(venster(page).getByText('Controle nodig vóór import')).toBeVisible();
   await expect(importKnop(page)).toBeEnabled();
 });
 
@@ -296,6 +296,53 @@ const dubbel = {
   ruilen: [{ id: 's1', dienst: '2101', van: 'Chauffeur A', naar: 'Chauffeur B' }],
 };
 
+test('de schoolrit staat bij de ruil in de blokkade, ook zonder tijdregels', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const conflict = { ...dubbel, diensten: ['2102', 'EEK8'], ruilen: [{ ...dubbel.ruilen[0], dienst: 'EEK8' }] };
+  await voorbeeldMet(page, { ...VOORBEELD, dienstConflicten: [conflict], plan: null });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  const vak = venster(page).getByRole('region', { name: 'Dubbele diensten' });
+  await expect(vak).toContainText('Dienstnummers 2102, EEK8');
+  await expect(vak).toContainText('Ruil van EEK8 · Chauffeur A → Chauffeur B');
+  await expect(importKnopElk(page)).toBeDisabled();
+});
+
+test('gepland verlof bij GAR toont de details en laat importeren toe', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const verlofBijCodediensten = [{ driverId: '4', driverName: 'Chauffeur B', date: '2030-09-16', serviceNumber: 'GAR' }];
+  await voorbeeldMet(page, { ...VOORBEELD, verlofBijCodediensten, plan: PLAN });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(venster(page).getByText('Controle nodig vóór import')).toBeVisible();
+  await expect(venster(page).getByText('Chauffeur B · 16/09/2030 · GAR')).toBeVisible();
+  await expect(venster(page).getByText(/Gepland verlof bij een codedienst/)).toBeVisible();
+  await expect(importKnop(page)).toBeEnabled();
+});
+
+test('ontbrekende uren blijven een waarschuwing en geven geen groen oordeel', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const controleMelding = 'Controleer de diensten zonder geldige uren in het Dienstoverzicht (2102).';
+  await voorbeeldMet(page, { ...VOORBEELD, servicesWithoutSegments: ['2102'], controleMelding, plan: PLAN });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(venster(page).getByText('Controle nodig vóór import')).toBeVisible();
+  await expect(venster(page).getByText(controleMelding)).toBeVisible();
+  await expect(venster(page).getByText('Klaar voor import')).toHaveCount(0);
+  await expect(importKnop(page)).toBeEnabled();
+});
+
+test('heropbouw zonder gewijzigde regels blijft waarschuwen voor ontbrekende uren', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const controleMelding = 'Controleer de diensten zonder geldige uren in het Dienstoverzicht (2102).';
+  const plan = { ...GEEN_WIJZIGINGEN, controleMelding, ruilen: { toegepast: 0, nietToepasbaar: 0 } };
+  await page.route('**/api/planning/sync-from-matrix*', route => route.fulfill({ json: { droog: true, plan } }));
+  await page.getByRole('button', { name: 'Planning opnieuw opbouwen', exact: true }).click();
+  const dialoog = page.getByRole('dialog', { name: 'Planning opnieuw opbouwen' });
+  await expect(dialoog.getByText(controleMelding)).toBeVisible();
+  await expect(dialoog.getByText('Niets te doen')).toHaveCount(0);
+});
+
 test('dubbele diensten tonen de ruil en blokkeren alleen de betrokken periode', async ({ page }) => {
   await openBeheerPlanning(page);
   let aanvragen = 0;
@@ -321,7 +368,7 @@ test('dubbele diensten tonen de ruil en blokkeren alleen de betrokken periode', 
   await typDatum(veldVan(page), '2030-09-17');
   await expect(importKnop(page)).toBeEnabled();
   await expect(vak).toHaveCount(0);
-  await expect(venster(page).getByText(/De controle op dubbele diensten telt alleen/)).toBeVisible();
+  await expect(venster(page).getByText(/Ook schoolritten, bureau en garage tellen mee/)).toBeVisible();
   expect(aanvragen).toBe(0);
 });
 

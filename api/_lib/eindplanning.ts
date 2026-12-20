@@ -7,7 +7,7 @@ import { dienstOpBord, type BordCel } from '../../shared/bordBezetting.js';
 import { dienstenOpDag, type VersieMetDiensten } from '../../shared/dienstregeling.js';
 import { isTakeoverCode, nameIdIndex, sortedNameToken, toLookupToken } from './helpers.js';
 import type { applySwapsToPlanningRows } from './storage.js';
-import type { AppUser, PlanningCodeRecord, PlanningMatrixRow, ShiftRecord } from './types.js';
+import type { AppUser, CodeOpdracht, PlanningCodeRecord, PlanningMatrixRow, ShiftRecord } from './types.js';
 
 type Dienst = { serviceNumber: string };
 type Dag = { date: string; driverId: string };
@@ -23,7 +23,7 @@ type Controlepunt =
   | { soort: 'codedienst' | 'zonder-uren' | 'onbekende-code' | 'onbekende-chauffeur'; kolom: Kolom };
 
 export type ControleEindplanning = {
-  conflicten: (Dag & { diensten: string[]; delen: Deel[] })[];
+  conflicten: (Dag & { diensten: string[]; delen: Deel[]; codes?: CodeOpdracht[] })[];
   teControleren: (Controlepunt & { date: string; driverId: string | null })[];
   bordverschillen: (Dag & { rooster: string[]; bord: string | null })[];
 };
@@ -108,21 +108,21 @@ function leesRuilcodes(afwijkingen: Invoer['nietToepasbaar']) {
   return codes;
 }
 
-type Rooster = Pick<Invoer, 'voorRuilen' | 'naRuilen'>;
+type Rooster = Pick<Invoer, 'voorRuilen' | 'naRuilen'> & { codeOpdrachten?: readonly CodeOpdracht[] };
 
-/** Alleen de uiteindelijke tijdregels kunnen een conflict tussen twee
- * dienstnummers bewijzen. De uitgebreide analyse voegt de bronkolommen toe. */
+/** Tel per chauffeur en dienstdag de nummers na de laatste overdracht.
+ * Codediensten hebben geen uren en blijven buiten de lijst met delen. */
 function verdeelDiensten(invoer: Rooster, analyse?: {
   kolommen: Map<string, Kolom[]>;
   punten: ControleEindplanning['teControleren'];
 }) {
   const bron = new Map(invoer.voorRuilen.map(r => [r.id, r]));
-  const dagen = new Map<string, Dag & { diensten: Map<string, Deel[]> }>();
+  const dagen = new Map<string, Dag & { diensten: Map<string, Deel[]>; codes: CodeOpdracht[] }>();
   const dagVan = (date: string, driverId: string) => {
     const sleutel = dagSleutel(date, driverId);
     let dag = dagen.get(sleutel);
     if (!dag) {
-      dag = { date, driverId, diensten: new Map() };
+      dag = { date, driverId, diensten: new Map(), codes: [] };
       dagen.set(sleutel, dag);
     }
     return dag;
@@ -149,11 +149,20 @@ function verdeelDiensten(invoer: Rooster, analyse?: {
     diensten.set(nummer, delen);
   }
 
+  for (const code of invoer.codeOpdrachten ?? []) dagVan(code.date, code.driverId).codes.push(code);
+
   const conflicten: ControleEindplanning['conflicten'] = [];
-  for (const { date, driverId, diensten } of dagen.values()) {
-    if (diensten.size < 2) continue;
-    const nummers = Array.from(diensten.values(), delen => delen[0].line);
-    conflicten.push({ date, driverId, diensten: nummers, delen: [...diensten.values()].flat() });
+  for (const { date, driverId, diensten, codes } of dagen.values()) {
+    if (diensten.size + codes.length < 2) continue;
+    const nummers = new Map(Array.from(diensten, ([token, delen]) => [token, delen[0].line]));
+    for (const { line } of codes) {
+      const token = toLookupToken(line);
+      if (token && !nummers.has(token)) nummers.set(token, line);
+    }
+    if (nummers.size > 1) conflicten.push({
+      date, driverId, diensten: [...nummers.values()], delen: [...diensten.values()].flat(),
+      ...(codes.length ? { codes } : {}),
+    });
   }
   return { dagen, dagVan, conflicten };
 }

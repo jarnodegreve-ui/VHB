@@ -55,6 +55,39 @@ describe('heropbouw controleert de eindverdeling na de laatste ruil', () => {
     }
   });
 
+  it.each([['2101', 'school'], ['school', '2102']])('houdt de roosters intact bij overname van %s naast %s', async (a, b) => {
+    mem.planningCodes.push({ code: 'school', category: 'service', countsAsShift: true, description: 'Schoolrit' });
+    mem.planningMatrix = [rij(a, b)];
+    mem.swaps[0].shiftLine = a;
+    const voor = stand();
+    for (const droog of [true, false]) {
+      const res = await bouw(droog);
+      expect(res.status).toBe(400);
+      expect(res.json.error).toContain('Chauffeur B');
+      expect(res.json.error).toContain('school');
+      expect(res.json.plan).toBeUndefined();
+      expect(stand()).toEqual(voor);
+    }
+    const auto = await tijdenOpslaan();
+    expect(auto.json.planning).toMatchObject({ status: 'geblokkeerd', reden: 'dubbele-diensten' });
+    expect(auto.json.planning.melding).toContain('school');
+    expect(stand()).toEqual(voor);
+  });
+
+  it('waarschuwt ook zonder wijziging in tijdregels als een bekende dienst geen uren heeft', async () => {
+    mem.services.push({ id: 'm', serviceNumber: 'school', startTime: '', endTime: '' });
+    mem.planningCodes.push({ code: 'school', category: 'service', countsAsShift: true, description: 'Schoolrit' });
+    mem.planningMatrix = [rij('2101', 'school')];
+    const plan = await bouw(true);
+    expect(plan.json.plan.controleMelding).toMatch(/zonder geldige uren.+school/);
+    const handmatig = await bouw();
+    expect(handmatig.json.controleMelding).toBe(plan.json.plan.controleMelding);
+    const auto = await tijdenOpslaan();
+    expect(auto.json.planning.status).toBe('bijgewerkt');
+    expect(dienstoverzichtToast(auto.json.planning)).toMatchObject({ toon: 'info', tekst: expect.stringContaining('school') });
+    expect(mem.planning.map(p => p.line)).toEqual(['2101', '2101']);
+  });
+
   it('herberekent bij bevestigen als de aanvraag intussen is goedgekeurd', async () => {
     mem.swaps[0].status = 'accepted';
     expect((await bouw(true)).json.plan).toBeDefined();

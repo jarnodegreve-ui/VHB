@@ -28,6 +28,8 @@ export type HeropbouwPlanChauffeur = {
 };
 
 export type HeropbouwPlan = {
+  /** Ook bij ongewijzigde tijdregels kunnen opdrachten onbeoordeeld blijven. */
+  controleMelding?: string;
   /** Diensten die de heropbouw uit de matrix haalt, en over hoeveel dagen. */
   diensten: number;
   dagenInMatrix: number;

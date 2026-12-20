@@ -1,5 +1,5 @@
-import type { ShiftRecord, SwapRecord } from "../types.js";
-import { toDatabaseSwap, toPublicSwap } from "../helpers.js";
+import type { CodeOpdracht, ShiftRecord, SwapRecord } from "../types.js";
+import { toDatabaseSwap, toLookupToken, toPublicSwap } from "../helpers.js";
 import { IN_FILTER_MAX, inStukken, verwijderInStukken } from "./activiteit.js";
 import { paginatedFetch, requireDb } from "./basis.js";
 import { getPlanningGrens } from "./planning.js";
@@ -277,9 +277,13 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
   swaps: T[],
   /** Toets "is dit een code-dienst?" (api/_lib/codeDienst.ts). Zonder toets
    *  telt een ruil zonder rijen als overgeslagen, zoals voorheen. */
-  isCodeDienst?: (line: unknown) => boolean,
+  isCodeDienst?: (line: unknown, date: string) => boolean,
   /** Bij de import alleen de werkelijk verplaatste delen volgen, ook bij doorgeven. */
   bijVerplaatsing?: (regelId: string, ruil: T, van: string, naar: string, dienst: string) => void,
+  /** Nieuwe matrix, inclusief dagen met enkel codes. Verplaats alleen
+   * expliciet afgesproken opdrachten. De ontvanger geeft bij een overname
+   * nooit vanzelf zijn eigen opdracht af. */
+  codeStand?: { opdrachten: CodeOpdracht[]; dagen: ReadonlySet<string> },
 ): { applied: number; skipped: number; alVerwerkt: number; opBord: number; nietToepasbaar: Array<RuilReplayMismatch<T>> } => {
   let applied = 0;
   let skipped = 0;
@@ -296,6 +300,12 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
   // Elk been van elke ruil, in replayvolgorde, met of de dienst bij gever of
   // ontvanger gevonden werd. Na de lus getoetst op het eindbeeld (06-11).
   const benen: Array<{ ruil: T; been: 'aangeboden' | 'terug'; date: string; line: string; houder: string; volgnr: number; gevonden: boolean }> = [];
+  // De uren volgen de bestaande letterlijke vergelijking. Codediensten
+  // gebruiken dezelfde naamvergelijking als het bord.
+  const codesVan = (date: string, line: string) => {
+    const token = toLookupToken(line);
+    return codeStand?.opdrachten.filter(c => c.date === date && toLookupToken(c.line) === token) ?? [];
+  };
   swaps.forEach((swap, volgnr) => {
     const target = String(swap.targetDriverId ?? '');
     if (!swap.shiftDate || !swap.shiftLine || !target) {
@@ -308,6 +318,16 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
     let alBijOntvanger = false;
     const verhuis = (date: string, line: string, van: string, naar: string) => {
       let gevonden = false;
+      if (codeStand && isCodeDienst?.(line, date)) {
+        for (const code of codesVan(date, line)) {
+          if (code.driverId === van) {
+            code.driverId = naar;
+            bijVerplaatsing?.(code.sleutel, swap, van, naar, code.line);
+            gevonden = true;
+          } else if (code.driverId === naar) gevonden = true;
+        }
+        return gevonden;
+      }
       for (const row of rows) {
         if (row.date !== date || String(row.line) !== line) continue;
         if (String(row.driverId) === van) {
@@ -322,6 +342,7 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
       }
       return gevonden;
     };
+    const vanaf = benen.length;
     const aangeboden = verhuis(swap.shiftDate, String(swap.shiftLine), String(swap.requesterId), target);
     benen.push({ ruil: swap, been: 'aangeboden', date: String(swap.shiftDate), line: String(swap.shiftLine), houder: target, volgnr, gevonden: aangeboden });
     if (swapHasReturnShift(swap)) {
@@ -330,8 +351,12 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
     }
     if (touched) applied++;
     else if (alBijOntvanger) alVerwerkt++;
-    else if (isCodeDienst?.(swap.shiftLine) && (!swapHasReturnShift(swap) || isCodeDienst(swap.returnCode))) opBord++;
-    else skipped++;
+    else {
+      // Bij een deelimport kan alleen de terugdag in de matrix zitten.
+      const binnen = benen.slice(vanaf).filter(b => !codeStand || codeStand.dagen.has(b.date));
+      if (binnen.length && binnen.every(b => isCodeDienst?.(b.line, b.date) && (!codeStand || b.gevonden))) opBord++;
+      else skipped++;
+    }
   });
   // Welke benen spreken ná deze opbouw de ruil tegen? Per been, niet per
   // ruil: bij een 1-op-1 kan het ene been terugkomen en het andere niet, en
@@ -339,24 +364,26 @@ export const applySwapsToPlanningRows = <T extends SwapCarryFields>(
   // Een been telt alleen als:
   //  - de dienst bij gever noch ontvanger gevonden werd (gevonden = verhuisd
   //    of al bij de ontvanger; dan heeft de houder hem),
-  //  - het geen code-dienst is (die heeft nooit rijen, het bord legt de ruil
-  //    erover),
-  //  - de dag in de rijen voorkomt (een dag zonder rijen is niet
-  //    geïmporteerd, bv. een gat tussen twee perioden),
+  //  - de dag in de selectie voorkomt, ook een dag met alleen codes
+  //    (zonder matrix is alleen de aanwezigheid van rijen bekend),
   //  - geen latere ruil dezelfde dienst op dezelfde dag raakt (een ketting
   //    A→B, daarna B→C of C→B: de laatste schakel beslist),
   //  - en de houder de dienst in het eindbeeld niet heeft.
-  const dagenMetRijen = new Set(rows.map((r) => String(r.date ?? '')));
-  const heeft = (date: string, line: string, driverId: string) =>
-    rows.some((r) => r.date === date && String(r.line) === line && String(r.driverId) === driverId);
+  const geselecteerd = codeStand?.dagen ?? new Set(rows.map((r) => String(r.date ?? '')));
   const bijWie = (date: string, line: string) =>
     [...new Set(rows.filter((r) => r.date === date && String(r.line) === line).map((r) => String(r.driverId)))];
   const nietToepasbaar: Array<RuilReplayMismatch<T>> = [];
   for (const b of benen) {
-    if (b.gevonden || isCodeDienst?.(b.line) || !dagenMetRijen.has(b.date)) continue;
-    if (benen.some((o) => o.volgnr > b.volgnr && o.date === b.date && o.line === b.line)) continue;
-    if (heeft(b.date, b.line, b.houder)) continue;
-    nietToepasbaar.push({ ruil: b.ruil, been: b.been, dienstBij: bijWie(b.date, b.line) });
+    if (b.gevonden || !geselecteerd.has(b.date)) continue;
+    const code = isCodeDienst?.(b.line, b.date);
+    if (code && !codeStand) continue;
+    if (benen.some(o => o.volgnr > b.volgnr && o.date === b.date &&
+      (code ? toLookupToken(o.line) === toLookupToken(b.line) : o.line === b.line))) continue;
+    const dienstBij = code
+      ? [...new Set(codesVan(b.date, b.line).map(c => c.driverId))]
+      : bijWie(b.date, b.line);
+    if (dienstBij.includes(b.houder)) continue;
+    nietToepasbaar.push({ ruil: b.ruil, been: b.been, dienstBij });
   }
   return { applied, skipped, alVerwerkt, opBord, nietToepasbaar };
 };
