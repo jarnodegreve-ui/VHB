@@ -4,56 +4,70 @@ import { nameIdIndex, sortedNameToken, toLookupToken } from './helpers.js';
 import type { laadOpbouwBron } from './storage.js';
 import type { PlanningMatrixRow, SwapRecord } from './types.js';
 
-/** Codediensten worden niet als roosterregels opgeslagen. Vergelijk dus de
- * twee maandborden, met exact dezelfde dienstregeling en ruilen. De losse
- * importcontrole kan twee gelijke codes bij één ontvanger tellen terwijl
- * het bord beide chauffeurs toont. Afwezigheden bedekken een opdracht pas
- * na de verdeling en krijgen hun eigen waarschuwing in het voorbeeld. */
-export function berekenCodeWijzigingen({ bron, matrix, van, tot, swaps, straks, isCodeDienst }: {
+type BordBron = {
   bron: Awaited<ReturnType<typeof laadOpbouwBron>>;
+  swaps: SwapRecord[];
+  isCodeDienst: (code: unknown, dag: string) => boolean;
+};
+
+/** De toewijzingen na alle ruilen, vóór ziekte of verlof een cel bedekt.
+ * Ook bij een onleesbare kolom blijven de andere opdrachten bruikbaar voor
+ * waarschuwingen. Alleen de vergelijking van twee borden vereist volledigheid. */
+export function berekenCodeBord({ bron, swaps, isCodeDienst }: BordBron, rijen: PlanningMatrixRow[]) {
+  const ids = nameIdIndex(chauffeursVoorBord(bron.users));
+  const maanden = new Map<string, PlanningMatrixRow[]>();
+  const metCodedienst = new Set<string>();
+  const opdrachten: { date: string; driverId: string; line: string }[] = [];
+  let volledig = true;
+  for (const rij of rijen) {
+    const dag = rij.source_date;
+    const maand = dag.slice(0, 7);
+    if (!maanden.has(maand)) maanden.set(maand, []);
+    maanden.get(maand)!.push(rij);
+    for (const [houder, code] of Object.entries(rij.assignments)) {
+      if (!isCodeDienst(code, dag)) continue;
+      metCodedienst.add(maand);
+      if (!ids.has(toLookupToken(houder)) && !ids.has(sortedNameToken(houder))) volledig = false;
+    }
+  }
+  for (const [maand, rows] of maanden) {
+    // Een ruil verplaatst een bestaande opdracht. Een maand zonder
+    // codediensten hoeft ook bij een grote Excel geen bord op te bouwen.
+    if (!metCodedienst.has(maand)) continue;
+    const { cells } = berekenCelWaarheid(maand, { ...bron, rows, codes: bron.planningCodes, swaps, leave: [] });
+    for (const [driverId, dagen] of Object.entries(cells)) {
+      for (const [date, cel] of Object.entries(dagen)) {
+        if (cel.codeDienst && cel.kind === 'service') opdrachten.push({ date, driverId, line: cel.code });
+      }
+    }
+  }
+  // Het bord groepeert per chauffeur. De planner ziet de eerste dagen eerst.
+  opdrachten.sort((a, b) => a.date.localeCompare(b.date));
+  return { opdrachten, volledig };
+}
+
+/** Vergelijk het voorgestelde bord uit de importcontrole met het huidige
+ * bord over het hele vervangingsbereik, ook dagen die uit Excel verdwijnen. */
+export function berekenCodeWijzigingen({ matrix, van, tot, straks, ...invoer }: BordBron & {
   matrix: PlanningMatrixRow[];
   van: string;
   tot: string;
-  swaps: SwapRecord[];
-  straks: PlanningMatrixRow[];
-  isCodeDienst: (code: unknown, dag: string) => boolean;
+  straks: ReturnType<typeof berekenCodeBord>;
 }): ImportCodeWijziging[] | null {
-  const chauffeurs = chauffeursVoorBord(bron.users);
-  const naam = new Map(chauffeurs.map(c => [c.id, c.name]));
-  const ids = nameIdIndex(chauffeurs);
+  if (!straks.volledig) return null;
+  const nu = berekenCodeBord(invoer, matrix.filter(r => r.source_date >= van && r.source_date <= tot));
+  if (!nu.volledig) return null;
+  const naam = new Map(chauffeursVoorBord(invoer.bron.users).map(c => [c.id, c.name]));
   const groepen = new Map<string, { dag: string; code: string; nu: Set<string>; straks: Set<string> }>();
-
-  function verzamel(rijen: PlanningMatrixRow[], kant: 'nu' | 'straks') {
-    const maanden = new Map<string, PlanningMatrixRow[]>();
-    for (const rij of rijen) {
-      const dag = rij.source_date;
-      if (dag < van || dag > tot) continue;
-      const maand = dag.slice(0, 7);
-      if (!maanden.has(maand)) maanden.set(maand, []);
-      maanden.get(maand)!.push(rij);
-      // Een onleesbare kolom verdwijnt van het bord. Meld dan geen
-      // toevoeging, verwijdering of lege vergelijking met schijnzekerheid.
-      for (const [houder, code] of Object.entries(rij.assignments)) {
-        if (isCodeDienst(code, dag) && !ids.has(toLookupToken(houder)) && !ids.has(sortedNameToken(houder))) return false;
-      }
+  for (const kant of ['straks', 'nu'] as const) {
+    const bord = kant === 'straks' ? straks : nu;
+    for (const { date: dag, driverId, line } of bord.opdrachten) {
+      const sleutel = dag + '/' + toLookupToken(line);
+      const groep = groepen.get(sleutel) ?? { dag, code: line.toUpperCase(), nu: new Set<string>(), straks: new Set<string>() };
+      groep[kant].add(driverId);
+      groepen.set(sleutel, groep);
     }
-    for (const [maand, rows] of maanden) {
-      const { cells } = berekenCelWaarheid(maand, { ...bron, rows, codes: bron.planningCodes, swaps, leave: [] });
-      for (const [id, dagen] of Object.entries(cells)) {
-        for (const [dag, cel] of Object.entries(dagen)) {
-          if (!cel.codeDienst || cel.kind !== 'service') continue;
-          const sleutel = dag + '/' + toLookupToken(cel.code);
-          const groep = groepen.get(sleutel) ?? { dag, code: cel.code.toUpperCase(), nu: new Set<string>(), straks: new Set<string>() };
-          groep[kant].add(id);
-          groepen.set(sleutel, groep);
-        }
-      }
-    }
-    return true;
   }
-
-  // De vervanging omvat ook dagen die in de nieuwe Excel ontbreken.
-  if (!verzamel(straks, 'straks') || !verzamel(matrix, 'nu')) return null;
   const namen = (houders: Set<string>) => [...houders].map(id => naam.get(id)!).sort((a, b) => a.localeCompare(b, 'nl'));
   const wijzigingen: ImportCodeWijziging[] = [];
   for (const groep of groepen.values()) {

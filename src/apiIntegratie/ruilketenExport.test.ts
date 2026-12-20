@@ -365,3 +365,121 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
     expect(res.json.codeWijzigingen).toBeNull();
   });
 });
+
+describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () => {
+  const afwezig = (userId: string, type: string, date = dag) => ({
+    id: userId + type + date, userId, type, status: 'approved', startDate: date, endDate: date,
+  });
+  const waarschuwingen = (antwoord: { verlofBijCodediensten: unknown[]; ziekteDiensten: unknown[] }) => ({
+    verlof: antwoord.verlofBijCodediensten, ziekte: antwoord.ziekteDiensten,
+  });
+
+  it.each(['approved', 'pending', 'completed'].flatMap(status =>
+    ['ziekte', 'betaald_verlof', 'klein_verlet'].flatMap(type =>
+      ids.slice(0, 2).map(userId => ({ status, type, userId })))))
+  ('volgt de cel van $userId bij twee keer EEK6, $type en een overname met status $status', async ({ status, type, userId }) => {
+    mem.swaps = [{ ...school, status }];
+    mem.leave = [afwezig(userId, type)];
+    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const vb = await verwerk('preview', invoer, dag);
+    expect(vb.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [], straks: namen.slice(0, 2) }]);
+    expect(vb.verlofConflicts).toEqual([]);
+    const melding = { driverId: userId, driverName: namen[ids.indexOf(userId)], date: dag,
+      serviceNumber: 'EEK6', leaveStart: dag, leaveEnd: dag };
+    expect(waarschuwingen(vb)).toEqual(type === 'ziekte'
+      ? { ziekte: [melding], verlof: [] } : { ziekte: [], verlof: [melding] });
+    const resultaat = await verwerk('import', invoer, dag);
+    expect(waarschuwingen(resultaat)).toEqual(waarschuwingen(vb));
+    const bord = (await api('GET', maand, { token })).json.cells;
+    expect(bord[userId][dag].hiddenService).toBe('EEK6');
+  });
+
+  it('houdt beide lijsten volledig bij ziekte tijdens verlof, ook zonder wijziging bij herimport', async () => {
+    mem.swaps = [school];
+    mem.leave = ids.slice(0, 2).flatMap(id => [afwezig(id, 'ziekte'), afwezig(id, 'betaald_verlof')]);
+    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const vb = await verwerk('preview', invoer, dag);
+    const houders = vb.codeWijzigingen[0].straks;
+    expect(houders).toEqual(namen.slice(0, 2));
+    for (const lijst of [vb.ziekteDiensten, vb.verlofBijCodediensten]) {
+      expect(lijst.map((m: { driverName: string }) => m.driverName).sort()).toEqual(houders);
+    }
+    expect(waarschuwingen(await verwerk('import', invoer, dag))).toEqual(waarschuwingen(vb));
+    const bord = (await api('GET', maand, { token })).json.cells;
+    for (const id of ids.slice(0, 2)) expect(bord[id][dag]).toMatchObject({ hiddenService: 'EEK6', code: 'ziek' });
+    const opnieuw = await verwerk('preview', invoer, dag);
+    expect(opnieuw.codeWijzigingen).toEqual([]);
+    expect(waarschuwingen(opnieuw)).toEqual(waarschuwingen(vb));
+    expect(waarschuwingen(await verwerk('import', invoer, dag))).toEqual(waarschuwingen(vb));
+  });
+
+  it('controleert opnieuw na goedkeuring en waarschuwt de vrije gever niet', async () => {
+    mem.swaps = [{ ...school, status: 'pending' }];
+    mem.leave = [afwezig(ids[0], 'ziekte'), afwezig(ids[1], 'klein_verlet')];
+    const invoer = bestand([dagrij('EEK6', 'vrij')]);
+    const vb = await verwerk('preview', invoer, dag);
+    expect(waarschuwingen(vb)).toMatchObject({ ziekte: [{ driverId: ids[0] }], verlof: [] });
+    mem.swaps[0].status = 'approved';
+    const resultaat = await verwerk('import', invoer, dag);
+    expect(waarschuwingen(resultaat)).toMatchObject({ ziekte: [], verlof: [{ driverId: ids[1] }] });
+  });
+
+  it('laat een ontvanger uit dienst buiten het bord en de waarschuwingen', async () => {
+    mem.users.find(u => u.id === ids[1])!.isActive = false;
+    invalidateUsersCache();
+    mem.swaps = [school];
+    mem.leave = [afwezig(ids[1], 'ziekte')];
+    const invoer = bestand([dagrij('EEK6', 'vrij')]);
+    for (const stap of ['preview', 'import'] as const) {
+      expect(waarschuwingen(await verwerk(stap, invoer, dag))).toEqual({ ziekte: [], verlof: [] });
+    }
+    expect((await api('GET', maand, { token })).json.cells[ids[1]]).toBeUndefined();
+  });
+
+  it('toont de waarschuwingen ook als de oude matrix niet te vergelijken is', async () => {
+    mem.planningMatrix = [{ source_date: dag, assignments: { Onbekend: 'EEK6' } }];
+    mem.swaps = [school];
+    mem.leave = [afwezig(ids[0], 'betaald_verlof')];
+    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const vb = await verwerk('preview', invoer, dag);
+    expect(vb.codeWijzigingen).toBeNull();
+    expect(vb.verlofBijCodediensten).toMatchObject([{ driverId: ids[0] }]);
+    expect(waarschuwingen(await verwerk('import', invoer, dag))).toEqual(waarschuwingen(vb));
+  });
+
+  it('houdt de waarschuwingen binnen de geselecteerde periode en volgt een tegenruil over de maandgrens', async () => {
+    const februari = '2027-02-01';
+    mem.planningCodes.push({ ...mem.planningCodes[1], code: 'gar' });
+    mem.swaps = [{ ...school, swapType: 'ruil', returnCode: 'GAR', returnDate: februari }];
+    mem.leave = [afwezig(ids[1], 'ziekte'), afwezig(ids[0], 'ziekte', februari),
+      { ...afwezig(ids[0], 'klein_verlet', februari), status: 'pending' }];
+    const invoer = bestand([dagrij('EEK6', 'vrij'), dagrij('vrij', 'GAR', 'vrij', februari)]);
+    const selectie = await verwerk('preview', invoer, dag);
+    expect(selectie.ziekteDiensten).toMatchObject([{ date: dag, driverId: ids[1], serviceNumber: 'EEK6' }]);
+    const vb = await verwerk('preview', invoer, februari);
+    expect(vb.ziekteDiensten).toMatchObject([
+      { date: dag, driverId: ids[1], serviceNumber: 'EEK6' },
+      { date: februari, driverId: ids[0], serviceNumber: 'GAR' },
+    ]);
+    expect(vb.verlofBijCodediensten).toEqual([]);
+    expect(waarschuwingen(await verwerk('import', invoer, februari))).toEqual(waarschuwingen(vb));
+  });
+
+  it('houdt ziekte en verlof bij de planner, ook wanneer beide chauffeurs dezelfde codedienst hebben', async () => {
+    mem.swaps = [school];
+    mem.leave = [afwezig(ids[0], 'ziekte'), afwezig(ids[1], 'klein_verlet')];
+    const voor = structuredClone([mem.swaps, mem.leave]);
+    const invoer = bestand([dagrij('EEK6', 'EEK6')]);
+    const diensten = mem.servicesLezingen;
+    for (const stap of ['preview', 'import'] as const) {
+      expect(waarschuwingen(await verwerk(stap, invoer, dag))).toMatchObject({
+        ziekte: [{ driverId: ids[0] }], verlof: [{ driverId: ids[1] }],
+      });
+    }
+    expect(mem.servicesLezingen - diensten).toBe(2);
+    expect([mem.swaps, mem.leave]).toEqual(voor);
+    expect(mem.pushesSent.flatMap(m => m.userIds)).not.toContain(ids[0]);
+    expect(mem.pushesSent.flatMap(m => m.userIds)).not.toContain(ids[1]);
+    expect(JSON.stringify(mem.pushesSent)).not.toMatch(/ziek|klein.verlet|verlof/i);
+  });
+});

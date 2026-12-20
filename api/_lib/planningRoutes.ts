@@ -19,7 +19,7 @@ import { dagenTotGrens, naGrens } from "./dagenTotGrens.js";
 import { heropbouwPlanning, replayTekst } from "./planningHeropbouw.js";
 import { berekenCodeWijzigingen } from "./importCodeWijzigingen.js";
 import type { ImportCodeWijziging } from "../../shared/importCodeWijziging.js";
-import { verwerkImportRuilen } from "./importDiensten.js";
+import { controleerImport } from "./importControle.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
 import { berekenVerwachtingsCheck } from "./coverageRoutes.js";
@@ -28,7 +28,7 @@ import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNa
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { bouwMatrixXlsx, parsePlanningMatrixXlsxMetWaarschuwingen } from "./matrixXlsx.js";
 import { leesMatrixUpload } from "./matrixUpload.js";
-import { buildPlanningFromMatrix, bouwPlanningUitMatrix, laadOpbouwBron, laadDagtypeKalender, getPlanningMatrixGrenzen, getLeaveData, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getServicesData, getServicesPerVersie, getSwapsData, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, getShiftsOnDate, getServiceSegments, saveMatrixRowAssignments, insertPlanningRows, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
+import { bouwPlanningUitMatrix, laadOpbouwBron, laadDagtypeKalender, getPlanningMatrixGrenzen, getLeaveData, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getServicesData, getServicesPerVersie, getSwapsData, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, getShiftsOnDate, getServiceSegments, saveMatrixRowAssignments, insertPlanningRows, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, actorReq, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { ruilAfwezigheidsFout } from "./ruilRegels.js";
 import { afwezigheidsReden, vrijOpBord } from "../../shared/bordBezetting.js";
@@ -102,67 +102,6 @@ const parseMatrixInputMetPeriode = async (body: any) => {
 
 /** Tot wanneer de planning in het portaal loopt (ISO-dag) — zie GET /api/planning. */
 const PLANNING_TOT_HEADER = "x-planning-tot";
-
-// reapplyApprovedSwaps (de heropbouw-replay van goedgekeurde ruilen) staat in
-// api/_lib/planningHeropbouw.ts, naast de heropbouw-kern die hem ook gebruikt.
-
-/** Verlof-conflicten in een set planning-rijen: de chauffeur staat ingepland
- *  op een dag waarop hij goedgekeurd verlof heeft. */
-type VerlofConflict = {
-  driverId: string; driverName: string; date: string; serviceNumber: string;
-  leaveStart: string; leaveEnd: string;
-};
-
-// Alleen gepland verlof bij tijdregels kan de import blokkeren. Bij een
-// codedienst telt de uiteindelijke ontvanger voor de waarschuwing.
-// Ziekte blijft zichtbaar voor beide soorten opdrachten.
-function waarschuwingenNaRuilen(
-  { shifts, codeStand }: Awaited<ReturnType<typeof buildPlanningFromMatrix>>,
-  gepland: Parameters<typeof verlofConflictsIn>[1], ziekte: Parameters<typeof verlofConflictsIn>[1],
-  naamVan: (id: string) => string,
-) {
-  return {
-    verlofBijCodediensten: verlofConflictsIn(codeStand.opdrachten, gepland, naamVan),
-    ziekteDiensten: verlofConflictsIn([...shifts, ...codeStand.opdrachten], ziekte, naamVan),
-  };
-}
-
-const verlofConflictKey = (c: VerlofConflict) => `${c.driverId}|${c.date}`;
-
-const verlofConflictsIn = (
-  shifts: Array<{ driverId: string; date: string; line: string }>,
-  approvedLeave: Array<{ userId: string; startDate: string; endDate: string }>,
-  naamVan: (id: string) => string,
-): VerlofConflict[] => {
-  const uit: VerlofConflict[] = [];
-  if (!approvedLeave.length) return uit;
-  // Dedupe per (chauffeur, dag, dienst): een gesplitste dienst is meerdere
-  // planning-rijen en telde als 2-3 "conflicten" voor wat één dienst is —
-  // zelfde segmenten-zijn-geen-diensten-les als #389 (gevonden door de
-  // golden import-keten-test, 01-09).
-  const gezien = new Set<string>();
-  for (const shift of shifts) {
-    const sleutel = `${shift.driverId}|${shift.date}|${toLookupToken(shift.line)}`;
-    if (gezien.has(sleutel)) continue;
-    const overlap = approvedLeave.find((l) =>
-      String(l.userId) === String(shift.driverId) &&
-      l.startDate <= shift.date &&
-      l.endDate >= shift.date,
-    );
-    if (overlap) {
-      gezien.add(sleutel);
-      uit.push({
-        driverId: shift.driverId,
-        driverName: naamVan(shift.driverId),
-        date: shift.date,
-        serviceNumber: shift.line,
-        leaveStart: overlap.startDate,
-        leaveEnd: overlap.endDate,
-      });
-    }
-  }
-  return uit;
-};
 
 // --- Onbemande dienst toewijzen (vanuit Dekking) ----------------------------
 //
@@ -752,45 +691,17 @@ export function mountPlanningRoutes(app: express.Express) {
       // Bouw eerst, schrijf pas weg na strict-mode validatie. Als er onbekende
       // codes of niet-gematchte chauffeurs zijn, weiger de import zodat de
       // planner eerst de oorzaak kan rechtzetten.
-      const generatedPlanning = await buildPlanningFromMatrix(rows);
-
-      const [leaveForCheck, usersForCheck] = await Promise.all([getLeaveData(), getUsersData()]);
-      const userNameForConflict = (id: string) => usersForCheck.find((u) => String(u.id) === String(id))?.name || `Onbekend (${id})`;
-      const approvedLeaveForCheck = leaveForCheck.filter((l) => l.status === "approved");
-      // Alleen GEPLAND verlof blokkeert een import: betaald verlof en klein
-      // verlet hoorde de planner in de Excel verwerkt te hebben. Ziekte is
-      // onvoorzien — de Excel wordt vooraf gemaakt, dus een zieke die er nog in
-      // staat is normaal; daarvoor bestaat de herverdeel-flow. De import
-      // blokkeerde hierop en noemde het nog "verlof" ook (melding Jarno 15-08).
-      const blokkerendVerlof = approvedLeaveForCheck.filter((l) => l.type !== "ziekte");
-      const ziekteLeaveForCheck = approvedLeaveForCheck.filter((l) => l.type === "ziekte");
-
-      // Conflicten VÓÓR de replay = conflicten die in de Excel zelf zitten. Die
-      // kan de planner daar oplossen.
-      const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userNameForConflict);
-
-      // Goedgekeurde ruilen opnieuw toepassen — de matrix kent ze niet.
-      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userNameForConflict);
-
-      // Alles ná de replay; het verschil komt dus uit een doorgevoerde ruil.
-      // Dat onderscheid is belangrijk: zo'n conflict staat NIET in de Excel — de
-      // planner zocht zich suf naar een rij die daar niet bestaat, en de import
-      // bleef geblokkeerd tot hij toevallig de ruil of het verlof vond.
-      const alleConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userNameForConflict);
-      const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
-      const replayConflicts = alleConflicts.filter((c) => !matrixKeys.has(verlofConflictKey(c)));
-      const verlofConflictsForImport = alleConflicts;
-      // Informatief, niet blokkerend: diensten die op een ziek gemelde chauffeur
-      // staan. Na de import vangt de herverdeel-flow ze op (maandplanning,
-      // dashboard, dekking).
-      const { verlofBijCodediensten, ziekteDiensten } = waarschuwingenNaRuilen(
-        generatedPlanning, blokkerendVerlof, ziekteLeaveForCheck, userNameForConflict,
-      );
+      const bron = await laadOpbouwBron();
+      const generatedPlanning = bouwPlanningUitMatrix({ rows, ...bron });
+      const {
+        reapplied, dienstConflicten, matrixConflicts, replayConflicts,
+        verlofConflicts, verlofBijCodediensten, ziekteDiensten,
+      } = await controleerImport(bron, rows, generatedPlanning);
 
       if (
         generatedPlanning.summary.unknownCodes.length > 0 ||
         generatedPlanning.summary.unmatchedDrivers.length > 0 ||
-        verlofConflictsForImport.length > 0 ||
+        verlofConflicts.length > 0 ||
         dienstConflicten.length > 0
       ) {
         const delen: string[] = [];
@@ -813,7 +724,7 @@ export function mountPlanningRoutes(app: express.Express) {
           error: `Import geblokkeerd: ${delen.join("; ")}.`,
           unknownCodes: generatedPlanning.summary.unknownCodes,
           unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
-          verlofConflicts: verlofConflictsForImport,
+          verlofConflicts,
           dienstConflicten,
           matrixVerlofConflicts: matrixConflicts,
           ruilVerlofConflicts: replayConflicts,
@@ -1031,26 +942,10 @@ export function mountPlanningRoutes(app: express.Express) {
       const retainedDays = bestaandeMatrixDates.length - replacedExistingDays;
 
       const { users } = bron;
-      const [leave, swaps] = await Promise.all([getLeaveData(), getSwapsData()]);
-      const userName = (id: string) => users.find((u) => String(u.id) === String(id))?.name || `Onbekend (${id})`;
-      const approvedLeave = leave.filter((l) => l.status === "approved");
-      // Zelfde splitsing als de echte import: alleen gepland verlof blokkeert;
-      // ziekte is informatief (zie /planning-matrix/import).
-      const blokkerendVerlof = approvedLeave.filter((l) => l.type !== "ziekte");
-      const ziekteLeave = approvedLeave.filter((l) => l.type === "ziekte");
-
-      // Zelfde volgorde als de echte import (zie /planning-matrix/import), zodat
-      // het voorbeeld ook echt toont wat de import oplevert — inclusief het
-      // onderscheid tussen conflicten uit de Excel en conflicten die pas door een
-      // doorgevoerde ruil ontstaan.
-      const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
-      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userName, swaps);
-      const verlofConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
-      const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
-      const replayConflicts = verlofConflicts.filter((c) => !matrixKeys.has(verlofConflictKey(c)));
-      const { verlofBijCodediensten, ziekteDiensten } = waarschuwingenNaRuilen(
-        generatedPlanning, blokkerendVerlof, ziekteLeave, userName,
-      );
+      const {
+        reapplied, dienstConflicten, matrixConflicts, replayConflicts, verlofConflicts,
+        verlofBijCodediensten, ziekteDiensten, bordBron, straks, leave,
+      } = await controleerImport(bron, rows, generatedPlanning);
 
       // Het verschil per chauffeur per dag (ronde 6, punt 18): wat de import
       // voor wie verandert, vóór het schrijven. Geen tweede afleiding: `nieuw`
@@ -1079,8 +974,7 @@ export function mountPlanningRoutes(app: express.Express) {
         if (startDate && endDate) {
           try {
             codeWijzigingen = berekenCodeWijzigingen({
-              bron, matrix: bestaandeMatrix, van: startDate, tot: endDate, swaps,
-              straks: rows, isCodeDienst: generatedPlanning.codeStand.isCodeDienst,
+              ...bordBron, matrix: bestaandeMatrix, van: startDate, tot: endDate, straks,
             });
           } catch (err) {
             console.error("Import-voorbeeld: de verdeling van de codediensten kon niet worden vergeleken.", err);
@@ -1107,7 +1001,7 @@ export function mountPlanningRoutes(app: express.Express) {
         }
       }
 
-      // perDriver komt uit buildPlanningFromMatrix en is dus van vóór de replay:
+      // perDriver komt uit bouwPlanningUitMatrix en is dus van vóór de replay:
       // de chauffeur die een dienst wegruilde stond er nog mét, de ontvanger
       // zonder. Het aantal rijen hertellen op het eindbeeld, zodat de preview
       // niet half pre- en half post-ruil is (verlofConflicts hierboven was dat
