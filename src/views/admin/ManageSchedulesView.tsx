@@ -12,6 +12,8 @@ import { matrixVerzoek, pakBestandIn, teGrootFout, type IngepaktBestand } from '
 import { Modal } from '../../components/Modal';
 import { HeropbouwPlanChauffeurs, HeropbouwPlanModal, type HeropbouwPlanStand } from '../../components/HeropbouwPlanModal';
 import { ToonMeer, useToonMeer } from '../../components/ToonMeer';
+import { ImportCodeWijzigingen, leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
+import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
 import { ImportDienstconflicten } from '../../components/ImportDienstconflicten';
 import type { ImportDienstconflict } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlan, HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
@@ -181,6 +183,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     /** Per chauffeur de dagen die deze import verandert (ronde 6, punt 18);
      *  null = geen plan (geblokkeerd, niet te berekenen, onverwachte vorm). */
     plan: ImportPlan | null;
+    codeWijzigingen: ImportCodeWijziging[] | null;
     /** De periode waarvoor dit voorbeeld berekend is. Het plan staat alleen in
      *  beeld zolang dat de periode is die de import zou versturen. */
     planPeriode: { van: string; tot: string };
@@ -307,6 +310,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     verwachtingsCheck: Array.isArray(data.verwachtingsCheck) ? data.verwachtingsCheck : [],
     ruilenNietToepasbaar: Array.isArray(data.ruilenNietToepasbaar) ? data.ruilenNietToepasbaar : [],
     plan: leesImportPlan(data.plan),
+    codeWijzigingen: leesCodeWijzigingen(data.codeWijzigingen, periode.van, periode.tot),
     planPeriode: periode,
   });
 
@@ -1374,12 +1378,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                     Geen plan (niet te berekenen, onverwachte vorm, of van een
                     andere periode dan de velden hierboven) is één neutrale
                     regel, nooit "geen wijzigingen": de import blijft mogelijk.
-                    Het plan vergelijkt de rijen van de planning. Een code
-                    zonder uren (bureau, schoolrit, garage) heeft geen rijen:
-                    verhuist die in de Excel, of valt een ruil ervan weg, dan
-                    staat dat hier niet. Daarom zegt de lege staat alleen iets
-                    over de diensten met uren, en staat die grens onder elk
-                    plan (tegenlezing ronde 6). */}
+                    De codediensten staan apart, omdat hun verdeling uit de
+                    matrix komt en ook zonder de tijdregels bekend kan zijn. */}
                 {!matrixPreviewHasIssues && (
                   <section aria-label="Wat verandert voor de chauffeurs">
                     <Card>
@@ -1411,10 +1411,14 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                         </>
                       )}
                       {!isPreviewVerversen && importPlan && (
-                        <p className="mt-3 text-body-sm text-slate-500">Codes zonder uren (bureau, schoolrit, garage) en ruilen daarvan staan niet in dit overzicht.</p>
+                        <p className="mt-3 text-body-sm text-slate-500">Schoolritten, bureau en garage zonder uren staan apart bij Codediensten.</p>
                       )}
                     </Card>
                   </section>
+                )}
+
+                {!matrixPreviewHasIssues && !isPreviewVerversen && periodeGekozen && (
+                  <ImportCodeWijzigingen wijzigingen={matrixPreview.codeWijzigingen} />
                 )}
 
                 {/* Kleur volgt de zwaarste inhoud: rood alleen bij onbekende
@@ -1474,7 +1478,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                 {matrixPreview.perDriver.length > 0 && (
                   <InklapSectie title="Per chauffeur" aantal={matrixPreview.perDriver.length} tone="slate">
                     <p className="text-xs font-medium text-slate-500">
-                      Stille gaten worden hier zichtbaar: een chauffeur met dagen-met-code maar nul diensten betekent ofwel allemaal afwezigheden, ofwel een service zonder geldige uren.
+                      De kolom Codes telt onder meer afwezigheden, schoolritten, bureau en garage in de Excel. Shifts telt de roosterregels na de ruilen. Geen uren wijst op ontbrekende tijden in het dienstoverzicht.
                     </p>
                     <div className="mt-4 overflow-x-auto">
                       <table className="w-full text-xs">
@@ -1484,7 +1488,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                             <Th className="px-2 py-2 text-right">Dagen</Th>
                             <Th className="px-2 py-2 text-right">Diensten</Th>
                             <Th className="px-2 py-2 text-right">Shifts</Th>
-                            <Th className="px-2 py-2 text-right">Afwez.</Th>
+                            <Th className="px-2 py-2 text-right">Codes</Th>
                             <Th className="px-2 py-2 pl-2 text-right">Geen uren</Th>
                           </tr>
                         </thead>

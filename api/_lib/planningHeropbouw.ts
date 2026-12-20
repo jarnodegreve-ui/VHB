@@ -87,12 +87,13 @@ export const reapplyApprovedSwaps = async (
   { shifts, codeStand }: Awaited<ReturnType<typeof buildPlanningFromMatrix>>,
   bereik?: { van: string | null; tot: string | null },
   bijVerplaatsing?: Parameters<typeof applySwapsToPlanningRows<SwapRecord>>[3],
+  swaps?: SwapRecord[],
 ) => {
   // Ook 'completed': een voltooide ruil is gereden zoals gewisseld (zelfde
   // regel als de maandplanning-weergave). Zonder 'completed' draaide een
   // heropbouw die wissel stil terug en spraken rooster en maandplanning
   // elkaar tegen.
-  const approved = (await getSwapsData())
+  const approved = (swaps ?? await getSwapsData())
     .filter((sw) => sw.status === "approved" || sw.status === "completed")
     .sort((a, b) => String(a.decidedAt ?? "").localeCompare(String(b.decidedAt ?? "")));
   // Alleen ruilen binnen het geïmporteerde bereik meetellen. Zonder deze filter

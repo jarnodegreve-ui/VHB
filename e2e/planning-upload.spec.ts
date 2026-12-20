@@ -208,7 +208,57 @@ const verwachtGeenPeriode = async (page: Page) => {
   await expect(importKnopElk(page)).toBeDisabled();
   await expect(importKnop(page)).toHaveCount(0);
 };
-const GRENS = 'Codes zonder uren (bureau, schoolrit, garage) en ruilen daarvan staan niet in dit overzicht.';
+const GRENS = 'Schoolritten, bureau en garage zonder uren staan apart bij Codediensten.';
+const codeVak = (page: Page) => venster(page).getByRole('region', { name: 'Codediensten', exact: true });
+
+test('codediensten tonen alle houders per datum, ook zonder wijziging in uren, alleen voor de actuele periode', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const codeWijzigingen = [
+    { dag: PERIODE.van, code: 'BUR', nu: [], straks: ['Chauffeur D'] },
+    { dag: PERIODE.van, code: 'EEK6', nu: ['Chauffeur A'], straks: [] },
+    { dag: PERIODE.van, code: 'GAR', nu: ['Chauffeur A', 'Chauffeur B'], straks: ['Chauffeur B', 'Chauffeur C'] },
+    ...[4, 5, 6, 7].map(n => ({ dag: '2030-09-0' + n, code: 'EEK7', nu: ['Chauffeur B'], straks: ['Chauffeur C'] })),
+  ];
+  await voorbeeldMet(page, { ...VOORBEELD, plan: GEEN_WIJZIGINGEN, codeWijzigingen });
+  await kiesBestand(page, KLEIN);
+  await expect(planVak(page)).toBeVisible({ timeout: 15_000 });
+  await expect(codeVak(page)).toHaveCount(0);
+  await kiesPeriode(page);
+  await expect(planVak(page)).toContainText('Geen wijzigingen in de diensten met uren.');
+  const vak = codeVak(page);
+  const rijen = vak.getByRole('listitem');
+  await expect(rijen).toHaveCount(6);
+  await expect(rijen.first()).toContainText('02/09/2030 · BUR · Toegevoegd');
+  await expect(rijen.first().locator('dd')).toHaveText(['Niemand', 'Chauffeur D']);
+  await expect(rijen.nth(1)).toContainText('EEK6 · Verwijderd');
+  await expect(rijen.nth(1).locator('dd')).toHaveText(['Chauffeur A', 'Niemand']);
+  await expect(rijen.nth(2)).toContainText('GAR · Verdeling gewijzigd');
+  await expect(rijen.nth(2).locator('dd')).toHaveText(['Chauffeur A, Chauffeur B', 'Chauffeur B, Chauffeur C']);
+  await vak.getByRole('button', { name: /Toon 1 meer/ }).click();
+  await expect(rijen.last()).toContainText('07/09/2030 · EEK7');
+  await expect(importKnop(page)).toBeEnabled();
+  await typDatum(veldVan(page), '');
+  await expect(vak).toHaveCount(0);
+});
+
+test('een ontbrekende vergelijking van de uren verbergt het resultaat voor codediensten niet', async ({ page }) => {
+  await openBeheerPlanning(page);
+  await voorbeeldMet(page, { ...VOORBEELD, plan: null, codeWijzigingen: [] });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(planVak(page)).toContainText('Het verschil per chauffeur kon niet berekend worden.');
+  await expect(codeVak(page)).toContainText('Geen wijzigingen in de codediensten.');
+});
+
+test('een onvolledige vergelijking geeft geen vals geruststellend bericht', async ({ page }) => {
+  await openBeheerPlanning(page);
+  await voorbeeldMet(page, { ...VOORBEELD, plan: PLAN, codeWijzigingen: [{ dag: PERIODE.van, code: 'GAR', nu: [] }] });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(codeVak(page)).toContainText('De codediensten konden niet vergeleken worden.');
+  await expect(codeVak(page)).not.toContainText('Geen wijzigingen');
+  await expect(importKnop(page)).toBeEnabled();
+});
 
 test('het voorbeeld toont per chauffeur de dagen die veranderen, de waarschuwing over de ruil en de knop blijven', async ({ page }) => {
   await openBeheerPlanning(page);
@@ -229,7 +279,8 @@ test('het voorbeeld toont per chauffeur de dagen die veranderen, de waarschuwing
   await expect(rijen.filter({ hasText: 'Testchauffeur 02' }).first()).toContainText('erbij');
   await expect(rijen.filter({ hasText: 'Testchauffeur 03' }).first()).toContainText('dienst 2102, 06:10 tot 14:02, wordt dienst 2103, 13:55 tot 21:40');
   await expect(vak.getByRole('button', { name: /Toon/ })).toHaveCount(0);
-  // Onder elk plan staat wat er niet in staat: codes zonder uren hebben geen rijen in de planning.
+  // Ook bij een oudere server blijft de grens van het overzicht met uren duidelijk.
+  await expect(codeVak(page)).toContainText('De codediensten konden niet vergeleken worden.');
   await expect(vak).toContainText(GRENS);
   // De bestaande waarschuwing en de knop staan er zoals altijd.
   await expect(venster(page).getByText('Doorgevoerde ruilen die niet in deze Excel passen')).toBeVisible();
@@ -456,6 +507,7 @@ test('een ander bestand terwijl het vorige nog rekent: alleen het antwoord van h
   await van.press('Enter');
   await expect(planVak(page)).toContainText('Het verschil per chauffeur wordt opnieuw berekend…');
   await expect(planVak(page)).not.toContainText('Eerste Bestand');
+  await expect(codeVak(page)).toHaveCount(0);
   await expect(importKnop(page)).toBeDisabled();
 
   // Het venster sluiten en een ander bestand kiezen terwijl die herberekening nog loopt.

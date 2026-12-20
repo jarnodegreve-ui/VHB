@@ -77,6 +77,7 @@ export {
   getServiceSegments,
   buildPlanningFromMatrix,
   bouwPlanningUitMatrix,
+  laadOpbouwBron,
 } from "./opslag/planningOpbouw.js";
 export {
   EmailInGebruikError,

@@ -1,12 +1,14 @@
 import type { ImportDienstconflict } from '../../shared/importDienstconflict.js';
 import { dienstconflictenNaRuilen } from './eindplanning.js';
 import { reapplyApprovedSwaps } from './planningHeropbouw.js';
+import type { SwapRecord } from './types.js';
 import type { buildPlanningFromMatrix } from './storage.js';
 
 /** Voorbeeld en bevestiging gebruiken dezelfde berekening. De aanroeper
  * schrijft bij een geldige import precies deze gewijzigde regels weg. */
 export async function verwerkImportRuilen(
   opbouw: Awaited<ReturnType<typeof buildPlanningFromMatrix>>, naamVan: (id: string) => string,
+  swaps?: SwapRecord[],
 ) {
   const { shifts, codeStand } = opbouw;
   const voorRuilen = shifts.map(({ id, date, line, driverId }) => ({ id, date, line, driverId }));
@@ -19,7 +21,7 @@ export async function verwerkImportRuilen(
     const reeks = perDeel.get(regelId) ?? [];
     reeks.push({ id: ruil.id, dienst, van: naamVan(van), naar: naamVan(naar) });
     perDeel.set(regelId, reeks);
-  });
+  }, swaps);
 
   // Pas na de laatste ruil. Eén ruil van een gesplitste dienst wordt per
   // deel gemeld, maar de planner hoeft die ruil maar één keer te zien.

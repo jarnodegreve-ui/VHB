@@ -17,6 +17,8 @@ import { laadEigenCodeDiensten } from "./eigenCodeDiensten.js";
 import { berekenCelWaarheid } from "./celWaarheid.js";
 import { dagenTotGrens, naGrens } from "./dagenTotGrens.js";
 import { heropbouwPlanning, replayTekst } from "./planningHeropbouw.js";
+import { berekenCodeWijzigingen } from "./importCodeWijzigingen.js";
+import type { ImportCodeWijziging } from "../../shared/importCodeWijziging.js";
 import { verwerkImportRuilen } from "./importDiensten.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
@@ -26,7 +28,7 @@ import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNa
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { bouwMatrixXlsx, parsePlanningMatrixXlsxMetWaarschuwingen } from "./matrixXlsx.js";
 import { leesMatrixUpload } from "./matrixUpload.js";
-import { buildPlanningFromMatrix, laadDagtypeKalender, getPlanningMatrixGrenzen, getLeaveData, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getServicesData, getServicesPerVersie, getSwapsData, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, getShiftsOnDate, getServiceSegments, saveMatrixRowAssignments, insertPlanningRows, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
+import { buildPlanningFromMatrix, bouwPlanningUitMatrix, laadOpbouwBron, laadDagtypeKalender, getPlanningMatrixGrenzen, getLeaveData, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getServicesData, getServicesPerVersie, getSwapsData, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, getShiftsOnDate, getServiceSegments, saveMatrixRowAssignments, insertPlanningRows, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, actorReq, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { ruilAfwezigheidsFout } from "./ruilRegels.js";
 import { afwezigheidsReden, vrijOpBord } from "../../shared/bordBezetting.js";
@@ -972,7 +974,8 @@ export function mountPlanningRoutes(app: express.Express) {
       const importedDates = rows.map((row) => row.source_date).filter(Boolean);
       const startDate = importedDates[0] || null;
       const endDate = importedDates[importedDates.length - 1] || null;
-      const generatedPlanning = await buildPlanningFromMatrix(rows);
+      const bron = await laadOpbouwBron();
+      const generatedPlanning = bouwPlanningUitMatrix({ rows, ...bron });
 
       // Een import vervangt alléén zijn eigen datumbereik. Leg de bestaande
       // matrix ernaast zodat de preview kan tonen wat vervangen wordt, wat
@@ -1026,7 +1029,8 @@ export function mountPlanningRoutes(app: express.Express) {
         : 0;
       const retainedDays = bestaandeMatrixDates.length - replacedExistingDays;
 
-      const [leave, users] = await Promise.all([getLeaveData(), getUsersData()]);
+      const { users } = bron;
+      const [leave, swaps] = await Promise.all([getLeaveData(), getSwapsData()]);
       const userName = (id: string) => users.find((u) => String(u.id) === String(id))?.name || `Onbekend (${id})`;
       const approvedLeave = leave.filter((l) => l.status === "approved");
       // Zelfde splitsing als de echte import: alleen gepland verlof blokkeert;
@@ -1039,7 +1043,7 @@ export function mountPlanningRoutes(app: express.Express) {
       // onderscheid tussen conflicten uit de Excel en conflicten die pas door een
       // doorgevoerde ruil ontstaan.
       const matrixConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
-      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userName);
+      const { reapplied, dienstConflicten } = await verwerkImportRuilen(generatedPlanning, userName, swaps);
       const verlofConflicts = verlofConflictsIn(generatedPlanning.shifts, blokkerendVerlof, userName);
       const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
       const replayConflicts = verlofConflicts.filter((c) => !matrixKeys.has(verlofConflictKey(c)));
@@ -1069,7 +1073,18 @@ export function mountPlanningRoutes(app: express.Express) {
         || verlofConflicts.length > 0
         || dienstConflicten.length > 0;
       const dagenLopenOp = importedDates.every((dag, i) => i === 0 || String(importedDates[i - 1]) < String(dag));
+      let codeWijzigingen: ImportCodeWijziging[] | null = null;
       if (!importGeblokkeerd && dagenLopenOp) {
+        if (startDate && endDate) {
+          try {
+            codeWijzigingen = berekenCodeWijzigingen({
+              bron, matrix: bestaandeMatrix, van: startDate, tot: endDate, swaps,
+              straks: rows, isCodeDienst: generatedPlanning.codeStand.isCodeDienst,
+            });
+          } catch (err) {
+            console.error("Import-voorbeeld: de verdeling van de codediensten kon niet worden vergeleken.", err);
+          }
+        }
         try {
           const planningVoor = await binnenBudget(getPlanningData(), importPlanBudgetMs());
           if (planningVoor) {
@@ -1193,6 +1208,7 @@ export function mountPlanningRoutes(app: express.Express) {
         // Per chauffeur de dagen die deze import verandert (alleen die dagen),
         // of null: geblokkeerd, de dagen lopen niet op, of niet te berekenen.
         plan,
+        codeWijzigingen,
         parserWaarschuwingen,
         chauffeursNieuw,
         chauffeursVerdwenen,
