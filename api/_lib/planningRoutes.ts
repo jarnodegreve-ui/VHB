@@ -13,6 +13,7 @@ import { sendPushToUsers } from "./push.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
+import { laadEigenCodeDiensten } from "./eigenCodeDiensten.js";
 import { berekenCelWaarheid } from "./celWaarheid.js";
 import { dagenTotGrens, naGrens } from "./dagenTotGrens.js";
 import { heropbouwPlanning, replayTekst } from "./planningHeropbouw.js";
@@ -284,6 +285,18 @@ export async function wijsDienstToeIntern(invoer: { date: unknown; serviceNumber
 }
 
 export function mountPlanningRoutes(app: express.Express) {
+  app.get("/api/planning/codediensten", authenticate, requireRole("chauffeur"), async (req: AuthenticatedRequest, res) => {
+    const id = String(req.appUser!.id);
+    // De query houdt ook de offline-sleutel per account gescheiden.
+    if (req.query.driverId !== id) return res.status(403).json({ error: "Alleen je eigen opdrachten zijn beschikbaar." });
+    try {
+      res.json(await laadEigenCodeDiensten(id));
+    } catch (err) {
+      console.error("Codediensten laden mislukt", err);
+      res.status(500).json({ error: "Opdrachten zonder uren laden is mislukt." });
+    }
+  });
+
   app.get("/api/planning", authenticate, async (req: AuthenticatedRequest, res) => {
     try {
       // Optionele filters: ?driverId=X of ?month=YYYY-MM laten de client

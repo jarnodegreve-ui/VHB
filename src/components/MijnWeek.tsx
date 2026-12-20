@@ -63,7 +63,7 @@ export function MijnWeek({ dagen, vandaag, gekozen, onRooster, className }: {
                   {dienst ? `${dag.dienstnummers[0] ?? 'dienst'}${extra > 0 ? `+${extra}` : ''}` : dag.soort === 'onbekend' ? '—' : dag.soort}
                 </span>
                 <span aria-hidden="true" className="mt-0.5 h-4 font-mono text-xs leading-4 text-slate-500">
-                  {dienst ? dag.start : ''}
+                  {dienst ? dag.start ?? '—' : ''}
                 </span>
               </li>
             );

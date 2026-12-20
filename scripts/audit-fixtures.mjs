@@ -430,6 +430,7 @@ export function apiFixtures(user, extra) {
     if (p.endsWith('/api/devices/register')) return json({ status: 'approved' });
     if (p.endsWith('/api/devices/gate')) return json({ enabled: true });
     if (p.endsWith('/api/devices')) return json(DEVICES);
+    if (p.endsWith('/api/planning/codediensten')) return json([]);
     if (p.endsWith('/api/planning')) return json(PLANNING);
     if (p.endsWith('/api/users')) return json(USERS);
     if (p.endsWith('/api/services')) return json(SERVICES);

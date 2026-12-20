@@ -200,7 +200,10 @@ test.describe('pwa: service worker', () => {
     // fixture-diensten van vandaag zijn na hun eindtijd gereden en klappen
     // dan onder "Toon verleden" (e2e/rooster-gereden.spec.ts).
     const morgen = { id: 't-morgen', date: dayOffset(1), startTime: '06:12', endTime: '09:30', line: '2102', busNumber: '', loopnr: '4500', driverId: '42' };
-    await seedContext(context, page, { view: 'rooster', extra: (pad) => (pad.endsWith('/api/planning') ? [...PLANNING, morgen] : undefined) });
+    await seedContext(context, page, { view: 'rooster', extra: (pad) => {
+      if (pad.endsWith('/api/planning/codediensten')) return [{ date: dayOffset(2), code: 'EEK6', label: 'Schoolrit' }];
+      if (pad.endsWith('/api/planning')) return [...PLANNING, morgen];
+    } });
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'Rooster' })).toBeVisible({ timeout: 15_000 });
     await wachtOpControle(page);
@@ -212,8 +215,9 @@ test.describe('pwa: service worker', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Rooster' })).toBeVisible({ timeout: 15_000 });
     await expect(inBeeld('2102')).toBeVisible();
     await expect(inBeeld('06:12–09:30')).toBeVisible();
+    await expect(inBeeld('EEK6')).toBeVisible();
     await expect.poll(() => gecachtePaden(page), { timeout: 10_000, message: 'de planning in vhb-ritbladen' })
-      .toEqual(expect.arrayContaining(['/api/me', '/api/planning']));
+      .toEqual(expect.arrayContaining(['/api/me', '/api/planning', '/api/planning/codediensten']));
 
     await context.unroute('**/api/**');
     await context.route('**/api/**', (route) => route.abort('internetdisconnected'));
@@ -222,6 +226,9 @@ test.describe('pwa: service worker', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Rooster' })).toBeVisible({ timeout: 20_000 });
     await expect(inBeeld('2102')).toBeVisible({ timeout: 10_000 });
     await expect(inBeeld('06:12–09:30')).toBeVisible();
+    await expect(inBeeld('EEK6')).toBeVisible();
+    await expect(inBeeld('Schoolrit · Zonder uren')).toBeVisible();
+    await expect(inBeeld('Opdrachten zonder uren uit de laatst bewaarde planning.')).toBeVisible();
     await expect(page.getByText('Nog geen diensten gepland')).toHaveCount(0);
 
     await context.setOffline(false);

@@ -37,7 +37,7 @@ describe('sw-ritbladen.js', () => {
   it('kent de cache-naam en de offline-API-paden (Mijn dag + startlading)', () => {
     expect(api.RITBLADEN_CACHE).toBe('vhb-ritbladen');
     expect(api.MAX_RITBLADEN).toBe(6);
-    for (const p of ['/api/me', '/api/planning', '/api/diversions', '/api/planning-notes', '/api/ritblaadje']) expect(api.isOfflineApi(p)).toBe(true);
+    for (const p of ['/api/me', '/api/planning', '/api/planning/codediensten', '/api/diversions', '/api/planning-notes', '/api/ritblaadje']) expect(api.isOfflineApi(p)).toBe(true);
     // Punt 19 (15-09): de bronnen van loadAppData die een chauffeur offline nodig heeft.
     for (const p of ['/api/users', '/api/updates', '/api/swaps', '/api/leave', '/api/meldingen']) expect(api.isOfflineApi(p)).toBe(true);
     // Punt 12 (09-10): Maandplanning en de beschikbaarheid van de ruilwizard,
@@ -55,7 +55,7 @@ describe('sw-ritbladen.js', () => {
     expect(api.isOfflineApi('/api/documents')).toBe(false);
     expect(api.isOfflineApi('/api/services')).toBe(false);
     expect(api.isOfflineApi('/api/month-planning-aanroepen')).toBe(false);
-    expect(api.OFFLINE_API).toHaveLength(12);
+    expect(api.OFFLINE_API).toHaveLength(13);
   });
 
   it('herkent ritblad-URL\'s en sleutelt zonder query', () => {

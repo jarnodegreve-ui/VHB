@@ -6,6 +6,24 @@ const dienst = (date: string, line: string, startTime: string, endTime: string, 
   ({ id, date, line, startTime, endTime, busNumber: '', driverId: '3' }) as Shift;
 
 describe('bouwMijnWeek', () => {
+  it('een codedienst heeft geen tijdvakken, ziekte bovenop verlof wint en een leesfout bewijst geen vrije dag', () => {
+    const vanaf = '2026-09-21';
+    const morgen = '2026-09-22';
+    const week = bouwMijnWeek({
+      vanaf, shifts: [], planningTot: '2026-09-30',
+      codediensten: [vanaf, morgen].map(date => ({ date, code: 'EEK6', label: 'Schoolrit' })),
+      leaves: [
+        { startDate: morgen, endDate: morgen, type: 'betaald_verlof', status: 'approved' },
+        { startDate: morgen, endDate: morgen, type: 'ziekte', status: 'approved' },
+      ],
+    });
+    expect(week[0]).toMatchObject({ soort: 'dienst', delen: 0, start: null, einde: null });
+    expect(weekDagZin(week[0])).toBe('dienst EEK6, zonder uren');
+    expect(week[1]).toMatchObject({ soort: 'ziek', dienstnummers: [] });
+    expect(week[2].soort).toBe('vrij');
+    expect(bouwMijnWeek({ vanaf, shifts: [], planningTot: morgen, codesBekend: false })[0].soort).toBe('onbekend');
+  });
+
   it('geeft zeven opeenvolgende dagen vanaf de startdag, ook over een maandgrens', () => {
     const week = bouwMijnWeek({ vanaf: '2026-09-28', shifts: [] });
     expect(week.map((d) => d.datum)).toEqual(['2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04']);

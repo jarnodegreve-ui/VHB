@@ -37,10 +37,8 @@ export function printScherm({ currentUser, users, shifts, leaveRequests, isIniti
     // 'alle' = bulk: één stapel met een blad per chauffeur (paginawissel in
     // de print-CSS). Wacht op de collecties — de lijst chauffeurs en hun
     // shifts moeten er zijn vóór de auto-print afgaat.
+    if (isInitialLoad) return <PrintLaden />;
     if (printDriverId === 'alle') {
-      if (isInitialLoad) {
-        return <PrintLaden />;
-      }
       const bulkDrivers = users
         .filter((u) => u.isActive !== false && u.name.toLowerCase() !== 'beheerder')
         .sort((a, b) => a.name.localeCompare(b.name));

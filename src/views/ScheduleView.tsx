@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Clock, CalendarPlus, ChevronDown, FileText, Phone } from 'lucide-react';
+import { useEigenCodeDiensten, zonderUren } from '../lib/useEigenCodeDiensten';
 import { RuilIcoon } from '../components/RuilIcoon';
 import { isStaf, type LeaveRequest, type Shift, type SwapRequest, type User } from '../types';
 import { isoWeekOf } from '../lib/week';
@@ -50,6 +51,7 @@ type GroupedShift = {
   date: string;
   line: string;
   segments: Shift[];
+  zonderUren?: string;
   earliestStart: string;
   hasConflict: boolean;
   /** Eigen openstaande ruilaanvraag (pending/accepted) voor deze dienst. */
@@ -136,6 +138,8 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
     [allShifts, user.id],
   );
 
+  const codes = useEigenCodeDiensten(isInitialLoad ? null : user, myShifts, leaveRequests, swaps);
+
   // Set van shift-IDs met een verlofconflict (chauffeur staat ingepland
   // op een dag waarop hij goedgekeurd verlof heeft). Rendert als rode flag.
   const conflictIds = useMemo(
@@ -190,6 +194,14 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
         });
       }
     }
+    for (const dienst of codes.diensten) {
+      const { date, code } = dienst;
+      const key = ruilSleutel(date, code);
+      byKey.set(key, {
+        key, date, line: code, zonderUren: zonderUren(dienst),
+        segments: [], earliestStart: '', hasConflict: false, geruild: geruild.get(key),
+      });
+    }
     // Sorteer segmenten chronologisch binnen elke groep
     for (const g of byKey.values()) {
       g.segments.sort((a, b) => a.startTime.localeCompare(b.startTime));
@@ -200,7 +212,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
     );
     // conflictIds zit in de body: zonder deze dep blijven de verlof-conflict-
     // vlaggen stale wanneer alleen leaveRequests (en dus conflictIds) wijzigt.
-  }, [myShifts, conflictIds, openSwapByShiftId, geruild]);
+  }, [myShifts, conflictIds, openSwapByShiftId, geruild, codes.diensten]);
 
   // Splits toekomst / vandaag / verleden — chauffeur wil toekomst zien.
   // isoDate = lokale tijd; toISOString() gaf in BE 's nachts de UTC-dag
@@ -259,7 +271,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
             className="ml-auto"
             items={[
 
-              ...(upcoming.some((g) => g.date === today)
+              ...(upcoming.some((g) => g.date === today && g.segments.length > 0)
                 ? [{ label: 'Ritblad van vandaag', icon: <FileText size={16} />, onClick: () => void openRitblad(today, grouped.filter((g) => g.date === today).map((g) => g.line)) }]
                 : []),
               { label: 'Aan agenda toevoegen', icon: <CalendarPlus size={16} />, onClick: () => setCalendarOpen(true) },
@@ -308,11 +320,12 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
 
       <CalendarSubscribeModal open={calendarOpen} onClose={() => setCalendarOpen(false)} onDownload={exportToICS} />
 
+      {codes.melding && <p role="status" className="text-body-sm text-slate-600">{codes.melding}</p>}
       {isInitialLoad ? (
         // Dezelfde lijstkaart als de terugval van dit scherm (skeletVoor
         // → ViewLoader): één rijvorm van terugval tot scherm.
         <LijstSkelet />
-      ) : upcoming.length === 0 && past.length === 0 ? (
+      ) : grouped.length === 0 && !codes.bekend ? null : grouped.length === 0 ? (
         <EmptyState illustratie={<LegeLijst />} title="Nog geen diensten gepland" message="Zodra de planner het rooster publiceert, verschijnen je diensten hier, je krijgt er een melding van." />
       ) : (
         /* xl+: lijst links, maandkalender rechts (elk 50 %). De lijst gebruikt
@@ -328,7 +341,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
                   server die meegaf. */}
               {upcoming.length > 0 ? (
                 <ShiftList shifts={upcoming} today={today} noteFor={(d) => notes.find((n) => n.date === d)?.note} onRequestSwap={onRequestSwap} compact={xl} planningTel={planningTel} />
-              ) : (
+              ) : codes.bekend && (
                 <Card tone="muted" padding="sm">
                   <p className="text-md font-semibold text-slate-800">Geen komende diensten gepland.</p>
                   {planningTot && (
@@ -363,6 +376,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
           {toonMaand && (
             <MonthCalendar
               groups={grouped}
+              codesBekend={codes.bekend}
               today={today}
               leaves={leaveRequests.filter((l) => l.userId === user.id)}
               noteFor={(d) => notes.find((n) => n.date === d)?.note}
@@ -384,6 +398,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
 
 function MonthCalendar({
   groups,
+  codesBekend,
   today,
   leaves,
   noteFor,
@@ -395,6 +410,7 @@ function MonthCalendar({
   detailVandaag = true,
 }: {
   groups: GroupedShift[];
+  codesBekend: boolean;
   today: string;
   /** Het dagdetail ook voor vandaag tonen. Op xl staat de lijst ernaast en is
    *  vandaag daar al de eerste kaart (L, 24-09); een andere gekozen dag krijgt
@@ -439,7 +455,7 @@ function MonthCalendar({
     }
     return { van, tot };
   }, [groups]);
-  const isVrijeDag = (iso: string) => !!planningRange && iso >= planningRange.van && iso <= planningRange.tot;
+  const isVrijeDag = (iso: string) => codesBekend && !!planningRange && iso >= planningRange.van && iso <= planningRange.tot;
 
   // Grens vooruit (Jarno 22-11: "na 3 januari kan er wel gebladerd worden
   // omdat er verlof instaat"): voorbij de laatste dag met planning is er niets
@@ -499,10 +515,12 @@ function MonthCalendar({
     const hits = leaves.filter(
       (l) => (l.status === 'approved' || l.status === 'pending') && l.startDate <= iso && l.endDate >= iso,
     );
-    return hits.find((l) => l.status === 'approved') ?? hits[0];
+    return hits.find(l => l.status === 'approved' && l.type === 'ziekte')
+      ?? hits.find(l => l.status === 'approved') ?? hits[0];
   };
 
   const selectedGroups = groupsByDate.get(selected) ?? [];
+  const metUren = selectedGroups.filter(g => g.segments.length > 0);
   const selectedLeave = leaveFor(selected);
   const selectedNote = noteFor(selected);
   const selectedTypedag = typedagLabel(selected);
@@ -550,6 +568,7 @@ function MonthCalendar({
             const td = typedagLabel(iso);
             const isSelected = iso === selected;
             const isToday = iso === today;
+            const dagUren = dayGroups[0]?.zonderUren ?? `${formatDuration(minutenOpDag.get(iso) ?? 0)} gepland`;
             const conflict = dayGroups.some((g) => g.hasConflict);
 
             return (
@@ -563,7 +582,7 @@ function MonthCalendar({
                 // plus de sr-only toelichting onderaan, zodat de zichtbare tekst
                 // vooraan in de naam staat (WCAG 2.5.3, axe 4.14) en niemand nog
                 // een ISO-datum hoort.
-                title={buiten ? 'Nog geen planning' : dayGroups.length > 0 ? `${formatDuration(minutenOpDag.get(iso) ?? 0)} gepland` : undefined}
+                title={buiten ? 'Nog geen planning' : dayGroups.length > 0 ? dagUren : undefined}
                 className={cn(
                   'flex min-h-[52px] flex-col items-center gap-0.5 rounded-xl px-0.5 py-1.5 transition-colors',
                   buiten && 'opacity-40',
@@ -613,7 +632,7 @@ function MonthCalendar({
                 {/* De rest van de naam, onzichtbaar: datum voluit en toelichting
                     ná de zichtbare tekst. */}
                 <span className="sr-only">
-                  {`, ${formatDayLong(iso)}${dayGroups.length > 0 ? `, dienst, ${formatDuration(minutenOpDag.get(iso) ?? 0)} gepland` : ''}${leave ? ', verlof' : ''}${td && td.kort === 'F' ? `, ${td.titel}` : ''}${buiten ? ', nog geen planning' : ''}`}
+                  {`, ${formatDayLong(iso)}${dayGroups.length > 0 ? `, dienst, ${dagUren}` : ''}${leave ? ', verlof' : ''}${td && td.kort === 'F' ? `, ${td.titel}` : ''}${buiten ? ', nog geen planning' : ''}`}
                 </span>
               </button>
             );
@@ -655,7 +674,7 @@ function MonthCalendar({
           </p>
         )}
 
-        {selectedGroups.length === 0 && !selectedLeave ? (
+        {selectedGroups.length === 0 && !selectedLeave && codesBekend ? (
           <p className="mt-2.5 text-body-sm text-slate-500">Geen dienst gepland.</p>
         ) : (
           selectedGroups.map((g) => (
@@ -673,6 +692,7 @@ function MonthCalendar({
                 )}
               </div>
               <div className="mt-1.5 space-y-1.5 pl-1">
+                {g.zonderUren && <p className="text-sm font-medium text-slate-700">{g.zonderUren}</p>}
                 {g.segments.map((s) => (
                   <div key={s.id} className="flex items-center gap-2 text-sm">
                     <Clock size={12} className="shrink-0 text-slate-400" />
@@ -689,7 +709,7 @@ function MonthCalendar({
             </div>
           ))
         )}
-        {selectedGroups.length > 0 && (
+        {metUren.length > 0 && (
           <p className="mt-2 text-xs font-medium text-slate-500 tabular-nums">{formatDuration(minutenOpDag.get(selected) ?? 0)} gepland</p>
         )}
 
@@ -703,13 +723,13 @@ function MonthCalendar({
             die dan geldt), dus ook een dienst van volgende week heeft zijn blad.
             Het dienstnummer gaat mee (11-11): de viewer opent op de pagina's
             van die dienst, de volledige bundel blijft één tik verder. */}
-        {selectedGroups.length > 0 && (
-          <Button variant="secondary" size="sm" className="mt-3" onClick={() => void openRitblad(selected, selectedGroups.map((g) => g.line))} icon={<FileText size={14} />}>
+        {metUren.length > 0 && (
+          <Button variant="secondary" size="sm" className="mt-3" onClick={() => void openRitblad(selected, metUren.map((g) => g.line))} icon={<FileText size={14} />}>
             {selected === today ? 'Ritblad van vandaag' : 'Ritblad'}
           </Button>
         )}
-        {onRequestSwap && selected >= today && selectedGroups.length > 0 && !selectedGroups.some((g) => g.hasConflict || g.openSwap || dienstGereden({ date: g.date, delen: g.segments }, today, brusselseMinuten())) && (
-          <Button variant="secondary" size="sm" className="mt-3" onClick={() => onRequestSwap(selectedGroups[0].segments[0].id)} icon={<ArrowLeftRight size={14} />}>
+        {onRequestSwap && selected >= today && metUren.length > 0 && !metUren.some((g) => g.hasConflict || g.openSwap || dienstGereden({ date: g.date, delen: g.segments }, today, brusselseMinuten())) && (
+          <Button variant="secondary" size="sm" className="mt-3" onClick={() => onRequestSwap(metUren[0].segments[0].id)} icon={<ArrowLeftRight size={14} />}>
             Deze dienst ruilen
           </Button>
         )}
@@ -787,6 +807,7 @@ function ShiftList({ shifts, today, noteFor, onRequestSwap, compact = false, pla
                   </Td>
                   <Td className="px-6 py-4">
                     <div className="space-y-1">
+                      {g.zonderUren && <p className="text-sm font-medium text-slate-700">{g.zonderUren}</p>}
                       {g.segments.map((s) => (
                         <div key={s.id} className="flex items-center gap-3 font-medium text-slate-700">
                           <Clock size={14} className="text-slate-500 shrink-0" />
@@ -802,7 +823,7 @@ function ShiftList({ shifts, today, noteFor, onRequestSwap, compact = false, pla
                     <Td className="px-6 py-4 text-right">
                       {/* Loopt er al een aanvraag, dan geen tweede knop — de
                           server weigert die toch (één open ruil per dienst). */}
-                      {!g.openSwap && (
+                      {g.segments.length > 0 && !g.openSwap && (
                         <Button variant="ghost" size="sm" icon={<ArrowLeftRight size={14} />} onClick={() => onRequestSwap(g.segments[0].id)}>
                           Ruilen
                         </Button>
@@ -866,6 +887,7 @@ function ShiftList({ shifts, today, noteFor, onRequestSwap, compact = false, pla
 
               {/* Segmenten */}
               <div className="space-y-1.5 pl-1">
+                {g.zonderUren && <p className="text-sm font-medium text-slate-700">{g.zonderUren}</p>}
                 {g.segments.map((s) => (
                   <div key={s.id} className="flex items-center gap-2 text-sm">
                     <Clock size={12} className="text-slate-400 shrink-0" />
@@ -883,7 +905,7 @@ function ShiftList({ shifts, today, noteFor, onRequestSwap, compact = false, pla
                 </p>
               )}
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              {g.segments.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-2">
                 {onRequestSwap && !g.hasConflict && !g.openSwap && (
                   <Button variant="secondary" size="sm" onClick={() => onRequestSwap(g.segments[0].id)} icon={<ArrowLeftRight size={14} />}>
                     Deze dienst ruilen
@@ -896,7 +918,7 @@ function ShiftList({ shifts, today, noteFor, onRequestSwap, compact = false, pla
                 <Button variant="secondary" size="sm" onClick={() => void openRitblad(g.date, [g.line])} icon={<FileText size={14} />}>
                   {isToday ? 'Ritblad van vandaag' : 'Ritblad'}
                 </Button>
-              </div>
+              </div>}
             </Card>
           );
         })}
