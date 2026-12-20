@@ -297,6 +297,16 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
     ]);
   });
 
+  it('volgt beide kanten van een ruil over een maandgrens', async () => {
+    const februari = '2027-02-01';
+    mem.swaps = [{ ...school, swapType: 'ruil', returnDate: februari, returnCode: 'BUR' }];
+    const vb = await verwerk('preview', bestand([dagrij('EEK6', 'vrij'), dagrij('vrij', 'BUR', 'vrij', februari)]), februari);
+    expect(vb.codeWijzigingen).toEqual([
+      { dag, code: 'EEK6', nu: [], straks: [namen[1]] },
+      { dag: februari, code: 'BUR', nu: [], straks: [namen[0]] },
+    ]);
+  });
+
   it('telt een verdwenen dag binnen het vervangen tijdvak mee en laat de rest met rust', async () => {
     const derde = '2027-01-15';
     await verwerk('import', bestand([dagrij('BUR', 'vrij'), dagrij('GAR', 'vrij', 'vrij', morgen)]), morgen);
@@ -320,13 +330,29 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
     expect(vb.codeWijzigingen).toEqual([{ dag: morgen, code: 'EEK6', nu: [], straks: [namen[0]] }]);
   });
 
-  it('onbekende oude kolom of oude dubbele eindstand geeft geen schijnzekerheid', async () => {
+  it('gebruikt de bordverdeling als gever en ontvanger allebei dezelfde code in Excel hebben', async () => {
+    mem.swaps = [school];
+    const xlsx = bestand([dagrij('EEK6', 'EEK6')]);
+    const vb = await verwerk('preview', xlsx, dag);
+    expect(vb.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [], straks: [namen[0], namen[1]] }]);
+    await verwerk('import', xlsx, dag);
+    const bord = (await api('GET', maand, { token })).json.cells;
+    expect(ids.slice(0, 2).map(id => bord[id][dag].code)).toEqual(['EEK6', 'EEK6']);
+    const minder = await verwerk('preview', bestand([dagrij('EEK6', 'vrij')]), dag);
+    expect(minder.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [namen[0], namen[1]], straks: [namen[1]] }]);
+  });
+
+  it('onbekende oude chauffeur met een codedienst geeft geen schijnzekerheid', async () => {
     const xlsx = bestand([dagrij('vrij', 'vrij')]);
     mem.planningMatrix = [{ source_date: dag, assignments: { Onbekend: 'GAR' } }];
     expect((await verwerk('preview', xlsx, dag)).codeWijzigingen).toBeNull();
+  });
+
+  it('neemt bij een oude dubbele eindstand de bestaande bordweergave als vertrekpunt', async () => {
     mem.swaps = [school];
     mem.planningMatrix = [{ source_date: dag, assignments: { [namen[0]]: 'EEK6', [namen[1]]: '2102' } }];
-    expect((await verwerk('preview', xlsx, dag)).codeWijzigingen).toBeNull();
+    const vb = await verwerk('preview', bestand([dagrij('vrij', 'vrij')]), dag);
+    expect(vb.codeWijzigingen).toEqual([{ dag, code: 'EEK6', nu: [namen[1]], straks: [] }]);
   });
 
   it('geeft geen verdeling bij een geblokkeerde import', async () => {

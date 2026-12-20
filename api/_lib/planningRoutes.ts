@@ -1077,9 +1077,9 @@ export function mountPlanningRoutes(app: express.Express) {
       if (!importGeblokkeerd && dagenLopenOp) {
         if (startDate && endDate) {
           try {
-            codeWijzigingen = await berekenCodeWijzigingen({
+            codeWijzigingen = berekenCodeWijzigingen({
               bron, matrix: bestaandeMatrix, van: startDate, tot: endDate, swaps,
-              straks: generatedPlanning.codeStand.opdrachten, naamVan: userName,
+              straks: rows, isCodeDienst: generatedPlanning.codeStand.isCodeDienst,
             });
           } catch (err) {
             console.error("Import-voorbeeld: de verdeling van de codediensten kon niet worden vergeleken.", err);
