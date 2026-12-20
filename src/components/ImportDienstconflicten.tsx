@@ -1,4 +1,4 @@
-import type { ImportDienstconflict } from '../../shared/importDienstconflict';
+import { tijdvakTekst, type ImportDienstconflict } from '../../shared/importDienstconflict';
 import { formatDatumDMJ } from '../lib/format';
 import { ToonMeer, useToonMeer } from './ToonMeer';
 
@@ -11,7 +11,10 @@ export function ImportDienstconflicten({ conflicten }: { conflicten: ImportDiens
         {lijst.zichtbaar.map(c => (
           <li key={c.date + ':' + c.driverId} className="py-2 break-words">
             <p className="font-semibold">{c.driverName} · {formatDatumDMJ(c.date)}</p>
-            <p>Dienstnummers {c.diensten.join(', ')}</p>
+            {c.diensten.length > 1 && <p>Dienstnummers {c.diensten.join(', ')}</p>}
+            {c.dubbeleTijdvakken?.map(vak => (
+              <p key={tijdvakTekst(vak)}>Twee keer {tijdvakTekst(vak)}</p>
+            ))}
             {c.ruilen.map(r => (
               <p key={r.id + ':' + r.dienst}>Ruil van {r.dienst} · {r.van} → {r.naar}</p>
             ))}

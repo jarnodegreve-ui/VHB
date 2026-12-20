@@ -5,6 +5,8 @@
  */
 import { dienstOpBord, type BordCel } from '../../shared/bordBezetting.js';
 import { dienstenOpDag, type VersieMetDiensten } from '../../shared/dienstregeling.js';
+import type { DubbelTijdvak } from '../../shared/importDienstconflict.js';
+import { normaliseerTijd } from '../../shared/tijdNotatie.js';
 import { isTakeoverCode, nameIdIndex, sortedNameToken, toLookupToken } from './helpers.js';
 import type { applySwapsToPlanningRows } from './storage.js';
 import type { AppUser, CodeOpdracht, PlanningCodeRecord, PlanningMatrixRow, ShiftRecord } from './types.js';
@@ -23,7 +25,7 @@ type Controlepunt =
   | { soort: 'codedienst' | 'zonder-uren' | 'onbekende-code' | 'onbekende-chauffeur'; kolom: Kolom };
 
 export type ControleEindplanning = {
-  conflicten: (Dag & { diensten: string[]; delen: Deel[]; codes?: CodeOpdracht[] })[];
+  conflicten: (Dag & { diensten: string[]; delen: Deel[]; codes?: CodeOpdracht[]; dubbeleTijdvakken?: DubbelTijdvak[] })[];
   teControleren: (Controlepunt & { date: string; driverId: string | null })[];
   bordverschillen: (Dag & { rooster: string[]; bord: string | null })[];
 };
@@ -110,6 +112,22 @@ function leesRuilcodes(afwijkingen: Invoer['nietToepasbaar']) {
 
 type Rooster = Pick<Invoer, 'voorRuilen' | 'naRuilen'> & { codeOpdrachten?: readonly CodeOpdracht[] };
 
+/** Per dienstnummer van één chauffeur op één dag. Loopnummer en bronkolom
+ * mogen verschillen. Een gesplitste dienst heeft verschillende tijdvakken. */
+function dubbeleTijdvakkenVan(delen: Deel[]): DubbelTijdvak[] {
+  const gezien = new Set<string>();
+  const dubbel = new Map<string, DubbelTijdvak>();
+  for (const deel of delen) {
+    const startTime = normaliseerTijd(deel.startTime);
+    const endTime = normaliseerTijd(deel.endTime);
+    if (!startTime || !endTime) continue;
+    const sleutel = startTime + '-' + endTime;
+    if (gezien.has(sleutel)) dubbel.set(sleutel, { dienst: delen[0].line, startTime, endTime });
+    gezien.add(sleutel);
+  }
+  return [...dubbel.values()];
+}
+
 /** Tel per chauffeur en dienstdag de nummers na de laatste overdracht.
  * Codediensten hebben geen uren en blijven buiten de lijst met delen. */
 function verdeelDiensten(invoer: Rooster, analyse?: {
@@ -153,14 +171,24 @@ function verdeelDiensten(invoer: Rooster, analyse?: {
 
   const conflicten: ControleEindplanning['conflicten'] = [];
   for (const { date, driverId, diensten, codes } of dagen.values()) {
-    if (diensten.size + codes.length < 2) continue;
+    const dubbeleTijdvakken: DubbelTijdvak[] = [];
+    for (const delen of diensten.values()) {
+      if (delen.length < 2) continue;
+      const dubbel = dubbeleTijdvakkenVan(delen);
+      dubbeleTijdvakken.push(...dubbel);
+      if (analyse && (dubbel.length || new Set(delen.map(d => d.id)).size < delen.length)) {
+        analyse.punten.push({ soort: 'dubbel-deel', date, driverId, delen });
+      }
+    }
+    if (diensten.size + codes.length < 2 && !dubbeleTijdvakken.length) continue;
     const nummers = new Map(Array.from(diensten, ([token, delen]) => [token, delen[0].line]));
     for (const { line } of codes) {
       const token = toLookupToken(line);
       if (token && !nummers.has(token)) nummers.set(token, line);
     }
-    if (nummers.size > 1) conflicten.push({
+    if (nummers.size > 1 || dubbeleTijdvakken.length) conflicten.push({
       date, driverId, diensten: [...nummers.values()], delen: [...diensten.values()].flat(),
+      ...(dubbeleTijdvakken.length ? { dubbeleTijdvakken } : {}),
       ...(codes.length ? { codes } : {}),
     });
   }
@@ -193,11 +221,6 @@ export function controleerEindplanning(invoer: Invoer): ControleEindplanning {
       const anders = Array.from(ruilcodes.get(date + ':' + nummer) ?? []).filter(code => code !== lijn);
       if (anders.length || delen.some(d => d.line !== lijn || d.kolommen.some(k => k.code !== lijn))) {
         uit.teControleren.push({ soort: 'schrijfwijze', date, driverId, delen, ruilcodes: anders });
-      }
-      if (delen.length < 2) continue;
-      const blokken = new Set(delen.map(d => JSON.stringify([d.startTime, d.endTime, d.loopnr])));
-      if (blokken.size < delen.length || new Set(delen.map(d => d.id)).size < delen.length) {
-        uit.teControleren.push({ soort: 'dubbel-deel', date, driverId, delen });
       }
     }
     const bord = dienstOpBord(invoer.bord[driverId]?.[date]);

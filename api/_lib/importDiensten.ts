@@ -27,14 +27,14 @@ export async function verwerkImportRuilen(
   // deel gemeld, maar de planner hoeft die ruil maar één keer te zien.
   const dienstConflicten: ImportDienstconflict[] = dienstconflictenNaRuilen({
     voorRuilen, naRuilen: shifts, codeOpdrachten: codeStand.opdrachten,
-  }).map(({ date, driverId, diensten, delen, codes = [] }) => {
+  }).map(({ date, driverId, diensten, delen, dubbeleTijdvakken, codes = [] }) => {
     const ruilen = new Map<string, ImportDienstconflict['ruilen'][number]>();
     for (const sleutel of [...delen.map(d => d.id), ...codes.map(c => c.sleutel)]) {
       for (const ruil of perDeel.get(sleutel) ?? []) {
         ruilen.set(JSON.stringify([ruil.id, ruil.dienst]), ruil);
       }
     }
-    return { date, driverId, driverName: naamVan(driverId), diensten, ruilen: [...ruilen.values()] };
+    return { date, driverId, driverName: naamVan(driverId), diensten, dubbeleTijdvakken, ruilen: [...ruilen.values()] };
   });
   return { reapplied, dienstConflicten };
 }

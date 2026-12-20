@@ -41,6 +41,74 @@ beforeEach(() => {
 });
 
 describe('één dienstnummer per dag bij een nieuwe Excel', () => {
+  it.each(['approved', 'completed'])('blokkeert beide dubbele tijdvakken zonder enige schrijfactie (%s)', async status => {
+    mem.swaps[0].status = status;
+    const invoer = bestand([rij('2101', '2101')]);
+    const voor = stand();
+    const vb = await voorbeeld(invoer);
+    expect(vb.status).toBe(200);
+    expect(vb.json.dienstConflicten).toEqual([{
+      date: dag, driverId: '4', driverName: 'Chauffeur B', diensten: ['2101'],
+      dubbeleTijdvakken: [
+        { dienst: '2101', startTime: '06:10', endTime: '09:15' },
+        { dienst: '2101', startTime: '14:20', endTime: '17:30' },
+      ],
+      ruilen: [{ id: 's1', dienst: '2101', van: 'Chauffeur A', naar: 'Chauffeur B' }],
+    }]);
+    expect(vb.json.plan).toBeNull();
+    expect(stand()).toEqual(voor);
+    for (const token of ['tok-planner', 'tok-admin']) {
+      const res = await importeer({ ...invoer, dienstConflicten: [], blocked: false }, token);
+      expect(res.status).toBe(400);
+      expect(res.json).toMatchObject({ blocked: true, dienstConflicten: vb.json.dienstConflicten });
+      expect(res.json.error).toMatch(/Chauffeur B.*13\/01\/2027.*2101.*06:10.*09:15.*dubbel/);
+      expect(stand()).toEqual(voor);
+    }
+  });
+
+  it('controleert opnieuw bij bevestiging en aanvaardt de al verwerkte overname en herimport', async () => {
+    mem.swaps[0].status = 'accepted';
+    const beide = bestand([rij('2101', '2101')]);
+    expect((await voorbeeld(beide)).json.dienstConflicten).toEqual([]);
+    mem.swaps[0].status = 'approved';
+    const voor = stand();
+    expect((await importeer(beide)).status).toBe(400);
+    expect(stand()).toEqual(voor);
+    for (const invoer of [bestand([rij('2101', 'vrij')]), bestand([rij('vrij', '2101')]), bestand([rij('vrij', '2101')])]) {
+      expect((await voorbeeld(invoer)).json.dienstConflicten).toEqual([]);
+      expect((await importeer(invoer)).status).toBe(200);
+      expect(mem.planning.filter(s => s.date === dag).map(s => [s.driverId, s.startTime, s.endTime]))
+        .toEqual([['4', '06:10', '09:15'], ['4', '14:20', '17:30']]);
+    }
+  });
+
+  it('meldt de uiteindelijke ontvanger C en beide ruilen één keer, ook bij omgekeerde Excel-kolommen', async () => {
+    mem.swaps.unshift({ ...overname, id: 's2', requesterId: '4', targetDriverId: '7', decidedAt: '2027-01-04T10:00:00Z' });
+    const invoer = bestand([rij('2101', '2101')], [kop[0], kop[1], kop[3], kop[2], kop[4], kop[5]]);
+    const voor = stand();
+    const res = await importeer(invoer);
+    expect(res.status).toBe(400);
+    expect(res.json.dienstConflicten).toMatchObject([{
+      driverId: '7', diensten: ['2101'], ruilen: [{ id: 's1' }, { id: 's2' }],
+    }]);
+    expect(stand()).toEqual(voor);
+  });
+
+  it('controleert een dubbel tijdvak op de terugdag en laat de heenrit apart toe', async () => {
+    mem.swaps = [{ ...overname, swapType: 'ruil', returnDate: volgende, returnCode: '2304' }];
+    const invoer = bestand([rij('2101', 'vrij'), rij('2304', '2304', 'vrij', volgende)]);
+    const voor = stand();
+    const res = await importeer(invoer);
+    expect(res.status).toBe(400);
+    expect(res.json.dienstConflicten).toMatchObject([{
+      driverId: '3', date: volgende, diensten: ['2304'],
+      dubbeleTijdvakken: [{ dienst: '2304', startTime: '19:00', endTime: '26:16' }],
+      ruilen: [{ id: 's1', van: 'Chauffeur B', naar: 'Chauffeur A' }],
+    }]);
+    expect(stand()).toEqual(voor);
+    expect((await importeer({ ...invoer, periode: { van: dag, tot: dag } })).status).toBe(200);
+  });
+
   it('PL03 geeft hetzelfde conflict in het voorbeeld en bij bevestiging, vóór de eerste schrijfactie', async () => {
     const invoer = bestand([rij('2101', '2102')]);
     const voor = stand();

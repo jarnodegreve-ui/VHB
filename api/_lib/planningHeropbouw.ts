@@ -10,6 +10,7 @@ import {
   getSwapsData, getUsersData, logActivity, replacePlanningData, setAppSetting, summarizeTokens, swapRaaktBereik,
 } from "./storage.js";
 import { dienstconflictenNaRuilen } from "./eindplanning.js";
+import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
 import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from "../../shared/ruilNietToepasbaar.js";
 
@@ -394,8 +395,8 @@ export const heropbouwPlanning = async (
     if (conflicten.length > 0) {
       const namen = new Map((await getUsersData()).map(u => [String(u.id), u.name] as const));
       const details = (automatisch ? conflicten.slice(0, 1) : conflicten)
-        .map(({ driverId, date, diensten }) =>
-          `${namen.get(driverId) || "Onbekende chauffeur"} zou op ${DAG_DMJ(date)} de diensten ${diensten.join(", ")} krijgen`)
+        .map(c =>
+          `${namen.get(c.driverId) || "Onbekende chauffeur"} zou op ${DAG_DMJ(c.date)} ${dienstconflictTekst(c)} krijgen`)
         .join(". ");
       const meer = automatisch && conflicten.length > 1 ? ` In totaal zijn er ${conflicten.length} conflicten.` : "";
       const melding = `De roosters blijven ongewijzigd. ${details}.${meer} Controleer de matrix en de ruilen.`;

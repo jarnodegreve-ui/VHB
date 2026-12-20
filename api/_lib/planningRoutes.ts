@@ -36,6 +36,7 @@ import { begrensMaandbord, eersteZichtbareDag } from "../../shared/maandplanning
 import { bordCellenVoor, bordVanDag } from "./codeDienst.js";
 import { dagtypeLabel, dagtypePeriode, dagtypeVanDag } from "../../shared/dagtype.js";
 import { dubbeleInplanningen, onbekendeCodeFout } from "./dubbeleInplanning.js";
+import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 import { planningTijdFout } from "./planningTijden.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
 
@@ -795,7 +796,7 @@ export function mountPlanningRoutes(app: express.Express) {
         const delen: string[] = [];
         if (dienstConflicten.length) {
           const eerste = dienstConflicten[0];
-          delen.push(`${eerste.driverName} krijgt op ${DAG_DMJ(eerste.date)} meerdere diensten (${eerste.diensten.join(", ")})`
+          delen.push(`${eerste.driverName} krijgt op ${DAG_DMJ(eerste.date)} ${dienstconflictTekst(eerste)}`
             + (dienstConflicten.length > 1 ? ` en er zijn nog ${dienstConflicten.length - 1} andere gevallen` : ""));
         }
         if (generatedPlanning.summary.unknownCodes.length > 0 || generatedPlanning.summary.unmatchedDrivers.length > 0) {
