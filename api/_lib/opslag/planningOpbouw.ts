@@ -37,15 +37,20 @@ export const getServiceSegments = (service: ServiceRecord, dagtype?: string | nu
     .map((x) => ({ ...(x.seg as { startTime: string; endTime: string; segment: number }), loopnr: String(x.loopnr ?? '').trim() }));
 };
 
-export const buildPlanningFromMatrix = async (inputRows?: PlanningMatrixRow[]) => {
+export const laadOpbouwBron = async () => {
   const [users, perVersie, planningCodes, kalender] = await Promise.all([
     getUsersData(),
     getServicesPerVersie(),
     getPlanningCodesData(),
     laadDagtypeKalender(),
   ]);
+  return { users, services: perVersie.services, versies: perVersie.versies, planningCodes, kalender };
+};
+
+export const buildPlanningFromMatrix = async (inputRows?: PlanningMatrixRow[]) => {
+  const bron = await laadOpbouwBron();
   const rows = inputRows ?? await getPlanningMatrixRows();
-  return bouwPlanningUitMatrix({ rows, users, services: perVersie.services, versies: perVersie.versies, planningCodes, kalender });
+  return bouwPlanningUitMatrix({ rows, ...bron });
 };
 
 /** Eén dienstregelingversie met haar diensten, voor de opbouw per datum. */

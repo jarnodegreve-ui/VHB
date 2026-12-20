@@ -461,6 +461,9 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     const huidig = dr.versieVoorDatum(versies, vandaagMock());
     return { versies, services: huidig?.services ?? [] };
   };
+  const laadOpbouwBron = async () => ({
+    users: mem.users, ...await servicesPerVersieMock(), planningCodes: mem.planningCodes, kalender: kalenderMock(),
+  });
   const replaceById = (current: any[], incoming: any[], idsToDelete: string[] = []) => {
     const byId = new Map(current.map((r: any) => [String(r.id), r]));
     for (const r of incoming) byId.set(String(r.id), r);
@@ -1001,17 +1004,10 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     // opbouw-kern (bouwPlanningUitMatrix, pure functie) op de mem-store —
     // een mini-mock verstopte precies de keten-bugs die deze tests moeten
     // vangen (segmenten, absences, unknown codes, naam-botsingen).
-    buildPlanningFromMatrix: async (inputRows?: any[]) => {
-      const perVersie = await servicesPerVersieMock();
-      return orig.bouwPlanningUitMatrix({
-        rows: inputRows ?? mem.planningMatrix,
-        users: mem.users,
-        services: perVersie.services,
-        versies: perVersie.versies,
-        planningCodes: mem.planningCodes,
-        kalender: kalenderMock(),
-      });
-    },
+    laadOpbouwBron,
+    buildPlanningFromMatrix: async (inputRows?: any[]) => orig.bouwPlanningUitMatrix({
+      rows: inputRows ?? mem.planningMatrix, ...await laadOpbouwBron(),
+    }),
     replacePlanningData: async (shifts: any[]) => {
       if (mem.planningVervangenFaalt) throw new Error('replace_planning: connection failure');
       mem.planning = shifts;
