@@ -1,0 +1,207 @@
+// @vitest-environment node
+// 17C.1 — de afgesproken overdrachten zijn de bron van de verwachting.
+// Een fout op het bord mag niet ook de verwachting voor Excel bepalen.
+import { beforeEach, describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
+import { api, baseUrl, invalidateUsersCache, mem } from './harnas';
+
+const dag = '2027-01-13';
+const morgen = '2027-01-14';
+const token = 'tok-planner';
+const maand = '/api/month-planning?month=2027-01';
+const namen = ['Chauffeur A', 'Chauffeur B', 'Chauffeur C', 'Chauffeur D'];
+const ids = ['3', '4', '7', '8'];
+const dagtype = (datum: string) => datum === dag ? '23' : '24';
+const excelDag = (datum: string) => Date.parse(datum) / 86400000 + 25569;
+const overname = {
+  id: 'ab', shiftId: dag + '-3-2101-1', requesterId: '3', targetDriverId: '4', swapType: 'overname',
+  status: 'approved', shiftDate: dag, shiftLine: '2101', createdAt: '2027-01-04T08:30:00Z', decidedAt: '2027-01-04T09:00:00Z',
+};
+const doorgeven = {
+  ...overname, id: 'bc', requesterId: '4', targetDriverId: '7', decidedAt: '2027-01-04T10:00:00Z',
+};
+// Bewust in omgekeerde volgorde, zoals bij een lijst met de recentste bovenaan.
+const keten = [doorgeven, { ...overname, status: 'completed' }];
+const wissel = { ...overname, swapType: 'ruil', returnDate: dag, returnCode: '2102' };
+const school = { ...overname, shiftId: 'school-ab', shiftLine: 'EEK6' };
+const schoolDoor = { ...doorgeven, shiftId: 'school-bc', shiftLine: 'EEK6' };
+
+// Elke rij in de volgorde A, B, C. D blijft op elke geteste dag controlechauffeur.
+function dagrij(a: string, b: string, c = 'vrij', datum = dag) {
+  return { datum, codes: [a, b, c, '2103'] };
+}
+type Dagrij = ReturnType<typeof dagrij>;
+const gevallen = [
+  { naam: 'gewone overname', ruilen: [overname],
+    bron: [dagrij('2101', 'vrij')], verwacht: [dagrij('vrij', '2101')] },
+  { naam: 'echte tegenruil op dezelfde dag', ruilen: [wissel],
+    bron: [dagrij('2101', '2102')], verwacht: [dagrij('2102', '2101')] },
+  { naam: 'tegenprestatie op de volgende dag', ruilen: [{ ...wissel, returnDate: morgen }],
+    bron: [dagrij('2101', 'vrij'), dagrij('vrij', '2102', 'vrij', morgen)],
+    verwacht: [dagrij('vrij', '2101'), dagrij('2102', 'vrij', 'vrij', morgen)] },
+  { naam: 'Excel bevat de laatste ontvanger al', ruilen: keten,
+    bron: [dagrij('vrij', '2102', '2101')], verwacht: [dagrij('vrij', '2102', '2101')] },
+  { naam: 'schoolrit zonder uren overnemen', ruilen: [school],
+    bron: [dagrij('EEK6', 'vrij')], verwacht: [dagrij('vrij', 'EEK6')] },
+  { naam: '2101 doorgeven terwijl B zelf 2102 rijdt', ruilen: keten,
+    bron: [dagrij('2101', '2102')], verwacht: [dagrij('vrij', '2102', '2101')] },
+  { naam: '2101 doorgeven terwijl B de schoolrit houdt', ruilen: keten,
+    bron: [dagrij('2101', 'EEK6')], verwacht: [dagrij('vrij', 'EEK6', '2101')] },
+  { naam: 'schoolrit doorgeven terwijl B zelf 2102 rijdt', ruilen: [schoolDoor, school],
+    bron: [dagrij('EEK6', '2102')], verwacht: [dagrij('vrij', '2102', 'EEK6')] },
+];
+
+beforeEach(() => {
+  for (const i of [2, 3]) mem.users.push({
+    id: ids[i], name: namen[i], email: ids[i] + '@vhb.invalid', role: 'chauffeur', isActive: true,
+  });
+  invalidateUsersCache();
+  mem.periodeImportGetrouw = true;
+  mem.planningMatrix = [];
+  mem.planning = [];
+  mem.leave = [];
+  mem.planningCodes = [
+    { code: 'vrij', category: 'absence', description: 'Vrij', countsAsShift: false, isDayOff: true },
+    { code: 'eek6', category: 'service', description: 'Schoolrit', countsAsShift: true, isDayOff: false },
+  ];
+  mem.services = [
+    { id: 'x', serviceNumber: '2101', startTime: '06:10', endTime: '09:15', loopnr: '101',
+      startTime2: '14:20', endTime2: '17:30', loopnr2: '102' },
+    { id: 'y', serviceNumber: '2102', startTime: '07:00', endTime: '13:00', loopnr: '201' },
+    { id: 'z', serviceNumber: '2103', startTime: '09:30', endTime: '15:30', loopnr: '301' },
+  ];
+});
+
+function bestand(rijen: Dagrij[]) {
+  const wb = XLSX.utils.book_new();
+  const data = [
+    ['datum', 'dagtype', ...namen, 'aantal'],
+    ...rijen.map(({ datum, codes }) => [excelDag(datum), dagtype(datum), ...codes, codes.filter(c => c !== 'vrij').length]),
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), 'praktijk');
+  return XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }) as string;
+}
+
+async function verwerk(stap: 'preview' | 'import', xlsxBase64: string, tot: string) {
+  const body = { xlsxBase64, periode: { van: dag, tot } };
+  const res = await api('POST', '/api/planning-matrix/' + stap, { token, body });
+  expect(res.status, JSON.stringify(res.json.error)).toBe(200);
+  expect(res.json.dienstConflicten ?? []).toEqual([]);
+  return res.json;
+}
+
+async function exporteer() {
+  const res = await fetch(baseUrl + maand + '&format=xlsx', {
+    headers: { Authorization: 'Bearer ' + token, 'X-Device-Token': 'dev-ok' },
+  });
+  expect(res.status).toBe(200);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const boek = XLSX.read(bytes, { type: 'buffer' });
+  const lees = (naam: string) => XLSX.utils.sheet_to_json<(string | number)[]>(boek.Sheets[naam], { header: 1, defval: '' });
+  return { praktijk: lees('praktijk'), overzicht: lees('maandoverzicht'), ongewijzigd: bytes.toString('base64') };
+}
+
+// Controleer alle delen, uren en loopnummers, ook van D. Een code zonder uren
+// mag geen fictieve tijdregel opleveren.
+function tijdregels() {
+  return mem.planning.map(s => [s.date, s.driverId, s.line, s.startTime, s.endTime, s.loopnr].join('/')).sort();
+}
+
+function verwachteRegels(rijen: Dagrij[]) {
+  const delen: Record<string, string[]> = {
+    '2101': ['06:10/09:15/101', '14:20/17:30/102'],
+    '2102': ['07:00/13:00/201'], '2103': ['09:30/15:30/301'],
+    vrij: [], EEK6: [],
+  };
+  return rijen.flatMap(({ datum, codes }) => codes.flatMap((c, i) =>
+    delen[c].map(deel => [datum, ids[i], c, deel].join('/')))).sort();
+}
+
+function telling(codes: string[]) {
+  const minuten = codes.reduce((som, c) => som + (c === '2101' ? 375 : c === '2102' || c === '2103' ? 360 : 0), 0);
+  const uren = Math.floor(minuten / 60) + ':' + String(minuten % 60).padStart(2, '0');
+  return [codes.filter(c => c.startsWith('21')).length, uren, codes.filter(c => c === 'EEK6').length,
+    codes.filter(c => c === 'vrij').length];
+}
+
+describe.each(gevallen)('$naam', ({ ruilen, bron, verwacht }) => {
+  const tot = verwacht[verwacht.length - 1].datum;
+  beforeEach(async () => {
+    mem.swaps = structuredClone(ruilen);
+    mem.coverageExpectations = Object.fromEntries(bron.map(({ datum, codes }) =>
+      [dagtype(datum), codes.filter(c => c !== 'vrij')]));
+    const invoer = bestand(bron);
+    const vb = await verwerk('preview', invoer, tot);
+    expect(vb.plan).toBeTruthy();
+    expect(mem.planning).toEqual([]);
+    await verwerk('import', invoer, tot);
+    expect(tijdregels()).toEqual(verwachteRegels(verwacht));
+    expect(mem.swaps).toEqual(ruilen);
+  });
+
+  it('Dekking telt de verwachte diensten en volgt de laatste ontvanger bij ziekte', async () => {
+    // De gewone telling bewijst op zichzelf niet wie rijdt. Test per chauffeur
+    // afzonderlijk welke dienst wegvalt als die persoon afwezig is.
+    for (const { datum, codes } of verwacht) {
+      const dagdekking = async () => {
+        const res = await api('GET', '/api/coverage-gaps?from=' + datum + '&to=' + datum, { token });
+        expect(res.status).toBe(200);
+        return res.json.days[0];
+      };
+      const aantal = codes.filter(c => c !== 'vrij').length;
+      mem.leave = [];
+      expect(await dagdekking()).toMatchObject({ expected: aantal, covered: aantal, missing: [] });
+      for (const [i, id] of ids.entries()) {
+        mem.leave = [{ id: 'ziek', userId: id, type: 'ziekte', status: 'approved', startDate: datum, endDate: datum }];
+        const dekking = await dagdekking();
+        const weg = codes[i] === 'vrij' ? [] : [codes[i]];
+        expect(dekking.missing, namen[i] + ' op ' + datum).toEqual(weg);
+        expect(dekking.covered).toBe(aantal - weg.length);
+      }
+    }
+  });
+
+  it('maandbord en praktijk geven per dag alleen de afgesproken diensten terug', async () => {
+    const bord = await api('GET', maand, { token });
+    expect(bord.status).toBe(200);
+    const { praktijk } = await exporteer();
+    for (const { datum, codes } of verwacht) {
+      const rij = praktijk.find(r => r[0] === excelDag(datum));
+      expect(praktijk[0]).toEqual(expect.arrayContaining(namen));
+      expect(rij).toBeDefined();
+      expect.soft(ids.map(id => bord.json.cells[id][datum]?.code), 'Maandbord ' + datum).toEqual(codes);
+      expect.soft(namen.map(n => rij![praktijk[0].indexOf(n)]), 'Praktijk ' + datum).toEqual(codes);
+    }
+  });
+
+  it('maandoverzicht telt diensten, uren, ander werk en vrije dagen bij de juiste persoon', async () => {
+    const { overzicht } = await exporteer();
+    const kop = overzicht.find(r => r[0] === 'chauffeur')!;
+    const velden = ['diensten', 'uren diensten', 'ander werk', 'vrij'];
+    const perNaam = namen.map(n => overzicht.find(r => r[0] === n)!);
+    expect(kop).toEqual(expect.arrayContaining(velden));
+    expect(perNaam.every(Boolean)).toBe(true);
+    expect(perNaam.map(r => velden.map(k => r[kop.indexOf(k)]))).toEqual(
+      ids.map((_, i) => telling(verwacht.map(r => r.codes[i]))),
+    );
+  });
+
+  it('herimport van exact dezelfde export verplaatst geen opdracht', async () => {
+    const { ongewijzigd } = await exporteer();
+    const voor = tijdregels();
+    const matrixVoor = structuredClone(mem.planningMatrix);
+    const vb = await verwerk('preview', ongewijzigd, tot);
+    expect(tijdregels()).toEqual(voor);
+    expect(mem.planningMatrix).toEqual(matrixVoor);
+    expect.soft(vb.plan.totaal.chauffeurs, 'Onverwachte roosterwijziging in het voorbeeld').toBe(0);
+    // Een voorbeeld zonder gewijzigde tijdregels sluit een verhuizing van
+    // een schoolrit niet uit. Controleer ook de opgeslagen cellen hieronder.
+    await verwerk('import', ongewijzigd, tot);
+    expect.soft(tijdregels(), 'Rooster na herimport').toEqual(voor);
+    expect(mem.swaps).toEqual(ruilen);
+    for (const { datum, codes } of verwacht) {
+      const rij = mem.planningMatrix.find(r => r.source_date === datum)!;
+      expect.soft(namen.map(n => rij.assignments[n]), 'Opgeslagen matrix ' + datum).toEqual(codes);
+    }
+  });
+});
