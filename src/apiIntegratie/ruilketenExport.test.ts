@@ -3,7 +3,7 @@
 // Een fout op het bord mag niet ook de verwachting voor Excel bepalen.
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as XLSX from 'xlsx';
-import { api, baseUrl, invalidateUsersCache, mem } from './harnas';
+import { api, baseUrl, invalidateUsersCache, mem, tik } from './harnas';
 
 const dag = '2027-01-13';
 const morgen = '2027-01-14';
@@ -204,4 +204,34 @@ describe.each(gevallen)('$naam', ({ ruilen, bron, verwacht }) => {
       expect.soft(namen.map(n => rij.assignments[n]), 'Opgeslagen matrix ' + datum).toEqual(codes);
     }
   });
+});
+
+it.each(['EEK6', '2101'])('ziek tijdens verlof na een overname: de beheerder kan %s precies één keer van B overzetten', async line => {
+  const [a, b, c, d] = ids;
+  mem.swaps = [];
+  await verwerk('import', bestand([dagrij(line, 'vrij')]), dag);
+  const wissel = (fromDriverId: string, toDriverId: string) => api('POST', '/api/admin/shift-swap', {
+    token: 'tok-admin', body: { date: dag, line, fromDriverId, toDriverId, reason: 'Vervanging' },
+  });
+  const bord = async () => (await api('GET', maand, { token })).json.cells;
+  expect((await wissel(a, b)).status).toBe(200);
+  tik();
+
+  const periode = { userId: b, startDate: dag, endDate: dag };
+  mem.leave = [{ ...periode, id: 'bv', type: 'betaald_verlof', status: 'approved' }];
+  expect((await api('POST', '/api/leave/sick-report', { token, body: periode })).status).toBe(200);
+  expect.soft((await bord())[b][dag]).toMatchObject({ code: 'ziek', hiddenService: line });
+
+  // D rijdt al 2103. De beheerder zet de opdracht over naar de vrije C.
+  const bezet = await wissel(b, d);
+  expect(bezet.status).toBe(409);
+  expect.soft(bezet.json.error).toContain('2103');
+  expect((await wissel(b, c)).status).toBe(200);
+  expect((await wissel(b, a)).status).toBe(409);
+  expect((await wissel(c, b)).status).toBe(409);
+  expect(mem.swaps).toHaveLength(2);
+  const cells = await bord();
+  expect(ids.map(id => cells[id][dag].code)).toEqual(['vrij', 'ziek', line, '2103']);
+  expect(cells[b][dag].hiddenService).toBeUndefined();
+  expect(tijdregels()).toEqual(verwachteRegels([dagrij('vrij', 'vrij', line)]));
 });

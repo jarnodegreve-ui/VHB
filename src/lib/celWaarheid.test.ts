@@ -55,6 +55,29 @@ describe('berekenCelWaarheid', () => {
     expect(uit.cells['3']['2026-09-02'].code).toBe('xx');
     expect(uit.cells['2']['2026-09-02'].code).toBe('2102');
   });
+
+  it.each([
+    ['betaald_verlof', 'ziekte'],
+    ['ziekte', 'betaald_verlof'],
+    ['klein_verlet', 'betaald_verlof', 'ziekte'],
+  ])('bewaart de gesplitste dienst bij overlap (%s eerst)', (...typen) => {
+    const leave = typen.map(type => ({
+      userId: '1', startDate: '2026-09-01', endDate: '2026-09-02', status: 'approved', type,
+    }));
+    const { cells } = berekenCelWaarheid('2026-09', { rows, users, services, codes, leave, swaps: [] });
+    expect(cells['1']['2026-09-01']).toEqual({ code: 'ziek', kind: 'absence', label: 'Ziek', segments: [], hiddenService: '2102' });
+    expect(cells['1']['2026-09-02']).toEqual({ code: 'ziek', kind: 'absence', label: 'Ziek', segments: [] });
+    expect(cells['2']['2026-09-02'].code).toBe('2102');
+  });
+
+  it('maakt bij overlappende afwezigheden geen dienst van een lege cel', () => {
+    const leave = ['betaald_verlof', 'ziekte'].map(type => ({
+      userId: '1', startDate: '2026-09-01', endDate: '2026-09-01', status: 'approved', type,
+    }));
+    const dag = { source_date: '2026-09-01', assignments: {} };
+    const { cells } = berekenCelWaarheid('2026-09', { rows: [dag], users, services, codes, leave, swaps: [] });
+    expect(cells['1'][dag.source_date]).toEqual({ code: 'ziek', kind: 'absence', label: 'Ziek', segments: [] });
+  });
 });
 
 describe('berekenCelWaarheid, ruil naar een account buiten het bord (nr. 48, 05-11)', () => {

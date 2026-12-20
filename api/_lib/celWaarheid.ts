@@ -1,4 +1,5 @@
 import { nameIdIndex, sortedNameToken, toLookupToken } from "./helpers.js";
+import { dienstOpBord } from "../../shared/bordBezetting.js";
 import { dagtypeVanDag, tijdenOpDag, type DagtypeKalender, type DienstVariant } from "../../shared/dagtype.js";
 import { dienstenOpDag, type VersieMetDiensten } from "../../shared/dienstregeling.js";
 import { legRuilenOverMaandbeeld, type OverlayCel, type OverlayRuil } from "./ruilOverlay.js";
@@ -163,8 +164,8 @@ export function berekenCelWaarheid(month: string, invoer: CelWaarheidInvoer): Ce
   legRuilenOverMaandbeeld(cells, swaps, { dates, chauffeurIds, naamVanId, vrijCel });
 
   // Goedgekeurde afwezigheden uit de verlof-module overschrijven de matrix-
-  // cel; ziekte als laatste zodat die bij overlap wint. De overdekte dienst
-  // blijft als hiddenService meegestuurd (moet herverdeeld worden).
+  // cel; ziekte als laatste zodat die bij overlap wint. Ook als een eerdere
+  // afwezigheid de dienst al bedekt, moet hij herverdeeld kunnen worden.
   const overlayLeave = leave
     .filter((l) => l?.status === "approved")
     .sort((a, b) => (String(a.type) === "ziekte" ? 1 : 0) - (String(b.type) === "ziekte" ? 1 : 0));
@@ -181,10 +182,10 @@ export function berekenCelWaarheid(month: string, invoer: CelWaarheidInvoer): Ce
     for (const date of dates) {
       if (start <= date && date <= eind) {
         if (!cells[id]) cells[id] = {};
-        const overdekt = cells[id][date];
+        const hiddenService = dienstOpBord(cells[id][date]);
         cells[id][date] = {
           code, kind: cel.kind, label: cel.label, segments: [],
-          ...(overdekt?.kind === "service" ? { hiddenService: overdekt.code } : {}),
+          ...(hiddenService ? { hiddenService } : {}),
         };
       }
     }
