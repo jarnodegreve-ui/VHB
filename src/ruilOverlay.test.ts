@@ -172,17 +172,132 @@ describe('legRuilenOverMaandbeeld', () => {
   });
 });
 
+describe('maandbord na doorgeven aan een derde', () => {
+  const dag = '2026-09-15';
+  const morgen = '2026-09-16';
+  const ab = ruil({ id: 'ab', status: 'completed' });
+  const bc = ruil({ id: 'bc', requesterId: 'B', targetDriverId: 'C', decidedAt: '2026-09-02T10:00:00Z' });
+  const rit = { code: 'EEK6', kind: 'service', label: 'Schoolrit', segments: [] as string[] };
+
+  it('bewaart de eigen opdracht en beide delen van de doorgegeven dienst, ook met oude terugvelden', () => {
+    const delen = { ...cel('2101'), segments: ['06:10–09:15', '14:20–17:30'] };
+    const cells: OverlayCellen = { A: { [dag]: delen }, B: { [dag]: rit }, C: { [dag]: vrij() } };
+    const uit = legRuilenOverMaandbeeld(cells, [bc, { ...ab, returnDate: dag, returnCode: 'EEK6' }], opties([dag]));
+    expect(uit).toEqual({ gewisseld: 2, gemarkeerd: 0, overgeslagen: 0, buitenBord: 0 });
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapId: 'ab', swapAway: true, swapTo: 'Bert', swapDone: true });
+    expect(cells.B[dag]).toEqual(rit);
+    expect(cells.C[dag]).toMatchObject({ ...delen, swapId: 'bc', swapFrom: 'Bert', swapDone: false });
+  });
+
+  it('B kan ook de eigen opdracht afstaan en de ontvangen dienst houden', () => {
+    const cells: OverlayCellen = { A: { [dag]: cel('2101') }, B: { [dag]: rit }, C: { [dag]: vrij() } };
+    legRuilenOverMaandbeeld(cells, [ab, { ...bc, shiftLine: ' eek6 ' }], opties([dag]));
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapId: 'ab', swapTo: 'Bert' });
+    expect(cells.B[dag]).toMatchObject({ code: '2101', swapId: 'ab', swapFrom: 'An', swapDone: true });
+    expect(cells.C[dag]).toMatchObject({ ...rit, swapId: 'bc', swapFrom: 'Bert' });
+  });
+
+  it('een tegenprestatie op een andere datum verplaatst uitsluitend de afgesproken dienst', () => {
+    const cells: OverlayCellen = {
+      A: { [dag]: cel('2101'), [morgen]: vrij() }, B: { [dag]: rit, [morgen]: cel('2202') },
+      C: { [dag]: vrij(), [morgen]: cel('2303') },
+    };
+    const wissel = { ...ab, swapType: 'ruil', returnDate: morgen, returnCode: '2202' } as const;
+    legRuilenOverMaandbeeld(cells, [wissel, bc], opties([dag, morgen]));
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapTo: 'Bert' });
+    expect(cells.B[dag]).toEqual(rit);
+    expect(cells.C[dag]).toMatchObject({ code: '2101', swapId: 'bc' });
+    expect(cells.A[morgen]).toMatchObject({ code: '2202', swapId: 'ab', swapFrom: 'Bert' });
+    expect(cells.B[morgen]).toMatchObject({ code: 'vrij', swapId: 'ab', swapTo: 'An' });
+    expect(cells.C[morgen]).toEqual(cel('2303'));
+  });
+
+  it('laat bij doorgeven buiten het bord de eigen dienst van B staan', () => {
+    const cells: OverlayCellen = { A: { [dag]: cel('2101') }, B: { [dag]: rit } };
+    const uit = legRuilenOverMaandbeeld(cells, [ab, { ...bc, targetDriverId: 'oud' }], opties([dag]));
+    expect(uit.buitenBord).toBe(1);
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapId: 'ab' });
+    expect(cells.B[dag]).toEqual(rit);
+    expect(cells.oud).toBeUndefined();
+  });
+
+  it('houdt de oorspronkelijke dienst bij beide tussenpersonen van A via B en C naar D', () => {
+    const cells: OverlayCellen = { A: { [dag]: cel('2101') }, B: { [dag]: rit }, C: { [dag]: cel('2303') } };
+    const cd = { ...bc, id: 'cd', requesterId: 'C', targetDriverId: 'D', decidedAt: '2026-09-03T10:00:00Z' };
+    const opts = opties([dag]);
+    opts.chauffeurIds.add('D');
+    legRuilenOverMaandbeeld(cells, [cd, bc, ab], opts);
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapId: 'ab' });
+    expect(cells.B[dag]).toEqual(rit);
+    expect(cells.C[dag]).toEqual(cel('2303'));
+    expect(cells.D[dag]).toMatchObject({ code: '2101', swapId: 'cd', swapFrom: 'Cis' });
+  });
+
+  it('isoleert een oude dubbele eindstand van een losse keten en van de volgende dag', () => {
+    const cells: OverlayCellen = {
+      A: { [dag]: cel('2101'), [morgen]: cel('2101') },
+      B: { [dag]: rit, [morgen]: rit },
+      C: { [dag]: vrij(), [morgen]: vrij() },
+      D: { [dag]: cel('2202') }, E: { [dag]: cel('2303') }, F: { [dag]: vrij() },
+    };
+    const opts = opties([dag, morgen]);
+    for (const id of ['D', 'E', 'F']) opts.chauffeurIds.add(id);
+    const uit = legRuilenOverMaandbeeld(cells, [
+      ab, // Alleen op de eerste dag blijft B dubbel ingepland.
+      { ...ab, id: 'de', requesterId: 'D', targetDriverId: 'E', shiftLine: '2202' },
+      { ...bc, id: 'ef', requesterId: 'E', targetDriverId: 'F', shiftLine: '2202' },
+      { ...ab, id: 'ab2', shiftDate: morgen }, { ...bc, id: 'bc2', shiftDate: morgen },
+    ], opts);
+    expect(uit).toEqual({ gewisseld: 5, gemarkeerd: 0, overgeslagen: 0, buitenBord: 0 });
+    expect(cells.A[dag]).toEqual(rit);
+    expect(cells.B[dag]).toMatchObject({ code: '2101', swapId: 'ab' });
+    expect(cells.D[dag]).toMatchObject({ code: 'vrij', swapId: 'de' });
+    expect(cells.E[dag]).toEqual(cel('2303'));
+    expect(cells.F[dag]).toMatchObject({ code: '2202', swapId: 'ef' });
+    expect(cells.A[morgen]).toMatchObject({ code: 'vrij', swapId: 'ab2' });
+    expect(cells.B[morgen]).toEqual(rit);
+    expect(cells.C[morgen]).toMatchObject({ code: '2101', swapId: 'bc2' });
+  });
+
+  it('laat een terugdienst ook via een bezette chauffeur doorgeven', () => {
+    const cells: OverlayCellen = {
+      A: { [dag]: cel('2101'), [morgen]: rit }, B: { [dag]: vrij(), [morgen]: cel('2202') },
+      C: { [dag]: vrij(), [morgen]: vrij() },
+    };
+    const terug = { ...ab, swapType: 'ruil', returnDate: morgen, returnCode: '2202' } as const;
+    const ac = { ...bc, id: 'ac', shiftDate: morgen, requesterId: 'A', shiftLine: '2202' };
+    legRuilenOverMaandbeeld(cells, [ac, terug], opties([morgen]));
+    expect(cells.A[dag]).toEqual(cel('2101'));
+    expect(cells.A[morgen]).toEqual(rit);
+    expect(cells.B[morgen]).toMatchObject({ code: 'vrij', swapId: 'ab', swapTo: 'An' });
+    expect(cells.C[morgen]).toMatchObject({ code: '2202', swapId: 'ac', swapFrom: 'An' });
+  });
+
+  it('behoudt de juiste ruilmerken als B twee ontvangen diensten op nummer doorgeeft', () => {
+    const cells: OverlayCellen = {
+      A: { [dag]: cel('2101') }, B: { [dag]: rit }, C: { [dag]: cel('2202') },
+      D: { [dag]: vrij() }, E: { [dag]: vrij() },
+    };
+    const opts = opties([dag]);
+    opts.chauffeurIds.add('D');
+    opts.chauffeurIds.add('E');
+    legRuilenOverMaandbeeld(cells, [
+      ab, { ...bc, id: 'cb', requesterId: 'C', targetDriverId: 'B', shiftLine: '2202' },
+      { ...bc, id: 'bd', targetDriverId: 'D', decidedAt: '2026-09-03T10:00:00Z' },
+      { ...bc, id: 'be', targetDriverId: 'E', shiftLine: '2202', decidedAt: '2026-09-04T10:00:00Z' },
+    ], opts);
+    expect(cells.A[dag]).toMatchObject({ code: 'vrij', swapId: 'ab' });
+    expect(cells.B[dag]).toEqual(rit);
+    expect(cells.C[dag]).toMatchObject({ code: 'vrij', swapId: 'cb' });
+    expect(cells.D[dag]).toMatchObject({ code: '2101', swapId: 'bd', swapFrom: 'Bert' });
+    expect(cells.E[dag]).toMatchObject({ code: '2202', swapId: 'be', swapFrom: 'Bert' });
+  });
+});
+
 /**
- * Doorschuiven (controle 29-09). De overlay geeft de gever de oude cel van de
- * ontvanger zodra die een dienst is, zonder te kijken of de ruil een overname
- * of een 1-op-1 is. Voor een 1-op-1 op dezelfde dag is dat nodig: het tweede
- * been vindt de terugdienst dan al bij de gever en merkt haar alleen. Bij een
- * overname naar iemand die al een dienst had (een dubbele inplanning, die de
- * server sinds 29-09 weigert) verschijnt de dienst van de ontvanger daardoor
- * bij de gever. De overlay is bewust NIET aangepast: de andere keuze (de gever
- * vrij zetten) haalt die dienst helemaal van het bord, en een schoolrit die
- * nergens meer staat is erger dan een schoolrit op de verkeerde naam. Deze
- * toetsen leggen het gedrag vast zoals het is.
+ * Alleen bij een blijvend dubbele eindstand blijft het oude gedrag van
+ * 29-09 gelden. Zo verdwijnt een schoolrit niet uit historische borden.
+ * Nieuwe dubbele eindstanden worden al bij import of goedkeuring geweigerd.
  */
 describe('legRuilenOverMaandbeeld, doorschuiven bij een ontvanger met een dienst', () => {
   const DAG = '2026-09-15';

@@ -5,16 +5,12 @@ import type { SwapRecord } from "./types.js";
  * Goedgekeurde dienstruilen over het maandbeeld leggen.
  *
  * Het maandbeeld komt uit de Excel-matrix, en die kent de ruilen uit het
- * portaal niet vanzelf. Per ruil (en per been van een 1-op-1-ruil) zijn er
- * drie situaties:
+ * portaal niet vanzelf. Per afgesproken overdracht zijn er vier situaties:
  *
- * 1. De Excel toont nog de oude eigenaar: de cellen van gever en ontvanger
- *    wisselen, met het merk {swapId, swapFrom, swapManual} op de verplaatste
- *    cel (bevinding Jarno 06-08).
- *
- * In alle gevallen krijgt óók de kant die de dienst afstaat een merk
- * ({swapAway, swapTo}), zodat zijn "vrij" in het maandbeeld te onderscheiden
- * is van een gewone vrije dag (Jarno 17-09).
+ * 1. De Excel toont nog de oude eigenaar. De genoemde dienst gaat naar de
+ *    ontvanger. Wie daardoor vrij wordt, krijgt een merk (swapAway, swapTo).
+ *    Een eigen dienst van de ontvanger blijft bij hem tot hij die zelf
+ *    afstaat. De uitzondering voor oude conflicten staat bij historischeKeten.
  * 2. De planner heeft de ruil intussen óók in de Excel verwerkt, voorlopig
  *    de gangbare werkwijze (Jarno 12-09): de ontvanger heeft de dienst al.
  *    Vroeger bleef dan alles staan, dus verdween "geruild met X" bij de
@@ -87,65 +83,23 @@ export type OverlayUitkomst = {
  *  kunnen worden en de gever wordt dan vrij, niet TA). */
 export const VRIJ_CEL: OverlayCel = { code: "vrij", kind: "absence", label: "Geen dienst", segments: [] };
 
-export function legRuilenOverMaandbeeld(
-  cells: OverlayCellen,
-  swaps: OverlayRuil[],
-  opts: { dates: Iterable<string>; chauffeurIds: Set<string>; naamVanId: (id: string) => string; vrijCel?: OverlayCel },
-): OverlayUitkomst {
+type Stap = {
+  date: string;
+  van: string;
+  naar: string;
+  code: string;
+  terugOpZelfdeDag?: string;
+  merk: { swapId: string; swapManual: boolean; swapDone: boolean; swapFrom: string };
+};
+
+type Opties = { dates: Iterable<string>; chauffeurIds: Set<string>; naamVanId: (id: string) => string; vrijCel?: OverlayCel };
+
+function overdrachten(swaps: OverlayRuil[], opts: Opties): Stap[] {
   const dateSet = new Set(opts.dates);
-  const uit: OverlayUitkomst = { gewisseld: 0, gemarkeerd: 0, overgeslagen: 0, buitenBord: 0 };
-  const vrijCel = opts.vrijCel ?? VRIJ_CEL;
-  const toontCode = (cel: OverlayCel | undefined, code: string): cel is OverlayCel =>
-    !!cel && toLookupToken(cel.code) === toLookupToken(code);
-
-  const wisselCel = (
-    date: string, vanId: string, naarId: string, verwachtCode: string,
-    merk: { swapId: string; swapManual: boolean; swapFrom: string; swapDone?: boolean },
-  ) => {
-    const vanCel = cells[vanId]?.[date];
-    const naarCel = cells[naarId]?.[date];
-    // Merk voor de kant die de dienst afstaat: zonder dit bleef de gever een
-    // gewone lege/vrije cel en was aan het maandbeeld niet te zien dat hij
-    // die dag een dienst wegruilde (Jarno 17-09).
-    const wegMerk = { swapId: merk.swapId, swapManual: merk.swapManual, swapDone: merk.swapDone, swapAway: true, swapTo: opts.naamVanId(naarId) };
-    if (toontCode(vanCel, verwachtCode)) {
-      if (!cells[naarId]) cells[naarId] = {};
-      cells[naarId][date] = { ...vanCel, ...merk };
-      // Had de ontvanger zelf een dienst (1-op-1 op dezelfde dag), dan krijgt
-      // de gever die; een afwezigheidscode van de ontvanger neemt hij niet
-      // over, dan wordt hij vrij. Ook zonder cel bij de ontvanger blijft de
-      // gever nu als "vrij (weggeruild)" staan i.p.v. leeg.
-      cells[vanId][date] = naarCel && naarCel.kind === "service" ? naarCel : { ...vrijCel, ...wegMerk };
-      uit.gewisseld += 1;
-      return;
-    }
-    if (toontCode(naarCel, verwachtCode)) {
-      cells[naarId][date] = { ...naarCel, ...merk };
-      // De Excel had de ruil al verwerkt: de gever staat er al vrij/afwezig.
-      // Alleen merken, nooit een dienst van die dag overschrijven. (Opnieuw
-      // uit `cells` lezen: het type-predicaat hierboven versmalt `vanCel` in
-      // deze tak tot `undefined`.)
-      const geverCel = cells[vanId]?.[date];
-      if (geverCel && geverCel.kind !== "service") cells[vanId][date] = { ...geverCel, ...wegMerk };
-      uit.gemarkeerd += 1;
-      return;
-    }
-    uit.overgeslagen += 1;
-  };
-
+  const stappen: Stap[] = [];
   const doorgevoerd = swaps
     .filter((sw) => sw?.status === "approved" || sw?.status === "completed")
     .sort((a, b) => String(a.decidedAt ?? "").localeCompare(String(b.decidedAt ?? "")));
-
-  // Situatie 4: de gever staat op het bord, de ontvanger niet. Alleen als de
-  // gever de dienst nog toont wordt hij vrij met het weg-merk; toont hij hem
-  // niet (meer), dan is er niets te markeren.
-  const markeerWegNaarBuitenBord = (date: string, vanId: string, naarId: string, verwachtCode: string, merk: { swapId: string; swapManual: boolean; swapDone?: boolean }) => {
-    const vanCel = cells[vanId]?.[date];
-    if (!toontCode(vanCel, verwachtCode)) { uit.overgeslagen += 1; return; }
-    cells[vanId][date] = { ...vrijCel, ...merk, swapAway: true, swapTo: opts.naamVanId(naarId), swapToBuitenBord: true };
-    uit.buitenBord += 1;
-  };
 
   for (const sw of doorgevoerd) {
     const van = String(sw.requesterId ?? "");
@@ -154,21 +108,112 @@ export function legRuilenOverMaandbeeld(
     const dienstDag = String(sw.shiftDate ?? "");
     const dienstCode = String(sw.shiftLine ?? "").trim();
     const merk = { swapId: String(sw.id), swapManual: isHandmatigeWissel(sw), swapDone: sw.status === "completed", swapFrom: opts.naamVanId(van) };
-    if (!opts.chauffeurIds.has(naar)) {
-      // Het terugbeen van een 1-op-1 zou de gever een dienst geven die uit de
-      // cel van iemand buiten het bord moet komen: spiegelbeeld, nog niet
-      // gebouwd (zie het kopblok).
-      if (dienstDag && dienstCode && dateSet.has(dienstDag)) markeerWegNaarBuitenBord(dienstDag, van, naar, dienstCode, merk);
-      continue;
-    }
-    // Zonder dienst-info (aanvraag van vóór de shift_info-migratie) valt er
-    // niets veilig te wisselen of te markeren.
-    if (dienstDag && dienstCode && dateSet.has(dienstDag)) wisselCel(dienstDag, van, naar, dienstCode, merk);
     const terugDag = String(sw.returnDate ?? "");
     const terugCode = String(sw.returnCode ?? "").trim();
-    if (normalizeSwapType(sw.swapType) !== "overname" && terugDag && terugCode && terugCode.toLowerCase() !== "vrij" && dateSet.has(terugDag)) {
-      wisselCel(terugDag, naar, van, terugCode, { ...merk, swapFrom: opts.naamVanId(naar) });
+    // Een dienst van iemand buiten het bord kan hier niet worden opgehaald.
+    const heeftTerug = opts.chauffeurIds.has(naar) && normalizeSwapType(sw.swapType) !== "overname"
+      && terugDag && terugCode && terugCode.toLowerCase() !== "vrij" && dateSet.has(terugDag);
+    if (dienstDag && dienstCode && dateSet.has(dienstDag)) {
+      stappen.push({ date: dienstDag, van, naar, code: dienstCode, merk,
+        terugOpZelfdeDag: heeftTerug && terugDag === dienstDag ? terugCode : undefined });
+    }
+    if (heeftTerug) {
+      stappen.push({ date: terugDag, van: naar, naar: van, code: terugCode, merk: { ...merk, swapFrom: opts.naamVanId(naar) } });
     }
   }
-  return uit;
+  return stappen;
+}
+
+const sleutel = (date: string, id: string) => date + ":" + id;
+type Dagcel = { date: string; id: string; inhoud: OverlayCel[] };
+
+// Het bord heeft één plaats per dag, maar tijdens A → B → C kan B zowel de
+// eigen dienst als de doorgestuurde dienst hebben. Bewaar die apart tot de
+// laatste stap. Pas daarna komt de uitkomst op het bord.
+function bereken(cells: OverlayCellen, stappen: Stap[], opts: Opties, historisch: ReadonlySet<string>) {
+  const uit: OverlayUitkomst = { gewisseld: 0, gemarkeerd: 0, overgeslagen: 0, buitenBord: 0 };
+  const vrijCel = opts.vrijCel ?? VRIJ_CEL;
+  const stand = new Map<string, Dagcel>();
+  const opdrachten = (date: string, id: string) => {
+    const key = sleutel(date, id);
+    let plek = stand.get(key);
+    if (!plek) {
+      const origineel = cells[id]?.[date];
+      plek = { date, id, inhoud: origineel ? [origineel] : [] };
+      stand.set(key, plek);
+    }
+    return plek.inhoud;
+  };
+
+  for (const { date, van, naar, code, merk, terugOpZelfdeDag } of stappen) {
+    const bron = opdrachten(date, van);
+    const doel = opts.chauffeurIds.has(naar) ? opdrachten(date, naar) : undefined;
+    const nummer = toLookupToken(code);
+    const past = (cel: OverlayCel) => toLookupToken(cel.code) === nummer;
+    const index = bron.findIndex(past);
+    const wegMerk = { swapId: merk.swapId, swapManual: merk.swapManual, swapDone: merk.swapDone, swapAway: true, swapTo: opts.naamVanId(naar) };
+    if (index < 0) {
+      // De planner kan de overdracht al in Excel verwerkt hebben.
+      const alDaar = doel?.findIndex(past) ?? -1;
+      if (!doel || alDaar < 0) { uit.overgeslagen += 1; continue; }
+      doel[alDaar] = { ...doel[alDaar], ...merk };
+      if (bron[0] && bron[0].kind !== "service") bron[0] = { ...bron[0], ...wegMerk };
+      uit.gemarkeerd += 1;
+      continue;
+    }
+
+    const [dienst] = bron.splice(index, 1);
+    if (!doel) {
+      if (!bron.length) bron.push({ ...vrijCel, ...merk, ...wegMerk, swapToBuitenBord: true });
+      uit.buitenBord += 1;
+      continue;
+    }
+
+    // Alleen de afgesproken tegenprestatie mag meteen naar de gever.
+    // De terugstap zet er vervolgens het merk van de tegenpartij op.
+    const eigen = doel[0];
+    if (eigen && eigen.kind !== "service") doel.shift();
+    else if (eigen && (historisch.has(sleutel(date, van))
+      || (terugOpZelfdeDag && toLookupToken(eigen.code) === toLookupToken(terugOpZelfdeDag)))) {
+      bron.push(eigen);
+      doel.shift();
+    }
+    doel.push({ ...dienst, ...merk });
+    if (!bron.length) bron.push({ ...vrijCel, ...wegMerk });
+    uit.gewisseld += 1;
+  }
+  return { stand, uit };
+}
+
+// Oude, blijvend dubbele eindstanden passen niet in één bordcel. Behoud
+// alleen voor de betrokken ruilen op die dienstdag de vroegere weergave.
+// Een losse keten op dezelfde dag en een andere datum blijven onafhankelijk.
+function historischeKeten(stand: Map<string, Dagcel>, stappen: Stap[]) {
+  const betrokken = new Set<string>();
+  for (const [key, plek] of stand) if (plek.inhoud.length > 1) betrokken.add(key);
+  if (!betrokken.size) return betrokken;
+  let aantal;
+  do {
+    aantal = betrokken.size;
+    for (const { date, van, naar } of stappen) {
+      const a = sleutel(date, van), b = sleutel(date, naar);
+      if (!stand.has(b)) continue;
+      if (betrokken.has(a)) betrokken.add(b);
+      if (betrokken.has(b)) betrokken.add(a);
+    }
+  } while (betrokken.size > aantal);
+  return betrokken;
+}
+
+export function legRuilenOverMaandbeeld(cells: OverlayCellen, swaps: OverlayRuil[], opts: Opties): OverlayUitkomst {
+  const stappen = overdrachten(swaps, opts);
+  let resultaat = bereken(cells, stappen, opts, new Set());
+  const historisch = historischeKeten(resultaat.stand, stappen);
+  if (historisch.size) resultaat = bereken(cells, stappen, opts, historisch);
+  for (const { id, date, inhoud } of resultaat.stand.values()) {
+    if (!inhoud.length) continue;
+    if (!cells[id]) cells[id] = {};
+    cells[id][date] = inhoud[0];
+  }
+  return resultaat.uit;
 }
