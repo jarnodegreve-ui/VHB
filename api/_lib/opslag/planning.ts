@@ -306,6 +306,13 @@ export const getPlanningMatrixRows = async (opts?: { month?: string; van?: strin
   });
 };
 
+/** De eigen roosterhistoriek gebruikt ook dagen buiten het openbare maandbord.
+ * Haal hiervoor geen ruwe Excel-rijen of extra kolommen op. */
+export const getPlanningBordRijen = () =>
+  paginatedFetch<Pick<PlanningMatrixRow, 'source_date' | 'day_type' | 'assignments'>>((from, to) =>
+    requireDb().from('planning_matrix_rows').select('source_date,day_type,assignments')
+      .order('source_date', { ascending: true }).range(from, to));
+
 // Replace-semantiek: wis alle bestaande rijen, dan insert. Vroeger werd
 // `upsert` gebruikt op `id`, maar omdat de ID-vorming verschilde tussen
 // CSV- en XLSX-imports (verschillende rij-nummering), stapelden oude

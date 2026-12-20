@@ -1,3 +1,4 @@
+import type { CodeDienst } from './useEigenCodeDiensten';
 import { addDays, isoDate } from './availability';
 import { serviceNumberOf } from './format';
 import type { LeaveRequest, Shift } from '../types';
@@ -25,11 +26,13 @@ export type WeekDag = {
 
 export const MIJN_WEEK_DAGEN = 7;
 
-export function bouwMijnWeek({ vanaf, shifts, leaves = [], planningTot = null, dagen = MIJN_WEEK_DAGEN }: {
+export function bouwMijnWeek({ vanaf, shifts, leaves = [], codediensten = [], codesBekend = true, planningTot = null, dagen = MIJN_WEEK_DAGEN }: {
   /** Eerste dag van de strook (ISO), normaal vandaag. */
   vanaf: string;
   /** Alleen de diensten van deze chauffeur. */
   shifts: readonly Shift[];
+  codediensten?: readonly CodeDienst[];
+  codesBekend?: boolean;
   /** Alleen de aanvragen van deze chauffeur. */
   leaves?: readonly Pick<LeaveRequest, 'startDate' | 'endDate' | 'type' | 'status'>[];
   /** Laatste dag waarvoor er planning in het portaal staat. */
@@ -37,7 +40,7 @@ export function bouwMijnWeek({ vanaf, shifts, leaves = [], planningTot = null, d
   dagen?: number;
 }): WeekDag[] {
   const laatsteEigen = shifts.reduce<string | null>((m, s) => (m === null || s.date > m ? s.date : m), null);
-  const horizon = [planningTot, laatsteEigen].filter((d): d is string => !!d).sort().pop() ?? null;
+  const horizon = [planningTot, laatsteEigen, ...codediensten.map(d => d.date)].filter((d): d is string => !!d).sort().pop() ?? null;
   const start = new Date(`${vanaf}T00:00:00`);
 
   return Array.from({ length: dagen }, (_, i) => {
@@ -54,9 +57,12 @@ export function bouwMijnWeek({ vanaf, shifts, leaves = [], planningTot = null, d
       };
     }
     const leeg = { datum, dienstnummers: [], start: null, einde: null, delen: 0 };
-    const afwezig = leaves.find((l) => l.status === 'approved' && l.startDate <= datum && l.endDate >= datum);
+    const overlap = leaves.filter((l) => l.status === 'approved' && l.startDate <= datum && l.endDate >= datum);
+    const afwezig = overlap.find(l => l.type === 'ziekte') ?? overlap[0];
     if (afwezig) return { ...leeg, soort: afwezig.type === 'ziekte' ? 'ziek' as const : 'verlof' as const };
-    return { ...leeg, soort: horizon !== null && datum <= horizon ? 'vrij' as const : 'onbekend' as const };
+    const dienst = codediensten.find(d => d.date === datum);
+    if (dienst) return { ...leeg, soort: 'dienst' as const, dienstnummers: [dienst.code] };
+    return { ...leeg, soort: codesBekend && horizon !== null && datum <= horizon ? 'vrij' as const : 'onbekend' as const };
   });
 }
 
@@ -71,6 +77,7 @@ const SOORT_WOORD: Record<Exclude<WeekDagSoort, 'dienst'>, string> = {
 export function weekDagZin(dag: WeekDag): string {
   if (dag.soort !== 'dienst') return SOORT_WOORD[dag.soort];
   const nummer = dag.dienstnummers.length > 0 ? `dienst ${dag.dienstnummers.join(' en ')}` : 'dienst';
+  if (dag.start === null) return nummer + ', zonder uren';
   const delen = dag.delen > 1 ? `, ${dag.delen} delen` : '';
   return `${nummer}, ${dag.start} tot ${dag.einde}${delen}`;
 }

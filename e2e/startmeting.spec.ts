@@ -129,7 +129,11 @@ function vangFouten(page: Page): string[] {
 test.describe('startmeting', () => {
   test('toetssteen 1: twee warme starten vragen dezelfde verzoeken, alleen de resume-ping draagt de meting, en de nieuwe meting blijft staan', async ({ page }, info) => {
     const wie = wieVoor(info);
-    const log = await opzet(page, wie);
+    // Een eerdere goedkeuring komt binnen met de uitgestelde ruilenlijst.
+    const log = await opzet(page, wie, pad => wie.view === 'mijn-dag' && pad.endsWith('/api/swaps') ? [{
+      id: 'vorig', requesterId: '43', targetDriverId: '42', status: 'approved', swapType: 'overname',
+      shiftId: 'oud', shiftDate: '2025-09-11', shiftLine: 'EEK6', decidedAt: '2025-09-10T12:00:00Z',
+    }] : undefined);
 
     // Start 1 zet wat een toestel na zijn eerste start onthoudt (de rolhint,
     // het auth-id): daarna wissen we zijn meting, zodat start 2 een warme
@@ -164,6 +168,9 @@ test.describe('startmeting', () => {
       .sort();
     expect(serververzoeken(2).length).toBeGreaterThan(5);
     expect(serververzoeken(3)).toEqual(serververzoeken(2));
+    // De eerste verloflading mag geen tweede berekening van het bord starten.
+    expect(serververzoeken(2).filter(v => v === 'GET /api/planning/codediensten'))
+      .toHaveLength(wie.view === 'mijn-dag' ? 1 : 0);
 
     // De resume-ping: één per start; de eerste zonder meting, de tweede met
     // precies de meting van de start ervoor.

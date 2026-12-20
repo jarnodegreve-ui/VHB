@@ -36,7 +36,7 @@
   // Antwoorden met een querystring stapelen zich op (geen snoei, zoals bij
   // /api/planning?month=); een afmelding ruimt alles op.
   var OFFLINE_API = [
-    '/api/me', '/api/planning', '/api/diversions', '/api/planning-notes', '/api/ritblaadje',
+    '/api/me', '/api/planning', '/api/planning/codediensten', '/api/diversions', '/api/planning-notes', '/api/ritblaadje',
     '/api/users', '/api/updates', '/api/swaps', '/api/leave', '/api/meldingen',
     '/api/month-planning', '/api/availability',
   ];

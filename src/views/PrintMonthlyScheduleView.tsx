@@ -4,6 +4,8 @@ import type { Shift, User } from '../types';
 import { isoWeekNumber } from '../lib/week';
 import { MONTH_NAMES, serviceNumberOf, tijdvak } from '../lib/format';
 import { apiFetch } from '../lib/api';
+import type { MonthCell } from '../lib/monthPlanning';
+import { PrintLaden } from '../app/PreAppScreens';
 import { PrintBlad } from '../components/PrintBlad';
 
 const WEEKDAY_FULL = ['Zondag', 'Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag'];
@@ -28,7 +30,7 @@ const formatHours = (totalMinutes: number) => {
   return `${h}u${m > 0 ? ` ${m}m` : ''}`;
 };
 
-type Absence = { date: string; code: string; label: string };
+type BordDag = Pick<MonthCell, 'code' | 'label' | 'codeDienst'> & { date: string };
 
 /**
  * Maandrooster op papier. Wordt geopend in een nieuw tabblad via
@@ -61,39 +63,33 @@ export function PrintMonthlyScheduleView({
     () => (bulk ? (drivers as User[]) : driver ? [driver] : []),
     [bulk, drivers, driver],
   );
-  const targetIds = targets.map((t) => t.id).join(',');
 
-  // Afwezigheden (alle niet-dienst-codes: BV/ziekte/KV/…) uit de matrix-
-  // maandplanning. Eén fetch voor iedereen — het endpoint geeft de cellen
-  // van alle chauffeurs terug.
-  const [absencesByDriver, setAbsencesByDriver] = useState<Record<string, Absence[]>>({});
-  const [ready, setReady] = useState(false);
+  // Eén lezing van het maandbord voor het hele pakket, inclusief codediensten.
+  const [antwoord, zetAntwoord] = useState<{ maand: string; bord: Record<string, BordDag[]> | null }>();
+  const bordPerChauffeur = antwoord?.maand === monthIso ? antwoord.bord : undefined;
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (targets.length > 0) {
-        try {
-          const res = await apiFetch(`/api/month-planning?month=${monthIso}`);
-          if (res.ok && !cancelled) {
-            const data = await res.json();
-            const all: Record<string, Absence[]> = {};
-            for (const t of targets) {
-              const cells = (data?.cells?.[t.id] ?? {}) as Record<string, { code: string; kind: string; label: string }>;
-              all[t.id] = Object.entries(cells)
-                .filter(([, c]) => c.kind !== 'service' && c.kind !== 'unknown')
-                .map(([date, c]) => ({ date, code: c.code, label: c.label }));
-            }
-            setAbsencesByDriver(all);
-          }
-        } catch { /* zonder afwezigheden verder */ }
+      try {
+        const res = await apiFetch(`/api/month-planning?month=${monthIso}`);
+        if (!res.ok) throw new Error('Maandplanning ontbreekt');
+        const { cells }: { cells: Record<string, Record<string, MonthCell>> } = await res.json();
+        if (cancelled) return;
+        const all: Record<string, BordDag[]> = {};
+        for (const [id, dagen] of Object.entries(cells)) {
+          all[id] = Object.entries(dagen)
+            .filter(([, c]) => c.kind === 'service' ? c.codeDienst : c.kind !== 'unknown')
+            .map(([date, c]) => ({ date, code: c.code, label: c.label, codeDienst: c.codeDienst }));
+        }
+        zetAntwoord({ maand: monthIso, bord: all });
+      } catch {
+        // Geen automatische afdruk zonder de afwezigheden en codediensten.
+        if (!cancelled) zetAntwoord({ maand: monthIso, bord: null });
       }
-      if (!cancelled) setReady(true);
     })();
     return () => { cancelled = true; };
-    // De id-lijst is de echte afhankelijkheid (targets is een afgeleide array).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monthIso, targetIds]);
+  }, [monthIso]);
 
   const [yearStr, monthStr] = monthIso.split('-');
   const maandNaam = `${(MONTH_NAMES[parseInt(monthStr, 10) - 1] || monthStr).toLowerCase()} ${yearStr}`;
@@ -105,12 +101,17 @@ export function PrintMonthlyScheduleView({
     if (!bulk) return targets;
     return targets.filter((t) => {
       const hasShift = shifts.some((s) => s.driverId === t.id && s.date.startsWith(`${yearStr}-${monthStr}`));
-      const hasAbsence = (absencesByDriver[t.id] ?? []).some((a) => a.date.startsWith(`${yearStr}-${monthStr}`));
-      return hasShift || hasAbsence;
+      const heeftBordDag = (bordPerChauffeur?.[t.id] ?? []).some((a) => a.date.startsWith(`${yearStr}-${monthStr}`));
+      return hasShift || heeftBordDag;
     });
-  }, [bulk, targets, shifts, absencesByDriver, yearStr, monthStr]);
+  }, [bulk, targets, shifts, bordPerChauffeur, yearStr, monthStr]);
   const skipped = bulk ? targets.length - printable.length : 0;
 
+  if (bordPerChauffeur === null) return (
+    <p role="alert" className="p-8 text-slate-700">
+      De maandplanning kon niet laden. Vernieuw dit tabblad om het volledige rooster af te drukken.
+    </p>
+  );
   if (targets.length === 0) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-white text-slate-700 font-bold p-8">
@@ -119,22 +120,20 @@ export function PrintMonthlyScheduleView({
     );
   }
 
+  if (!bordPerChauffeur) return <PrintLaden />;
   const chauffeurWoord = bulk ? 'Chauffeur: alle' : `Chauffeur: ${targets[0].name}`;
 
   return (
-    // `klaar` pas nadat de afwezigheden geladen zijn (of de fetch faalde),
-    // zodat ze mee in de PDF staan.
     <PrintBlad
       titel="Maandrooster"
       filters={[chauffeurWoord, `Maand: ${maandNaam}`]}
       door={door}
       tabbladTitel={`VHB Maandrooster ${bulk ? 'alle chauffeurs' : targets[0].name} ${maandNaam}`}
-      balk={bulk && ready
+      balk={bulk
         ? `${printable.length} ${printable.length === 1 ? 'chauffeur' : 'chauffeurs'}${skipped > 0 ? `, ${skipped} zonder diensten of afwezigheden overgeslagen` : ''}`
         : undefined}
-      klaar={ready}
     >
-      {bulk && ready && printable.length === 0 ? (
+      {bulk && printable.length === 0 ? (
         <p className="text-center py-16 text-slate-400 italic">
           Geen enkele chauffeur heeft diensten of afwezigheden in deze maand.
         </p>
@@ -145,7 +144,7 @@ export function PrintMonthlyScheduleView({
             driver={t}
             monthIso={monthIso}
             shifts={shifts}
-            absences={absencesByDriver[t.id] ?? []}
+            bordDagen={bordPerChauffeur[t.id] ?? []}
             newSheet={i > 0}
           />
         ))
@@ -160,13 +159,13 @@ function DriverMonthSheet({
   driver,
   monthIso,
   shifts,
-  absences,
+  bordDagen,
   newSheet,
 }: {
   driver: User;
   monthIso: string;
   shifts: Shift[];
-  absences: Absence[];
+  bordDagen: BordDag[];
   newSheet: boolean;
 }) {
   const [yearStr, monthStr] = monthIso.split('-');
@@ -183,15 +182,19 @@ function DriverMonthSheet({
   // Groepeer per datum (diensten multi-segment + eventuele afwezigheid) en
   // daarna per ISO-week. Een dag met een afwezigheidscode heeft geen diensten.
   const weeks = useMemo(() => {
-    type Day = { date: string; shifts: Shift[]; minutes: number; absence?: { code: string; label: string } };
+    type Day = { date: string; shifts: Shift[]; minutes: number; absence?: BordDag; opdracht?: BordDag };
     const byDate = new Map<string, Day>();
     for (const s of monthShifts) {
       if (!byDate.has(s.date)) byDate.set(s.date, { date: s.date, shifts: [], minutes: 0 });
       byDate.get(s.date)!.shifts.push(s);
     }
-    for (const a of absences) {
+    for (const a of bordDagen) {
       if (!a.date.startsWith(`${yearStr}-${monthStr}`)) continue;
       const existing = byDate.get(a.date);
+      if (a.codeDienst) {
+        if (!existing) byDate.set(a.date, { date: a.date, shifts: [], minutes: 0, opdracht: a });
+        continue;
+      }
       if (existing) {
         // Afwezigheid wint van de dienst. Sinds de leave-overlay kan een dag
         // én planning-rijen én een afwezigheidscode hebben (ziek gemeld ná de
@@ -200,9 +203,9 @@ function DriverMonthSheet({
         // afwezigheid hier stilzwijgend weggegooid en stond de zieke met
         // dienst + uren op zijn maandblad.
         existing.shifts = [];
-        if (!existing.absence) existing.absence = { code: a.code, label: a.label };
+        existing.absence = a;
       } else {
-        byDate.set(a.date, { date: a.date, shifts: [], minutes: 0, absence: { code: a.code, label: a.label } });
+        byDate.set(a.date, { date: a.date, shifts: [], minutes: 0, absence: a });
       }
     }
     for (const day of byDate.values()) {
@@ -230,12 +233,12 @@ function DriverMonthSheet({
       }
       group.days.push(day);
       group.totalMinutes += day.minutes;
-      if (day.shifts.length > 0) group.totalDays += 1; // weektotaal telt enkel werkdagen
+      if (day.shifts.length > 0 || day.opdracht) group.totalDays += 1; // weektotaal telt enkel werkdagen
     }
     return Array.from(weekMap.values())
       .map((w) => ({ ...w, days: w.days.sort((a, b) => a.date.localeCompare(b.date)) }))
       .sort((a, b) => a.days[0].date.localeCompare(b.days[0].date));
-  }, [monthShifts, absences, yearStr, monthStr]);
+  }, [monthShifts, bordDagen, yearStr, monthStr]);
 
   // Kop-totalen uit dezelfde bron als de weekblokken: `weeks` heeft de
   // diensten op afwezigheidsdagen al weggestreept. Rechtstreeks uit
@@ -245,7 +248,14 @@ function DriverMonthSheet({
   const totalDaysWorked = weeks.reduce((sum, w) => sum + w.totalDays, 0);
   // Echte diensten, geen delen: een gesplitste dienst telt één keer (zelfde
   // regel als het dashboard sinds #514/telDiensten).
-  const totalShiftsPrinted = telDiensten(weeks.flatMap((w) => w.days.flatMap((d) => d.shifts)));
+  const dagen = weeks.flatMap(w => w.days);
+  const zonderUren = dagen.filter(d => d.opdracht).length;
+  const afwezig = dagen.filter(d => d.absence).length;
+  const totalShiftsPrinted = telDiensten(dagen.flatMap(d => d.shifts)) + zonderUren;
+  const weekUren = (week: typeof weeks[number]) => {
+    if (!week.days.some(d => d.opdracht)) return formatHours(week.totalMinutes);
+    return week.totalMinutes ? formatHours(week.totalMinutes) + ' bekend' : '—';
+  };
 
 
   return (
@@ -268,24 +278,24 @@ function DriverMonthSheet({
               <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{totalShiftsPrinted}</p>
             </div>
             <div className="px-5">
-              <p className="text-[9px] font-bold uppercase tracking-[0.08em] text-slate-400">Totaal uren</p>
-              <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{formatHours(totalMinutes)}</p>
+              <p className="text-[9px] font-bold uppercase tracking-[0.08em] text-slate-400">{zonderUren ? 'Bekende uren' : 'Totaal uren'}</p>
+              <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{zonderUren && !totalMinutes ? '—' : formatHours(totalMinutes)}</p>
             </div>
             <div className="px-5">
               <p className="text-[9px] font-bold uppercase tracking-[0.08em] text-slate-400">Werkdagen</p>
               <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{totalDaysWorked}</p>
             </div>
-            {absences.length > 0 && (
+            {afwezig > 0 && (
               <div className="pl-5">
                 <p className="text-[9px] font-bold uppercase tracking-[0.08em] text-slate-400">Afwezig</p>
-                <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{absences.length}</p>
+                <p className="mt-1 text-xl font-black text-slate-900 tabular-nums leading-none">{afwezig}</p>
               </div>
             )}
           </div>
         </div>
       </header>
 
-      {monthShifts.length === 0 && absences.length === 0 ? (
+      {monthShifts.length === 0 && bordDagen.length === 0 ? (
         <p className="text-center py-16 text-slate-400 italic">
           Geen diensten of afwezigheden geregistreerd in {monthName} {year}.
         </p>
@@ -301,14 +311,14 @@ function DriverMonthSheet({
                 <div className="flex items-center gap-3 text-[11px] font-bold text-slate-500">
                   <span>{week.totalDays} {week.totalDays === 1 ? 'dag' : 'dagen'}</span>
                   <span className="inline-block h-3 w-px bg-slate-300" />
-                  <span className="tabular-nums">{formatHours(week.totalMinutes)}</span>
+                  <span className="tabular-nums">{weekUren(week)}</span>
                 </div>
               </div>
 
               {/* Dagen: een weekenddag staat op een zacht vlak met de dagnaam in zwart, een
                   afwezigheid als omlijnde code; lijnen en gewicht, geen kleur (het blad is vaak zwart-wit). */}
               <div className="space-y-2">
-                {week.days.map(({ date, shifts: dayShifts, minutes, absence }) => {
+                {week.days.map(({ date, shifts: dayShifts, minutes, absence, opdracht }) => {
                   const d = new Date(`${date}T00:00:00`);
                   const dayName = WEEKDAY_FULL[d.getDay()];
                   const dayLabel = d.toLocaleDateString('nl-BE', { day: '2-digit', month: 'long' });
@@ -338,6 +348,11 @@ function DriverMonthSheet({
                             </span>
                             <span className="text-sm font-bold text-slate-700">{absence.label}</span>
                           </div>
+                        ) : opdracht ? (
+                          <div className="flex items-baseline justify-between gap-3">
+                            <span className="text-sm font-black text-slate-900">Dienst {opdracht.code}</span>
+                            <span className="text-sm font-bold text-slate-700">Zonder uren</span>
+                          </div>
                         ) : dayShifts.map((s, i) => {
                           return (
                             <div key={i} className="flex items-baseline justify-between gap-3">
@@ -357,7 +372,7 @@ function DriverMonthSheet({
                       {/* Dagtotaal */}
                       <div className="text-right">
                         <p className="text-[9px] font-black uppercase tracking-[0.08em] text-slate-400">Totaal</p>
-                        <p className="mt-0.5 text-sm font-black text-slate-900 tabular-nums">{absence ? '—' : formatHours(minutes)}</p>
+                        <p className="mt-0.5 text-sm font-black text-slate-900 tabular-nums">{absence || opdracht ? '—' : formatHours(minutes)}</p>
                       </div>
                     </div>
                   );

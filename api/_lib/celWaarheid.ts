@@ -1,4 +1,4 @@
-import { nameIdIndex, sortedNameToken, toLookupToken } from "./helpers.js";
+import { isTakeoverCode, nameIdIndex, sortedNameToken, toLookupToken } from "./helpers.js";
 import { dienstOpBord } from "../../shared/bordBezetting.js";
 import { dagtypeVanDag, tijdenOpDag, type DagtypeKalender, type DienstVariant } from "../../shared/dagtype.js";
 import { dienstenOpDag, type VersieMetDiensten } from "../../shared/dienstregeling.js";
@@ -110,13 +110,17 @@ export function berekenCelWaarheid(month: string, invoer: CelWaarheidInvoer): Ce
       s.startTime3 && s.endTime3 ? withLoop(`${s.startTime3}–${s.endTime3}`, s.loopnr3) : "",
     ].filter(Boolean);
   };
-  const resolve = (code: string, dagtype: string | null = null, datum?: string): { kind: string; label: string; segments: string[] } | null => {
+  const resolve = (code: string, dagtype: string | null = null, datum?: string): Omit<OverlayCel, "code"> | null => {
     const n = toLookupToken(code);
     if (!n) return null;
     const svc = diensten.index(datum).get(n);
     if (svc) return { kind: "service", label: `Dienst ${svc.serviceNumber}`, segments: segmentsOf(svc, dagtype) };
     const pc = codeByNorm.get(n);
-    if (pc) return { kind: String(pc.category), label: pc.description || String(pc.code).toUpperCase(), segments: [] };
+    if (pc) return {
+      kind: String(pc.category), label: pc.description || String(pc.code).toUpperCase(), segments: [],
+      // Net als in planningOpbouw wint een echte dienst ook als er uren ontbreken.
+      ...(pc.category === "service" && !isTakeoverCode(code) ? { codeDienst: true } : {}),
+    };
     return { kind: "unknown", label: "Onbekende code", segments: [] };
   };
 
@@ -139,7 +143,7 @@ export function berekenCelWaarheid(month: string, invoer: CelWaarheidInvoer): Ce
       const r = resolve(code, dagtype, date);
       if (!r) continue;
       if (!cells[id]) cells[id] = {};
-      cells[id][date] = { code, kind: r.kind, label: r.label, segments: r.segments };
+      cells[id][date] = { code, ...r };
     }
   }
 

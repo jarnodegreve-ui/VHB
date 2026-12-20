@@ -38,6 +38,8 @@ export type OverlayCel = {
   kind: string;
   label: string;
   segments: string[];
+  /** Alleen een planningscode voor werk, geen dienst uit de dagversie. */
+  codeDienst?: true;
   hiddenService?: string;
   swapId?: string;
   swapManual?: boolean;

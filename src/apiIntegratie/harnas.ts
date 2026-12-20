@@ -981,6 +981,7 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     },
     updateUserSessionMeta: async (id: string, f: any) => { mem.sessionMetaWrites.push({ id, ...f }); },
     bumpActiveSessions: async () => {},
+    getPlanningBordRijen: async () => mem.planningMatrix,
     getPlanningMatrixRows: async (opts?: { month?: string; van?: string; tot?: string }) => {
       const maand = String(opts?.month ?? '');
       const isoDag = (v?: string) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);

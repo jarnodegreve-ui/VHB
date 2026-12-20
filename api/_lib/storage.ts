@@ -22,6 +22,7 @@ export {
   replacePlanningData,
   getPlanningVersion,
   getPlanningMatrixRows,
+  getPlanningBordRijen,
   replacePlanningAndMatrix,
   getPlanningCodesData,
   savePlanningCodesData,

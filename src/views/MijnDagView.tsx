@@ -9,6 +9,7 @@ import { formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from
 import { geruildeDiensten, ruilBadgeLabel, ruilSleutel, type RuilBadge } from '../lib/ruilBadge';
 import { warmRitbladCache } from '../lib/ritbladCache';
 import { spiegelStartscherm } from '../lib/dashboardVoorkeuren';
+import { useEigenCodeDiensten, zonderUren } from '../lib/useEigenCodeDiensten';
 import { useOnline } from '../lib/useOnline';
 import { formatDuration, hasShiftEnded, isShiftActiveAt, shiftWindowMinutes } from '../lib/shiftTime';
 import { cn } from '../lib/ui';
@@ -66,6 +67,7 @@ export function MijnDagView({
   notes = [],
   diversions,
   isInitialLoad = false,
+  voorbeeld = false,
   onNavigate,
 }: {
   user: User;
@@ -73,6 +75,7 @@ export function MijnDagView({
   notes?: Array<{ date: string; note: string }>;
   diversions: Diversion[];
   isInitialLoad?: boolean;
+  voorbeeld?: boolean;
   onNavigate?: (view: View) => void;
 }) {
   const [now, setNow] = useState(new Date());
@@ -118,7 +121,9 @@ export function MijnDagView({
   );
 
   const vandaag = isOffset(now, 0);
-  const mijnShifts = shifts.filter((s) => s.driverId === user.id);
+  const mijnShifts = useMemo(() => shifts.filter((s) => s.driverId === user.id), [shifts, user.id]);
+  const leaveRequests = appData?.leaveRequests;
+  const codes = useEigenCodeDiensten(isInitialLoad || voorbeeld ? null : user, mijnShifts, leaveRequests, swaps, appData?.swapsGeladen === false);
   // Nachtdienst over middernacht: zolang de dienst van gisteren nog loopt,
   // blijft dát de dag van dit scherm en telt "nu" door in busvak-tijd
   // (00:30 = 24:30) — anders viel de dienst om 00:00 weg (controle 05-09).
@@ -133,7 +138,9 @@ export function MijnDagView({
     () => mijnShifts.filter((s) => s.date === peildag).sort((a, b) => a.startTime.localeCompare(b.startTime)),
     [mijnShifts, peildag],
   );
-  const dienstnummers = [...new Set(delen.map((p) => serviceNumberOf(p)).filter((n) => n !== '--'))];
+  const opdracht = codes.diensten.find(d => d.date === peildag);
+  const afwezig = leaveRequests?.filter(l => l.userId === user.id && l.status === 'approved' && l.startDate <= peildag && peildag <= l.endDate);
+  const dienstnummers = opdracht ? [opdracht.code] : [...new Set(delen.map((p) => serviceNumberOf(p)).filter((n) => n !== '--'))];
   const notitie = notes.find((n) => n.date === peildag)?.note;
   const ruilBadges = dienstnummers.map((n) => geruild.get(ruilSleutel(peildag, n))).filter((b): b is RuilBadge => !!b);
 
@@ -162,7 +169,6 @@ export function MijnDagView({
   // "Nu" in minuten t.o.v. middernacht van vandaag (de peildag bij offset 0).
   const nuMin = now.getHours() * 60 + now.getMinutes() + (nachtdienstLoopt ? 1440 : 0);
   const nuLabel = formatSyncedTime(now.getTime());
-  // Statuszin: "Dienst 2101 · 2 delen · tot 17:29" / "Vrij vandaag".
   const dagWoord = isVandaag ? 'vandaag' : 'morgen';
   // Het De Lijn-dagtype van de peildag (deel 2, 11-10, keuze Jarno): "Vandaag ·
   // schoolvakantie", zodat je ziet waarom je tijden anders zijn. Gisteren tot
@@ -170,34 +176,32 @@ export function MijnDagView({
   const dagtypes = useDagtypes(gisteren, isOffset(now, 1));
   const dagtypePeildag = dagtypes[peildag] ?? null;
   const dagtypeTekst = dagtypeWoord(dagtypePeildag);
-  const statuszin = (() => {
-    if (delen.length === 0) return `Vrij ${dagWoord}`;
-    const kop = dienstnummers.length > 1 ? `Diensten ${dienstnummers.join(' / ')}` : `Dienst ${dienstnummers[0] ?? '--'}`;
-    const einde = delen[delen.length - 1].endTime;
-    return delen.length > 1 ? `${kop} · ${delen.length} delen · tot ${einde}` : `${kop} · ${delen[0].startTime}–${einde}`;
-  })();
+  const statuszin = afwezig?.length
+    ? afwezig.some(l => l.type === 'ziekte') ? 'Ziek' : 'Verlof'
+    : codes.bekend ? `Vrij ${dagWoord}` : null;
 
   // Volgende dienst ná de peildag (de dag zelf staat al in de tijdlijn).
   const volgendeDag = mijnShifts
     .filter((s) => s.date > peildag)
     .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
-  const volgende = volgendeDag[0];
+  const volgendeCode = codes.diensten.find(d => d.date > peildag);
+  const volgende = volgendeCode && (!volgendeDag.length || volgendeCode.date < volgendeDag[0].date)
+    ? volgendeCode : volgendeDag[0];
   const volgendeDelen = volgende ? volgendeDag.filter((s) => s.date === volgende.date) : [];
 
   // Mijn week (verbeterronde 4): de zeven dagen vanaf vandaag, los van de
   // Vandaag|Morgen-schakelaar; die markeert alleen welke cel erboven open staat.
-  const leaveRequests = appData?.leaveRequests;
   const planningTot = appData?.planningTot ?? null;
   const week = useMemo(
     () => bouwMijnWeek({
       vanaf: vandaag,
-      // Filteren binnen de memo: `shifts` is de stabiele bron, de minuutklok
-      // rendert dit scherm elke minuut opnieuw.
-      shifts: shifts.filter((s) => s.driverId === user.id),
+      shifts: mijnShifts,
+      codediensten: codes.diensten,
+      codesBekend: codes.bekend,
       leaves: (leaveRequests ?? []).filter((l) => l.userId === user.id),
       planningTot,
     }),
-    [vandaag, shifts, user.id, leaveRequests, planningTot],
+    [vandaag, mijnShifts, user.id, leaveRequests, planningTot, codes.diensten, codes.bekend],
   );
   const laatsteWeekdag = isOffset(now, MIJN_WEEK_DAGEN - 1);
 
@@ -255,8 +259,9 @@ export function MijnDagView({
         {/* De statuszin ís de boodschap — het dienstnummer voorop en groot:
             "welke dienst rijd ik" is het belangrijkste wat hier staat
             (Jarno 04-09). */}
-        {delen.length === 0 ? (
-          <p className="mt-2 text-base font-semibold text-slate-800">{statuszin}</p>
+        {codes.melding && <p role="status" className="mt-2 text-body-sm text-slate-600">{codes.melding}</p>}
+        {delen.length === 0 && !opdracht ? (
+          statuszin && <p className="mt-2 text-base font-semibold text-slate-800">{statuszin}</p>
         ) : (
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             {/* Tint i.p.v. vol goud (Jarno 04-09: te fel/druk): groot en mono
@@ -266,7 +271,7 @@ export function MijnDagView({
               {dienstnummers.length > 1 ? dienstnummers.join(' / ') : dienstnummers[0] ?? '--'}
             </span>
             <p className="text-base font-semibold text-slate-800 tabular-nums">
-              {delen.length > 1 ? `${delen.length} delen · tot ${delen[delen.length - 1].endTime}` : `${delen[0].startTime}–${delen[delen.length - 1].endTime}`}
+              {opdracht ? zonderUren(opdracht) : delen.length > 1 ? `${delen.length} delen · tot ${delen[delen.length - 1].endTime}` : `${delen[0].startTime}–${delen[delen.length - 1].endTime}`}
             </p>
             {ruilBadges.map((b) => (
               <Badge key={b.swapId} tone="amber" stil icon={<RuilIcoon size={12} overname={b.soort === 'overname'} />}>{ruilBadgeLabel(b)}</Badge>
@@ -320,7 +325,7 @@ export function MijnDagView({
         </Suspense>
       )}
       {/* === Tijdlijn === */}
-      {rijen.length === 0 ? (
+      {opdracht || (delen.length === 0 && !codes.bekend) ? null : rijen.length === 0 ? (
         <Card tone="muted" padding="sm">
           <p className="text-md font-semibold text-slate-800">Geen dienst ingepland</p>
           <p className="mt-0.5 text-body-sm text-slate-500">
@@ -456,17 +461,17 @@ export function MijnDagView({
           allemaal. Alleen wanneer de eerstvolgende dienst verder weg ligt dan
           de strook (na verlof bijvoorbeeld) staat hij er nog onder. === */}
       <MijnWeek dagen={week} vandaag={vandaag} gekozen={peildag} onRooster={onNavigate ? () => onNavigate('rooster') : undefined} />
-      {volgende && volgende.date > laatsteWeekdag && (
+      {codes.bekend && volgende && volgende.date > laatsteWeekdag && (
         <OpsRow
           tone="slate"
           icon={<Calendar size={16} />}
           primary={`Volgende dienst · ${formatShortDay(volgende.date)}`}
           secondary={
-            volgendeDelen.length > 1
+            'code' in volgende ? zonderUren(volgende) : volgendeDelen.length > 1
               ? `${volgende.startTime} · ${volgendeDelen.length} delen · tot ${volgendeDelen[volgendeDelen.length - 1].endTime}`
               : `${volgende.startTime}–${volgende.endTime}${volgende.loopnr ? ` · loop ${volgende.loopnr}` : ''}`
           }
-          trailing={<ServiceChip serviceNumber={serviceNumberOf(volgende)} tone="slate" />}
+          trailing={<ServiceChip serviceNumber={'code' in volgende ? volgende.code : serviceNumberOf(volgende)} tone="slate" />}
           onClick={() => onNavigate?.('rooster')}
         />
       )}
