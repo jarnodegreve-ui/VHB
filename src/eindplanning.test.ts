@@ -187,13 +187,40 @@ describe('herkomst en verschillen die afzonderlijk onderzoek vragen', () => {
     ] }]);
   });
 
-  it('merkt beide sets van dezelfde delen op en bewaart de vier regels met hun herkomst', () => {
+  it('meldt elk dubbel tijdvak één keer en bewaart alle vier de regels met hun herkomst', () => {
     const uit = bereken([rij('2101', '2101')], [overname]);
-    expect(uit.conflicten).toEqual([]);
+    expect(uit.conflicten).toMatchObject([{
+      date: dag, driverId: 'B', diensten: ['2101'],
+      dubbeleTijdvakken: [
+        { dienst: '2101', startTime: '06:10', endTime: '09:15' },
+        { dienst: '2101', startTime: '14:20', endTime: '17:30' },
+      ],
+    }]);
     expect(uit.teControleren).toMatchObject([{ soort: 'dubbel-deel', driverId: 'B', date: dag }]);
     const punt = uit.teControleren[0];
     if (punt.soort !== 'dubbel-deel') throw new Error('Controle op dubbele delen ontbreekt');
     expect(punt.delen.map(d => d.bronChauffeur + '-' + d.loopnr).sort()).toEqual(['A-101', 'A-102', 'B-101', 'B-102']);
+  });
+
+  it('vergelijkt beide uren onafhankelijk van loopnummer en schrijfwijze, ook bij drie gelijke delen', () => {
+    const { invoer } = bereken([rij('2101', 'vrij')]);
+    const deel = invoer.naRuilen.find(r => r.loopnr === '101')!;
+    const extra = { ...deel, id: 'ander', loopnr: '103', startTime: '6:10' };
+    const controle = (...meer: typeof deel[]) => controleerEindplanning({ ...invoer, naRuilen: [...invoer.naRuilen, ...meer] });
+    expect(controle(extra, { ...extra, id: 'derde' }).conflicten).toMatchObject([{
+      driverId: 'A', dubbeleTijdvakken: [{ dienst: '2101', startTime: '06:10', endTime: '09:15' }],
+    }]);
+    expect(controle({ ...extra, startTime: '06:11' }).conflicten).toEqual([]);
+    expect(controle({ ...extra, endTime: '09:16' }).conflicten).toEqual([]);
+    expect(controle({ ...extra, startTime: '30:10', endTime: '33:15' }).conflicten).toEqual([]);
+  });
+
+  it('houdt een ander dienstnummer én dubbele tijdvakken samen in één conflict', () => {
+    const uit = bereken([rij('2101', '2101', '2304')], [
+      overname, { ...overname, id: 's2', requesterId: 'C', shiftLine: '2304' },
+    ]);
+    expect(uit.conflicten).toMatchObject([{ driverId: 'B', diensten: ['2101', '2304'] }]);
+    expect(uit.conflicten[0].dubbeleTijdvakken).toHaveLength(2);
   });
 
   it('bewaart de schrijfwijzen uit Excel, het rooster en de niet uitgevoerde ruil', () => {

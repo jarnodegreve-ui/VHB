@@ -1056,7 +1056,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                     </p>
                     <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : nakijken ? 'text-amber-900' : 'text-emerald-800')}>
                       {dubbelIngepland
-                        ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Een gesplitste dienst met hetzelfde nummer mag.'
+                        ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Bij een gesplitste dienst moet elk tijdvak verschillend zijn.'
                         : matrixPreviewHasIssues
                         ? 'Los eerst de onbekende codes, niet-gematchte chauffeurs of verlofconflicten op (planningscodes toevoegen, naam corrigeren, Excel aanpassen of verlof annuleren).'
                         : nakijken ? 'Bekijk de waarschuwingen en controleer de toewijzingen voordat je de periode vervangt.'

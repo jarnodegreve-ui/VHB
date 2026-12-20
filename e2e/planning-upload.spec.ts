@@ -347,6 +347,25 @@ const dubbel = {
   ruilen: [{ id: 's1', dienst: '2101', van: 'Chauffeur A', naar: 'Chauffeur B' }],
 };
 
+test('dubbele tijdvakken van één gesplitste dienst tonen de uren en de ruil één keer', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const conflict = { ...dubbel, diensten: ['2101'], dubbeleTijdvakken: [
+    { dienst: '2101', startTime: '06:10', endTime: '09:15' },
+    { dienst: '2101', startTime: '14:20', endTime: '17:30' },
+  ] };
+  await voorbeeldMet(page, { ...VOORBEELD, dienstConflicten: [conflict], plan: null });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  const vak = venster(page).getByRole('region', { name: 'Dubbele diensten' });
+  await expect(vak).toContainText('Chauffeur B · 16/09/2030');
+  await expect(vak.getByText('Twee keer dienst 2101 (06:10–09:15)')).toBeVisible();
+  await expect(vak.getByText('Twee keer dienst 2101 (14:20–17:30)')).toBeVisible();
+  await expect(vak.getByText('Ruil van 2101 · Chauffeur A → Chauffeur B')).toHaveCount(1);
+  await expect(vak).not.toContainText('Dienstnummers');
+  await expect(importKnopElk(page)).toBeDisabled();
+  await expect(planVak(page)).toHaveCount(0);
+});
+
 test('de schoolrit staat bij de ruil in de blokkade, ook zonder tijdregels', async ({ page }) => {
   await openBeheerPlanning(page);
   const conflict = { ...dubbel, diensten: ['2102', 'EEK8'], ruilen: [{ ...dubbel.ruilen[0], dienst: 'EEK8' }] };

@@ -36,6 +36,23 @@ beforeEach(() => {
 });
 
 describe('heropbouw controleert de eindverdeling na de laatste ruil', () => {
+  it('stopt bij herhaalde tijdvakken in het voorbeeld, bij bevestiging en bij automatische heropbouw', async () => {
+    mem.planningMatrix = [rij('2101', '2101')];
+    const voor = stand();
+    for (const droog of [true, false]) {
+      const res = await bouw(droog);
+      expect(res.status).toBe(400);
+      expect(res.json.blocked).toBe(true);
+      expect(res.json.error).toMatch(/Chauffeur B.*13\/01\/2027.*2101.*06:10.*09:15.*dubbel/);
+      expect(res.json.plan).toBeUndefined();
+      expect(stand()).toEqual(voor);
+    }
+    const auto = await tijdenOpslaan();
+    expect(auto.json.planning).toMatchObject({ status: 'geblokkeerd', reden: 'dubbele-diensten' });
+    expect(auto.json.planning.melding).toMatch(/Chauffeur B.*2101.*06:15.*09:15.*dubbel/);
+    expect(stand()).toEqual(voor);
+  });
+
   it.each(['approved', 'completed'])('blokkeert voorbeeld én rechtstreekse opbouw zonder overlap (%s)', async status => {
     mem.swaps[0].status = status;
     const voor = stand();
