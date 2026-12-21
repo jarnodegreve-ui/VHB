@@ -1851,17 +1851,22 @@ describe('dubbele inplanning met een code-dienst: het bord is de waarheid (contr
       expect(mem.swaps.find((s: any) => s.id === 's-over-bord')).toBeUndefined();
     });
 
-    it('bij goedkeuren blijft de uitzondering gelden: de aangeboden dienst staat al bij de collega', async () => {
-      // Halve doorvoer van een deel van een gesplitste dienst: één rij staat
-      // al op naam van de collega. Dat is geen dubbele inplanning.
+    it.each([
+      { eerste: A, status: 409, ruil: 'accepted' },
+      { eerste: B, status: 200, ruil: 'approved' },
+    ])('gesplitste dienst met het tweede deel bij B en het eerste bij $eerste geeft $status', async ({ eerste, status, ruil }) => {
+      // Alleen als beide delen al bij B staan, is de overdracht verwerkt.
+      // Een rij-id bewijst niet dat het andere deel ook verplaatst mag worden.
       mem.planning = [
-        { id: 'sh-a12', driverId: A, date: DAG, line: '12', startTime: '08:00', endTime: '12:00' },
+        { id: 'sh-a12', driverId: eerste, date: DAG, line: '12', startTime: '08:00', endTime: '12:00' },
         { id: 'sh-a12b', driverId: B, date: DAG, line: '12', startTime: '14:00', endTime: '18:00' },
       ];
       mem.swaps = [{ id: 's-half-deel', shiftId: 'sh-a12', requesterId: A, targetDriverId: B, status: 'accepted', reason: '', createdAt: '2026-07-20T08:00:00Z', swapType: 'overname', shiftDate: DAG, shiftLine: '12' }];
+      const voor = structuredClone(mem.planning);
       const res = await api('PATCH', '/api/swaps/s-half-deel', { token: 'tok-admin', body: { status: 'approved', ifStatus: 'accepted' } });
-      expect(res.status).toBe(200);
-      expect(mem.planning.map((r: any) => r.driverId)).toEqual([B, B]);
+      expect(res.status).toBe(status);
+      expect(mem.swaps[0].status).toBe(ruil);
+      expect(mem.planning).toEqual(voor);
     });
 
     it('wie zijn schoolrit afgaf mag een dienst overnemen, zoals de takeover-lijst hem toont', async () => {
