@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dubbeleInplanningen, onbekendeCodeFout, type DagStand, type Ontvangst } from '../api/_lib/dubbeleInplanning.js';
+import { bijBeidenFout, dubbeleInplanningen, onbekendeCodeFout, type DagStand, type Ontvangst } from '../api/_lib/dubbeleInplanning.js';
 import { bordVanDag } from '../api/_lib/codeDienst.js';
 import { ontvangstenVanRuil } from '../api/_lib/ruilRegels.js';
 import { isVeiligeFouttekst, leesFout, schrijffout } from './lib/fouten';
@@ -53,6 +53,25 @@ describe('dubbeleInplanningen', () => {
     expect(toets(stand({}, [{ driverId: 'b', line: '12' }]), [krijgt14({ geeftAf: ['12'] })])).toEqual([]);
     expect(toets(stand({ Bert: 'EEK6' }), [krijgt14({ geeftAf: ['eek6'] })])).toEqual([]);
     expect(toets(stand({ Bert: 'EEK6' }), [krijgt14({ krijgt: 'eek6' })])).toEqual([]);
+  });
+
+  it('controleert beide houders vóór de uitzondering voor afgegeven diensten', () => {
+    const s = stand({}, [{ driverId: 'b', line: 'R12' }, { driverId: 'a', line: 'r12' }]);
+    expect(toets(s, [krijgt14({ geverId: 'a', krijgt: 'r12', geeftAf: ['R12'] })]))
+      .toEqual([{ driverId: 'b', date: DAG, dienst: 'r12', bron: 'rijen', bijBeiden: true }]);
+  });
+
+  it('laat de planner de reden en vervolgstap zien, ook bij een lang dienstnummer', () => {
+    const tekst = bijBeidenFout({ driverId: 'b', date: DAG, dienst: 'R'.repeat(250), bron: 'rijen', bijBeiden: true });
+    expect(tekst.length).toBeLessThanOrEqual(240);
+    expect(schrijffout('Dienstwissel', { status: 409, message: tekst })).toBe(`Dienstwissel is mislukt. ${tekst}`);
+  });
+
+  it('telt alleen de gever en ontvanger van deze richting en alleen planningsrijen', () => {
+    const s = stand({}, [{ driverId: 'b', line: '14' }, { driverId: 'c', line: '14' }]);
+    expect(toets(s, [krijgt14({ geverId: 'a' })])).toEqual([]);
+    expect(toets(s, [krijgt14({ geverId: 'b' })])).toEqual([]);
+    expect(toets(stand({ An: 'EEK6', Bert: 'EEK6' }), [krijgt14({ geverId: 'a', krijgt: 'EEK6' })])).toEqual([]);
   });
 
   it('een aanvraag die nog niet is doorgevoerd: ook een dienst met hetzelfde nummer telt', () => {
@@ -124,21 +143,21 @@ describe('ontvangstenVanRuil', () => {
 
   it('1-op-1 over twee dagen: de collega op de dienstdag, de aanvrager op de terugdag', () => {
     expect(ontvangstenVanRuil(ruil)).toEqual([
-      { driverId: 'b', date: DAG, krijgt: '14', geeftAf: [] },
-      { driverId: 'c', date: DAG2, krijgt: '12', geeftAf: [] },
+      { driverId: 'b', geverId: 'c', date: DAG, krijgt: '14', geeftAf: [] },
+      { driverId: 'c', geverId: 'b', date: DAG2, krijgt: '12', geeftAf: [] },
     ]);
   });
 
   it('1-op-1 op dezelfde dag: elk geeft af wat de ander krijgt', () => {
     expect(ontvangstenVanRuil({ ...ruil, returnDate: DAG })).toEqual([
-      { driverId: 'b', date: DAG, krijgt: '14', geeftAf: ['12'] },
-      { driverId: 'c', date: DAG, krijgt: '12', geeftAf: ['14'] },
+      { driverId: 'b', geverId: 'c', date: DAG, krijgt: '14', geeftAf: ['12'] },
+      { driverId: 'c', geverId: 'b', date: DAG, krijgt: '12', geeftAf: ['14'] },
     ]);
   });
 
   it('een overname of een tegenprestatie "vrij": alleen de collega', () => {
-    expect(ontvangstenVanRuil({ ...ruil, swapType: 'overname' })).toEqual([{ driverId: 'b', date: DAG, krijgt: '14', geeftAf: [] }]);
-    expect(ontvangstenVanRuil({ ...ruil, returnCode: 'VRIJ' })).toEqual([{ driverId: 'b', date: DAG, krijgt: '14', geeftAf: [] }]);
+    expect(ontvangstenVanRuil({ ...ruil, swapType: 'overname' })).toEqual([{ driverId: 'b', geverId: 'c', date: DAG, krijgt: '14', geeftAf: [] }]);
+    expect(ontvangstenVanRuil({ ...ruil, returnCode: 'VRIJ' })).toEqual([{ driverId: 'b', geverId: 'c', date: DAG, krijgt: '14', geeftAf: [] }]);
   });
 
   it('een oude ruil zonder dienst-info geeft niets te toetsen', () => {

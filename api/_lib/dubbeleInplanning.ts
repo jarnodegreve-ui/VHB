@@ -34,8 +34,9 @@ const ISO_DAG = /^\d{4}-\d{2}-\d{2}$/;
 export type Ontvangst = {
   driverId: string;
   date: string;
-  /** De dienst die hij krijgt. Heeft hij die al, dan is dat geen conflict:
-   *  een herhaalde doorvoer blijft idempotent. */
+  /** Bij een overdracht moet de gever de dienst kwijt zijn voor we die
+   *  bij de ontvanger als een al verwerkte overdracht kunnen beschouwen. */
+  geverId?: string;
   krijgt: unknown;
   /** Wat hij in dezelfde beweging op die dag afgeeft (1-op-1). */
   geeftAf?: unknown[];
@@ -59,10 +60,26 @@ export type DubbeleInplanning = {
   /** Waar hij staat: in de planning-rijen, als code-dienst op het bord, of
    *  als code die het portaal niet kent. */
   bron: "rijen" | "bord" | "onbekend";
+  bijBeiden?: true;
   /** Alleen bij "onbekend": het dienstoverzicht of de planningscodes kwam
    *  leeg terug, dus de code is niet onbekend maar niet te beoordelen. */
   bronLeeg?: BronLeeg;
 };
+
+/** Verplaatsen en terugdraaien werken per dag en dienstnummer. Ook twee
+ *  verschillende tijdvakken bij twee chauffeurs zouden dus samengevoegd
+ *  worden. Meerdere delen bij één chauffeur vormen wél één dienst. */
+export const dienstBijBeiden = (o: Ontvangst, rijen: DagStand["rijen"]): DubbeleInplanning | null => {
+  if (!o.geverId || o.geverId === o.driverId) return null;
+  const dienst = String(o.krijgt ?? "").trim();
+  const token = toLookupToken(dienst);
+  const heeft = (id: string) => rijen.some((r) => String(r.driverId) === id && toLookupToken(String(r.line ?? "")) === token);
+  if (!token || !heeft(o.driverId) || !heeft(o.geverId)) return null;
+  return { driverId: o.driverId, date: o.date, dienst, bron: "rijen", bijBeiden: true };
+};
+
+export const bijBeidenFout = (c: DubbeleInplanning) =>
+  `Dienst ${kort(c.dienst, 40)} staat op ${DAG_DMJ(c.date)} bij beide chauffeurs. Er is niets gewijzigd. Controleer de planning en probeer opnieuw.`;
 
 /**
  * De conflicten van een bewerking, puur. Eerst wat in de planning-rijen staat
@@ -79,6 +96,11 @@ export const dubbeleInplanningen = (
   for (const o of ontvangsten) {
     const stand = ISO_DAG.test(o.date) && o.driverId && toLookupToken(String(o.krijgt ?? "")) ? standOp(o.date) : undefined;
     if (!stand) continue;
+    const dubbel = dienstBijBeiden(o, stand.rijen);
+    if (dubbel) {
+      uitRijen.push(dubbel);
+      continue;
+    }
     const telNiet = new Set([o.aanvraag ? "" : o.krijgt, ...(o.geeftAf ?? [])].map((d) => toLookupToken(String(d ?? ""))).filter(Boolean));
     const rij = stand.rijen.find((r) => String(r.driverId) === o.driverId && !telNiet.has(toLookupToken(String(r.line ?? ""))));
     if (rij) uitRijen.push({ driverId: o.driverId, date: o.date, dienst: String(rij.line), bron: "rijen" });
