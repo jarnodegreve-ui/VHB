@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from 'react';
-import { AlertTriangle, Archive, Plus, ArrowLeftRight, ChevronDown, ChevronRight, Handshake, History, Phone, Printer, X, Check, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, Plus, ArrowLeftRight, ChevronRight, Handshake, History, Phone, Printer, X, Check, Trash2 } from 'lucide-react';
 import { isStaf } from '../types';
 import type { LeaveRequest, Shift, SwapRequest, SwapType, User } from '../types';
 import { ConfirmationModal, EmptyState, Foutkaart, ModalHeader, PageHeader, PageShell } from '../components/ui';
@@ -8,7 +8,8 @@ import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { Badge, Button, IconButton, MicroLabel } from '../components/primitives';
 import { RuilStatusBadge } from '../components/RuilStatusBadge';
-import { Uitklap, uitklapChevron } from '../components/Uitklap';
+import { Uitklap } from '../components/Uitklap';
+import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
 import { ToonMeer } from '../components/ToonMeer';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
@@ -1534,56 +1535,25 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
           ) : (
           <Card padding="none" className="divide-y divide-hairline-subtle">
             {afgehandeld.zichtbaar.map((swap) => {
-              const info = shiftInfoFor(swap);
-              const requester = users.find((u) => u.id === swap.requesterId);
               // Eigen sleutel: dezelfde wissel kan ook bij "Mijn verzoeken" staan.
               const sleutel = `afgehandeld:${swap.id}`;
-              const open = expandedSwapIds.includes(sleutel);
+              const inVenster = vensterIds.has(swap.id);
               return (
-                <div key={swap.id}>
-                <div className="flex items-center justify-between gap-2 px-4 py-2.5">
-                  {/* rauw: de rij is de uitklapknop (namen + dienst + status + chevron); de badge zegt geweigerd (collega) of afgewezen (planner), het verloop door wie */}
-                  <button
-                    type="button"
-                    onClick={() => toggleSwapExpanded(sleutel)}
-                    aria-expanded={open}
-                    className="min-w-0 flex flex-1 items-center justify-between gap-3 text-left"
-                  >
-                    <span className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-semibold text-slate-800 truncate">
-                        {requester?.name ?? 'Onbekend'}
-                        {swap.targetDriverId && <span className="font-medium text-slate-500"> → {users.find((u) => u.id === swap.targetDriverId)?.name || 'onbekend'}</span>}
-                      </span>
-                      <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
-                        Dienst {info.line}{info.date ? ` · ${formatDateHuman(info.date)}` : ''}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <RuilStatusBadge swap={swap} stil />
-                      <ChevronDown size={16} className={uitklapChevron(open, 180, 'text-slate-400')} />
-                    </span>
-                  </button>
-                  <div className="flex items-center shrink-0">
-                    {!vensterIds.has(swap.id) ? null : kanWissen(swap) ? (
-                      <IconButton label="Uit geschiedenis wissen" size="sm" variant="ghost" className="text-red-700 hover:text-red-700 hover:bg-red-50" onClick={() => vraagWissen(swap)}>
-                        <Trash2 size={16} />
-                      </IconButton>
-                    ) : (
-                      <IconButton label="Doorgevoerde wissel: annuleren i.p.v. wissen" size="sm" variant="ghost" disabled>
-                        <Trash2 size={16} />
-                      </IconButton>
-                    )}
-                  </div>
-                </div>
-                <Uitklap open={open}>
-                  <div className="px-4 pb-3">
-                    {isTakeoverSwap(swap) && <div className="mb-2"><TakeoverBadge compact /></div>}
-                    {/* Begrensd: op een breed scherm staat de status anders een halve meter van de naam. */}
-                    <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="max-w-xl" />
-                    <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
-                  </div>
-                </Uitklap>
-                </div>
+                <AfgehandeldeRuilRij
+                  key={swap.id}
+                  swap={swap}
+                  info={shiftInfoFor(swap)}
+                  naamVan={naamVan}
+                  open={expandedSwapIds.includes(sleutel)}
+                  onToggle={() => toggleSwapExpanded(sleutel)}
+                  inVenster={inVenster}
+                  onVraagWissen={inVenster && kanWissen(swap) ? () => vraagWissen(swap) : undefined}
+                >
+                  {isTakeoverSwap(swap) && <div className="mb-2"><TakeoverBadge compact /></div>}
+                  {/* Begrensd: op een breed scherm staat de status anders een halve meter van de naam. */}
+                  <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="max-w-xl" />
+                  <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
+                </AfgehandeldeRuilRij>
               );
             })}
             <ToonMeer woord="oudere" getoond={afgehandeld.getoond} totaal={afgehandeld.totaal} volgende={afgehandeld.volgende} onMeer={afgehandeld.meer} bezig={afgehandeld.bezig} fout={afgehandeld.fout} />
