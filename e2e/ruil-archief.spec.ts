@@ -132,6 +132,55 @@ test('staf: de filter per persoon geldt ook in het archief', async ({ page }) =>
   expect(gevraagd.some((q) => q.startsWith('persoon=42'))).toBe(true);
 });
 
+test('staf: na een archieffout blijft Afgehandeld staan tijdens het opnieuw laden', async ({ page }) => {
+  await seed(page, { user: ADMIN, view: 'ruil-verzoeken', extra: (p) => p.endsWith('/api/swaps') ? [] : undefined });
+  let mislukt = true;
+  let geefAntwoord!: () => void;
+  const wachten = new Promise<void>((resolve) => { geefAntwoord = resolve; });
+  await page.route('**/api/swaps/archief**', async (route) => {
+    if (mislukt) return route.fulfill({ status: 500, json: { error: 'stuk' } });
+    await wachten;
+    return route.fulfill({ json: { ruilen: [ruil('oud', 120, 3501)], totaal: 1, grens: '2026-07-01' } });
+  });
+  await page.goto('/dienstruil');
+  const filter = page.getByRole('combobox', { name: 'Afgehandeld van' });
+  await expect(filter).toBeVisible();
+  mislukt = false;
+  await knop(page, /^Opnieuw proberen/).click();
+  try {
+    await expect(page.getByText('Laden…', { exact: true })).toBeVisible();
+    await expect(filter).toBeVisible();
+    await expect(page.getByText('Geen afgehandelde wissels voor deze persoon.')).toHaveCount(0);
+  } finally {
+    geefAntwoord();
+  }
+  await expect(page.getByText(/^Dienst 3501/)).toBeVisible();
+  await expect(knop(page, /^Opnieuw proberen/)).toHaveCount(0);
+});
+
+test('staf: dezelfde ruil klapt per lijst apart open en de persoonsfilter kan terug naar Iedereen', async ({ page }) => {
+  const eigen = ruil('eigen', 1, 3502, { requesterId: ADMIN.id });
+  const lees = archiefVan([]);
+  await seed(page, {
+    user: ADMIN, view: 'ruil-verzoeken',
+    extra: (p, request) => p.endsWith('/api/swaps') ? [eigen] : p.endsWith('/api/swaps/archief') ? lees(request) : undefined,
+  });
+  await page.goto('/dienstruil');
+  const mijn = page.getByRole('list', { name: 'Mijn verzoeken' }).getByRole('button', { name: /Dienst 3502/ });
+  const afgerond = knop(page, /Dienst 3502/).filter({ hasText: ADMIN.name });
+  await afgerond.click();
+  await expect(afgerond).toHaveAttribute('aria-expanded', 'true');
+  await expect(mijn).toHaveAttribute('aria-expanded', 'false');
+  const filter = page.getByRole('combobox', { name: 'Afgehandeld van' });
+  await filter.selectOption(CHAUFFEUR.id);
+  await expect(page.getByText('Geen afgehandelde wissels voor deze persoon.')).toBeVisible();
+  await expect(afgerond).toHaveCount(0);
+  await expect(mijn).toBeVisible();
+  await filter.selectOption({ label: 'Iedereen' });
+  await expect(afgerond).toHaveAttribute('aria-expanded', 'true');
+  await expect(mijn).toHaveAttribute('aria-expanded', 'false');
+});
+
 test('chauffeur: Mijn verzoeken toont ook de oudere eigen aanvragen uit het archief', async ({ page }) => {
   const eigen = (id: string, dagen: number, lijn: number) => ruil(id, dagen, lijn, { requesterId: '42', targetDriverId: '43' });
   const venster = [eigen('v0', 1, 4001), eigen('v1', 2, 4002)];
