@@ -37,3 +37,32 @@ describe('dienstruil: het archief ophalen', () => {
     expect(b.json.ruilen.map((s: any) => s.id)).toEqual(['s-ouder']);
   });
 });
+
+describe('dienstruil: één ruil ophalen', () => {
+  beforeEach(voegVensterRuilenToe);
+
+  it('GET /api/swaps/:id geeft één ruil voor een oude link; een chauffeur alleen als hij erbij betrokken is', async () => {
+    const staf = await api('GET', '/api/swaps/s-ouder', { token: 'tok-planner' });
+    expect(staf.status).toBe(200);
+    expect(staf.json.id).toBe('s-ouder');
+    expect(Array.isArray(staf.json.verloop)).toBe(true);
+    const eigen = await api('GET', '/api/swaps/s-oud', { token: 'tok-a' });
+    expect(eigen.status).toBe(200);
+    // s-ouder is tussen 4 en 2: niet van A, en dat ziet er hetzelfde uit als onbestaand.
+    const vreemd = await api('GET', '/api/swaps/s-ouder', { token: 'tok-a' });
+    const weg = await api('GET', '/api/swaps/bestaat-niet', { token: 'tok-a' });
+    expect(vreemd.status).toBe(404);
+    expect(weg.status).toBe(404);
+    expect(vreemd.json).toEqual(weg.json);
+  });
+
+  it('GET /api/swaps/:id weigert een id met tekens die het filter breken, en geeft alleen precies dat id', async () => {
+    for (const id of ['x","s-oud', 's-oud)', 'a,b']) {
+      const res = await api('GET', `/api/swaps/${encodeURIComponent(id)}`, { token: 'tok-planner' });
+      expect(res.status).toBe(404);
+    }
+    const goed = await api('GET', '/api/swaps/s-oud', { token: 'tok-planner' });
+    expect(goed.status).toBe(200);
+    expect(goed.json.id).toBe('s-oud');
+  });
+});

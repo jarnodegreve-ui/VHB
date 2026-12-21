@@ -2,8 +2,8 @@ import type { RequestHandler } from "express";
 import { archiefVolgorde, ruilInVenster } from "../../shared/ruilVenster.js";
 import { ISO_DAY_RE } from "./collectie.js";
 import { isStafRol } from "./middleware.js";
-import { metRuilVerloop } from "./ruilWeergave.js";
-import { getSwapsArchief, getSwapsData } from "./storage.js";
+import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
+import { getSwapsArchief, getSwapsByIds, getSwapsData } from "./storage.js";
 import type { AuthenticatedRequest } from "./types.js";
 
 /**
@@ -45,5 +45,33 @@ export const ruilArchief = (vensterGrens: () => string): RequestHandler => async
   } catch (err) {
     console.error("Archief van de dienstruilen laden is mislukt.", err);
     res.status(500).json({ error: "Oudere dienstruilen laden is mislukt." });
+  }
+};
+
+/**
+ * Eén ruil, voor een link naar een ruil die niet (meer) in het venster zit:
+ * een oude melding of een oud bericht (15-10). Zelfde privacy als de lijst:
+ * een chauffeur krijgt alleen een ruil waar hij bij betrokken is, en wat hij
+ * niet mag zien is een 404, net als wat niet bestaat (lekt niets).
+ */
+export const ruilDetail: RequestHandler = async (req: AuthenticatedRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const staf = isStafRol(req.appUser!.role);
+    const selfId = String(req.appUser!.id);
+    const nietBeschikbaar = () => res.status(404).json({ error: "Deze dienstruil is niet beschikbaar." });
+    // Een id met tekens die een `in`-filter breken (aanhalingsteken, komma,
+    // haakje), komt nooit uit de app: meteen 404 in plaats van een vraag
+    // die iets anders teruggeeft of faalt.
+    if (!id || id.length > 200 || /[",()\\]/.test(id)) return nietBeschikbaar();
+    // Alleen precies dit id telt als antwoord.
+    const swap = (await getSwapsByIds([id])).find((s) => String(s.id) === id);
+    const betrokken = !!swap && (String(swap.requesterId) === selfId || String(swap.targetDriverId ?? "") === selfId);
+    if (!swap || (!staf && !betrokken)) return nietBeschikbaar();
+    const [metVerloop] = await metRuilRust(await metRuilVerloop([swap], staf), staf, selfId);
+    res.json(metVerloop);
+  } catch (err) {
+    console.error("Dienstruil laden is mislukt.", err);
+    res.status(500).json({ error: "Dienstruil laden is mislukt." });
   }
 };

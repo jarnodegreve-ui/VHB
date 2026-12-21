@@ -2426,21 +2426,6 @@ describe('dienstruil: het venster en het archief (15-10)', () => {
     expect(mem.swaps.some((s: any) => s.id === 's-nieuw-a')).toBe(true);
   });
 
-  it('GET /api/swaps/:id geeft één ruil voor een oude link; een chauffeur alleen als hij erbij betrokken is', async () => {
-    const staf = await api('GET', '/api/swaps/s-ouder', { token: 'tok-planner' });
-    expect(staf.status).toBe(200);
-    expect(staf.json.id).toBe('s-ouder');
-    expect(Array.isArray(staf.json.verloop)).toBe(true);
-    const eigen = await api('GET', '/api/swaps/s-oud', { token: 'tok-a' });
-    expect(eigen.status).toBe(200);
-    // s-ouder is tussen 4 en 2: niet van A, en dat ziet er hetzelfde uit als onbestaand.
-    const vreemd = await api('GET', '/api/swaps/s-ouder', { token: 'tok-a' });
-    const weg = await api('GET', '/api/swaps/bestaat-niet', { token: 'tok-a' });
-    expect(vreemd.status).toBe(404);
-    expect(weg.status).toBe(404);
-    expect(vreemd.json).toEqual(weg.json);
-  });
-
   it('de revisie na een beslissing van staf gaat over het venster, zodat een volgende lijst-save niet botst', async () => {
     const patch = await api('PATCH', '/api/swaps/s-1', { token: 'tok-planner', body: { status: 'rejected', ifStatus: 'pending' } });
     expect(patch.status).toBe(200);
@@ -2486,16 +2471,6 @@ describe('dienstruil: het venster en het archief (15-10)', () => {
     expect(venster.json.map((s: any) => s.id)).toContain('s-oud-open');
     const archief = await api('GET', '/api/swaps/archief', { token: 'tok-planner' });
     expect(archief.json.ruilen.map((s: any) => s.id)).not.toContain('s-oud-open');
-  });
-
-  it('GET /api/swaps/:id weigert een id met tekens die het filter breken, en geeft alleen precies dat id', async () => {
-    for (const id of ['x","s-oud', 's-oud)', 'a,b']) {
-      const res = await api('GET', `/api/swaps/${encodeURIComponent(id)}`, { token: 'tok-planner' });
-      expect(res.status).toBe(404);
-    }
-    const goed = await api('GET', '/api/swaps/s-oud', { token: 'tok-planner' });
-    expect(goed.status).toBe(200);
-    expect(goed.json.id).toBe('s-oud');
   });
 });
 
