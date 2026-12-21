@@ -18,19 +18,20 @@ import { mailRuilBeslissing, ruilMailFeiten } from "./ruilBeslisMail.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
+import { ruilArchief } from "./ruilLezen.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { RUIL_BEKEKEN_ACTIE, regelsVanRuil } from "../../shared/ruilVerloop.js";
 import { DAG_DMJ, DAG_KORT, toLookupToken, isTakeoverCode, normalizeSwapType, TAKEOVER_CODES, isActieveStaf, brusselsDay } from "./helpers.js";
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapVerloopRegels, getSwapsByIds, getSwapsVenster, getSwapsArchief, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, markSwapTargetSeen, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
+import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapVerloopRegels, getSwapsByIds, getSwapsVenster, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, markSwapTargetSeen, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
-import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
+import { type BeslisActor, COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
-import { archiefVolgorde, ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
+import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, isRuilDoorgevoerd, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
 import { dubbeleInplanningen, laadDagStanden } from "./dubbeleInplanning.js";
@@ -543,47 +544,7 @@ export function mountRuilRoutes(app: express.Express) {
 
   app.get("/api/swaps/uitgevoerd", authenticate, requireRole("planner", "admin"), uitgevoerdeDienstwissels);
 
-  /**
-   * Het archief van de dienstruilen, per pagina (15-10, Jarno: de historiek
-   * houden, maar niet alles bij elke opstart). Precies wat buiten het venster
-   * van GET /api/swaps valt, het jongste beslismoment eerst
-   * (shared/ruilVenster.ts), met het totaal erbij.
-   *
-   * - `vanaf` (0…), `aantal` (1-50, standaard 10)
-   * - staf: alle ruilen; `persoon` = alleen waar die aanvrager of collega is,
-   *   `sinds` = aangemaakt op of na die dag (historiek van een jaar)
-   * - chauffeur: alleen zijn eigen aanvragen (Mijn verzoeken), uit zijn eigen
-   *   ruilen gelezen; `persoon` en `sinds` tellen voor hem niet
-   * Het verloop gaat mee zoals in GET /api/swaps (een chauffeur zonder de
-   * naam van de planner); rust niet, die geldt alleen voor open ruilen.
-   */
-  app.get("/api/swaps/archief", authenticate, async (req: AuthenticatedRequest, res) => {
-    try {
-      const geheel = (waarde: unknown, standaard: number, min: number, max: number) => {
-        const n = Number(waarde);
-        return Number.isInteger(n) ? Math.min(Math.max(n, min), max) : standaard;
-      };
-      const vanaf = geheel(req.query.vanaf, 0, 0, 1_000_000);
-      const aantal = geheel(req.query.aantal, 10, 1, 50);
-      const grens = vensterGrens();
-      const selfId = String(req.appUser!.id);
-      if (!isStafRol(req.appUser!.role)) {
-        const eigen = (await getSwapsData({ betrokkenUserId: selfId }))
-          .filter((s) => String(s.requesterId) === selfId && !ruilInVenster(s, grens))
-          .sort(archiefVolgorde);
-        const pagina = eigen.slice(vanaf, vanaf + aantal);
-        return res.json({ ruilen: await metRuilVerloop(pagina, false), totaal: eigen.length, grens });
-      }
-      const persoon = String(req.query.persoon ?? "").trim();
-      const sinds = String(req.query.sinds ?? "").trim();
-      if (sinds && !ISO_DAY_RE.test(sinds)) return res.status(400).json({ error: "Ongeldige datum in sinds: verwacht een dag als 2026-01-01." });
-      const { ruilen, totaal } = await getSwapsArchief({ grens, vanaf, aantal, persoonId: persoon || undefined, sinds: sinds || undefined });
-      res.json({ ruilen: await metRuilVerloop(ruilen, true), totaal, grens });
-    } catch (err) {
-      console.error("Archief van de dienstruilen laden is mislukt.", err);
-      res.status(500).json({ error: "Oudere dienstruilen laden is mislukt." });
-    }
-  });
+  app.get("/api/swaps/archief", authenticate, ruilArchief(vensterGrens));
 
   /**
    * Eén ruil, voor een link naar een ruil die niet (meer) in het venster zit:
