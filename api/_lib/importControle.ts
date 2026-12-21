@@ -22,7 +22,7 @@ export async function controleerImport(
   // Houd verlof in Excel apart van verlof dat pas na de ruil botst.
   // Alleen gepland verlof bij een dienst met uren blokkeert de import.
   const matrixConflicts = verlofConflictsIn(opbouw.shifts, gepland, naamVan);
-  const { reapplied, dienstConflicten } = await verwerkImportRuilen(opbouw, naamVan, swaps);
+  const { reapplied, dienstConflicten, gedeeldeCodediensten } = await verwerkImportRuilen(opbouw, naamVan, swaps);
   const verlofConflicts = verlofConflictsIn(opbouw.shifts, gepland, naamVan);
   const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
   const replayConflicts = verlofConflicts.filter(c => !matrixKeys.has(verlofConflictKey(c)));
@@ -37,7 +37,7 @@ export async function controleerImport(
     ? [...straks.opdrachten, ...opbouw.codeStand.opdrachten.filter(c => dubbel.has(verlofConflictKey(c)))]
     : straks.opdrachten;
   return {
-    reapplied, dienstConflicten, matrixConflicts, replayConflicts, verlofConflicts, bordBron, straks, leave,
+    reapplied, dienstConflicten, gedeeldeCodediensten, matrixConflicts, replayConflicts, verlofConflicts, bordBron, straks, leave,
     verlofBijCodediensten: verlofConflictsIn(codes, gepland, naamVan),
     ziekteDiensten: verlofConflictsIn([...opbouw.shifts, ...codes], ziekte, naamVan),
   };

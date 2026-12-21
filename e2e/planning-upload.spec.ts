@@ -347,6 +347,57 @@ const dubbel = {
   ruilen: [{ id: 's1', dienst: '2101', van: 'Chauffeur A', naar: 'Chauffeur B' }],
 };
 
+const gedeeld = (dienst: string) => ({
+  date: dubbel.date, dienst, kolommen: ['Chauffeur A', 'Chauffeur B'],
+  ruilen: [{ ...dubbel.ruilen[0], dienst }],
+});
+
+for (const stap of ['voorbeeld', 'bevestiging']) {
+  test(`dezelfde schoolrit na de ruil blokkeert bij ${stap}, een andere periode kan wel`, async ({ page }) => {
+    await openBeheerPlanning(page);
+    const { dienst, kolommen, ruilen } = gedeeld('EEK6');
+    const conflict = { ...dubbel, diensten: [dienst], ruilen, dubbeleSchoolritten: [{ dienst, kolommen }] };
+    await page.route('**/api/planning-matrix/preview', route => {
+      const blok = stap === 'voorbeeld' && route.request().postDataJSON().periode?.van !== '2030-09-17';
+      return route.fulfill({ json: { ...VOORBEELD, dienstConflicten: blok ? [conflict] : [], plan: blok ? null : PLAN } });
+    });
+    await page.route('**/api/planning-matrix/import', route => route.fulfill({
+      status: 400, json: { error: 'Import geblokkeerd', blocked: true, dienstConflicten: [conflict] },
+    }));
+    await kiesBestand(page, KLEIN);
+    await kiesPeriode(page);
+    if (stap === 'bevestiging') await importKnop(page).click();
+    const vak = venster(page).getByRole('region', { name: 'Dubbele diensten' });
+    await expect(vak).toContainText('Schoolrit EEK6 staat in Excel bij Chauffeur A, Chauffeur B.');
+    await expect(vak).toContainText('Chauffeur B · 16/09/2030');
+    await expect(vak.getByText('Ruil van EEK6 · Chauffeur A → Chauffeur B')).toHaveCount(1);
+    await expect(importKnopElk(page)).toBeDisabled();
+    await expect(planVak(page)).toHaveCount(0);
+    await typDatum(veldVan(page), '2030-09-17');
+    await expect(importKnop(page)).toBeEnabled();
+    await expect(vak).toHaveCount(0);
+  });
+}
+
+for (const dienst of ['BUR', 'GAR', 'BD']) {
+  test(`dezelfde ${dienst} na de ruil geeft alleen een waarschuwing en laat de import toe`, async ({ page }) => {
+    await openBeheerPlanning(page);
+    const gedeeldeCodediensten = [gedeeld(dienst)];
+    await voorbeeldMet(page, { ...VOORBEELD, gedeeldeCodediensten, plan: PLAN });
+    await page.route('**/api/planning-matrix/import', route => route.fulfill({ json: {
+      success: true, importedDays: 1, generatedShifts: 0, gedeeldeCodediensten,
+    } }));
+    await kiesBestand(page, KLEIN);
+    await kiesPeriode(page);
+    await expect(venster(page).getByText('Controle nodig vóór import')).toBeVisible();
+    await expect(venster(page).getByText(dienst + ' · 16/09/2030', { exact: true })).toBeVisible();
+    await expect(venster(page).getByText('Ruil van ' + dienst + ' · Chauffeur A → Chauffeur B')).toBeVisible();
+    await importKnop(page).click();
+    await expect(venster(page)).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Controleer na de ruil wie ' + dienst })).toContainText('Chauffeur A, Chauffeur B');
+  });
+}
+
 test('dubbele tijdvakken van één gesplitste dienst tonen de uren en de ruil één keer', async ({ page }) => {
   await openBeheerPlanning(page);
   const conflict = { ...dubbel, diensten: ['2101'], dubbeleTijdvakken: [

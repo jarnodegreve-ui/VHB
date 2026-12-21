@@ -695,7 +695,7 @@ export function mountPlanningRoutes(app: express.Express) {
       const generatedPlanning = bouwPlanningUitMatrix({ rows, ...bron });
       const {
         reapplied, dienstConflicten, matrixConflicts, replayConflicts,
-        verlofConflicts, verlofBijCodediensten, ziekteDiensten,
+        verlofConflicts, verlofBijCodediensten, gedeeldeCodediensten, ziekteDiensten,
       } = await controleerImport(bron, rows, generatedPlanning);
 
       if (
@@ -728,7 +728,7 @@ export function mountPlanningRoutes(app: express.Express) {
           dienstConflicten,
           matrixVerlofConflicts: matrixConflicts,
           ruilVerlofConflicts: replayConflicts,
-          verlofBijCodediensten,
+          verlofBijCodediensten, gedeeldeCodediensten,
           ziekteDiensten,
           blocked: true,
         });
@@ -818,7 +818,7 @@ export function mountPlanningRoutes(app: express.Express) {
         controleMelding: generatedPlanning.summary.controleMelding,
         servicesWithoutSegments: generatedPlanning.summary.servicesWithoutSegments,
         perDriver: generatedPlanning.summary.perDriver,
-        verlofBijCodediensten,
+        verlofBijCodediensten, gedeeldeCodediensten,
         ziekteDiensten,
         parserWaarschuwingen,
         // Gemiste ruilen bij naam (06-11), voor de melding na het importeren;
@@ -944,7 +944,7 @@ export function mountPlanningRoutes(app: express.Express) {
       const { users } = bron;
       const {
         reapplied, dienstConflicten, matrixConflicts, replayConflicts, verlofConflicts,
-        verlofBijCodediensten, ziekteDiensten, bordBron, straks, leave,
+        verlofBijCodediensten, gedeeldeCodediensten, ziekteDiensten, bordBron, straks, leave,
       } = await controleerImport(bron, rows, generatedPlanning);
 
       // Het verschil per chauffeur per dag (ronde 6, punt 18): wat de import
@@ -1087,7 +1087,7 @@ export function mountPlanningRoutes(app: express.Express) {
         dienstConflicten,
         matrixVerlofConflicts: matrixConflicts,
         ruilVerlofConflicts: replayConflicts,
-        verlofBijCodediensten,
+        verlofBijCodediensten, gedeeldeCodediensten,
         ziekteDiensten,
         unknownCodes: generatedPlanning.summary.unknownCodes,
         unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,

@@ -14,8 +14,8 @@ import { HeropbouwPlanChauffeurs, HeropbouwPlanModal, type HeropbouwPlanStand } 
 import { ToonMeer, useToonMeer } from '../../components/ToonMeer';
 import { ImportCodeWijzigingen, leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
 import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
-import { ImportDienstconflicten } from '../../components/ImportDienstconflicten';
-import type { ImportDienstconflict } from '../../../shared/importDienstconflict';
+import { GedeeldeCodediensten, ImportDienstconflicten } from '../../components/ImportDienstconflicten';
+import type { GedeeldeCodedienst, ImportDienstconflict } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlan, HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
 import { Badge, Button, MicroLabel } from '../../components/primitives';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
@@ -133,6 +133,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   const voorbeeldInhoud = useRef<HTMLDivElement>(null);
   const [matrixPreview, setMatrixPreview] = useState<null | {
     dienstConflicten: ImportDienstconflict[];
+    gedeeldeCodediensten: GedeeldeCodedienst[];
     importedDays: number;
     detectedDrivers: number;
     generatedShifts: number;
@@ -190,6 +191,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   }>(null);
   const dubbelIngepland = !!matrixPreview?.dienstConflicten.length;
   const nakijken = !!(matrixPreview?.controleMelding || matrixPreview?.servicesWithoutSegments.length
+    || matrixPreview?.gedeeldeCodediensten.length
     || matrixPreview?.ruilenNietToepasbaar.length || matrixPreview?.verlofBijCodediensten.length || matrixPreview?.ziekteDiensten.length);
   const matrixPreviewHasIssues = !!matrixPreview && (dubbelIngepland || matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0 || matrixPreview.verlofConflicts.length > 0);
 
@@ -271,6 +273,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       if (response.status === 413 && !data.error) throw teGrootFout(bestand);
       throw Object.assign(new Error(data.details || data.error || ''), {
         status: response.status, dienstConflicten: data.blocked ? data.dienstConflicten : undefined,
+        gedeeldeCodediensten: data.gedeeldeCodediensten,
       });
     }
     return data;
@@ -281,6 +284,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
 
   const previewToState = (data: any, periode: { van: string; tot: string }) => ({
     dienstConflicten: Array.isArray(data.dienstConflicten) ? data.dienstConflicten : [],
+    gedeeldeCodediensten: Array.isArray(data.gedeeldeCodediensten) ? data.gedeeldeCodediensten : [],
     importedDays: data.importedDays || 0,
     detectedDrivers: data.detectedDrivers || 0,
     generatedShifts: data.generatedShifts || 0,
@@ -495,9 +499,13 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         : '';
       notify(
         `Matrixplanning geïmporteerd: ${data.importedDays || 0} dagen${periode}, ${data.generatedShifts || 0} roosterregels opgebouwd${syncNotes.length ? `, ${syncNotes.join(', ')}` : ''}.`,
-        data.controleMelding || data.ruilenNietToepasbaar?.length || data.verlofBijCodediensten?.length ? 'info' : 'success'
+        data.controleMelding || data.ruilenNietToepasbaar?.length || data.verlofBijCodediensten?.length || data.gedeeldeCodediensten?.length ? 'info' : 'success'
       );
       if (data.controleMelding) notify(data.controleMelding, 'info');
+      if (data.gedeeldeCodediensten?.length) {
+        const [eerste, ...rest]: GedeeldeCodedienst[] = data.gedeeldeCodediensten;
+        notify(`Controleer na de ruil wie ${eerste.dienst} uitvoert op ${formatDatumDMJ(eerste.date)}. In Excel bij ${eerste.kolommen.join(', ')}.${rest.length ? ` Nog ${rest.length} te controleren.` : ''}`, 'info');
+      }
       if (data.verlofBijCodediensten?.length) {
         const eerste = data.verlofBijCodediensten[0];
         const meer = data.verlofBijCodediensten.length - 1;
@@ -529,7 +537,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       if (volgnummer === previewVolgnummerRef.current && error instanceof Error && 'dienstConflicten' in error) {
         const conflicten = error.dienstConflicten;
         if (Array.isArray(conflicten) && conflicten.length) {
-          setMatrixPreview(vorige => vorige && { ...vorige, dienstConflicten: conflicten, plan: null });
+          const gedeeld = 'gedeeldeCodediensten' in error && Array.isArray(error.gedeeldeCodediensten) ? error.gedeeldeCodediensten : [];
+          setMatrixPreview(vorige => vorige && { ...vorige, dienstConflicten: conflicten, gedeeldeCodediensten: gedeeld, plan: null, codeWijzigingen: null });
           if (voorbeeldInhoud.current) voorbeeldInhoud.current.scrollTop = 0;
         }
       }
@@ -1055,7 +1064,9 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                       {matrixPreviewHasIssues ? 'Import geblokkeerd' : nakijken ? 'Controle nodig vóór import' : 'Klaar voor import'}
                     </p>
                     <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : nakijken ? 'text-amber-900' : 'text-emerald-800')}>
-                      {dubbelIngepland
+                      {matrixPreview.dienstConflicten.some(c => c.dubbeleSchoolritten?.length)
+                        ? 'Na de ruil zou dezelfde schoolrit twee keer bij één chauffeur terechtkomen. Controleer de betrokken Excel-cellen.'
+                        : dubbelIngepland
                         ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Bij een gesplitste dienst moet elk tijdvak verschillend zijn.'
                         : matrixPreviewHasIssues
                         ? 'Los eerst de onbekende codes, niet-gematchte chauffeurs of verlofconflicten op (planningscodes toevoegen, naam corrigeren, Excel aanpassen of verlof annuleren).'
@@ -1072,6 +1083,12 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                     <p className="mt-2 text-body-sm text-slate-700">Ook schoolritten, bureau en garage tellen mee als ze als dienst zijn ingesteld. Controleer ontbrekende uren apart.</p>
                   </div>
                 </Card>
+
+                {matrixPreview.gedeeldeCodediensten.length > 0 && (
+                  <InklapSectie title="Dezelfde code bij een ruil" aantal={matrixPreview.gedeeldeCodediensten.length} tone="amber" defaultOpen>
+                    <GedeeldeCodediensten diensten={matrixPreview.gedeeldeCodediensten} />
+                  </InklapSectie>
+                )}
 
                 {matrixPreview.verlofBijCodediensten.length > 0 && (
                   <InklapSectie title="Gepland verlof bij een codedienst" aantal={matrixPreview.verlofBijCodediensten.length} tone="amber" defaultOpen>
