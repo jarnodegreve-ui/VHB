@@ -16,7 +16,8 @@ import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
 import { Card } from '../components/Card';
 import { Avatar } from '../components/Avatar';
-import { DateInput, Field, SearchField, Select, Textarea } from '../components/Field';
+import { DateInput, Field, SearchField, Textarea } from '../components/Field';
+import { AfgehandeldeRuilen } from '../components/ruil/AfgehandeldeRuilen';
 import { SlideOver } from '../components/SlideOver';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
 import { RuilVerloop } from '../components/RuilVerloop';
@@ -1517,49 +1518,35 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
           15-10; tot dan gecapt op 30 zonder weg naar de oudere); de tabel
           hierboven blijft de plek voor wat nog actie vraagt. */}
       {isStaf(user.role) && (afgehandeld.getoond > 0 || !!afgehandeldPersoon || afgehandeld.leeg === 'fout' || (afgehandeldFoutGehad && afgehandeld.leeg === 'laden')) && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <MicroLabel className="ml-1">Afgehandeld</MicroLabel>
-            <Select aria-label="Afgehandeld van" value={afgehandeldPersoon} onChange={(e) => setAfgehandeldPersoon(e.target.value)} className="w-auto min-w-0 px-2.5 py-1.5 text-xs">
-              <option value="">Iedereen</option>
-              {ruilPersonen.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </Select>
-          </div>
-          {afgehandeld.getoond === 0 ? (
-            // Een laadfout is nooit "geen wissels": de knop vraagt opnieuw.
-            afgehandeld.leeg === 'fout' ? (
-              <ToonMeer los woord="oudere" getoond={0} totaal={null} volgende={afgehandeld.volgende} onMeer={afgehandeld.meer} bezig={afgehandeld.bezig} fout />
-            ) : (
-              <p className="px-1 text-body-sm text-slate-500">{afgehandeld.leeg === 'laden' ? 'Laden…' : 'Geen afgehandelde wissels voor deze persoon.'}</p>
-            )
-          ) : (
-          <Card padding="none" className="divide-y divide-hairline-subtle">
-            {afgehandeld.zichtbaar.map((swap) => {
-              // Eigen sleutel: dezelfde wissel kan ook bij "Mijn verzoeken" staan.
-              const sleutel = `afgehandeld:${swap.id}`;
-              const inVenster = vensterIds.has(swap.id);
-              return (
-                <AfgehandeldeRuilRij
-                  key={swap.id}
-                  swap={swap}
-                  info={shiftInfoFor(swap)}
-                  naamVan={naamVan}
-                  open={expandedSwapIds.includes(sleutel)}
-                  onToggle={() => toggleSwapExpanded(sleutel)}
-                  inVenster={inVenster}
-                  onVraagWissen={inVenster && kanWissen(swap) ? () => vraagWissen(swap) : undefined}
-                >
-                  {isTakeoverSwap(swap) && <div className="mb-2"><TakeoverBadge compact /></div>}
-                  {/* Begrensd: op een breed scherm staat de status anders een halve meter van de naam. */}
-                  <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="max-w-xl" />
-                  <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
-                </AfgehandeldeRuilRij>
-              );
-            })}
-            <ToonMeer woord="oudere" getoond={afgehandeld.getoond} totaal={afgehandeld.totaal} volgende={afgehandeld.volgende} onMeer={afgehandeld.meer} bezig={afgehandeld.bezig} fout={afgehandeld.fout} />
-          </Card>
-          )}
-        </div>
+        <AfgehandeldeRuilen
+          afgehandeld={afgehandeld}
+          personen={ruilPersonen}
+          persoon={afgehandeldPersoon}
+          onPersoon={setAfgehandeldPersoon}
+        >
+          {afgehandeld.zichtbaar.map((swap) => {
+            // Eigen sleutel: dezelfde wissel kan ook bij "Mijn verzoeken" staan.
+            const sleutel = `afgehandeld:${swap.id}`;
+            const inVenster = vensterIds.has(swap.id);
+            return (
+              <AfgehandeldeRuilRij
+                key={swap.id}
+                swap={swap}
+                info={shiftInfoFor(swap)}
+                naamVan={naamVan}
+                open={expandedSwapIds.includes(sleutel)}
+                onToggle={() => toggleSwapExpanded(sleutel)}
+                inVenster={inVenster}
+                onVraagWissen={inVenster && kanWissen(swap) ? () => vraagWissen(swap) : undefined}
+              >
+                {isTakeoverSwap(swap) && <div className="mb-2"><TakeoverBadge compact /></div>}
+                {/* Begrensd: op een breed scherm staat de status anders een halve meter van de naam. */}
+                <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="max-w-xl" />
+                <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
+              </AfgehandeldeRuilRij>
+            );
+          })}
+        </AfgehandeldeRuilen>
       )}
 
       {/* Gedeelde Modal i.p.v. eigen portal: ESC, backdrop-tap, safe-area en
