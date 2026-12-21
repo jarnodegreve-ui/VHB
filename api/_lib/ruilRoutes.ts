@@ -28,7 +28,7 @@ import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
-import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleDienstBijHerstel, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { archiefVolgorde, ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, isRuilDoorgevoerd, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, bordOpDag, dienstOpCel, laadBordVast, type BordVast } from "./codeDienst.js";
@@ -186,7 +186,7 @@ type WisselVelden = Partial<Record<"requesterId" | "targetDriverId" | "shiftDate
 
 /**
  * Beschrijven twee versies van één ruil dezelfde wissel in de planning: wie,
- * welke dienst, welke terugdienst? Alleen voor de TEKST van de melding. De
+ * welke dienst, welke terugdienst? Voor de controle en de melding. De
  * lijstroute herkent een wissel die al in de rijen staat op het opgeslagen
  * record, en bouwt de tekst op het record zoals het geschreven is; een admin
  * kan een open aanvraag in dezelfde save op een andere collega zetten, en dan
@@ -416,7 +416,7 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
       : false;
 
     if (voertDoor && alDoorgevoerd) {
-      const dubbelFout = await dubbeleDienstBijHerstel(current);
+      const dubbelFout = await dubbeleDienstInRijen(current);
       if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
     } else if (voertDoor) {
       // Exclusiviteit: de aanvrager moet de dienst nog hebben.
@@ -1127,7 +1127,7 @@ export function mountRuilRoutes(app: express.Express) {
         const prev = previousById.get(String(next.id));
         if (!wordtGoedgekeurd(next)) continue;
         if (prev && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-          const dubbelFout = await dubbeleDienstBijHerstel(prev);
+          const dubbelFout = await dubbeleDienstInRijen(prev);
           if (dubbelFout) return res.status(409).json({ error: dubbelFout });
           alDoorgevoerdIds.add(String(next.id));
           continue;
@@ -1354,6 +1354,17 @@ export function mountRuilRoutes(app: express.Express) {
           // opgeslagen waarde wint altijd (nieuw record = nog niet bevestigd).
           targetSeenAt: prev?.targetSeenAt,
         });
+      }
+
+      // De controles hierboven gebruiken de opgeslagen aanvraag. Alleen bij
+      // een nog open aanvraag kan de beheerder in dezelfde beslissing een
+      // andere wissel opslaan. Toets dan ook de uiteindelijke chauffeurs en
+      // diensten vóór de eerste schrijfactie, zelfs bij "al doorgevoerd".
+      for (const next of finalRecords) {
+        const prev = previousById.get(String(next.id));
+        if (prev?.status !== "pending" || !ruilVoertDoor(prev.status, next.status) || zelfdeWisselInPlanning(prev, next)) continue;
+        const dubbelFout = await dubbeleDienstInRijen(next);
+        if (dubbelFout) return res.status(409).json({ error: dubbelFout });
       }
 
       // Rem per aanvrager (04-12): een chauffeur dient per uur een begrensd

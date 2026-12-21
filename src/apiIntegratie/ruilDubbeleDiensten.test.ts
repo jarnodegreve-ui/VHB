@@ -81,6 +81,27 @@ for (const weg of ['PATCH', 'POST'] as const) {
   }
 }
 
+describe('de beheerder wijzigt een open aanvraag terwijl hij de lijst opslaat', () => {
+  for (const status of ['approved', 'completed']) {
+    it(`controleert bij ${status} ook de nieuwe ontvanger`, async () => {
+      mem.users.push({ id: '5', name: 'Chauffeur C', role: 'chauffeur', isActive: true });
+      mem.swaps = [{ ...aanvraag(), status: 'pending' }];
+      mem.planning = [heenA(), rij('heen-c', '5')];
+      await verwachtWeigering(() => api('POST', '/api/swaps', {
+        token: 'tok-admin', body: [{ ...mem.swaps[0], targetDriverId: '5', status }],
+      }), '2101', '13/01/2027');
+    });
+  }
+
+  it('controleert ook een gewijzigde terugdienst als de oorspronkelijke ruil al verwerkt leek', async () => {
+    mem.swaps = [{ ...aanvraag(TERUG), status: 'pending' }];
+    mem.planning = [heenB(), terugA(), rij('a', '3', HEEN, '2102'), rij('b', '4', HEEN, '2102')];
+    await verwachtWeigering(() => api('POST', '/api/swaps', {
+      token: 'tok-admin', body: [{ ...mem.swaps[0], returnDate: HEEN, status: 'approved' }],
+    }), '2102', '13/01/2027');
+  });
+});
+
 it('controleert de hele lijst vóór de eerste goedkeuring, ook bij een dubbele terugdienst op dezelfde dag', async () => {
   const eerder = { ...aanvraag(), id: 'eerder', shiftId: 'ander', shiftDate: '2027-01-12' };
   mem.swaps = [eerder, aanvraag(HEEN)];

@@ -121,11 +121,10 @@ export const ontvangstenVanRuil = (swap: {
   return uit;
 };
 
-/** Bij herstel van een onderbroken beslissing slaan we de gewone controles
- *  en het verplaatsen over. De toestand "doorgevoerd" bewijst echter niet
- *  dat de gever de terugdienst kwijt is. Controleer beide richtingen ook
- *  hier, zonder bord of afwezigheden opnieuw te beoordelen. */
-export const dubbeleDienstBijHerstel = async (swap: Parameters<typeof ontvangstenVanRuil>[0]): Promise<string | null> => {
+/** Controleer beide richtingen zonder bord of afwezigheden opnieuw te
+ *  beoordelen. Nodig bij een gewijzigde open aanvraag en bij herstel:
+ *  "doorgevoerd" bewijst niet dat de gever de terugdienst kwijt is. */
+export const dubbeleDienstInRijen = async (swap: Parameters<typeof ontvangstenVanRuil>[0]): Promise<string | null> => {
   const ontvangsten = ontvangstenVanRuil(swap);
   const dagen = [...new Set(ontvangsten.map((o) => o.date))];
   const rijen = new Map(await Promise.all(dagen.map(async (dag) => [dag, await getShiftsOnDate(dag)] as const)));
