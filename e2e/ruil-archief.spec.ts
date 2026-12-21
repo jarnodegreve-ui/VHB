@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, seed } from './helpers';
+import { ADMIN, CHAUFFEUR, USERS, seed } from './helpers';
 import { dayOffset } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -48,6 +48,70 @@ test('staf: Afgehandeld loopt na het venster door in het archief, tien per stap'
   await expect(rijen).toHaveCount(17);
   expect(gevraagd).toContain('vanaf=10&aantal=10');
   await expect(knop(page, /^Toon \d+ oudere/)).toHaveCount(0);
+});
+
+test('staf: een afgehandelde ruil toont de betrokkenen, de weigering, het verloop en de rusttijd', async ({ page }) => {
+  const wissel = ruil('geweigerd', 1, 3201, {
+    swapType: 'overname',
+    verloop: [{ soort: 'geweigerd', door: 'collega', op: dagenGeleden(1) }],
+    rust: [{ wie: 'collega', datum: dayOffset(-1), dienst: '3201', rustVoor: 340, rustNa: null, teKort: true }],
+  });
+  await seed(page, {
+    user: ADMIN, view: 'ruil-verzoeken',
+    extra: (p) => p.endsWith('/api/swaps') ? [wissel] : undefined,
+  });
+  await page.goto('/dienstruil');
+  const rij = knop(page, /Dienst 3201 .*Geweigerd/);
+  const naam = (id: string) => USERS.find((u) => u.id === id)!.name;
+  await expect(rij).toContainText(`${naam(wissel.requesterId)} → ${naam(wissel.targetDriverId)}`);
+  await expect(rij).toHaveAttribute('aria-expanded', 'false');
+  await rij.click();
+  await expect(rij).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('Overname', { exact: true })).toBeVisible();
+  const verloop = page.getByRole('region', { name: 'Verloop per persoon' });
+  await expect(verloop).toContainText(naam(wissel.requesterId));
+  await expect(page.getByRole('region', { name: 'Rusttijd' })).toContainText(`Te weinig rust: ${naam(wissel.targetDriverId)}, dienst 3201`);
+  await rij.press('Enter');
+  await expect(rij).toHaveAttribute('aria-expanded', 'false');
+  await expect(verloop).toBeHidden();
+});
+
+test('staf: wissen vraagt bevestiging, is uitgeschakeld na doorvoer en ontbreekt in het archief', async ({ page }) => {
+  const venster = [
+    ruil('afgewezen', 1, 3301),
+    ruil('ingetrokken', 2, 3302, { status: 'cancelled' }),
+    ruil('doorgevoerd', 3, 3303, { status: 'completed' }),
+  ];
+  const lees = archiefVan([ruil('oud', 150, 3304)]);
+  const opgeslagen: string[][] = [];
+  await seed(page, {
+    user: ADMIN, view: 'ruil-verzoeken',
+    extra: (p, request) => {
+      if (p.endsWith('/api/swaps') && request.method() === 'POST') {
+        opgeslagen.push(request.postDataJSON().map((s: { id: string }) => s.id));
+        return {};
+      }
+      return p.endsWith('/api/swaps') ? venster : p.endsWith('/api/swaps/archief') ? lees(request) : undefined;
+    },
+  });
+  await page.goto('/dienstruil');
+  const rij = (dienst: number) => knop(page, new RegExp(`Dienst ${dienst} `)).locator('..');
+  const wissen = (dienst: number) => rij(dienst).getByRole('button', { name: 'Uit geschiedenis wissen' });
+  await expect(rij(3304).getByRole('button')).toHaveCount(1);
+  await expect(rij(3303).getByRole('button', { name: /annuleren i.p.v. wissen/ })).toBeDisabled();
+  await expect(wissen(3302)).toBeEnabled();
+  await wissen(3301).click();
+  const vraag = page.getByRole('dialog', { name: 'Wissel uit de geschiedenis wissen' });
+  await expect(vraag).toContainText('afgewezen wissel');
+  await vraag.getByRole('button', { name: 'Annuleren' }).click();
+  await expect(vraag).toBeHidden();
+  await expect(wissen(3301)).toBeEnabled();
+  expect(opgeslagen).toEqual([]);
+
+  await wissen(3302).click();
+  await expect(vraag).toContainText('ingetrokken wissel');
+  await vraag.getByRole('button', { name: 'Wissen', exact: true }).click();
+  await expect.poll(() => opgeslagen).toEqual([['afgewezen', 'doorgevoerd']]);
 });
 
 test('staf: de filter per persoon geldt ook in het archief', async ({ page }) => {
