@@ -3,6 +3,22 @@ import { api, mem } from './harnas';
 import { voegVensterRuilenToe } from './ruilVensterVoorbeelden';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+describe('dienstruil: de actuele lijst ophalen', () => {
+  beforeEach(voegVensterRuilenToe);
+
+  it('staf krijgt het venster (open of recent)', async () => {
+    const res = await api('GET', '/api/swaps', { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    expect(res.json.map((s: any) => s.id).sort()).toEqual(['s-1', 's-2', 's-komend', 's-open']);
+  });
+
+  it('een chauffeur krijgt alleen zijn eigen ruilen in het venster', async () => {
+    const res = await api('GET', '/api/swaps', { token: 'tok-a' });
+    // s-oud is van hem maar in het archief; s-ouder is niet van hem.
+    expect(res.json.map((s: any) => s.id).sort()).toEqual(['s-1', 's-komend', 's-open']);
+  });
+});
+
 describe('dienstruil: het archief ophalen', () => {
   beforeEach(voegVensterRuilenToe);
 

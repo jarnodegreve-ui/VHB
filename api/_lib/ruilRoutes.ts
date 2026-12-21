@@ -18,7 +18,7 @@ import { mailRuilBeslissing, ruilMailFeiten } from "./ruilBeslisMail.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
-import { ruilArchief, ruilDetail } from "./ruilLezen.js";
+import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { RUIL_BEKEKEN_ACTIE, regelsVanRuil } from "../../shared/ruilVerloop.js";
@@ -506,41 +506,7 @@ const vensterGrens = () => ruilVensterGrens(brusselsDay(new Date().toISOString()
 const vensterRevisie = async () => revisionOf(await getSwapsVenster(vensterGrens()));
 
 export function mountRuilRoutes(app: express.Express) {
-  app.get("/api/swaps", authenticate, async (req: AuthenticatedRequest, res) => {
-    try {
-      // Privacy: een chauffeur ziet enkel ruilen waar hij zélf bij betrokken is
-      // (aanvrager of aangezochte collega) — niet de ruilhistoriek van iedereen.
-      // Planner/admin zien alles (nodig voor validatie + beheer).
-      // Niet-staf: het filter zit al in de query (scheelt de hele tabel lezen);
-      // het JS-filter hieronder blijft als vangnet staan, zodat de privacygrens
-      // nooit van de filtersyntaxis van de query afhangt.
-      const staf = isStafRol(req.appUser!.role);
-      const selfId = String(req.appUser!.id);
-      // Het venster (15-10, shared/ruilVenster.ts): wat open staat of de
-      // laatste maanden raakt. De rest is het archief, per pagina via
-      // GET /api/swaps/archief.
-      const grens = vensterGrens();
-      if (!staf) {
-        // Zijn eigen ruilen zijn er weinig: één lezing, het venster in JS.
-        const data = await getSwapsData({ betrokkenUserId: selfId });
-        const scoped = data.filter(
-          (s) => (String(s.requesterId) === selfId || String(s.targetDriverId ?? "") === selfId) && ruilInVenster(s, grens),
-        );
-        return res.json(await metRuilRust(await metRuilVerloop(scoped, false), false, selfId));
-      }
-      // Staf: het venster is de query, zonder iets erover in JS: de revisie en
-      // POST /api/swaps lezen dezelfde query (zie getSwapsVenster).
-      const venster = await getSwapsVenster(grens);
-      // Revisie enkel voor planner/admin — de POST-check geldt ook alleen voor
-      // hen (chauffeur-payloads worden delta-gereconstrueerd). Over het venster
-      // en ZONDER verloop: de POST-check rekent met hetzelfde venster, en het
-      // verloop is afgeleid, geen invoer.
-      res.setHeader(COLLECTION_REVISION_HEADER, revisionOf(venster));
-      res.json(await metRuilRust(await metRuilVerloop(venster, true), true, selfId));
-    } catch (err) {
-      res.status(500).json({ error: "Dienstruilen laden is mislukt." });
-    }
-  });
+  app.get("/api/swaps", authenticate, ruilLijst(vensterGrens));
 
   app.get("/api/swaps/uitgevoerd", authenticate, requireRole("planner", "admin"), uitgevoerdeDienstwissels);
 

@@ -1,10 +1,46 @@
 import type { RequestHandler } from "express";
 import { archiefVolgorde, ruilInVenster } from "../../shared/ruilVenster.js";
-import { ISO_DAY_RE } from "./collectie.js";
+import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, revisionOf } from "./collectie.js";
 import { isStafRol } from "./middleware.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
-import { getSwapsArchief, getSwapsByIds, getSwapsData } from "./storage.js";
+import { getSwapsArchief, getSwapsByIds, getSwapsData, getSwapsVenster } from "./storage.js";
 import type { AuthenticatedRequest } from "./types.js";
+
+export const ruilLijst = (vensterGrens: () => string): RequestHandler => async (req: AuthenticatedRequest, res) => {
+  try {
+    // Privacy: een chauffeur ziet enkel ruilen waar hij zélf bij betrokken is
+    // (aanvrager of aangezochte collega) — niet de ruilhistoriek van iedereen.
+    // Planner/admin zien alles (nodig voor validatie + beheer).
+    // Niet-staf: het filter zit al in de query (scheelt de hele tabel lezen);
+    // het JS-filter hieronder blijft als vangnet staan, zodat de privacygrens
+    // nooit van de filtersyntaxis van de query afhangt.
+    const staf = isStafRol(req.appUser!.role);
+    const selfId = String(req.appUser!.id);
+    // Het venster (15-10, shared/ruilVenster.ts): wat open staat of de
+    // laatste maanden raakt. De rest is het archief, per pagina via
+    // GET /api/swaps/archief.
+    const grens = vensterGrens();
+    if (!staf) {
+      // Zijn eigen ruilen zijn er weinig: één lezing, het venster in JS.
+      const data = await getSwapsData({ betrokkenUserId: selfId });
+      const scoped = data.filter(
+        (s) => (String(s.requesterId) === selfId || String(s.targetDriverId ?? "") === selfId) && ruilInVenster(s, grens),
+      );
+      return res.json(await metRuilRust(await metRuilVerloop(scoped, false), false, selfId));
+    }
+    // Staf: het venster is de query, zonder iets erover in JS: de revisie en
+    // POST /api/swaps lezen dezelfde query (zie getSwapsVenster).
+    const venster = await getSwapsVenster(grens);
+    // Revisie enkel voor planner/admin — de POST-check geldt ook alleen voor
+    // hen (chauffeur-payloads worden delta-gereconstrueerd). Over het venster
+    // en ZONDER verloop: de POST-check rekent met hetzelfde venster, en het
+    // verloop is afgeleid, geen invoer.
+    res.setHeader(COLLECTION_REVISION_HEADER, revisionOf(venster));
+    res.json(await metRuilRust(await metRuilVerloop(venster, true), true, selfId));
+  } catch (err) {
+    res.status(500).json({ error: "Dienstruilen laden is mislukt." });
+  }
+};
 
 /**
  * Het archief van de dienstruilen, per pagina (15-10, Jarno: de historiek
