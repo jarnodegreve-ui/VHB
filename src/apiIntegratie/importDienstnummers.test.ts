@@ -42,7 +42,7 @@ beforeEach(() => {
 
 describe('17D.3 · dezelfde codedienst na een ruil', () => {
   beforeEach(() => {
-    for (const code of ['EEK1', 'EEK5', 'EEK6', 'EEK8', 'EEK9', 'EEK10', 'GAR', 'BUR']) {
+    for (const code of ['EEK1', 'EEK5', 'EEK6', 'EEK8', 'EEK9', 'EEK10', 'GAR', 'BUR', 'BD']) {
       mem.planningCodes.push({ code, category: 'service', countsAsShift: true, description: code });
     }
     mem.swaps[0].shiftLine = 'EEK6';
@@ -68,7 +68,7 @@ describe('17D.3 · dezelfde codedienst na een ruil', () => {
     }
   });
 
-  it.each(['GAR', 'BUR'])('meldt %s bij beide stappen en bij herimport zonder de import te stoppen', async code => {
+  it.each(['GAR', 'BUR', 'BD'])('meldt %s bij beide stappen en bij herimport zonder de import te stoppen', async code => {
     mem.swaps[0].shiftLine = code;
     const invoer = bestand([rij(code, code, code)]);
     for (let keer = 0; keer < 2; keer++) {
@@ -82,6 +82,19 @@ describe('17D.3 · dezelfde codedienst na een ruil', () => {
       expect(res.status).toBe(200);
       expect(res.json.gedeeldeCodediensten).toEqual(vb.gedeeldeCodediensten);
     }
+  });
+
+  it('meldt BD pas bij bevestiging als de overname na het voorbeeld is verwerkt', async () => {
+    mem.swaps[0].shiftLine = 'BD';
+    mem.swaps[0].status = 'pending';
+    const invoer = bestand([rij('bd', 'BD')]);
+    expect((await voorbeeld(invoer)).json.gedeeldeCodediensten).toEqual([]);
+    mem.swaps[0].status = 'completed';
+    const res = await importeer(invoer);
+    expect(res.status).toBe(200);
+    expect(res.json.gedeeldeCodediensten).toMatchObject([{
+      date: dag, dienst: 'BD', kolommen: ['Chauffeur A', 'Chauffeur B'],
+    }]);
   });
 
   it.each(['pending', 'accepted', 'cancelled', 'rejected', 'geen'])('laat gedeelde codes ongemoeid bij status %s', async status => {

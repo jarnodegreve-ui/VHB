@@ -379,7 +379,7 @@ for (const stap of ['voorbeeld', 'bevestiging']) {
   });
 }
 
-for (const dienst of ['BUR', 'GAR']) {
+for (const dienst of ['BUR', 'GAR', 'BD']) {
   test(`dezelfde ${dienst} na de ruil geeft alleen een waarschuwing en laat de import toe`, async ({ page }) => {
     await openBeheerPlanning(page);
     const gedeeldeCodediensten = [gedeeld(dienst)];

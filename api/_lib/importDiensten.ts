@@ -63,7 +63,7 @@ export async function verwerkImportRuilen(
         dienstConflicten.push(conflict);
       }
       (conflict.dubbeleSchoolritten ??= []).push({ dienst, kolommen });
-    } else if (dienst === 'BUR' || dienst === 'GAR') {
+    } else if (dienst === 'BUR' || dienst === 'GAR' || dienst === 'BD') {
       gedeeldeCodediensten.push({ date, dienst, kolommen, ruilen });
     }
   }
