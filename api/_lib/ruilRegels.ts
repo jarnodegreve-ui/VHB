@@ -13,10 +13,10 @@
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { DAG_DMJ, afwezigOp, normalizeSwapType, toLookupToken } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { getLeaveData, getUsersData, getShiftById, swapHasReturnShift } from "./storage.js";
+import { getLeaveData, getUsersData, getShiftById, getShiftsOnDate, swapHasReturnShift } from "./storage.js";
 import { ISO_DAY_RE } from "./collectie.js";
 import type { BordVast } from "./codeDienst.js";
-import { dubbeleInplanningen, laadDagStanden, onbekendeCodeFout, type Ontvangst } from "./dubbeleInplanning.js";
+import { bijBeidenFout, dienstBijBeiden, dubbeleInplanningen, laadDagStanden, onbekendeCodeFout, type Ontvangst } from "./dubbeleInplanning.js";
 import { RUIL_EINDSTATUSSEN } from "../../shared/ruilOvergangen.js";
 
 // Afgehandelde ruil-statussen: hieruit is geen overgang meer toegestaan. Eén
@@ -116,9 +116,24 @@ export const ontvangstenVanRuil = (swap: {
   const terugDag = String(swap.returnDate ?? "").trim();
   const metTerug = !!terugCode && terugCode.toLowerCase() !== "vrij" && ISO_DAY_RE.test(terugDag);
   const zelfdeDag = metTerug && terugDag === dienstDag;
-  const uit: Ontvangst[] = [{ driverId: targetId, date: dienstDag, krijgt: swap.shiftLine, geeftAf: zelfdeDag ? [terugCode] : [] }];
-  if (metTerug && requesterId) uit.push({ driverId: requesterId, date: terugDag, krijgt: terugCode, geeftAf: zelfdeDag ? [swap.shiftLine] : [] });
+  const uit: Ontvangst[] = [{ driverId: targetId, geverId: requesterId, date: dienstDag, krijgt: swap.shiftLine, geeftAf: zelfdeDag ? [terugCode] : [] }];
+  if (metTerug && requesterId) uit.push({ driverId: requesterId, geverId: targetId, date: terugDag, krijgt: terugCode, geeftAf: zelfdeDag ? [swap.shiftLine] : [] });
   return uit;
+};
+
+/** Bij herstel van een onderbroken beslissing slaan we de gewone controles
+ *  en het verplaatsen over. De toestand "doorgevoerd" bewijst echter niet
+ *  dat de gever de terugdienst kwijt is. Controleer beide richtingen ook
+ *  hier, zonder bord of afwezigheden opnieuw te beoordelen. */
+export const dubbeleDienstBijHerstel = async (swap: Parameters<typeof ontvangstenVanRuil>[0]): Promise<string | null> => {
+  const ontvangsten = ontvangstenVanRuil(swap);
+  const dagen = [...new Set(ontvangsten.map((o) => o.date))];
+  const rijen = new Map(await Promise.all(dagen.map(async (dag) => [dag, await getShiftsOnDate(dag)] as const)));
+  for (const o of ontvangsten) {
+    const dubbel = dienstBijBeiden(o, rijen.get(o.date) ?? []);
+    if (dubbel) return bijBeidenFout(dubbel);
+  }
+  return null;
 };
 
 /** Dubbele inplanning bij het goedkeuren van een ruil, volgens DE regel in
@@ -131,10 +146,10 @@ export const ontvangstenVanRuil = (swap: {
  *
  *  Getoetst worden de collega op de dienstdag en, bij een 1-op-1, de
  *  aanvrager op de terugdag (Jarno 29-09: ook over twee dagen). Twee diensten
- *  tellen bewust NIET mee: wat iemand in dezelfde beweging afgeeft (1-op-1 op
- *  dezelfde dag) en de dienst die hij krijgt zelf (al doorgevoerd → herhaling
- *  blijft idempotent). Een dienst is een rij in de planning of een code-dienst
- *  op het bord; een code die het portaal niet kent telt als bezet.
+ *  tellen niet mee: wat iemand in dezelfde beweging afgeeft (1-op-1 op
+ *  dezelfde dag) en de ontvangen dienst als de gever die al kwijt is.
+ *  Een dienst is een rij in de planning of een code-dienst op het bord.
+ *  Een code die het portaal niet kent telt als bezet.
  *
  *  `vooraf`: wat de aanroeper al las. Wie een lijst ruilen goedkeurt geeft
  *  `vast` mee (laadBordVast, één keer vóór de lus): per ruil blijven dan
@@ -148,6 +163,7 @@ export const dubbeleInplanningFout = async (swap: {
   const { vast, standOp } = await laadDagStanden(ontvangsten.map((o) => o.date), vooraf);
   const [conflict] = dubbeleInplanningen(standOp, ontvangsten);
   if (!conflict) return null;
+  if (conflict.bijBeiden) return bijBeidenFout(conflict);
   const naam = vast.users.find((u: any) => String(u.id) === conflict.driverId)?.name
     ?? (conflict.driverId === String(swap.targetDriverId ?? "").trim() ? "De collega" : "De aanvrager");
   return conflict.bron === "onbekend"

@@ -28,11 +28,11 @@ import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
-import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import { TERMINAL_SWAP_STATES, bordToontRuilAl, describeSwapCarry, dubbeleDienstBijHerstel, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { archiefVolgorde, ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, isRuilDoorgevoerd, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, bordOpDag, dienstOpCel, laadBordVast, type BordVast } from "./codeDienst.js";
-import { dubbeleInplanningen, laadDagStanden, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
+import { bijBeidenFout, dubbeleInplanningen, laadDagStanden, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
 
 /**
  * Hangt aan elke ruil het verloop per persoon (`verloop`, zie
@@ -415,9 +415,11 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
       ? (await swapToestandInPlanning(current)) === "doorgevoerd"
       : false;
 
-    // Exclusiviteit: de aanvrager moet de dienst nog hebben (zie ook
-    // staleApprovalError bij POST /api/swaps).
-    if (voertDoor && !alDoorgevoerd) {
+    if (voertDoor && alDoorgevoerd) {
+      const dubbelFout = await dubbeleDienstBijHerstel(current);
+      if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
+    } else if (voertDoor) {
+      // Exclusiviteit: de aanvrager moet de dienst nog hebben.
       const stale = await staleApprovalError(current, all);
       if (stale) return { fout: { status: 409, error: stale } };
       // Zelfde afwezigheids-hercheck als de array-route: wie ziek gemeld is
@@ -1109,8 +1111,8 @@ export function mountRuilRoutes(app: express.Express) {
       // newData): een stale echo die niet weggeschreven wordt mag geen vals 409
       // op een ongerelateerde nieuwe aanvraag veroorzaken.
       // Halve doorvoer herkennen (zie beslisRuilIntern): staat de wissel al in
-      // de planning, dan slaan de checks én de doorvoer over en wordt alleen
-      // de status alsnog opgeslagen.
+      // de planning, controleer dan nog of de dienst bij beiden staat.
+      // Bij een geldige herhaling wordt alleen de status alsnog opgeslagen.
       //
       // "Goedgekeurd" is hier elke overgang die de wissel in de planning zet
       // (ruilVoertDoor): goedkeuren, en het rechtstreeks afhandelen van een
@@ -1125,6 +1127,8 @@ export function mountRuilRoutes(app: express.Express) {
         const prev = previousById.get(String(next.id));
         if (!wordtGoedgekeurd(next)) continue;
         if (prev && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
+          const dubbelFout = await dubbeleDienstBijHerstel(prev);
+          if (dubbelFout) return res.status(409).json({ error: dubbelFout });
           alDoorgevoerdIds.add(String(next.id));
           continue;
         }
@@ -1759,12 +1763,13 @@ export function mountRuilRoutes(app: express.Express) {
       // dienst wég, je haalt er geen bij.
       const ontvangsten: Ontvangst[] = terugLine
         ? [
-            { driverId: toDriverId, date, krijgt: line, geeftAf: [terugLine, returnLine] },
-            { driverId: fromDriverId, date, krijgt: terugLine, geeftAf: [line, returnLine] },
+            { driverId: toDriverId, geverId: fromDriverId, date, krijgt: line, geeftAf: [terugLine, returnLine] },
+            { driverId: fromDriverId, geverId: toDriverId, date, krijgt: terugLine, geeftAf: [line, returnLine] },
           ]
-        : [{ driverId: toDriverId, date, krijgt: line }];
+        : [{ driverId: toDriverId, geverId: fromDriverId, date, krijgt: line }];
       const conflicten = dubbeleInplanningen(() => ({ rijen: dayRows, bord }), ontvangsten);
       const conflictFout = (c: DubbeleInplanning) => {
+        if (c.bijBeiden) return bijBeidenFout(c);
         const naam = c.driverId === fromDriverId ? fromUser.name : toUser.name;
         if (c.bron === "onbekend") return onbekendeCodeFout(naam, c);
         if (c.driverId === fromDriverId) return `${naam} rijdt op ${DAG_DMJ(date)} ook dienst ${c.dienst}, de terugdienst zou een dubbele inplanning geven. Zet die dienst eerst weg.`;
