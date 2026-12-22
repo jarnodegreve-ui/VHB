@@ -345,7 +345,9 @@ describe('dekking: oude of kapotte instellingen en een bron die niet te lezen is
     spionnen = [];
     mem.coverageExpectations = {
       // Bewust niet op datum bewaard, en de periode van oktober is te kort.
-      '__weekdagen_2030-11-01__': ['zondag', 'vakantie', 'vakantie', null, 'vakantie', 'vakantie', 'zaterdag'],
+      // Een leeg vakje bewaart het portaal als ''. De opslag geeft altijd tekst
+      // door, dus null komt hier in het echt niet aan: het lezen verdraagt het.
+      '__weekdagen_2030-11-01__': ['zondag', 'vakantie', '', null, 'vakantie', 'vakantie', 'zaterdag'],
       '__weekdagen_2030-10-01__': ['zondag', 'vakantie'],
       '__weekdagen_2030-09-01__': SCHOOL,
       __weekdagen__: ['zondag', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'zaterdag'],
@@ -371,7 +373,7 @@ describe('dekking: oude of kapotte instellingen en een bron die niet te lezen is
     // Oudste periode eerst, een leeg vakje blijft leeg.
     expect(res.json.weekdayPeriods).toEqual([
       { vanaf: '2030-09-01', weekdays: SCHOOL },
-      { vanaf: '2030-11-01', weekdays: ['zondag', 'vakantie', 'vakantie', '', 'vakantie', 'vakantie', 'zaterdag'] },
+      { vanaf: '2030-11-01', weekdays: ['zondag', 'vakantie', '', '', 'vakantie', 'vakantie', 'zaterdag'] },
     ]);
     expect(res.json.overrides).toEqual([{ from: '2030-09-04', to: '2030-09-04', dayType: 'vakantie' }]);
     expect(res.json.dayTypes).toEqual([{ name: 'schooldag', services: ['2101', '2102'] }, { name: 'vakantie', services: ['4101'] }]);

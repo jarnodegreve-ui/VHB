@@ -4171,13 +4171,16 @@ describe('verbeterronde 20-08, import-signalen & planning-aanwezigheid', () => {
         [serial('2030-09-04'), '23', '4101', '', 1],
         // Geen code in kolom B: de dagtypekalender zegt schoolvakantie.
         [serial('2030-09-05'), '', '4101', '', 1],
+        // Kolom B zegt schooldag, maar er rijdt een vakantiedienst: de dag herkent haar lijst.
+        [serial('2030-09-06'), '25', '4101', '', 1],
       ]),
     };
     const verwacht = [
       { dayType: 'schooldag', dagen: 2, nooitGereden: ['2114'], nietVerwacht: [{ code: '2515', dagen: 2 }] },
-      { dayType: 'vakantie', dagen: 2, nooitGereden: ['4102'], nietVerwacht: [] },
+      { dayType: 'vakantie', dagen: 3, nooitGereden: ['4102'], nietVerwacht: [] },
     ];
 
+    // Alleen de lezingen van de controle: de opbouw van de planning heeft in het harnas haar eigen bron.
     const storage = await import('../../api/_lib/storage.js');
     const lezingen = [vi.spyOn(storage, 'getCoverageExpectations'), vi.spyOn(storage, 'getDagtypeKalender'), vi.spyOn(storage, 'laadDekkingCodeKoppeling')];
     try {
@@ -4191,7 +4194,7 @@ describe('verbeterronde 20-08, import-signalen & planning-aanwezigheid', () => {
 
     expect((await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body })).status).toBe(200);
     const check = await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
-    expect(check.json).toEqual({ from: '2030-09-01', to: '2030-09-30', dagen: 4, afwijkingen: verwacht });
+    expect(check.json).toEqual({ from: '2030-09-01', to: '2030-09-30', dagen: 5, afwijkingen: verwacht });
   });
 
   it('preview zonder verwachte diensten heeft geen afwijkingen, en een onleesbare dagtypekalender houdt het voorbeeld niet tegen (22-12)', async () => {
