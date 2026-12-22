@@ -563,6 +563,15 @@ export function CoverageView() {
     setUitzonderingKeuzes((prev) => [...prev, ...uitzonderingen.map((u) => ({ ...u, _k: sleutel() }))]);
     notify(`${uitzonderingen.length} uitzondering${uitzonderingen.length === 1 ? '' : 'en'} voorgezet${overgeslagen > 0 ? ` (${overgeslagen} al gedekt)` : ''}, controleer de lijst en sla op.`, 'success');
   };
+  // Voorgezet terwijl die lijst net verwijderd was: de dagen dragen dan alleen
+  // haar naam. Is er weer een lijst met die naam, dan zijn het gewone dagen van
+  // die lijst, anders bleven ze bij een nieuwe naam achter (tegenlezing 22-12).
+  useEffect(() => {
+    setUitzonderingKeuzes((prev) => {
+      const na = prev.map((o) => ({ ...o, dayType: kiesOpNaam(o.dayType, dayTypes) }));
+      return na.some((o, i) => o.dayType !== prev[i].dayType) ? na : prev;
+    });
+  }, [dayTypes]);
 
   // --- Uitzonderingen ---
   const addOverride = () => setUitzonderingKeuzes((prev) => [...prev, { _k: sleutel(), from: '', to: '', dayType: '' }]);

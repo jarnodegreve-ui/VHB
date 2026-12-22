@@ -59,13 +59,14 @@ export function uitzonderingStatus(rij: { from: string; to: string; dayType: str
  * van een andere lijst typte nam haar dagen over. Een verwijderde rij laat zo
  * een lege keuze achter; alleen de voorzet, die niets bewaart, valt dan terug
  * op de naam (`useLijstKeuze`). Een tekst staat er alleen waar geen rij bij
- * hoort: '' is niets gekozen, anders een bewaarde naam zonder lijst.
+ * hoort: '' is niets gekozen, anders een naam zonder lijst. In een uitzondering
+ * wordt die naam weer een rij zodra er een lijst met die naam is.
  */
 export type LijstKeuze = number | string;
 type Lijst = { _k: number; name: string };
 
-/** Van naam naar keuze; dragen twee lijsten die naam, dan de eerste, zoals Opslaan. */
-export const kiesOpNaam = (naam: string, lijsten: readonly Lijst[]): LijstKeuze =>
+/** Van naam naar keuze (een rij blijft die rij); dragen twee lijsten die naam, dan de eerste, zoals Opslaan. */
+export const kiesOpNaam = (naam: LijstKeuze, lijsten: readonly Lijst[]): LijstKeuze =>
   lijsten.find((d) => naam !== '' && d.name.trim() === naam)?._k ?? naam;
 
 /** Van keuze naar naam: wat het paneel toont en wat Opslaan verstuurt. */
