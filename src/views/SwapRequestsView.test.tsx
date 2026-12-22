@@ -763,3 +763,218 @@ describe('Dienstruil: uren van een dienst en wat de wizard verstuurt (tegenlezin
     expect(onSave.mock.calls[0][0].at(-1)).toMatchObject({ shiftId: 's1', targetDriverId: ALEX.id, returnDate: '2026-11-25', returnCode: '2202', status: 'pending' });
   });
 });
+
+// Ronde 17K: de rij van een eigen aanvraag onder Mijn verzoeken. Haar twee
+// knoppen wijzigen iets en geen enkele proef bediende ze hier: intrekken zolang
+// de planner nog niet goedkeurde, en voor de staf wissen uit de geschiedenis.
+// Bij de staf staat een afgewezen of ingetrokken ruil ook onder Afgehandeld,
+// met een knop met dezelfde naam: elke proef zoekt daarom in de rij zelf. Wat er
+// echt naar de server vertrekt staat in e2e/deeplinks-ruil.spec.ts.
+describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
+  type Toast = { message: string; tone?: string };
+  const ALEX = { id: 'c2', name: 'Alex Collega', employeeId: 'C2', role: 'chauffeur', isActive: true } as User;
+  const ADMIN = { id: 'a1', name: 'Ada Admin', employeeId: 'A1', role: 'admin', isActive: true } as User;
+  const DAG = '2026-11-20';
+  const INTREKKEN = 'Aanvraag intrekken';
+  const WISSEN = 'Uit geschiedenis wissen';
+  const eigen = (kijker: User, extra: Partial<SwapRequest> = {}): SwapRequest => ({
+    id: 'e1', shiftId: 's1', requesterId: kijker.id, targetDriverId: ALEX.id, status: 'pending',
+    createdAt: '2026-11-04T08:00:00.000Z', shiftDate: DAG, shiftLine: '2505', returnDate: '2026-11-25', returnCode: 'vrij', ...extra,
+  });
+  const dienst = (id: string, date: string, line: string): Shift => (
+    { id, date, startTime: '06:12', endTime: '09:30', line, busNumber: '', loopnr: '', driverId: CHAUFFEUR.id }
+  );
+  const opstelling = (kijker: User, swaps: SwapRequest[], shifts: Shift[] = []) => {
+    const onDecide = vi.fn().mockResolvedValue(true);
+    const onSave = vi.fn().mockResolvedValue(true);
+    const beeld = (lijst: SwapRequest[]) => (
+      <SwapRequestsView user={kijker} swaps={lijst} shifts={shifts} users={[CHAUFFEUR, ALEX, PLANNER, ADMIN]} onSave={onSave} onDecide={onDecide} />
+    );
+    const { rerender } = render(beeld(swaps));
+    return { onDecide, onSave, ververs: (lijst: SwapRequest[]) => rerender(beeld(lijst)) };
+  };
+  const klik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
+  /** De kop van de rij: het aanraakdoel dat open- en dichtklapt. */
+  const kop = (nummer: string) => within(screen.getByRole('list', { name: 'Mijn verzoeken' })).getByRole('button', { name: new RegExp(`Dienst ${nummer}`) });
+  const rij = (nummer: string) => kop(nummer).closest('li')!;
+  /** De knoppen onder de kop; wat dicht is telt niet mee. */
+  const knoppen = (nummer: string) => within(rij(nummer)).getAllByRole('button').slice(1).map((k) => k.textContent);
+  const vraag = (naam: string) => screen.findByRole('dialog', { name: naam });
+  const vraagWeg = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  const toasts: Toast[] = [];
+  const opToast = (e: Event) => { const { message, tone } = (e as CustomEvent<Toast>).detail; toasts.push({ message, tone }); };
+  beforeEach(() => { toasts.length = 0; window.addEventListener('vhb-toast', opToast); });
+  afterEach(() => window.removeEventListener('vhb-toast', opToast));
+
+  const VOOR_STAF = { pending: [INTREKKEN], accepted: [INTREKKEN], approved: [], rejected: [WISSEN], cancelled: [WISSEN], completed: [] };
+  it.each([
+    ['chauffeur', CHAUFFEUR, { ...VOOR_STAF, rejected: [], cancelled: [] }],
+    ['planner', PLANNER, VOOR_STAF],
+    ['beheerder', ADMIN, VOOR_STAF],
+  ])('%s: de status bepaalt welke knop er staat, en pas als de rij openstaat', async (_rol, kijker, verwacht) => {
+    const statussen = Object.keys(verwacht) as Array<SwapRequest['status']>;
+    opstelling(kijker, statussen.map((status, i) => eigen(kijker, { id: status, shiftLine: `250${i}`, status })));
+    for (const [i, status] of statussen.entries()) {
+      expect(knoppen(`250${i}`), `${status}, dicht`).toEqual([]);
+      await klik(kop(`250${i}`));
+      expect(knoppen(`250${i}`), `${status}, open`).toEqual(verwacht[status]);
+    }
+    // Elke rij staat los van de andere open of dicht, en klapt ook weer dicht. Haar
+    // inhoud blijft staan voor de beweging, maar is dan niet te bereiken.
+    await klik(kop('2500'));
+    expect(kop('2500').getAttribute('aria-expanded')).toBe('false');
+    expect(knoppen('2500')).toEqual([]);
+    expect(rij('2500').textContent).toContain('Verloop');
+    expect(kop('2501').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('dicht: dag, dienst en status; open: uren, overname, verloop, rusttijd en dan pas de knop', async () => {
+    opstelling(CHAUFFEUR, [
+      eigen(CHAUFFEUR, {
+        swapType: 'overname', returnDate: undefined, returnCode: undefined,
+        rust: [{ wie: 'collega', datum: DAG, dienst: '2505', rustVoor: 340, rustNa: null, teKort: true }],
+      }),
+      // Doorgevoerd: de dienst staat niet meer in de eigen planning, dus zonder uren.
+      eigen(CHAUFFEUR, { id: 'e2', shiftId: 'weg', shiftDate: '2026-11-21', shiftLine: '2606', status: 'approved' }),
+      // Een oude ruil draagt zelf geen dag of dienst: de planning vult ze aan, ook in het verloop.
+      eigen(CHAUFFEUR, {
+        id: 'e3', shiftId: 's3', shiftDate: undefined, shiftLine: undefined, returnCode: '4101',
+        rust: [{ wie: 'aanvrager', datum: '2026-11-25', dienst: '4101', rustVoor: 340, rustNa: null, teKort: true }],
+      }),
+      // Zonder dag in ruil is een ruil nog geen overname, en zonder einduur staan er geen uren.
+      eigen(CHAUFFEUR, { id: 'e4', shiftId: 's4', shiftDate: '2026-11-23', shiftLine: '2808', returnDate: undefined, returnCode: undefined }),
+    ], [dienst('s1', DAG, '2505'), dienst('s3', '2026-11-22', '2707'), { ...dienst('s4', '2026-11-23', '2808'), endTime: '' }]);
+
+    expect(rij('2505').parentElement).toBe(screen.getByRole('list', { name: 'Mijn verzoeken' }));
+    expect(kop('2505').textContent).toBe('Vr 20 novemberDienst 2505In behandeling');
+    expect(kop('2606').textContent).toBe('Za 21 novemberDienst 2606Goedgekeurd');
+    expect(kop('2707').textContent).toBe('Zo 22 novemberDienst 2707In behandeling');
+    // Een link naar de ruil zoekt de titel hierop en zet er de focus.
+    expect(kop('2505').querySelector('[data-record="e1"]')?.textContent).toBe('Vr 20 november');
+
+    for (const nummer of ['2505', '2606', '2707', '2808']) await klik(kop(nummer));
+    const tekst = rij('2505').textContent!;
+    const plaatsen = ['06:12–09:30', 'Overname, geen tegenprestatie', 'Verloop', 'Te weinig rust: Alex Collega, dienst 2505', INTREKKEN].map((stuk) => tekst.indexOf(stuk));
+    expect(plaatsen).not.toContain(-1);
+    expect(plaatsen).toEqual([...plaatsen].sort((a, b) => a - b));
+    const verloop = (nummer: string) => within(rij(nummer)).getByRole('region', { name: 'Verloop per persoon' }).textContent;
+    expect(verloop('2505')).toContain('Chauffeur A (jij)');
+    expect(verloop('2505')).toContain('Neemt dienst 2505 over op vr 20 nov');
+    for (const nummer of ['2606', '2808']) expect(rij(nummer).textContent, nummer).not.toMatch(/–|Overname|Rusttijd/);
+    expect(rij('2707').textContent).toContain('06:12–09:30');
+    expect(rij('2707').textContent).toContain('Te weinig rust: Jij, dienst 4101');
+    expect(verloop('2707')).toContain('Krijgt dienst 2707 op zo 22 nov');
+  });
+
+  it('intrekken vraagt eerst een bevestiging; Annuleren doet niets, bevestigen trekt precies die aanvraag in', async () => {
+    // De aanvraag die we intrekken staat in het midden, dus nooit toevallig vooraan of achteraan.
+    const { onDecide, onSave } = opstelling(CHAUFFEUR, [
+      eigen(CHAUFFEUR, { status: 'accepted' }),
+      eigen(CHAUFFEUR, { id: 'e2', shiftDate: '2026-11-21', shiftLine: '2606', status: 'accepted' }),
+      eigen(CHAUFFEUR, { id: 'e3', shiftDate: '2026-11-22', shiftLine: '2707' }),
+    ]);
+    await klik(kop('2505'));
+    await klik(kop('2606'));
+    const intrekken = (nummer: string) => within(rij(nummer)).getByRole('button', { name: INTREKKEN });
+    await klik(intrekken('2505'));
+    const eerste = await vraag(INTREKKEN);
+    expect(within(eerste).getByRole('heading', { name: INTREKKEN })).toBeTruthy();
+    expect(within(eerste).getByText('Deze ruilaanvraag intrekken? Je collega en de planner zien hem dan niet meer.')).toBeTruthy();
+    expect(within(eerste).getAllByRole('button').map((k) => k.textContent)).toEqual(['Annuleren', 'Intrekken']);
+    expect(onDecide).not.toHaveBeenCalled();
+    await klik(within(eerste).getByRole('button', { name: 'Annuleren' }));
+    await vraagWeg();
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(knoppen('2505')).toEqual([INTREKKEN]);
+
+    await klik(intrekken('2606'));
+    await klik(within(await vraag(INTREKKEN)).getByRole('button', { name: 'Intrekken' }));
+    await vraagWeg();
+    expect(onDecide.mock.calls).toEqual([['e2', 'cancelled', 'accepted']]);
+    expect(toasts).toEqual([{ message: 'Aanvraag ingetrokken.', tone: 'success' }]);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('intrekken: één verzoek zolang de server niet antwoordde, en zonder succes geen melding van het scherm', async () => {
+    const { onDecide } = opstelling(CHAUFFEUR, [eigen(CHAUFFEUR)]);
+    let antwoord!: (gelukt: boolean) => void;
+    onDecide.mockReturnValue(new Promise<boolean>((klaar) => { antwoord = klaar; }));
+    await klik(kop('2505'));
+    await klik(within(rij('2505')).getByRole('button', { name: INTREKKEN }));
+    const bevestig = within(await vraag(INTREKKEN)).getByRole('button', { name: 'Intrekken' });
+    await klik(bevestig);
+    await klik(bevestig);
+    expect(onDecide).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    // De reden van een mislukking meldt de datalaag; de aanvraag blijft staan zoals ze stond.
+    await act(async () => { antwoord(false); });
+    await vraagWeg();
+    expect(toasts).toEqual([]);
+    expect(kop('2505').getAttribute('aria-expanded')).toBe('true');
+    expect(knoppen('2505')).toEqual([INTREKKEN]);
+  });
+
+  it('intrekken geeft de status mee die er stond toen de bevestiging openging', async () => {
+    const { onDecide, ververs } = opstelling(CHAUFFEUR, [eigen(CHAUFFEUR)]);
+    await klik(kop('2505'));
+    await klik(within(rij('2505')).getByRole('button', { name: INTREKKEN }));
+    const open = await vraag(INTREKKEN);
+    // Intussen accepteert de collega: de lijst ververst onder de open bevestiging.
+    ververs([eigen(CHAUFFEUR, { status: 'accepted' })]);
+    expect(kop('2505').textContent).toContain('Wacht op planner');
+    expect(kop('2505').getAttribute('aria-expanded')).toBe('true');
+    await klik(within(open).getByRole('button', { name: 'Intrekken' }));
+    expect(onDecide.mock.calls).toEqual([['e1', 'cancelled', 'pending']]);
+  });
+
+  it('na een verversing blijft de open rij open, houdt de knop de focus en gaat de nieuwe status mee', async () => {
+    const tweede = eigen(CHAUFFEUR, { id: 'e2', shiftDate: '2026-11-21', shiftLine: '2606' });
+    const { onDecide, ververs } = opstelling(CHAUFFEUR, [eigen(CHAUFFEUR), tweede]);
+    await klik(kop('2606'));
+    const knop = within(rij('2606')).getByRole('button', { name: INTREKKEN });
+    act(() => knop.focus());
+    // De rij erboven valt weg en de collega accepteert, terwijl er nog geen bevestiging openstaat.
+    ververs([{ ...tweede, status: 'accepted' }]);
+    expect(kop('2606').getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(knop);
+    await klik(knop);
+    await klik(within(await vraag(INTREKKEN)).getByRole('button', { name: 'Intrekken' }));
+    await vraagWeg();
+    expect(onDecide.mock.calls).toEqual([['e2', 'cancelled', 'accepted']]);
+  });
+
+  it('wissen (staf) noemt de ruil in de bevestiging en bewaart de lijst zonder precies die ruil', async () => {
+    const lijst = [
+      eigen(PLANNER, { status: 'rejected' }),
+      eigen(PLANNER, { id: 'e2', shiftLine: '2606', status: 'rejected', verloop: [{ soort: 'geweigerd', door: 'collega', op: '2026-11-04T09:00:00.000Z' }] }),
+      eigen(PLANNER, { id: 'e3', shiftLine: '2707', status: 'cancelled' }),
+      eigen(CHAUFFEUR, { id: 'ander', shiftLine: '2808', status: 'approved' }),
+    ];
+    const { onDecide, onSave, ververs } = opstelling(PLANNER, lijst);
+    const TITEL = 'Wissel uit de geschiedenis wissen';
+    for (const [nummer, status, woord] of [['2505', 'Afgewezen', 'afgewezen'], ['2606', 'Geweigerd', 'geweigerd'], ['2707', 'Geannuleerd', 'ingetrokken']]) {
+      const kopje = kop(nummer);
+      expect(kopje.textContent).toContain(status);
+      await klik(kopje);
+      const vak = kopje.closest('li')!;
+      expect(vak.textContent).toMatch(/Verloop.*Uit geschiedenis wissen$/);
+      await klik(within(vak).getByRole('button', { name: WISSEN }));
+      const open = await vraag(TITEL);
+      expect(within(open).getByText(`Deze ${woord} wissel van Pieter Planner definitief wissen? Dit kan niet ongedaan gemaakt worden; het activiteitenlog houdt wel bij dat hij verwijderd is.`)).toBeTruthy();
+      expect(within(open).getAllByRole('button').map((k) => k.textContent)).toEqual(['Annuleren', 'Wissen']);
+      await klik(within(open).getByRole('button', { name: 'Annuleren' }));
+      await vraagWeg();
+    }
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Een aanvraag die er na het openen van de rij bij kwam, blijft bewaard.
+    ververs([...lijst, eigen(CHAUFFEUR, { id: 'nieuw', shiftLine: '2909' })]);
+    await klik(within(rij('2606')).getByRole('button', { name: WISSEN }));
+    await klik(within(await vraag(TITEL)).getByRole('button', { name: 'Wissen' }));
+    await vraagWeg();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][0].map((s: SwapRequest) => s.id)).toEqual(['e1', 'e3', 'ander', 'nieuw']);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+});

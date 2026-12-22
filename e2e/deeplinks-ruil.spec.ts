@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, historiekOpgeruimd, seed, type Extra } from './helpers';
+import { ADMIN, CHAUFFEUR, historiekOpgeruimd, seed, uitgeklapt, type Extra } from './helpers';
 import { SWAPS } from '../scripts/audit-fixtures.mjs';
 import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
 
@@ -1403,4 +1403,117 @@ test.describe('de uren van het bord komen later binnen: de kaarten verschuiven n
       });
     }
   }
+});
+
+// ── Ronde 17K: de rij van een eigen aanvraag onder Mijn verzoeken. Haar twee
+//    knoppen wijzigen iets en geen enkele proef bediende ze hier. Wanneer ze er
+//    staan ligt vast in src/views/SwapRequestsView.test.tsx; hier wat er dan
+//    echt vertrekt, ook in Safari's engine. ──
+test.describe('Mijn verzoeken: intrekken en wissen in de rij zelf', () => {
+  const kopVan = (page: Page) => page.getByRole('list', { name: 'Mijn verzoeken' }).getByRole('button', { name: /Dienst 2505/ });
+  const knopIn = (page: Page, naam: string) => kopVan(page).locator('xpath=ancestor::li[1]').getByRole('button', { name: naam, exact: true });
+  const vraagVan = (page: Page, naam: string) => page.getByRole('dialog', { name: naam });
+  /** Wat het scherm meldt, ook als die melding intussen weer uit beeld is. Een
+   *  fout van de datalaag gaat niet langs dit event: die staat op het scherm. */
+  const luister = (page: Page) => page.addInitScript(() => {
+    const gemeld: string[] = [];
+    Object.assign(window, { gemeld });
+    window.addEventListener('vhb-toast', (e) => { gemeld.push((e as CustomEvent<{ message: string }>).detail.message); });
+  });
+  const gemeld = (page: Page) => page.evaluate(() => (window as unknown as { gemeld: string[] }).gemeld);
+
+  test('intrekken: Annuleren doet niets, een dubbele klik op Intrekken is één verzoek met de geziene status', async ({ page }) => {
+    const { schrijf, extra } = ruilServer([teBeoordelen()]);
+    await seed(page, { user: CHAUFFEUR, extra });
+    // De server antwoordt pas als de proef het zegt.
+    let antwoord!: () => void;
+    const wacht = new Promise<void>((klaar) => { antwoord = klaar; });
+    await page.route('**/api/swaps/rr1', async (route) => { await wacht; await route.fallback(); });
+    await luister(page);
+    // Een link opent de rij meteen: de knop staat er zonder dat iemand ze openklapt.
+    await page.goto('/dienstruil/rr1');
+    const knop = knopIn(page, 'Aanvraag intrekken');
+    await expect(kopVan(page)).toContainText('Wacht op planner');
+    await uitgeklapt(knop);
+    await knop.click();
+    const vraag = vraagVan(page, 'Aanvraag intrekken');
+    await expect(vraag).toContainText('Deze ruilaanvraag intrekken? Je collega en de planner zien hem dan niet meer.');
+    await vraag.getByRole('button', { name: 'Annuleren' }).click();
+    await expect(vraag).toHaveCount(0);
+
+    await knop.click();
+    const bevestig = vraag.getByRole('button', { name: 'Intrekken', exact: true });
+    await bevestig.dblclick();
+    await expect(bevestig).toHaveAttribute('aria-busy', 'true');
+    await expect(vraag.getByRole('button', { name: 'Annuleren' })).toBeDisabled();
+    antwoord();
+    await expect(vraag).toHaveCount(0);
+    await expect(page.getByText('Aanvraag ingetrokken.')).toBeVisible();
+    expect(await gemeld(page)).toEqual(['Aanvraag ingetrokken.']);
+    expect(schrijf).toEqual([{ methode: 'PATCH', pad: '/api/swaps/rr1', body: { status: 'cancelled', ifStatus: 'accepted' } }]);
+    // De rij blijft open staan met haar nieuwe status, zonder knop.
+    await expect(kopVan(page)).toContainText('Geannuleerd');
+    await expect(kopVan(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(knop).toHaveCount(0);
+  });
+
+  test('intrekken lukt niet: de aanvraag blijft staan; besliste iemand anders intussen, dan komt de verse stand', async ({ page }) => {
+    const ruilen = [teBeoordelen({ status: 'pending' })];
+    await seed(page, { user: CHAUFFEUR, extra: ruilServer(ruilen).extra });
+    let antwoord: { status: number; json: Record<string, unknown> } = { status: 500, json: { error: 'stuk' } };
+    await page.route('**/api/swaps/rr1', (route) => route.fulfill(antwoord));
+    await luister(page);
+    await page.goto('/dienstruil/rr1');
+    const knop = knopIn(page, 'Aanvraag intrekken');
+    const vraag = vraagVan(page, 'Aanvraag intrekken');
+    const trekIn = async () => {
+      await uitgeklapt(knop);
+      await knop.click();
+      await vraag.getByRole('button', { name: 'Intrekken', exact: true }).click();
+      await expect(vraag).toHaveCount(0);
+    };
+    await trekIn();
+    await expect(page.getByText(/^Beslissing opslaan is mislukt\./)).toBeVisible();
+    await expect(kopVan(page)).toContainText('In behandeling');
+
+    ruilen[0] = { ...ruilen[0], status: 'approved' };
+    antwoord = { status: 409, json: { error: "Deze ruil is intussen al 'approved', de lijst is ververst.", currentStatus: 'approved' } };
+    await trekIn();
+    await expect(page.getByText(/^Deze ruil is intussen al/)).toBeVisible();
+    await expect(kopVan(page)).toContainText('Goedgekeurd');
+    await expect(knop).toHaveCount(0);
+    expect(await gemeld(page), 'geen melding dat het lukte').toEqual([]);
+  });
+
+  test('staf: wissen vraagt een bevestiging en bewaart de lijst zonder precies die ruil', async ({ page }) => {
+    const ander = teBeoordelen({ id: 'rr2', shiftLine: '2606', status: 'rejected' });
+    const ruilen = [teBeoordelen({ requesterId: ADMIN.id, status: 'cancelled' }), ander];
+    const { schrijf, extra } = ruilServer(ruilen);
+    await seed(page, {
+      user: ADMIN,
+      extra: (p, request) => {
+        const antwoord = extra(p, request);
+        // Zoals de server: wat niet meer in de bewaarde lijst staat, is weg.
+        if (p.endsWith('/api/swaps') && request.method() === 'POST') ruilen.splice(0, ruilen.length, ...request.postDataJSON());
+        return antwoord;
+      },
+    });
+    await page.goto('/dienstruil');
+    await kopVan(page).click();
+    // Onder Afgehandeld staat dezelfde ruil nog eens, met een knop met dezelfde naam.
+    const knop = knopIn(page, 'Uit geschiedenis wissen');
+    await uitgeklapt(knop);
+    await knop.click();
+    const vraag = vraagVan(page, 'Wissel uit de geschiedenis wissen');
+    await expect(vraag).toContainText(`Deze ingetrokken wissel van ${ADMIN.name} definitief wissen?`);
+    await vraag.getByRole('button', { name: 'Annuleren' }).click();
+    await expect(vraag).toHaveCount(0);
+    expect(schrijf, 'Annuleren bewaart niets').toEqual([]);
+
+    await knop.click();
+    await vraag.getByRole('button', { name: 'Wissen', exact: true }).click();
+    await expect(page.getByText('Dienstruil bijgewerkt.')).toBeVisible();
+    expect(schrijf).toEqual([{ methode: 'POST', pad: '/api/swaps', body: [ander] }]);
+    await expect(page.getByRole('list', { name: 'Mijn verzoeken' })).toHaveCount(0);
+  });
 });
