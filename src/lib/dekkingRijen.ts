@@ -51,6 +51,26 @@ export function uitzonderingStatus(rij: { from: string; to: string; dayType: str
   return ontbreekt.length === 0 ? { status: 'volledig', ontbreekt } : { status: 'deels', ontbreekt };
 }
 
+/**
+ * Welke lijst er gekozen is op een weekdag, in een periode, in een
+ * uitzondering of in de kalender-voorzet: de sleutel van haar rij, niet haar
+ * naam (22-12). Met de naam als verwijzing volgde een nieuwe naam niet in de
+ * periodes (Opslaan maakte die dagen dan stil leeg), en wie onderweg de naam
+ * van een andere lijst typte nam haar dagen over. Een verwijderde rij laat zo
+ * een lege keuze achter. Een tekst staat er alleen waar geen rij bij hoort: ''
+ * is niets gekozen, anders een bewaarde naam waar geen lijst bij bestaat.
+ */
+export type LijstKeuze = number | string;
+type Lijst = { _k: number; name: string };
+
+/** Van naam naar keuze; dragen twee lijsten die naam, dan de eerste, zoals Opslaan. */
+export const kiesOpNaam = (naam: string, lijsten: readonly Lijst[]): LijstKeuze =>
+  lijsten.find((d) => naam !== '' && d.name.trim() === naam)?._k ?? naam;
+
+/** Van keuze naar naam: wat het paneel toont en wat Opslaan verstuurt. */
+export const naamVanKeuze = (keuze: LijstKeuze, lijsten: readonly Lijst[]): string =>
+  typeof keuze === 'string' ? keuze : lijsten.find((d) => d._k === keuze)?.name.trim() ?? '';
+
 const opsomming = (delen: string[]) =>
   delen.length <= 1 ? (delen[0] ?? '') : `${delen.slice(0, -1).join(', ')} en ${delen[delen.length - 1]}`;
 

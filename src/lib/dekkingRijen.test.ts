@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dagtypeStatus, onvolledigeRijen, periodeStatus, rijMelding, uitzonderingStatus } from './dekkingRijen';
+import { dagtypeStatus, kiesOpNaam, naamVanKeuze, onvolledigeRijen, periodeStatus, rijMelding, uitzonderingStatus } from './dekkingRijen';
 
 const LEGE_WEEK = ['', '', '', '', '', '', ''];
 const TYPES = new Set(['schooldag', 'zaterdag']);
@@ -45,6 +45,16 @@ describe('dekkingRijen: uitzondering', () => {
   });
   it('volledig met van, tot en met en een bestaand dag-type', () => {
     expect(uitzonderingStatus({ from: '2026-10-01', to: '2026-10-02', dayType: 'zaterdag' }, TYPES).status).toBe('volledig');
+  });
+});
+
+describe('dekkingRijen: welke lijst er gekozen is', () => {
+  const LIJSTEN = [{ _k: 1, name: ' schooldag ' }, { _k: 2, name: '' }, { _k: 3, name: 'zaterdag' }, { _k: 4, name: 'zaterdag' }];
+  it('van naam naar rij: de eerste met die naam; niets gekozen en een naam zonder lijst blijven staan', () => {
+    expect(['schooldag', 'zaterdag', '', 'weg'].map((n) => kiesOpNaam(n, LIJSTEN))).toEqual([1, 3, '', 'weg']);
+  });
+  it('van rij naar de naam van nu, zonder spaties; een rij die er niet meer is geeft niets', () => {
+    expect([1, 2, 4, 9, '', 'weg'].map((k) => naamVanKeuze(k, LIJSTEN))).toEqual(['schooldag', '', 'zaterdag', '', '', 'weg']);
   });
 });
 
