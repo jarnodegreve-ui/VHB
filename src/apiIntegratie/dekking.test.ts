@@ -329,6 +329,113 @@ describe('dekking: de dag herkent zijn lijst uit de planning (14-12)', () => {
   });
 });
 
+describe('dekking: oude of kapotte instellingen en een bron die niet te lezen is (22-12)', () => {
+  // De weekdagen, de periodes en de uitzonderingen staan in dezelfde tabel als
+  // de lijsten, onder sleutels als __weekdagen__. Het instelscherm, de open
+  // diensten, de verwachtingscheck en het import-voorbeeld lezen ze allemaal.
+  const SCHOOL = ['zondag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'zaterdag'];
+  const rij = (source_date: string, day_type: string, assignments: unknown) => ({ id: `r-${source_date}`, source_date, day_type, assignments, raw_row: '' }) as (typeof mem.planningMatrix)[number];
+  const dag = async (datum: string) => {
+    const res = await api('GET', `/api/coverage-gaps?from=${datum}&to=${datum}`, { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    return res.json.days[0];
+  };
+  let spionnen: Array<{ mockRestore: () => void }> = [];
+  beforeEach(() => {
+    spionnen = [];
+    mem.coverageExpectations = {
+      // Bewust niet op datum bewaard, en de periode van oktober is te kort.
+      '__weekdagen_2030-11-01__': ['zondag', 'vakantie', 'vakantie', null, 'vakantie', 'vakantie', 'zaterdag'],
+      '__weekdagen_2030-10-01__': ['zondag', 'vakantie'],
+      '__weekdagen_2030-09-01__': SCHOOL,
+      __weekdagen__: ['zondag', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'zaterdag'],
+      __uitzonderingen__: ['2030-09-04..2030-09-04|vakantie'],
+      // Een sleutel van vroeger: nooit een lijst, ook niet met dienstnummers erin.
+      __vakantieperiodes__: ['9001'],
+      schooldag: ['2101', '2102'],
+      vakantie: ['4101'],
+    } as any;
+    mem.dagtypeCodeKoppeling = {};
+    mem.dagtypeKalender = [];
+    mem.leave = [];
+    mem.swaps = [];
+    // Geen opgebouwde planning: de grens is de laatste matrixrij.
+    mem.planning = [];
+  });
+  afterEach(() => spionnen.forEach((s) => s.mockRestore()));
+
+  it('het instelscherm krijgt de bewaarde weekdagen, periodes en uitzonderingen, zonder te korte periode of interne sleutel', async () => {
+    const res = await api('GET', '/api/coverage-expectations', { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    expect(res.json.weekdays).toEqual(['zondag', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'zaterdag']);
+    // Oudste periode eerst, een leeg vakje blijft leeg.
+    expect(res.json.weekdayPeriods).toEqual([
+      { vanaf: '2030-09-01', weekdays: SCHOOL },
+      { vanaf: '2030-11-01', weekdays: ['zondag', 'vakantie', 'vakantie', '', 'vakantie', 'vakantie', 'zaterdag'] },
+    ]);
+    expect(res.json.overrides).toEqual([{ from: '2030-09-04', to: '2030-09-04', dayType: 'vakantie' }]);
+    expect(res.json.dayTypes).toEqual([{ name: 'schooldag', services: ['2101', '2102'] }, { name: 'vakantie', services: ['4101'] }]);
+  });
+
+  it('een interne sleutel wordt nooit als lijst herkend', async () => {
+    mem.planningMatrix = [rij('2030-09-02', '21', { 'Chauffeur A': '9001' })];
+    expect(await dag('2030-09-02')).toMatchObject({
+      dayType: 'schooldag', missing: ['2101', '2102'],
+      opmerking: { soort: 'geenLijst', tekst: 'Geen lijst past bij deze dag. Niet op deze lijst: 9001.' },
+    });
+  });
+
+  it('een rij die geen chauffeur per cel draagt telt niet mee om de lijst te herkennen', async () => {
+    mem.planningMatrix = [rij('2030-09-02', '21', ['4101'])];
+    const d = await dag('2030-09-02');
+    expect(d).toMatchObject({ dayType: 'schooldag', covered: 0, missing: ['2101', '2102'] });
+    expect(d.opmerking).toBeUndefined();
+  });
+
+  it('de koppeling van Dienstopbouw geeft een code zonder eigen lijst haar lijst', async () => {
+    // Code 51 is een examendag en er is geen examenlijst.
+    mem.planningMatrix = [rij('2030-09-02', '51', { 'Chauffeur A': '4101' })];
+    mem.dagtypeCodeKoppeling = { '51': 'vakantie' };
+    expect(await dag('2030-09-02')).toMatchObject({ dayType: 'vakantie', missing: [], bron: { soort: 'dagtype', code: '51', naam: 'vakantie' } });
+  });
+
+  it('een dagtypekalender die niet te lezen is houdt niets tegen: de weekdag beslist, met een waarschuwing in het log', async () => {
+    mem.dagtypeKalender = [{ datum: '2030-09-02', typedag: '31', maxVerlof: 7, bron: 'csv' }, { datum: '2030-09-03', typedag: '32', maxVerlof: 7, bron: 'csv' }];
+    mem.planningMatrix = [rij('2030-09-02', '', {}), rij('2030-09-03', '', {})];
+    const check = async () => {
+      const res = await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+      expect(res.status).toBe(200);
+      return res.json.afwijkingen;
+    };
+    expect((await dag('2030-09-02')).dayType).toBe('vakantie');
+    expect(await check()).toEqual([{ dayType: 'vakantie', dagen: 2, nooitGereden: ['4101'], nietVerwacht: [] }]);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lezing = vi.spyOn(await import('../../api/_lib/storage.js'), 'getDagtypeKalender').mockRejectedValue(new Error('dagtype_kalender: connection failure'));
+    spionnen.push(warn, lezing);
+    expect((await dag('2030-09-02')).dayType).toBe('schooldag');
+    expect(await check()).toEqual([{ dayType: 'schooldag', dagen: 2, nooitGereden: ['2101', '2102'], nietVerwacht: [] }]);
+    expect(warn.mock.calls.filter((c) => c[0] === 'Dagtypekalender niet gelezen:')).toEqual([
+      ['Dagtypekalender niet gelezen:', 'dagtype_kalender: connection failure'],
+      ['Dagtypekalender niet gelezen:', 'dagtype_kalender: connection failure'],
+    ]);
+  });
+
+  it('de verwachtingscheck leest de instellingen, de dagtypekalender en de koppeling elk één keer, ook zonder planning of lijsten', async () => {
+    const storage = await import('../../api/_lib/storage.js');
+    const lezingen = [vi.spyOn(storage, 'getCoverageExpectations'), vi.spyOn(storage, 'getDagtypeKalender'), vi.spyOn(storage, 'laadDekkingCodeKoppeling')];
+    spionnen.push(...lezingen);
+    const check = async () => (await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' })).json;
+    mem.planningMatrix = [];
+    expect(await check()).toEqual({ from: '2030-09-01', to: '2030-09-30', dagen: 0, afwijkingen: [] });
+    expect(lezingen.map((l) => l.mock.calls.length)).toEqual([1, 1, 1]);
+    mem.planningMatrix = [rij('2030-09-02', '21', { 'Chauffeur A': '2101' }), rij('2030-09-03', '22', { 'Chauffeur A': '2101' })];
+    mem.coverageExpectations = {};
+    expect(await check()).toMatchObject({ dagen: 2, afwijkingen: [] });
+    expect(lezingen.map((l) => l.mock.calls.length)).toEqual([2, 2, 2]);
+  });
+});
+
 describe('vervaldata (Code 95 / medische schifting)', () => {
   it('planner zet een vervaldatum; chauffeur ziet alleen zijn eigen datums', async () => {
     const zet = await api('PUT', '/api/user-expiries', { token: 'tok-planner', body: { userId: '3', soort: 'code95', validUntil: '2027-03-01' } });
