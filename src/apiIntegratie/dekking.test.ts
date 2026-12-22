@@ -1159,6 +1159,149 @@ describe('dekking: geen dagen na de grens van de planning (24-11)', () => {
   });
 });
 
+// Wie rijdt een dienst echt? Wat er in de Excel staat, met de doorgevoerde
+// ruilen en de afwezigheden erover, en dat pas vanaf vandaag.
+describe('dekking: wie een dienst echt rijdt (22-12)', () => {
+  const GISTEREN = '2030-07-14';
+  const DAG = '2030-07-15';
+  const MORGEN = '2030-07-16';
+  let usersVoor: typeof mem.users;
+  let spionnen: Array<{ mockRestore: () => void }> = [];
+  const rij = (source_date: string, assignments: unknown) => ({ id: `w-${source_date}`, source_date, day_type: 'week', assignments, raw_row: '' }) as (typeof mem.planningMatrix)[number];
+  const afwezig = (userId: string, type = 'ziekte', startDate = DAG, endDate = startDate) => ({
+    id: `a-${userId}-${type}`, userId, startDate, endDate, type, status: 'approved', comment: '', createdAt: '2030-07-01T08:00:00Z', decidedAt: '2030-07-01T08:00:00Z',
+  }) as (typeof mem.leave)[number];
+  const overname = (velden: Record<string, unknown> = {}) => ({
+    id: 's-w', shiftId: 'sh-w', requesterId: '3', targetDriverId: '4', status: 'approved', reason: 'Ruil', swapType: 'overname',
+    createdAt: '2030-07-01T08:00:00Z', decidedAt: '2030-07-02T08:00:00Z', shiftDate: DAG, shiftLine: '12', ...velden,
+  }) as (typeof mem.swaps)[number];
+  const account = (id: string, name: string, role: string, isActive = true) => ({ id, name, email: `${id}@vhb.be`, role, isActive }) as (typeof mem.users)[number];
+  const vraag = async (van = DAG, tot = van) => {
+    const res = await api('GET', `/api/coverage-gaps?from=${van}&to=${tot}`, { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    return res.json as { days: any[]; planningTot: string | null };
+  };
+  const dag = async () => (await vraag()).days[0];
+  beforeEach(() => {
+    usersVoor = mem.users;
+    spionnen = [];
+    mem.coverageExpectations = { week: ['12', '11'] } as any;
+    mem.planningMatrix = [rij(DAG, { 'Chauffeur A': '12', 'Chauffeur B': '11' })];
+    // Geen opgebouwde planning: de grens is de laatste matrixrij.
+    mem.planning = [];
+    mem.leave = [];
+    mem.swaps = [];
+  });
+  afterEach(() => { mem.users = usersVoor; spionnen.forEach((s) => s.mockRestore()); });
+
+  it('vandaag is de dag in België: om 00.30 uur is de dag van gisteren gereden en telt een ziekte alleen nog voor vandaag', async () => {
+    vi.setSystemTime(new Date('2030-07-14T22:30:00Z')); // In UTC is het nog 14 juli.
+    const cellen = { 'Chauffeur A': '12', 'Chauffeur B': '11' };
+    mem.planningMatrix = [rij(GISTEREN, cellen), rij(DAG, cellen)];
+    mem.leave = [afwezig('3', 'ziekte', GISTEREN, DAG)];
+    const [gisteren, vandaag] = (await vraag(GISTEREN, DAG)).days;
+    expect(gisteren).toMatchObject({ date: GISTEREN, covered: 2, missing: [] });
+    expect(vandaag).toMatchObject({ date: DAG, covered: 1, missing: ['12'], uitval: { '12': { name: 'Chauffeur A', reason: 'ziek' } } });
+    // Een collega nam de dienst op allebei de dagen over: alleen vandaag staat hij nog als opgevangen.
+    mem.swaps = [overname({ id: 's-g', shiftDate: GISTEREN }), overname()];
+    const [gisterenNa, vandaagNa] = (await vraag(GISTEREN, DAG)).days;
+    expect(gisterenNa).toMatchObject({ covered: 2, missing: [] });
+    expect(gisterenNa.opgevangen).toBeUndefined();
+    expect(vandaagNa).toMatchObject({ covered: 2, missing: [], opgevangen: { '12': { name: 'Chauffeur A', reason: 'ziek', door: 'Chauffeur B' } } });
+  });
+
+  it('alleen een goedgekeurde of voltooide ruil met een ontvanger verandert wie de dienst rijdt', async () => {
+    mem.leave = [afwezig('3')];
+    const rijder = async (velden: Record<string, unknown>) => {
+      mem.swaps = [overname(velden)];
+      const { missing, opgevangen } = await dag();
+      return missing.includes('12') ? 'niemand' : opgevangen?.['12']?.door;
+    };
+    for (const status of ['approved', 'completed']) expect(await rijder({ status }), status).toBe('Chauffeur B');
+    for (const status of ['pending', 'accepted', 'rejected', 'cancelled']) expect(await rijder({ status }), status).toBe('niemand');
+    expect(await rijder({ targetDriverId: undefined })).toBe('niemand');
+  });
+
+  it('de terugdienst van een ruil gaat naar de aanvrager, bij een overname telt een ingevulde terugdienst niet', async () => {
+    mem.planningMatrix = [rij(DAG, { 'Chauffeur A': '12' }), rij(MORGEN, { 'Chauffeur B': '11' })];
+    mem.leave = [afwezig('3', 'ziekte', MORGEN)];
+    const morgen = async (swapType: string) => {
+      mem.swaps = [overname({ swapType, returnDate: MORGEN, returnCode: '11' })];
+      return (await vraag(DAG, MORGEN)).days[1];
+    };
+    expect(await morgen('ruil')).toMatchObject({ covered: 0, missing: ['12', '11'], uitval: { '11': { name: 'Chauffeur A', reason: 'ziek' } } });
+    const bijOvername = await morgen('overname');
+    expect(bijOvername).toMatchObject({ covered: 1, missing: ['12'] });
+    expect(bijOvername.uitval).toBeUndefined();
+  });
+
+  it('een naam in de Excel hoort bij de actieve chauffeur, in elke volgorde en ook als een planner of een oud account zo heet', async () => {
+    mem.leave = [afwezig('3')];
+    mem.users = [...usersVoor, account('6', 'Chauffeur A', 'planner'), account('7', 'Chauffeur A', 'chauffeur', false)];
+    expect(await dag()).toMatchObject({ missing: ['12'], uitval: { '12': { name: 'Chauffeur A', reason: 'ziek' } } });
+    // Drie woorden, met de voornaam achteraan.
+    mem.users = usersVoor.map((u) => (String(u.id) === '3' ? { ...u, name: 'Test Van Dienst' } : u));
+    mem.planningMatrix = [rij(DAG, { 'Van Dienst Test': '12', 'Chauffeur B': '11' })];
+    expect(await dag()).toMatchObject({ missing: ['12'], uitval: { '12': { name: 'Test Van Dienst', reason: 'ziek' } } });
+    mem.swaps = [overname()];
+    expect(await dag()).toMatchObject({ missing: [], opgevangen: { '12': { name: 'Test Van Dienst', reason: 'ziek', door: 'Chauffeur B' } } });
+  });
+
+  it('hoofdletters en spaties in een code maken geen verschil tussen de ruil, de Excel en de lijst', async () => {
+    mem.coverageExpectations = { week: ['SCH'] } as any;
+    mem.planningMatrix = [rij(DAG, { 'Chauffeur A': 'sch ' })];
+    mem.leave = [afwezig('3')];
+    mem.swaps = [overname({ shiftLine: ' Sch' })];
+    expect(await dag()).toMatchObject({ covered: 1, missing: [], opgevangen: { sch: { name: 'Chauffeur A', reason: 'ziek', door: 'Chauffeur B' } } });
+  });
+
+  it('de reden staat bij een open en bij een opgevangen dienst, een onbekende soort zoals ze bewaard is', async () => {
+    for (const [type, reason] of [['ziekte', 'ziek'], ['betaald_verlof', 'verlof'], ['klein_verlet', 'klein verlet'], ['opleiding', 'opleiding']]) {
+      mem.leave = [afwezig('3', type)];
+      mem.swaps = [];
+      expect((await dag()).uitval, type).toEqual({ '12': { name: 'Chauffeur A', reason } });
+      mem.swaps = [overname()];
+      expect((await dag()).opgevangen, type).toEqual({ '12': { name: 'Chauffeur A', reason, door: 'Chauffeur B' } });
+    }
+  });
+
+  it('iemand van de planning kan een dienst opvangen, en uit dienst gaat voor op afwezig', async () => {
+    mem.users = [...usersVoor, account('5', 'Oud Account', 'chauffeur', false)];
+    mem.leave = [afwezig('3'), afwezig('5')];
+    mem.swaps = [overname({ targetDriverId: '2' })];
+    expect((await dag()).opgevangen).toEqual({ '12': { name: 'Chauffeur A', reason: 'ziek', door: 'Pieter Planner' } });
+    mem.swaps = [overname({ targetDriverId: '5' })];
+    expect((await dag()).uitval).toEqual({ '12': { name: 'Oud Account', reason: 'uit dienst' } });
+  });
+
+  it('een dienst die ook bij een aanwezige collega staat is niet open, en een rij in lijstvorm vult niets in', async () => {
+    mem.leave = [afwezig('3')];
+    mem.planningMatrix = [rij(DAG, { 'Chauffeur A': '12', 'Chauffeur B': '12' })];
+    const dubbel = await dag();
+    expect(dubbel).toMatchObject({ covered: 1, missing: ['11'] });
+    expect(dubbel.uitval).toBeUndefined();
+    mem.planningMatrix = [rij(DAG, ['12', '11'])];
+    expect(await dag()).toMatchObject({ covered: 0, missing: ['12', '11'] });
+  });
+
+  it('leest elke bron één keer, alleen wat de periode raakt, en zet de dagen op datum', async () => {
+    const instellingen = vi.spyOn(await import('../../api/_lib/storage.js'), 'getCoverageExpectations');
+    spionnen.push(instellingen);
+    mem.planningMatrix = [rij(MORGEN, { 'Chauffeur A': '12' }), rij(DAG, { 'Chauffeur B': '11' }), rij(GISTEREN, {})];
+    mem.matrixMaandFilters = [];
+    mem.leaveFilters = [];
+    expect((await vraag(DAG, MORGEN)).days.map((d) => [d.date, d.missing])).toEqual([[DAG, ['12']], [MORGEN, ['11']]]);
+    expect(mem.matrixMaandFilters).toEqual([`${DAG}..${MORGEN}`]);
+    expect(mem.leaveFilters).toEqual([{ endOnOrAfter: DAG }]);
+    expect(instellingen).toHaveBeenCalledTimes(1);
+  });
+
+  it('een grens die geen dag is kapt niets af', async () => {
+    spionnen.push(vi.spyOn(await import('../../api/_lib/storage.js'), 'getPlanningMatrixGrenzen').mockResolvedValueOnce({ eerste: null, laatste: '2030-02-30' }));
+    expect(await vraag()).toMatchObject({ days: [{ date: DAG, covered: 2 }], planningTot: null });
+  });
+});
+
 // Het lijstenvoorstel stopt op dezelfde grens (26-11, akkoord Jarno): de lege
 // rijen na de laatste dag met een dienst telden als dagen van hun dag-type en
 // verdunden de helft, zodat een dienst die elke dag tot de grens rijdt eruit

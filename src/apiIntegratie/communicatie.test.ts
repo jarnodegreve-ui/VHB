@@ -599,6 +599,18 @@ describe('digest: proactieve sectie openstaande diensten', () => {
     expect(push!.userIds.sort()).toEqual(['1', '2']);
   });
 
+  it('kijkt zeven dagen ver, vandaag inbegrepen: een open dienst op de achtste dag staat er nog niet in (22-12)', async () => {
+    // Vandaag is in het harnas maandag 15 juni.
+    mem.planningMatrix = ['2026-06-15', '2026-06-21', '2026-06-22'].map((source_date) => ({ id: source_date, source_date, day_type: 'week', assignments: {}, raw_row: '' }));
+    mem.coverageExpectations = { week: ['11'] };
+    mem.planning = [];
+    const res = await api('GET', '/api/cron/error-digest', { headers: { Authorization: 'Bearer test-cron-secret' } });
+    expect(res.status).toBe(200);
+    const mail = mem.emailsSent.find((m) => m.context === 'error-digest');
+    expect((mail?.text ?? '').match(/\w+ \d+ jun, dienst 11/g)).toEqual(['ma 15 jun, dienst 11', 'zo 21 jun, dienst 11']);
+    expect(mem.pushesSent.find((p) => String(p.payload.title).includes('openstaande dienst'))?.payload.title).toBe('2 openstaande diensten komende 7 dagen');
+  });
+
   it('geen gaten → geen sectie en geen push', async () => {
     mem.planningMatrix = [];
     mem.coverageExpectations = {};
