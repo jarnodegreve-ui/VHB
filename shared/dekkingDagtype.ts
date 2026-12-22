@@ -1,4 +1,4 @@
-import { periodeVoorDatum, resolveDayTypeMetBron, type DayTypeBron } from './coverageGaps.js';
+import { resolveDayTypeMetBron, type DayTypeBron, type WeekdagPeriode } from './coverageGaps.js';
 import { dagtypeLabel, dagtypeVanDag, isDagtypeCode, periodeUitNaam, type DagtypeKalender } from './dagtype.js';
 
 /**
@@ -35,11 +35,13 @@ import { dagtypeLabel, dagtypeVanDag, isDagtypeCode, periodeUitNaam, type Dagtyp
  *      juli-augustus telt als vakantie en een feestdag als zondag). Geeft de
  *      dekkingskalender zo'n lijst, dan die (de lijst per weekdag blijft dus
  *      gelden). Anders de passende lijst die de dekking voor deze weekdag
- *      kent (de nieuwste periode eerst, dan de basis), anders een passende
- *      lijst die de weekdag noemt, anders een zonder weekdag, anders de
- *      kortste. Past niets (examen zonder examenlijst), dan de
- *      dekkingskalender zoals vroeger, met in de bron dat de code geen lijst
- *      heeft.
+ *      kent (de nieuwste begonnen periode eerst, dan de basis), anders een
+ *      passende lijst die de weekdag noemt, anders een zonder weekdag, anders
+ *      de kortste. Een periode telt pas vanaf haar begindatum (22-12): een
+ *      lijst die alleen in een latere periode staat (`lijstenVanLater`) komt
+ *      pas aan de beurt als er niets anders past. Past ook daar niets (examen
+ *      zonder examenlijst), dan de dekkingskalender zoals vroeger, met in de
+ *      bron dat de code geen lijst heeft.
  * De herkomst reist mee in `bron`, zodat Openstaande diensten kan zeggen
  * waarom een dag deze lijst kreeg.
  */
@@ -107,6 +109,21 @@ const noemtWeekdag = (naam: string, dow: number): boolean => {
   return (WEEKDAG_WOORDEN[dow] ?? []).some((w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`).test(n));
 };
 
+/**
+ * De lijsten die alleen in een periode staan die op `datum` nog moet beginnen
+ * (22-12). De lijsten van een volgende dienstregeling staan weken vooraf klaar;
+ * voor de dagen vóór haar begindatum gelden ze niet. Daarom komen ze bij het
+ * voorspellen hieronder en bij het herkennen (dekkingHerkenning.ts) na elke
+ * andere lijst. Staat een lijst ook in de basis of in een begonnen periode, of
+ * in geen enkele weekdagtoewijzing (examen), dan hoort ze er niet bij. Gooit
+ * nooit, ook niet op een periode in een onverwachte vorm.
+ */
+export const lijstenVanLater = (weekdays: readonly unknown[], perioden: readonly WeekdagPeriode[], datum: string): Set<string> => {
+  const namen = (week: unknown): string[] => (Array.isArray(week) ? week : []).map((n) => (typeof n === 'string' ? n.trim() : '')).filter(Boolean);
+  const nu = new Set([...namen(weekdays), ...perioden.flatMap((p) => (p?.vanaf > datum ? [] : namen(p?.weekdays)))]);
+  return new Set(perioden.flatMap((p) => (p?.vanaf > datum ? namen(p.weekdays) : [])).filter((n) => !nu.has(n)));
+};
+
 export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: string; bron: DayTypeBron } {
   const { datum, kalender, lijstNamen, koppeling } = invoer;
   const raw = String(invoer.rawDayType ?? '').trim();
@@ -135,32 +152,33 @@ export function dekkingDagtypeVanDag(invoer: DekkingDagtypeInvoer): { dayType: s
       ? { dayType: standaard.dayType, bron: { ...standaard.bron, anders: { code, label: dagtypeLabel(code) } } }
       : metDekking({ code });
   }
-  // Eerst een lijst van exact dezelfde periode ("feestdag" voor 28), dan een
-  // van dezelfde klasse (de zondaglijst voor 28); in elke stap die volgorde.
-  for (const graad of [0, 1] as const) {
-    // 4a. De dekkingskalender geeft al zo'n lijst: die blijft (ook als ze leeg
-    //     is: dat is dan de keuze van de planner).
-    if (standaard.dayType && bestaat.has(standaard.dayType) && past(standaard.dayType) === graad) return metDekking({ code });
-    const dow = weekdagVan(datum);
-    if (dow >= 0) {
-      // 4b. Wat de dekking voor deze weekdag kent: de nieuwste periode eerst
-      //     (ook een al aangemaakte toekomstige: de lijsten horen bij de
-      //     nieuwste dienstregeling), dan de basis.
-      const perioden = [...kalender.perioden].sort((a, b) => b.vanaf.localeCompare(a.vanaf));
-      const actieve = periodeVoorDatum(kalender.perioden, datum);
-      const kandidaten = [
-        ...(actieve ? [actieve.weekdays[dow]] : []),
-        ...perioden.map((p) => p.weekdays[dow]),
-        kalender.weekdays[dow],
-      ].map((n) => String(n ?? '').trim());
-      for (const naam of kandidaten) {
+  // Twee rondes: eerst alles behalve de lijsten die pas later beginnen, daarna
+  // die (liever de lijst van straks dan een vakantielijst op een schooldag). In
+  // elke ronde eerst een lijst van exact dezelfde periode ("feestdag" voor 28),
+  // dan een van dezelfde klasse (de zondaglijst voor 28); telkens die volgorde.
+  const dow = weekdagVan(datum);
+  const vanLater = lijstenVanLater(kalender.weekdays, kalender.perioden, datum);
+  for (const later of [false, true]) {
+    for (const graad of [0, 1] as const) {
+      // 4a. De dekkingskalender geeft al zo'n lijst: die blijft (ook als ze leeg
+      //     is: dat is dan de keuze van de planner).
+      if (!later && standaard.dayType && bestaat.has(standaard.dayType) && past(standaard.dayType) === graad) return metDekking({ code });
+      if (dow < 0) continue;
+      // 4b. Wat de dekking voor deze weekdag kent: de nieuwste begonnen periode
+      //     eerst, dan de basis; in de tweede ronde de eerstvolgende periode eerst.
+      const nieuwsteEerst = [...kalender.perioden].sort((a, b) => b.vanaf.localeCompare(a.vanaf));
+      const weken = later
+        ? nieuwsteEerst.filter((p) => p.vanaf > datum).reverse().map((p) => p.weekdays)
+        : [...nieuwsteEerst.filter((p) => p.vanaf <= datum).map((p) => p.weekdays), kalender.weekdays];
+      for (const week of weken) {
+        const naam = String(week[dow] ?? '').trim();
         if (naam && bestaat.has(naam) && past(naam) === graad) return metCode(naam);
       }
       // 4c. Elke lijst die past: een naam die deze weekdag noemt eerst, dan
       //     een zonder weekdag, dan pas een met een andere weekdag; bij
       //     gelijke stand de kortste naam. Zonder echte datum slaan we dit
       //     over: dan zou de kortste naam een willekeurige lijst kiezen.
-      const passend = [...bestaat].filter((n) => past(n) === graad);
+      const passend = [...bestaat].filter((n) => vanLater.has(n) === later && past(n) === graad);
       if (passend.length > 0) {
         const rang = (n: string) => (noemtWeekdag(n, dow) ? 0 : noemtAndereWeekdag(n, dow) ? 2 : 1);
         passend.sort((a, b) => rang(a) - rang(b) || a.length - b.length || a.localeCompare(b));
