@@ -87,17 +87,16 @@ jobs:
   # elkaar en bepaalt de traagste de doorlooptijd (±7 min). Playwright
   # verdeelt de tests zelf over de shards, over alle projecten heen
   # (`fullyParallel` staat aan in playwright.config.ts).
-  # 01-10: tijdslimiet 15 → 25 min. Shard 1 (vooral WebKit) rekent op main 9
-  # tot 12,5 min, en `playwright install --with-deps` haalt eerst 125 MB
-  # systeembibliotheken van de apt-spiegel van de runner. Was die traag
-  # (01-10: 292 kB/s, 7 min, en twee keer langer dan een kwartier), dan brak
-  # de job af vóór of midden in de tests: vier afgebroken shards op één dag,
-  # zonder dat er één test faalde. 25 = de traagste shard plus een trage
-  # installatie; een job die echt hangt stopt nog altijd vanzelf.
-  # 30-10: 25 → 40 min. Shard 1 deed op main tot 19-10 9 tot 13,5 min, op
-  # 26-10 20,6 min en op 30-10 ruim 22 min zonder einde (geannuleerd op de
-  # limiet), telkens met dezelfde tests: de runner werd trager, niet de code.
-  # Met de verse browsercache na de nieuwe cache-key kwam er nog 2 min bij.
+  # Tijdslimiet 40 min = de traagste shard plus speling; een job die echt
+  # hangt stopt zo vanzelf. Shard 1 (vooral WebKit) deed op main tot 19-10 9
+  # tot 13,5 min en op 30-10 ruim 22 min met dezelfde tests (de runner werd
+  # trager, niet de code): vandaar toen 25 → 40 min. Van 14 tot 22-12 waren
+  # het 18 tot 31 min.
+  # De limiet dient niet meer om een trage pakketserver uit te zitten. Dat was
+  # op 01-10 de reden voor 15 → 25 min, maar ook 40 hielp niet: van 14 tot
+  # 22-12 braken vijf e2e-shards en twee keer visueel af omdat het ophalen
+  # van de systeembibliotheken 14 tot 40 min duurde. Sinds 22-12 heeft dat
+  # ophalen zijn eigen limiet en een tweede server (scripts/ci-testbrowsers.sh).
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -123,10 +122,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-ubuntu-24.04-${{ hashFiles('package-lock.json') }}
 
-      # --with-deps ook bij een cache-hit: de systeembibliotheken (vooral
-      # voor WebKit) zitten niet in de cache.
+      # Ook bij een cache-hit: de systeembibliotheken (vooral voor WebKit)
+      # zitten niet in de cache. Het script haalt ze op met een eigen limiet.
       - name: Playwright-browsers
-        run: npx playwright install --with-deps chromium webkit
+        run: bash scripts/ci-testbrowsers.sh
 
       # De e2e-webServer bouwt zelf mét VITE_SUPABASE-dummy-env (zie
       # playwright.config.ts). Mobiel en desktop in Chromium, plus mobiele
@@ -376,10 +375,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-ubuntu-24.04-${{ hashFiles('package-lock.json') }}
 
-      # --with-deps ook bij een cache-hit: de systeembibliotheken (vooral
-      # voor WebKit) zitten niet in de cache.
+      # Ook bij een cache-hit: de systeembibliotheken (vooral voor WebKit)
+      # zitten niet in de cache. Het script haalt ze op met een eigen limiet.
       - name: Playwright-browsers (chromium + webkit)
-        run: npx playwright install --with-deps chromium webkit
+        run: bash scripts/ci-testbrowsers.sh
 
       - name: Build (deze branch)
         run: npm run build
