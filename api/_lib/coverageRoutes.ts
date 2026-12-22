@@ -35,7 +35,7 @@ import { isIsoDag } from "../../shared/rapporten/periode.js";
 
 const ISO_DAG_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// Het rapport en de dagelijkse verwerking lezen deze functie nog hier.
+// De dagelijkse verwerking leest deze functie nog hier.
 export { berekenDekkingsGaten } from "./dekkingsGaten.js";
 
 // Advies bij één openstaande dienst: wie is die dag vrij én bij wie past de
