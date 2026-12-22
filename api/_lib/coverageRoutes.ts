@@ -16,7 +16,6 @@ import {
   getPlanningData,
   getPlanningCodesData,
   getServiceSegments,
-  getServicesData,
   getServicesPerVersie,
   laadDagtypeKalender,
   laadDekkingCodeKoppeling,
@@ -486,9 +485,9 @@ export function mountCoverageRoutes(app: express.Express) {
   // dienst (ingesteld per dag-type) die op een dag door niemand is ingevuld.
   app.get("/api/coverage-expectations", authenticate, requireRole("planner", "admin"), async (_req, res) => {
     try {
-      const [stored, services] = await Promise.all([
+      const [stored, { versies, services }] = await Promise.all([
         getCoverageExpectations(),
-        getServicesData(),
+        getServicesPerVersie(),
       ]);
       // Reserved keys eruit halen: de weekdag-toewijzing en de uitzonderingen.
       const weekdaysRaw = Array.isArray(stored[COVERAGE_WEEKDAYS_KEY]) ? stored[COVERAGE_WEEKDAYS_KEY] : null;
@@ -502,8 +501,16 @@ export function mountCoverageRoutes(app: express.Express) {
             .map(([name, svcs]) => ({ name, services: Array.isArray(svcs) ? svcs : [] }))
             .sort((a, b) => a.name.localeCompare(b.name))
         : DEFAULT_DAY_TYPES.map((name) => ({ name, services: [] as string[] }));
+      // De diensten waaruit een lijst kiest. Een lijst geldt ook voor de dagen
+      // van een volgende dienstregeling (22-12): naast de diensten van vandaag
+      // dus die van elke latere versie, anders is een nieuw nummer pas te kiezen
+      // op de dag dat het al rijdt. Wat al op een lijst staat komt ook mee: van
+      // een nummer dat niet meer rijdt was er anders geen knop om het weg te halen.
+      const vandaag = brusselsDay(new Date().toISOString());
+      const diensten = [...services, ...versies.filter((v) => v.geldigVanaf > vandaag).flatMap((v) => v.services)];
+      const nummers = [...diensten.map((s) => s.serviceNumber), ...dayTypes.flatMap((dt) => dt.services)];
       const serviceNumbers = Array.from(
-        new Set((services as any[]).map((s) => String(s.serviceNumber ?? "").trim()).filter(Boolean)),
+        new Set(nummers.map((n) => String(n ?? "").trim()).filter(Boolean)),
       ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       res.json({ services: serviceNumbers, dayTypes, weekdays, weekdayPeriods, overrides });
     } catch (err) {
