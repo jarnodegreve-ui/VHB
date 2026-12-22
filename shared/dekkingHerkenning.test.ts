@@ -138,6 +138,59 @@ describe('maakLijstHerkenner, een andere lijst herkennen', () => {
   });
 });
 
+describe('maakLijstHerkenner, een periode telt pas vanaf haar begindatum (22-12)', () => {
+  // De volgende dienstregeling staat klaar vanaf maandag 7 januari 2030. Op
+  // dinsdag 18 december 2029 rijdt de vorige nog, op 8 januari de nieuwe.
+  const DECEMBER = '2029-12-18';
+  const JANUARI = '2030-01-08';
+  const later = { vanaf: '2030-01-07', weekdays: ['', 'nieuw', 'nieuw', 'nieuw', 'nieuw', 'nieuw', ''] };
+  const op = (datum: string, lijsten: Record<string, string[]>, cellen: string[], perioden = [later]) =>
+    maakLijstHerkenner({ lijsten, weekdays: ['', '', '', '', '', '', ''], perioden })(datum, { dayType: 'voorspeld', bron: { soort: 'basis' } }, cellen);
+
+  it('bij gelijke stand gaat een lijst van nu voor op een lijst van later', () => {
+    // Beide kennen 2101 en 2116 en laten er één open: 2108 van nu, 7108 van straks.
+    const lijsten = { voorspeld: ['2101', '7216', '7217'], 'de gewone dinsdag': ['2101', '2108', '2116'], nieuw: ['2101', '7108', '2116'] };
+    expect(op(DECEMBER, lijsten, ['2101', '2116'])).toMatchObject({ dayType: 'de gewone dinsdag', soort: 'herkend' });
+    // Vanaf de begindatum is het de lijst van die weekdag en wint ze.
+    expect(op(JANUARI, lijsten, ['2101', '2116'])).toMatchObject({ dayType: 'nieuw', soort: 'herkend' });
+    // Ook op de begindatum zelf, en ook van een kortere naam.
+    const metOud = { voorspeld: lijsten.voorspeld, oud: lijsten['de gewone dinsdag'], nieuw: lijsten.nieuw };
+    expect(op('2030-01-06', metOud, ['2101', '2116']).dayType).toBe('oud');
+    expect(op('2030-01-07', metOud, ['2101', '2116']).dayType).toBe('nieuw');
+  });
+
+  it('ook met minder open diensten wint een lijst van later niet van een lijst van nu', () => {
+    const lijsten = { voorspeld: ['2101', '7216', '7217'], 'de gewone dinsdag': ['2101', '2108', '2116', '2117'], nieuw: ['2101', '2116'] };
+    expect(op(DECEMBER, lijsten, ['2101', '2116'])).toMatchObject({ dayType: 'de gewone dinsdag', soort: 'herkend' });
+    expect(op(JANUARI, lijsten, ['2101', '2116'])).toMatchObject({ dayType: 'nieuw', soort: 'herkend' });
+  });
+
+  it('kent alleen een lijst van later alle geplande diensten, dan wordt ze herkend', () => {
+    const lijsten = { voorspeld: ['2101', '2116'], nieuw: ['2101', '7108'] };
+    expect(op(DECEMBER, lijsten, ['2101', '7108'])).toMatchObject({ dayType: 'nieuw', soort: 'herkend' });
+  });
+
+  it('kennen alleen lijsten van later alles, dan gaat die van deze weekdag voor', () => {
+    // "za" is korter, maar staat in de nieuwe periode op zaterdag.
+    const lijsten = { voorspeld: ['2101', '2116'], nieuw: ['2101', '7108'], za: ['2101', '7108'] };
+    const metZaterdag = { ...later, weekdays: [...later.weekdays.slice(0, 6), 'za'] };
+    expect(op(DECEMBER, lijsten, ['2101', '7108'], [metZaterdag])).toMatchObject({ dayType: 'nieuw', soort: 'herkend' });
+  });
+
+  it('de weekdag van een lijst van nu komt uit de basis of een begonnen periode, niet uit een latere', () => {
+    // "dag" is nu de maandag en wordt straks ook de dinsdag: op een dinsdag van nu wint de lijst van de dinsdag.
+    const lijsten = { voorspeld: ['2101', '7216', '7217'], dag: ['2101', '2108', '2116'], 'de gewone dinsdag': ['2101', '2109', '2116'] };
+    const nu = { vanaf: '2029-09-01', weekdays: ['', 'dag', 'de gewone dinsdag', '', '', '', ''] };
+    const straks = { ...later, weekdays: ['', 'dag', 'dag', 'dag', 'dag', 'dag', ''] };
+    expect(op(DECEMBER, lijsten, ['2101', '2116'], [nu, straks])).toMatchObject({ dayType: 'de gewone dinsdag', soort: 'herkend' });
+  });
+
+  it('een periode in een onverwachte vorm breekt niets', () => {
+    const lijsten = { voorspeld: ['2101', '2102'], nieuw: ['2101', '2116'] };
+    expect(op(DECEMBER, lijsten, ['2101', '2116'], [null, {}, { vanaf: 5, weekdays: 'x' }, { vanaf: '2030-01-07', weekdays: [null, 7, 'nieuw'] }] as never)).toMatchObject({ dayType: 'nieuw' });
+  });
+});
+
 describe('maakLijstHerkenner, gooit nooit', () => {
   it('rommel in de cellen, de lijsten of de datum geeft de voorspelde lijst terug', () => {
     for (const cellen of [null, undefined, 'tekst', 42, [null, undefined, 7216]]) {

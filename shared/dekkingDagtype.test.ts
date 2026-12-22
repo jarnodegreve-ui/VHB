@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dekkingDagtypeVanDag, klasseVanCode } from './dekkingDagtype';
+import { dekkingDagtypeVanDag, klasseVanCode, lijstenVanLater } from './dekkingDagtype';
 import type { DagtypeKalender } from './dagtype';
 
 /**
@@ -220,5 +220,97 @@ describe('dekkingDagtypeVanDag, een uitzondering wint van de code (14-12)', () =
     });
     // Staat ze erachter (later met de hand toegevoegd), dan telt ze niet: de opslagvolgorde beslist.
     expect(los('2026-12-26', '26', { kalender: metUitzonderingen(bereik, eigen) }).dayType).toBe('vakantieperiode ma/di/wo');
+  });
+});
+
+describe('dekkingDagtypeVanDag, een periode telt pas vanaf haar begindatum (22-12)', () => {
+  // De nieuwe dienstregeling staat klaar: eigen lijsten en een periode vanaf
+  // 2 januari 2027. Tot die dag rijdt de vorige nog.
+  const NIEUW = ['nieuw schooldag', 'nieuw dinsdag', 'nieuw woensdag', 'nieuw vrijdag', 'nieuw zaterdag', 'nieuw zondag'];
+  const ALLES = [...LIJSTEN, ...NIEUW];
+  const JANUARI = { vanaf: '2027-01-02', weekdays: ['nieuw zondag', 'nieuw schooldag', 'nieuw dinsdag', 'nieuw woensdag', 'nieuw schooldag', 'nieuw vrijdag', 'nieuw zaterdag'] };
+  // De periode vanaf 1 september is weg, de basis kent alleen vakantielijsten:
+  // geen enkele weekdagtoewijzing noemt nog een schooldaglijst van nu.
+  const ALLEEN_JANUARI: DagtypeKalender = { ...KALENDER, perioden: [JANUARI] };
+  const BEIDE: DagtypeKalender = { ...KALENDER, perioden: [...KALENDER.perioden, JANUARI] };
+  const met = (kalender: DagtypeKalender, extra: Partial<Parameters<typeof dekkingDagtypeVanDag>[0]> = {}) =>
+    (datum: string, code: string) => los(datum, code, { kalender, lijstNamen: ALLES, ...extra });
+
+  it('vóór die dag geldt de lijst van nu, ook als geen enkele weekdag ze nog noemt', () => {
+    const dag = met(ALLEEN_JANUARI);
+    // Woensdag, maandag, dinsdag en vrijdag in het najaar van 2026.
+    expect(dag('2026-10-14', '23')).toEqual({ dayType: 'woensdag', bron: { soort: 'dagtype', code: '23', label: 'Woensdag schooldag', naam: 'woensdag' } });
+    expect(dag('2026-10-12', '21').dayType).toBe('schooldag');
+    expect(dag('2026-10-13', '22').dayType).toBe('schooldag dinsdag');
+    expect(dag('2026-10-16', '25').dayType).toBe('schooldag vrijdag');
+    // Een vakantiedag en een feestdag net vóór de nieuwe periode.
+    expect(dag('2026-12-23', '33').dayType).toBe('vakantieperiode ma/di/wo');
+    expect(dag('2027-01-01', '28').dayType).toBe('zondag');
+  });
+
+  it('vanaf die dag geldt de periode', () => {
+    const dag = met(ALLEEN_JANUARI);
+    expect(dag('2027-01-02', '26')).toEqual({ dayType: 'nieuw zaterdag', bron: { soort: 'periode', vanaf: '2027-01-02', code: '26' } });
+    expect(dag('2027-01-06', '23')).toEqual({ dayType: 'nieuw woensdag', bron: { soort: 'periode', vanaf: '2027-01-02', code: '23' } });
+    // De lijsten van vroeger blijven meedoen, maar de nieuwste periode gaat voor:
+    // een feestdag op een weekdag krijgt een zondaglijst, de kortste.
+    expect(dag('2027-04-05', '28').dayType).toBe('zondag');
+  });
+
+  it('een klaargezette periode verandert geen enkele dag vóór haar begindatum', () => {
+    const zonder = met(KALENDER, { lijstNamen: LIJSTEN });
+    const beide = met(BEIDE);
+    for (const [datum, code] of [['2026-07-01', '43'], ['2026-08-31', '41'], ['2026-09-01', '22'], ['2026-10-14', '23'], ['2026-11-02', '41'], ['2026-11-11', '28'], ['2026-12-15', '52'], ['2026-12-26', '26'], ['2026-12-27', '27'], ['2027-01-01', '28']] as const) {
+      expect(beide(datum, code), datum).toEqual(zonder(datum, code));
+    }
+    expect(beide('2027-01-05', '22').dayType).toBe('nieuw dinsdag');
+  });
+
+  it('een lijst van later wint ook niet omdat ze preciezer bij de code past', () => {
+    // Code 28 zonder koppeling: "feestdag" is exact de periode, "zondag" alleen dezelfde klasse.
+    const kalender: DagtypeKalender = { ...KALENDER, perioden: [...KALENDER.perioden, { ...JANUARI, weekdays: ['feestdag', ...JANUARI.weekdays.slice(1)] }] };
+    const dag = met(kalender, { lijstNamen: [...ALLES, 'feestdag'], koppeling: {} });
+    expect(dag('2026-11-11', '28').dayType).toBe('zondag');
+    expect(dag('2027-04-05', '28').dayType).toBe('feestdag');
+  });
+
+  it('past er niets van nu, dan nog wel een lijst van later, de eerstvolgende periode eerst', () => {
+    // De schooldaglijsten van nu zijn weg: liever de lijst van straks dan de vakantielijst van de basis.
+    const zonderSchool = ALLES.filter((n) => !['schooldag', 'schooldag dinsdag', 'schooldag vrijdag', 'woensdag'].includes(n));
+    expect(met(ALLEEN_JANUARI, { lijstNamen: zonderSchool })('2026-10-14', '23')).toMatchObject({ dayType: 'nieuw woensdag', bron: { soort: 'dagtype', code: '23' } });
+    // De kortere namen van september mogen niet winnen: de weekdag van de eerstvolgende periode beslist.
+    const september = { vanaf: '2027-09-01', weekdays: JANUARI.weekdays.map((n) => n.replace('nieuw', 'sept')) };
+    const kalender: DagtypeKalender = { ...KALENDER, perioden: [september, JANUARI] };
+    const lijstNamen = [...zonderSchool, ...september.weekdays];
+    expect(met(kalender, { lijstNamen })('2026-10-14', '23').dayType).toBe('nieuw woensdag');
+  });
+
+  it('een lijst die ook in de basis of in een begonnen periode staat, is geen lijst van later', () => {
+    // De weekendlijsten blijven dezelfde: ze staan nu én in de periode van januari.
+    const kalender: DagtypeKalender = { ...KALENDER, perioden: [...KALENDER.perioden, { ...JANUARI, weekdays: ['zondag', ...JANUARI.weekdays.slice(1, 6), 'zaterdag'] }] };
+    const dag = met(kalender);
+    expect(dag('2026-11-11', '28').dayType).toBe('zondag');
+    expect(dag('2026-10-17', '26')).toEqual({ dayType: 'zaterdag', bron: { soort: 'periode', vanaf: '2026-09-01', code: '26' } });
+  });
+
+  it('van de begonnen periodes gaat de nieuwste voor, ook op haar begindatum zelf', () => {
+    // De uitzondering noemt een lijst die er niet meer is: dan kiest de code uit de weekdagen.
+    const kalender: DagtypeKalender = { ...BEIDE, overrides: [{ from: '2026-12-26', to: '2027-01-02', dayType: 'weg' }] };
+    expect(met(kalender)('2026-12-26', '26').dayType).toBe('zaterdag');
+    expect(met(kalender)('2027-01-02', '26').dayType).toBe('nieuw zaterdag');
+  });
+
+  it('lijstenVanLater: alleen wat enkel in een nog niet begonnen periode staat', () => {
+    const week = (...namen: string[]) => [...namen, '', '', '', '', '', '', ''].slice(0, 7);
+    const perioden = [{ vanaf: '2027-01-02', weekdays: week('zondag', 'schooldag', 'nieuw') }, { vanaf: '2026-09-01', weekdays: week('', 'schooldag') }];
+    const op = (datum: string) => [...lijstenVanLater(week('zondag'), perioden, datum)].sort();
+    expect(op('2026-08-31')).toEqual(['nieuw', 'schooldag']);
+    expect(op('2026-09-01')).toEqual(['nieuw']);
+    expect(op('2027-01-01')).toEqual(['nieuw']);
+    expect(op('2027-01-02')).toEqual([]);
+  });
+
+  it('een lijst zonder weekdag (examen) hoort bij geen periode en doet altijd mee', () => {
+    expect(met(BEIDE, { lijstNamen: [...ALLES, 'examen'] })('2026-12-15', '52')).toMatchObject({ dayType: 'examen', bron: { soort: 'dagtype', code: '52' } });
   });
 });
