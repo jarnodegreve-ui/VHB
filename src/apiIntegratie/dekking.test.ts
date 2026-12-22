@@ -438,6 +438,68 @@ describe('dekking: oude of kapotte instellingen en een bron die niet te lezen is
   });
 });
 
+describe('dekking: een periode die nog moet beginnen (22-12)', () => {
+  // De planner zette de lijsten van de volgende dienstregeling klaar in een
+  // periode vanaf 2 januari. De schoollijst van het najaar staat in geen enkele
+  // weekdag meer: de basis kent alleen de vakantie. De lijst van later heeft
+  // bewust de kortste naam, want die wint bij een gelijke stand.
+  beforeEach(() => {
+    mem.coverageExpectations = {
+      __weekdagen__: ['zondag', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'vakantie', 'zaterdag'],
+      '__weekdagen_2031-01-02__': ['zondag', 'schooldag 2031', 'schooldag 2031', 'schooldag 2031', 'schooldag 2031', 'schooldag 2031', 'zaterdag'],
+      __uitzonderingen__: [],
+      'schooldag najaar': ['2101', '2102'],
+      'schooldag 2031': ['2101', '7108'],
+      vakantie: ['4101'],
+      zaterdag: ['2601'],
+      zondag: ['2701'],
+    } as any;
+    mem.dagtypeCodeKoppeling = {};
+    mem.dagtypeKalender = [];
+    mem.leave = [];
+    mem.swaps = [];
+    mem.planning = [];
+    mem.planningMatrix = [
+      // Woensdag 18/12/2030 en woensdag 08/01/2031, allebei code 23. In het najaar rijdt 2102, vanaf januari 7108.
+      { id: 'l1', source_date: '2030-12-18', day_type: '23', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '2102' }, raw_row: '' },
+      { id: 'l2', source_date: '2031-01-08', day_type: '23', assignments: { 'Chauffeur A': '2101', 'Chauffeur B': '7108' }, raw_row: '' },
+      // Woensdag 11/12/2030: 2102 staat echt open. 2101 past op allebei de schoollijsten.
+      { id: 'l3', source_date: '2030-12-11', day_type: '23', assignments: { 'Chauffeur A': '2101' }, raw_row: '' },
+      // Donderdag 12/12/2030 met een vakantiecode, maar er rijdt een schooldienst: allebei de schoollijsten passen even goed.
+      { id: 'l4', source_date: '2030-12-12', day_type: '41', assignments: { 'Chauffeur A': '2101' }, raw_row: '' },
+    ];
+  });
+
+  it('vóór de begindatum geldt de lijst van het najaar, vanaf de begindatum die van de periode', async () => {
+    const res = await api('GET', '/api/coverage-gaps?from=2030-12-01&to=2031-01-31', { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    const per = Object.fromEntries(res.json.days.map((d: any) => [d.date, d])) as Record<string, any>;
+    // Vroeger: "schooldag 2031", met 7108 als open dienst op een dag dat die dienst nog niet rijdt.
+    expect(per['2030-12-11']).toMatchObject({ dayType: 'schooldag najaar', missing: ['2102'] });
+    expect(per['2030-12-11'].opmerking).toBeUndefined();
+    expect(per['2030-12-18']).toMatchObject({ dayType: 'schooldag najaar', missing: [] });
+    expect(per['2030-12-18'].opmerking).toBeUndefined();
+    // Ook het herkennen uit de planning kiest de lijst van nu, niet die van de periode die nog moet beginnen.
+    expect(per['2030-12-12']).toMatchObject({
+      dayType: 'schooldag najaar', missing: ['2102'],
+      opmerking: { soort: 'herkend', tekst: 'Herkend uit de planning: “schooldag najaar”. Kolom B gaf “vakantie”.' },
+    });
+    expect(per['2031-01-08']).toMatchObject({ dayType: 'schooldag 2031', missing: [], bron: { soort: 'periode', vanaf: '2031-01-02', code: '23' } });
+    expect(per['2031-01-08'].opmerking).toBeUndefined();
+  });
+
+  it('de verwachtingscheck en wat de ochtendmail en het rapport lezen volgen dezelfde lijst', async () => {
+    const check = await api('GET', '/api/coverage-expectation-check?from=2030-12-01&to=2030-12-31', { token: 'tok-planner' });
+    expect(check.status).toBe(200);
+    expect(check.json.afwijkingen).toEqual([]);
+    const { berekenDekkingsGaten } = await import('../../api/_lib/coverageRoutes.js');
+    const dagen = await berekenDekkingsGaten('2030-12-01', '2030-12-31');
+    expect(dagen.map((d: any) => [d.date, d.dayType, d.missing])).toEqual([
+      ['2030-12-11', 'schooldag najaar', ['2102']], ['2030-12-12', 'schooldag najaar', ['2102']], ['2030-12-18', 'schooldag najaar', []],
+    ]);
+  });
+});
+
 describe('vervaldata (Code 95 / medische schifting)', () => {
   it('planner zet een vervaldatum; chauffeur ziet alleen zijn eigen datums', async () => {
     const zet = await api('PUT', '/api/user-expiries', { token: 'tok-planner', body: { userId: '3', soort: 'code95', validUntil: '2027-03-01' } });
