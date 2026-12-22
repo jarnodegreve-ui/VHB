@@ -10,7 +10,7 @@ import { getCoverageExpectations, getDagtypeKalender, laadDekkingCodeKoppeling }
  * wijkt er in een reeks dagen van die lijsten af (`berekenVerwachtingsCheck`)?
  * Zonder routes, zodat het import-voorbeeld van de planning dezelfde controle
  * doet zonder coverageRoutes.ts te laden. De gatenlus waarnaar hieronder
- * verwezen wordt, is `berekenDekking` in dat bestand.
+ * verwezen wordt, is `berekenDekking` in dekkingsGaten.ts.
  */
 
 // Gereserveerde sleutels in coverage_expectations om de weekdag-toewijzing en

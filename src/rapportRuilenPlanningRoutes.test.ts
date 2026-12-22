@@ -58,7 +58,7 @@ vi.mock('../api/_lib/storage.js', async (origineel) => ({
   getPlanningCodesData: async () => [{ code: 'vrij', category: 'absence', description: 'Vrij', isDayOff: true }],
   getLeaveData: async () => [],
 }));
-vi.mock('../api/_lib/coverageRoutes.js', () => ({
+vi.mock('../api/_lib/dekkingsGaten.js', () => ({
   berekenDekkingsGaten: async (van: string, tot: string) => {
     gelezen.dekking.push([van, tot]);
     return [{ date: van, dayType: 'schooldag', expected: 2, covered: 1, missing: ['2115'] }];

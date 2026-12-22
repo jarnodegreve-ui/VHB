@@ -1,4 +1,4 @@
-import { berekenDekkingsGaten } from "../coverageRoutes.js";
+import { berekenDekkingsGaten } from "../dekkingsGaten.js";
 import { SWAP_UITVOERING_ACTIES } from "../helpers.js";
 import {
   getLeaveData, getPlanningCodesData, getPlanningData, getPlanningMatrixGrenzen, getPlanningMatrixRows, getServicesPerVersie,
