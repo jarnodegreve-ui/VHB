@@ -51,6 +51,37 @@ export function uitzonderingStatus(rij: { from: string; to: string; dayType: str
   return ontbreekt.length === 0 ? { status: 'volledig', ontbreekt } : { status: 'deels', ontbreekt };
 }
 
+/**
+ * Welke lijst er gekozen is op een weekdag, in een periode, in een
+ * uitzondering of in de kalender-voorzet: de sleutel van haar rij, niet haar
+ * naam (22-12). Met de naam als verwijzing volgde een nieuwe naam niet in de
+ * periodes (Opslaan maakte die dagen dan stil leeg), en wie onderweg de naam
+ * van een andere lijst typte nam haar dagen over. Een verwijderde rij laat zo
+ * een lege keuze achter; alleen de voorzet, die niets bewaart, valt dan terug
+ * op de naam (`useLijstKeuze`). Een tekst staat er alleen waar geen rij bij
+ * hoort: '' is niets gekozen, anders een naam zonder lijst. In een uitzondering
+ * en in de voorzet wordt die naam weer een rij zodra er een nieuwe lijst met
+ * die naam bijkomt (`volgNieuweLijst`).
+ */
+export type LijstKeuze = number | string;
+type Lijst = { _k: number; name: string };
+
+/** Van naam naar keuze (een rij blijft die rij); dragen twee lijsten die naam, dan de eerste, zoals Opslaan. */
+export const kiesOpNaam = (naam: LijstKeuze, lijsten: readonly Lijst[]): LijstKeuze =>
+  lijsten.find((d) => naam !== '' && d.name.trim() === naam)?._k ?? naam;
+
+/** Een keuze die alleen nog een naam is (die lijst is weg) hoort bij de lijst die
+ *  er daarna met die naam bijkomt, en volgt haar dan. Een lijst die er al stond
+ *  (een lagere sleutel dan `keuze._k`) neemt ze nooit over: zolang die zo heet
+ *  telt gewoon de naam, ook als er een nieuwere lijst even zo heet. `_k` is het
+ *  moment van de keuze, niet dat waarop haar lijst verdween. */
+export const volgNieuweLijst = (keuze: { _k: number; dayType: LijstKeuze }, lijsten: readonly Lijst[]): LijstKeuze =>
+  lijsten.some((d) => d._k < keuze._k && d.name.trim() === keuze.dayType) ? keuze.dayType : kiesOpNaam(keuze.dayType, lijsten);
+
+/** Van keuze naar naam: wat het paneel toont en wat Opslaan verstuurt. */
+export const naamVanKeuze = (keuze: LijstKeuze, lijsten: readonly Lijst[]): string =>
+  typeof keuze === 'string' ? keuze : lijsten.find((d) => d._k === keuze)?.name.trim() ?? '';
+
 const opsomming = (delen: string[]) =>
   delen.length <= 1 ? (delen[0] ?? '') : `${delen.slice(0, -1).join(', ')} en ${delen[delen.length - 1]}`;
 

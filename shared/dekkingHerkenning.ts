@@ -1,5 +1,5 @@
 import { computeDayGap, normalizeCode, type DagOpmerking, type DayTypeBron, type WeekdagPeriode } from './coverageGaps.js';
-import { weekdagVan } from './dekkingDagtype.js';
+import { lijstenVanLater, weekdagVan } from './dekkingDagtype.js';
 
 /**
  * De dag herkent zijn lijst uit wat er gepland staat (14-12, keuze Jarno:
@@ -23,7 +23,10 @@ import { weekdagVan } from './dekkingDagtype.js';
  *         open laat, nooit meer dan de voorspelde (evenveel mag: de kandidaat
  *         kent wat er rijdt, de voorspelde niet). Bij gelijke stand tussen
  *         kandidaten de lijst die de dekking voor die weekdag kent (basis of
- *         een periode), dan de kortste naam, dan het alfabet.
+ *         een begonnen periode), dan de kortste naam, dan het alfabet. Een
+ *         lijst die alleen in een latere periode staat (`lijstenVanLater`,
+ *         22-12) wint nooit van een andere kandidaat, ook niet met minder
+ *         open: ze geldt die dag nog niet en zou open diensten verbergen.
  *      d. Geen lijst is gekozen: de voorspelde blijft met haar open diensten,
  *         nooit stil. `geenLijst` als geen enkele lijst alle geplande
  *         diensten kent (of de dag geen voorspelde lijst heeft); `extra`
@@ -111,8 +114,8 @@ export function maakLijstHerkenner(invoer: HerkennerInvoer) {
   const ietsVerwacht = [...lijsten.values()].some((l) => l.verwacht.some((s) => normalizeCode(s) !== ''));
   const perioden = Array.isArray(invoer.perioden) ? invoer.perioden : [];
   const weekdays = Array.isArray(invoer.weekdays) ? invoer.weekdays : [];
-  const vanWeekdag = (dow: number) =>
-    new Set([weekdays[dow], ...perioden.map((p) => p?.weekdays?.[dow])].map((n) => tekst(n).trim()).filter(Boolean));
+  const vanWeekdag = (dow: number, uit: readonly WeekdagPeriode[]) =>
+    new Set([weekdays[dow], ...uit.map((p) => p?.weekdays?.[dow])].map((n) => tekst(n).trim()).filter(Boolean));
 
   return (datum: string, voorspelling: { dayType: string; bron: DayTypeBron }, cellen: unknown): LijstHerkenning => {
     const voorspeld = tekst(voorspelling?.dayType);
@@ -139,8 +142,11 @@ export function maakLijstHerkenner(invoer: HerkennerInvoer) {
     if (eigenOpen.expected > 0 && eigenOpen.missing.length === 0) return blijft('extra', vreemd);
 
     // 2c. De lijst die alle geplande diensten kent en het minst open laat.
-    const weekdagLijsten = vanWeekdag(dow);
-    const rang = (naam: string) => (weekdagLijsten.has(naam) ? 0 : 1);
+    const vanLater = lijstenVanLater(weekdays, perioden, datum);
+    const laat = (naam: string) => (vanLater.has(naam) ? 1 : 0);
+    const weekdagNu = vanWeekdag(dow, perioden.filter((p) => !(p?.vanaf > datum)));
+    const weekdagLater = vanWeekdag(dow, perioden);
+    const rang = (naam: string) => ((laat(naam) ? weekdagLater : weekdagNu).has(naam) ? 0 : 1);
     const kandidaten: Array<{ naam: string; open: number }> = [];
     let kentAlles = false;
     for (const [naam, lijst] of lijsten) {
@@ -149,7 +155,7 @@ export function maakLijstHerkenner(invoer: HerkennerInvoer) {
       const open = computeDayGap(datum, naam, lijst.verwacht, codes).missing.length;
       if (open <= eigenOpen.missing.length) kandidaten.push({ naam, open });
     }
-    kandidaten.sort((a, b) => a.open - b.open || rang(a.naam) - rang(b.naam) || a.naam.length - b.naam.length || a.naam.localeCompare(b.naam));
+    kandidaten.sort((a, b) => laat(a.naam) - laat(b.naam) || a.open - b.open || rang(a.naam) - rang(b.naam) || a.naam.length - b.naam.length || a.naam.localeCompare(b.naam));
     if (kandidaten.length > 0) return { dayType: kandidaten[0].naam, soort: 'herkend', voorspeld, vreemd };
 
     // 2d. Geen lijst gekozen: de voorspelde blijft, met haar open diensten.

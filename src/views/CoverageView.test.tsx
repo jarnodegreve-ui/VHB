@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { fireEvent } from '@testing-library/react';
 import { CoverageView } from './CoverageView';
 import { voorrangVoor } from '../components/dekking/InstellenPaneel';
-import { fetchCoverageConfig, fetchCoverageGaps, saveCoverageConfig } from '../lib/coverage';
+import { fetchCoverageConfig, fetchCoverageGaps, fetchExpectationVoorstel, saveCoverageConfig } from '../lib/coverage';
+import { FEESTDAGEN } from '../lib/schoolkalender';
 
 // React's act(...) verwacht deze vlag in een testomgeving.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +25,7 @@ vi.mock('../lib/coverage', () => ({
   }),
   fetchCoverageGaps: vi.fn().mockResolvedValue({ from: '', to: '', days: [] }),
   fetchExpectationCheck: vi.fn().mockResolvedValue({ from: '', to: '', dagen: 0, afwijkingen: [] }),
+  fetchExpectationVoorstel: vi.fn(),
   saveCoverageConfig: vi.fn().mockResolvedValue({ success: true }),
 }));
 vi.mock('../lib/availability', () => ({
@@ -187,6 +189,432 @@ describe('CoverageView, onvolledige rijen blokkeren Opslaan', () => {
     expect(save.mock.calls[0][0].dayTypes.map((d) => d.name)).toEqual(['schooldag', 'zaterdag']);
     await act(async () => { root.unmount(); });
     container.remove();
+  });
+});
+
+// De weekdagen, de periodes en de uitzonderingen wijzen naar een lijst. Tot
+// 22-12 deden ze dat met haar naam: een nieuwe naam volgde niet in de periodes,
+// die de oude naam hielden, en Opslaan maakte die dagen dan stil leeg. Wie
+// onderweg de naam van een andere lijst typte, nam bovendien haar dagen over.
+// De ruimere limiet: deze proeven typen toets per toets in het echte scherm, op
+// een drukke machine duurt dat soms langer dan de gewone vijf seconden.
+describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze gekozen is (22-12)', { timeout: 20_000 }, () => {
+  const CONFIG = {
+    services: ['2101', '7216', '4101'],
+    dayTypes: [
+      { name: 'school DI', services: ['2101'] },
+      { name: 'school DI extra', services: ['7216'] },
+      { name: 'vakantie', services: ['4101'] },
+    ],
+    weekdays: ['', 'vakantie', 'school DI', 'vakantie', 'vakantie', 'vakantie', ''],
+    weekdayPeriods: [
+      { vanaf: '2030-01-07', weekdays: ['', 'vakantie', 'school DI', 'vakantie', 'school DI extra', 'vakantie', ''] },
+      { vanaf: '2030-09-02', weekdays: ['', '', 'school DI', '', '', '', ''] },
+    ],
+    overrides: [
+      { from: '2030-02-05', to: '2030-02-05', dayType: 'school DI extra' },
+      { from: '2030-02-12', to: '2030-02-12', dayType: 'school DI' },
+    ],
+  };
+  const klik = async (el: Element | null | undefined) => {
+    await act(async () => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await flush();
+  };
+  const opent = async () => {
+    vi.mocked(fetchCoverageConfig).mockResolvedValueOnce(structuredClone(CONFIG));
+    const { container } = await zetScherm();
+    await klik(findBtn(container, /Instellen/i));
+    await paneelStaatEr(container);
+    return container;
+  };
+  const veld = (c: HTMLElement, naam: string) => nameInputs(c).find((i) => i.value === naam)!;
+  const nieuweLijst = (c: HTMLElement) => klik([...c.querySelectorAll('button')].find((b) => b.textContent === 'Dag-type'));
+  const verwijder = (input: HTMLInputElement) => klik(input.closest('div')!.querySelector('button[aria-label="Dag-type verwijderen"]'));
+  /** Zoals met de hand: het veld in, terug wissen tot aan `tot`, dan `naar` afmaken, toets per toets, en het veld uit. */
+  const typ = (input: HTMLInputElement, tot: string, naar: string) => {
+    fireEvent.focus(input);
+    for (let n = input.value.length - 1; n >= tot.length; n--) fireEvent.change(input, { target: { value: input.value.slice(0, n) } });
+    expect(input.value).toBe(tot);
+    for (let n = tot.length + 1; n <= naar.length; n++) fireEvent.change(input, { target: { value: naar.slice(0, n) } });
+    fireEvent.blur(input);
+  };
+  /** Waar elke lijst gekozen staat, zoals Opslaan het verstuurt. */
+  const bewaard = async (c: HTMLElement) => {
+    const save = vi.mocked(saveCoverageConfig);
+    save.mockClear();
+    await klik(findBtn(c, /^Opslaan$/));
+    expect(save).toHaveBeenCalledTimes(1);
+    const { weekdays, weekdayPeriods, overrides, dayTypes } = save.mock.calls[0][0];
+    return { namen: dayTypes.map((d) => d.name), weekdays, periodes: weekdayPeriods.map((p) => p.weekdays), uitzonderingen: overrides.map((o) => o.dayType) };
+  };
+  /** De dagen van CONFIG, met de naam die "school DI" en "school DI extra" intussen dragen. */
+  const zoals = (DI: string, EXTRA: string) => ({
+    weekdays: ['', 'vakantie', DI, 'vakantie', 'vakantie', 'vakantie', ''],
+    periodes: [['', 'vakantie', DI, 'vakantie', EXTRA, 'vakantie', ''], ['', '', DI, '', '', '', '']],
+    uitzonderingen: [EXTRA, DI],
+  });
+
+  it('zonder wijziging gaat alles terug zoals het kwam', async () => {
+    const c = await opent();
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
+  });
+
+  it('in de weekdagen, in elke periode en in de uitzonderingen, ook in beeld', async () => {
+    const c = await opent();
+    await klik(findBtn(c, /Standaard per weekdag/));
+    fireEvent.change(veld(c, 'school DI'), { target: { value: '2030 school DI' } });
+    expect([...c.querySelectorAll<HTMLSelectElement>('select[aria-label^="Dag-type voor Dinsdag"]')].map((s) => s.value))
+      .toEqual(['2030 school DI', '2030 school DI', '2030 school DI']);
+    expect(await bewaard(c)).toEqual({ namen: ['2030 school DI', 'school DI extra', 'vakantie'], ...zoals('2030 school DI', 'school DI extra') });
+  });
+
+  it('wie onderweg de naam van een andere lijst typt, neemt haar dagen niet mee', async () => {
+    // "school DI extra" wordt "school DI lang": tussen het wissen en het
+    // typen staat er even "school DI", de naam van de gewone dinsdag.
+    const c = await opent();
+    typ(veld(c, 'school DI extra'), 'school DI', 'school DI lang');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI lang', 'vakantie'], ...zoals('school DI', 'school DI lang') });
+  });
+
+  it('een nieuwe lijst waarvan de naam met die van een andere begint, neemt niets over', async () => {
+    const c = await opent();
+    await nieuweLijst(c);
+    typ(veld(c, ''), '', 'school DI kort');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI kort', 'school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
+  });
+
+  it('een naam die eerst helemaal gewist wordt, ook als je het veld even verlaat', async () => {
+    const c = await opent();
+    const input = veld(c, 'school DI');
+    typ(input, '', '');
+    typ(input, '', 'dinsdag');
+    expect(await bewaard(c)).toEqual({ namen: ['dinsdag', 'school DI extra', 'vakantie'], ...zoals('dinsdag', 'school DI extra') });
+  });
+
+  it('twee namen omwisselen: elke lijst houdt haar eigen dagen', async () => {
+    const c = await opent();
+    const [di, extra] = [veld(c, 'school DI'), veld(c, 'school DI extra')];
+    typ(di, '', '');
+    typ(extra, 'school DI', 'school DI');
+    typ(di, '', 'school DI extra');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI extra', 'school DI', 'vakantie'], ...zoals('school DI extra', 'school DI') });
+  });
+
+  it('twee lijsten met dezelfde naam: Opslaan houdt de eerste, en wie dat rechtzet heeft elke dag nog bij haar eigen lijst', async () => {
+    const c = await opent();
+    const input = veld(c, 'school DI extra');
+    typ(input, 'school DI', 'school DI');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'vakantie'], ...zoals('school DI', 'school DI') });
+    typ(input, 'school DI', 'school DI lang');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI lang', 'vakantie'], ...zoals('school DI', 'school DI lang') });
+    // Eén van de twee verwijderen maakt alleen haar eigen dagen leeg, ook al dragen ze dezelfde naam.
+    typ(input, 'school DI', 'school DI');
+    await verwijder(input);
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'vakantie'], ...zoals('school DI', ''), uitzonderingen: ['school DI'] });
+  });
+
+  it('een verwijderde lijst laat haar dagen leeg, ook als een andere lijst onderweg even haar naam draagt', async () => {
+    const c = await opent();
+    // De uitzondering van de verwijderde lijst verdwijnt met de lijst, zoals altijd.
+    await verwijder(veld(c, 'school DI'));
+    typ(veld(c, 'school DI extra'), 'school DI', 'school DI lang');
+    expect(await bewaard(c)).toEqual({ namen: ['school DI lang', 'vakantie'], ...zoals('', 'school DI lang'), uitzonderingen: ['school DI lang'] });
+  });
+
+  it('eerst de naam wissen en dan de lijst verwijderen is ook verwijderen: haar dagen zijn leeg, haar uitzonderingen weg', async () => {
+    const c = await opent();
+    const input = veld(c, 'school DI');
+    typ(input, '', '');
+    await verwijder(input);
+    expect(await bewaard(c)).toEqual({ namen: ['school DI extra', 'vakantie'], ...zoals('', 'school DI extra'), uitzonderingen: ['school DI extra'] });
+  });
+
+  it('verwijderd en met dezelfde naam opnieuw gemaakt is een nieuwe lijst: haar dagen blijven leeg, in beeld en bij Opslaan', async () => {
+    const c = await opent();
+    await klik(findBtn(c, /Standaard per weekdag/));
+    await verwijder(veld(c, 'school DI'));
+    await nieuweLijst(c);
+    typ(veld(c, ''), '', 'school DI');
+    expect([...c.querySelectorAll<HTMLSelectElement>('select[aria-label^="Dag-type voor Dinsdag"]')].map((s) => s.value)).toEqual(['', '', '']);
+    expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('', 'school DI extra'), uitzonderingen: ['school DI extra'] });
+  });
+
+  it('ook wat net gekozen of voorgezet is volgt een nieuwe naam', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-11-01T08:00:00Z') });
+    try {
+      const c = await opent();
+      for (const kop of [/Standaard per weekdag/, /^Uitzonderingen/, /Kalender 2026/]) await klik(findBtn(c, kop));
+      const kies = (label: string, naam: string) => fireEvent.change(c.querySelector(`select[aria-label="${label}"]`)!, { target: { value: naam } });
+      kies('Dag-type voor Zaterdag', 'school DI');
+      kies('Dag-type voor Zondag vanaf 2030-01-07', 'school DI');
+      kies('Dag-type', 'vakantie'); // de eerste uitzondering
+      kies('Dag-type voor feestdagen', 'school DI');
+      await klik(findBtn(c, /Zet voor in de lijst/));
+      typ(veld(c, 'vakantie'), '', 'verlof');
+      typ(veld(c, 'school DI'), 'school DI', 'school DI 2');
+      const na = await bewaard(c);
+      expect([na.weekdays[6], na.periodes[0][0], na.uitzonderingen[0]]).toEqual(['school DI 2', 'school DI 2', 'verlof']);
+      expect(na.uitzonderingen.length).toBeGreaterThan(2);
+      expect(new Set(na.uitzonderingen.slice(1))).toEqual(new Set(['school DI 2']));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const voorzet = (c: HTMLElement) => ['feestdagen', 'vakantie ma/di/wo', 'vakantie donderdag', 'vakantie vrijdag']
+    .map((groep) => c.querySelector<HTMLSelectElement>(`select[aria-label="Dag-type voor ${groep}"]`)!);
+
+  it('de kalender-voorzet houdt de gekozen lijst vast na een nieuwe naam, ook voor wat ze al voorzette', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-11-01T08:00:00Z') });
+    try {
+      const c = await opent();
+      await klik(findBtn(c, /Kalender 2026/));
+      fireEvent.change(voorzet(c)[0], { target: { value: 'school DI' } });
+      const input = veld(c, 'school DI');
+      typ(input, 'school DI', 'school DI 2');
+      expect(voorzet(c)[0].value).toBe('school DI 2');
+      await klik(findBtn(c, /Zet voor in de lijst/));
+      typ(input, 'school DI', 'school DI');
+      typ(input, 'school DI', 'school DI 3');
+      const { uitzonderingen } = await bewaard(c);
+      expect(uitzonderingen.length).toBeGreaterThan(2);
+      expect(new Set(uitzonderingen.slice(1))).toEqual(new Set(['school DI 3']));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('de kalender-voorzet stelt bij het openen zelf een lijst voor, op haar naam', async () => {
+    const namen = ['schooldag', 'zondag', 'vakantie ma/di/wo', 'vakantie donderdag', 'vakantie vrijdag'];
+    vi.mocked(fetchCoverageConfig).mockResolvedValueOnce({ ...structuredClone(CONFIG), dayTypes: namen.map((name) => ({ name, services: ['2102'] })) });
+    const { container: c } = await zetScherm();
+    await klik(findBtn(c, /Instellen/i));
+    await paneelStaatEr(c);
+    await klik(findBtn(c, /Kalender 2026/));
+    expect(voorzet(c).map((s) => s.value)).toEqual(namen.slice(1));
+    fireEvent.change(voorzet(c)[2], { target: { value: '' } });
+    expect(voorzet(c).map((s) => s.value)).toEqual(['zondag', 'vakantie ma/di/wo', '', 'vakantie vrijdag']);
+  });
+
+  // De voorzet bewaart niets: is haar lijst weg, dan telt de naam waarop ze
+  // gekozen was. Anders kregen de feestdagen in een vakantieweek stil de
+  // vakantielijst, en de andere niets (tegenlezing 22-12).
+  describe('de kalender-voorzet zet elke feestdag op de gekozen lijst', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T08:00:00Z') }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const instellingen = () => ({
+      services: ['2102'], weekdays: ['', '', '', '', '', '', ''], weekdayPeriods: [], overrides: [],
+      dayTypes: ['schooldag', 'zondag', 'vakantie ma/di/wo', 'vakantie donderdag', 'vakantie vrijdag'].map((name) => ({ name, services: ['2102'] })),
+    });
+    const opentPaneel = async (c: HTMLElement) => {
+      await klik(findBtn(c, /Instellen/i));
+      await paneelStaatEr(c);
+      await klik(findBtn(c, /Kalender 2026/));
+    };
+    const opentVoorzet = async () => {
+      vi.mocked(fetchCoverageConfig).mockResolvedValueOnce(instellingen());
+      const { container } = await zetScherm();
+      await opentPaneel(container);
+      return container;
+    };
+    const kiesFeest = (c: HTMLElement, naam: string) => fireEvent.change(voorzet(c)[0], { target: { value: naam } });
+    const zetVoor = (c: HTMLElement) => klik(findBtn(c, /Zet voor in de lijst/));
+    const maakOpnieuw = async (c: HTMLElement, naam: string) => {
+      await verwijder(veld(c, naam));
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', naam);
+    };
+    const opslaan = async (c: HTMLElement) => {
+      vi.mocked(saveCoverageConfig).mockClear();
+      await klik(findBtn(c, /^Opslaan$/));
+      return vi.mocked(saveCoverageConfig).mock.calls[0]?.[0].overrides;
+    };
+    /** De lijst die elke feestdag krijgt (geen op een zondag): bij overlap wint de eerste uitzondering. */
+    const feestdagen = async (c: HTMLElement) => {
+      const uitzonderingen = (await opslaan(c)) ?? [];
+      return FEESTDAGEN.filter((f) => f.datum >= '2026-12-01' && new Date(`${f.datum}T00:00:00Z`).getUTCDay() !== 0)
+        .map((f) => uitzonderingen.find((u) => u.from <= f.datum && f.datum <= u.to)?.dayType);
+    };
+    const alle = (naam: string) => Array<string>(10).fill(naam);
+
+    it('ook als die lijst verwijderd en opnieuw gemaakt is', async () => {
+      const c = await opentVoorzet();
+      await maakOpnieuw(c, 'zondag');
+      expect(voorzet(c)[0].value).toBe('zondag');
+      await zetVoor(c);
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Het zijn gewone dagen van die nieuwe lijst: ze volgen haar naam.
+      typ(veld(c, 'zondag'), '', 'feestdag');
+      expect(await feestdagen(c)).toEqual(alle('feestdag'));
+    });
+
+    it('ook als er tussendoor bewaard is, en ook een lijst die je zelf koos', async () => {
+      const c = await opentVoorzet();
+      kiesFeest(c, 'schooldag');
+      await verwijder(veld(c, 'schooldag'));
+      expect(await opslaan(c)).toEqual([]);
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'schooldag');
+      expect(voorzet(c)[0].value).toBe('schooldag');
+      await zetVoor(c);
+      expect(await feestdagen(c)).toEqual(alle('schooldag'));
+    });
+
+    it('bestaat die lijst niet meer, dan houdt Opslaan de feestdagen tegen in plaats van ze over te slaan', async () => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await zetVoor(c);
+      expect(await opslaan(c)).toBeUndefined();
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+    });
+
+    // Voorgezet terwijl de lijst weg was: is ze terug, dan zijn het weer haar dagen.
+    it.each([
+      ['getypt', async (c: HTMLElement) => { await nieuweLijst(c); typ(veld(c, ''), '', 'zondag'); }],
+      ['overgenomen uit de planning', async (c: HTMLElement) => {
+        vi.mocked(fetchExpectationVoorstel).mockResolvedValueOnce({ from: '', to: '', dagen: 4, voorstellen: [{ dayType: 'zondag', dagen: 4, codes: [{ code: '2102', dagen: 4 }] }] });
+        await klik(findBtn(c, /Lijsten uit de planning/));
+        await klik(findBtn(c, /Haal voorstel op/));
+        await klik(findBtn(c, /Maak dag-type met deze lijst/));
+      }],
+    ])('een lijst die terugkomt (%s) houdt die feestdagen na een nieuwe naam, en neemt ze mee als ze verwijderd wordt', async (_hoe, haalTerug) => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await zetVoor(c);
+      await haalTerug(c);
+      typ(veld(c, 'zondag'), '', 'feestdag');
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('feestdag'));
+      await verwijder(veld(c, 'feestdag'));
+      expect((await opslaan(c))!.filter((u) => !u.dayType.startsWith('vakantie'))).toEqual([]);
+    });
+
+    // Stap 2 hieronder zette de feestdagen stil op de schooldagen (tegenlezing 22-12).
+    it.each(['na', 'voor'])('een lijst die er al stond neemt ze niet over als haar naam %s het voorzetten even zo luidt', async (wanneer) => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      if (wanneer === 'na') await zetVoor(c);
+      const schooldag = veld(c, 'schooldag');
+      // 1. In de verkeerde kaart getypt: zolang ze zo heet, telt die naam bij Opslaan.
+      typ(schooldag, '', 'zondag');
+      if (wanneer === 'voor') await zetVoor(c);
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // 2. Rechtgezet: er is weer geen lijst met die naam, dus Opslaan wacht.
+      typ(schooldag, '', 'schooldag');
+      expect(await opslaan(c)).toBeUndefined();
+      // 3. De bedoelde lijst komt erbij en krijgt ze.
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+    });
+
+    // Een lege kaart van voor het voorzetten telt ook als een lijst die er al stond.
+    it('zolang zo\'n lijst hun naam draagt, houden ze die naam: een nieuwe lijst die onderweg even zo heet neemt ze niet mee', async () => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await nieuweLijst(c);
+      const eerst = veld(c, '');
+      await zetVoor(c);
+      typ(eerst, '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Stap 1 en 2 namen de feestdagen stil mee (tegenlezing 22-12).
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag laat');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      typ(veld(c, 'zondag laat'), 'zondag la', 'zondag la');
+      await verwijder(veld(c, 'zondag la'));
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Heet die eerste kaart toch anders, dan wacht Opslaan in plaats van ze mee te nemen.
+      typ(eerst, '', 'feestdag');
+      expect(await opslaan(c)).toBeUndefined();
+    });
+
+    it('ook een kaart van dit bezoek stond er al, als je de lijst daarna met de hand koos', async () => {
+      const c = await opentVoorzet();
+      await nieuweLijst(c);
+      const avond = veld(c, '');
+      typ(avond, '', 'feestavond');
+      kiesFeest(c, 'schooldag');
+      await verwijder(veld(c, 'schooldag'));
+      typ(avond, '', 'schooldag');
+      await zetVoor(c);
+      typ(avond, '', 'feestavond');
+      expect(await opslaan(c)).toBeUndefined();
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'schooldag');
+      expect(await feestdagen(c)).toEqual(alle('schooldag'));
+    });
+
+    it('een nieuwe lijst die meteen langer heet krijgt ze ook', async () => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await zetVoor(c);
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag 2027');
+      expect(await feestdagen(c)).toEqual(alle('zondag 2027'));
+    });
+
+    it('ook als haar naam net leeg staat: Opslaan wacht op de naam, en die volgt', async () => {
+      const c = await opentVoorzet();
+      const input = veld(c, 'zondag');
+      typ(input, '', '');
+      await zetVoor(c);
+      expect(await opslaan(c)).toBeUndefined();
+      typ(input, '', 'feestdag');
+      expect(await feestdagen(c)).toEqual(alle('feestdag'));
+    });
+
+    it('ook als een andere lijst op dat moment dezelfde naam draagt', async () => {
+      const c = await opentVoorzet();
+      await nieuweLijst(c);
+      const vooraan = veld(c, '');
+      typ(vooraan, '', 'zondag');
+      await zetVoor(c);
+      typ(vooraan, '', 'kermis');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+    });
+
+    it('ook als de instellingen nog eens binnenkomen: je keuze blijft en volgt een nieuwe naam', async () => {
+      // Een trage eerste laadbeurt en intussen een andere maand: twee antwoorden.
+      const antwoord: ((c: ReturnType<typeof instellingen>) => void)[] = [];
+      for (let i = 0; i < 2; i++) vi.mocked(fetchCoverageConfig).mockImplementationOnce(() => new Promise((klaar) => { antwoord.push(klaar); }));
+      const { container: c } = await zetScherm();
+      await klik(c.querySelector('button[aria-label="Volgende maand"]'));
+      await act(async () => { antwoord[0](instellingen()); });
+      await opentPaneel(c);
+      const eigen = ['schooldag', 'vakantie vrijdag', 'schooldag', 'zondag'];
+      eigen.forEach((naam, i) => fireEvent.change(voorzet(c)[i], { target: { value: naam } }));
+      await act(async () => { antwoord[1](instellingen()); });
+      await flush();
+      expect(voorzet(c).map((s) => s.value)).toEqual(eigen);
+      typ(veld(c, 'schooldag'), 'schooldag', 'schooldag 2');
+      expect(voorzet(c).map((s) => s.value)).toEqual(['schooldag 2', 'vakantie vrijdag', 'schooldag 2', 'zondag']);
+      await zetVoor(c);
+      expect(await feestdagen(c)).toEqual(alle('schooldag 2'));
+    });
+
+    it.each([['ma/di/wo', 1], ['donderdag', 4], ['vrijdag', 5]])('en elke groep vakantiedagen op haar eigen lijst, ook na een nieuwe naam (%s)', async (groep, dag) => {
+      const c = await opentVoorzet();
+      await zetVoor(c);
+      typ(veld(c, `vakantie ${groep}`), '', 'proef');
+      const groepen = (await opslaan(c))!.filter((u) => u.dayType !== 'zondag')
+        .map((u) => `${new Date(`${u.from}T00:00:00Z`).getUTCDay()} ${u.dayType}`);
+      expect([...new Set(groepen)].sort()).toEqual(['1 vakantie ma/di/wo', '4 vakantie donderdag', '5 vakantie vrijdag']
+        .map((g) => (g.startsWith(`${dag} `) ? `${dag} proef` : g)));
+    });
+
+    it('zelf gekozen "overslaan" blijft staan, ook als er een naam wijzigt', async () => {
+      const c = await opentVoorzet();
+      kiesFeest(c, '');
+      typ(veld(c, 'schooldag'), '', 'zondag kort');
+      expect(voorzet(c)[0].value).toBe('');
+      await zetVoor(c);
+      expect((await opslaan(c))!.map((u) => u.dayType).filter((naam) => naam.includes('zondag'))).toEqual([]);
+    });
   });
 });
 

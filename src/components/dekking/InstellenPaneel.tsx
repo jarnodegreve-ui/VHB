@@ -160,8 +160,6 @@ export type InstellenStaat = {
 export type InstellenActies = {
   addDayType: () => void;
   updateDayTypeName: (i: number, name: string) => void;
-  beginDayTypeNameEdit: (i: number) => void;
-  finishDayTypeNameEdit: (i: number) => void;
   toggleService: (i: number, svc: string) => void;
   toggleDayTypeOpen: (i: number) => void;
   removeDayType: (i: number) => void;
@@ -175,10 +173,10 @@ export type InstellenActies = {
   removeOverride: (i: number) => void;
   ruimVerlopenOp: () => void;
   voegKalenderToe: () => void;
-  setKalFeest: Dispatch<SetStateAction<string>>;
-  setKalMaDiWo: Dispatch<SetStateAction<string>>;
-  setKalDo: Dispatch<SetStateAction<string>>;
-  setKalVr: Dispatch<SetStateAction<string>>;
+  setKalFeest: (naam: string) => void;
+  setKalMaDiWo: (naam: string) => void;
+  setKalDo: (naam: string) => void;
+  setKalVr: (naam: string) => void;
   setKalFout: Dispatch<SetStateAction<string>>;
   setKalenderOpen: Dispatch<SetStateAction<boolean>>;
   setWeekdagenOpen: Dispatch<SetStateAction<boolean>>;
@@ -194,7 +192,7 @@ export function InstellenPaneel({ staat, acties }: { staat: InstellenStaat; acti
     config, dayTypes, dayTypeNames, weekdays, weekdayPeriods, overrides, gesorteerdeOverrides, verlopenAantal, openDayTypes, weekdagenOpen, uitzonderingenOpen, kalenderOpen, kalFeest, kalMaDiWo, kalDo, kalVr, kalFout, voorstelOpen, voorstelLaden, voorstellen, saving, rijFouten, rijSleutel, year, monthIndex, instellingenRef, firstNameRef,
   } = staat;
   const {
-    addDayType, updateDayTypeName, beginDayTypeNameEdit, finishDayTypeNameEdit, toggleService, toggleDayTypeOpen, removeDayType, setWeekday, addWeekdayPeriod, setPeriodVanaf, setPeriodWeekday, removeWeekdayPeriod, addOverride, updateOverride, removeOverride, ruimVerlopenOp, voegKalenderToe, setKalFeest, setKalMaDiWo, setKalDo, setKalVr, setKalFout, setKalenderOpen, setWeekdagenOpen, setUitzonderingenOpen, setVoorstelOpen, haalVoorstelOp, pasVoorstelToe, handleSave,
+    addDayType, updateDayTypeName, toggleService, toggleDayTypeOpen, removeDayType, setWeekday, addWeekdayPeriod, setPeriodVanaf, setPeriodWeekday, removeWeekdayPeriod, addOverride, updateOverride, removeOverride, ruimVerlopenOp, voegKalenderToe, setKalFeest, setKalMaDiWo, setKalDo, setKalVr, setKalFout, setKalenderOpen, setWeekdagenOpen, setUitzonderingenOpen, setVoorstelOpen, haalVoorstelOp, pasVoorstelToe, handleSave,
   } = acties;
   return (
         <Card ref={instellingenRef} padding="md" className="space-y-6">
@@ -250,8 +248,6 @@ export function InstellenPaneel({ staat, acties }: { staat: InstellenStaat; acti
                               ref={i === 0 ? firstNameRef : undefined}
                               value={dt.name}
                               onChange={(e) => updateDayTypeName(i, e.target.value)}
-                              onFocus={() => beginDayTypeNameEdit(i)}
-                              onBlur={() => finishDayTypeNameEdit(i)}
                               placeholder="Naam dag-type"
                               aria-label="Naam dag-type"
                               aria-describedby={foutId}

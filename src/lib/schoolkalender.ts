@@ -46,22 +46,24 @@ const alGedekt = (bestaande: CoverageOverride[], from: string, to: string): bool
  * kerstvakantie moet het feestdag-type krijgen, niet het vakantie-type.
  * Vakantieweken worden gesplitst per weekdag-groep (ma-wo / do / vr) omdat
  * één uitzondering maar één dag-type kan dragen; za/zo volgen de basis.
+ * `T` is hoe de aanroeper een dag-type aanduidt: een naam, of de sleutel van
+ * een rij in het scherm; leeg is overslaan.
  */
-export function bouwKalenderUitzonderingen(opts: {
+export function bouwKalenderUitzonderingen<T extends string | number>(opts: {
   /** Dag-type voor feestdagen (meestal "zondag"); leeg = feestdagen overslaan. */
-  feestdagType?: string;
+  feestdagType?: T;
   /** Dag-types voor vakantieweken; ontbrekende groep = die dagen overslaan. */
-  vakantieTypes?: { maDiWo?: string; donderdag?: string; vrijdag?: string };
+  vakantieTypes?: { maDiWo?: T; donderdag?: T; vrijdag?: T };
   /** Al ingestelde uitzonderingen: wat daardoor gedekt is, wordt niet dubbel voorgezet. */
   bestaande: CoverageOverride[];
   /** Suggesties vóór deze datum weglaten (het verleden is geen actiepunt). */
   vanafDatum?: string;
-}): { uitzonderingen: CoverageOverride[]; overgeslagen: number } {
+}): { uitzonderingen: { from: string; to: string; dayType: T }[]; overgeslagen: number } {
   const { feestdagType, vakantieTypes, bestaande, vanafDatum } = opts;
-  const uitzonderingen: CoverageOverride[] = [];
+  const uitzonderingen: { from: string; to: string; dayType: T }[] = [];
   let overgeslagen = 0;
 
-  const voegToe = (from: string, to: string, dayType: string) => {
+  const voegToe = (from: string, to: string, dayType: T) => {
     const vanForm = vanafDatum && from < vanafDatum ? vanafDatum : from;
     if (to < vanForm) return; // volledig in het verleden
     if (alGedekt(bestaande, vanForm, to)) {
