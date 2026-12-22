@@ -196,7 +196,9 @@ describe('CoverageView, onvolledige rijen blokkeren Opslaan', () => {
 // 22-12 deden ze dat met haar naam: een nieuwe naam volgde niet in de periodes,
 // die de oude naam hielden, en Opslaan maakte die dagen dan stil leeg. Wie
 // onderweg de naam van een andere lijst typte, nam bovendien haar dagen over.
-describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze gekozen is (22-12)', () => {
+// De ruimere limiet: deze proeven typen toets per toets in het echte scherm, op
+// een drukke machine duurt dat soms langer dan de gewone vijf seconden.
+describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze gekozen is (22-12)', { timeout: 20_000 }, () => {
   const CONFIG = {
     services: ['2101', '7216', '4101'],
     dayTypes: [
@@ -486,6 +488,24 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       expect(await feestdagen(c)).toEqual(alle('feestdag'));
       await verwijder(veld(c, 'feestdag'));
       expect((await opslaan(c))!.filter((u) => !u.dayType.startsWith('vakantie'))).toEqual([]);
+    });
+
+    // Stap 2 hieronder zette de feestdagen stil op de schooldagen (tegenlezing 22-12).
+    it('een lijst die er al stond neemt ze niet over als haar naam even zo luidt', async () => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await zetVoor(c);
+      const schooldag = veld(c, 'schooldag');
+      // 1. In de verkeerde kaart getypt: zolang ze zo heet, telt die naam bij Opslaan.
+      typ(schooldag, '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // 2. Rechtgezet: er is weer geen lijst met die naam, dus Opslaan wacht.
+      typ(schooldag, '', 'schooldag');
+      expect(await opslaan(c)).toBeUndefined();
+      // 3. De bedoelde lijst komt erbij en krijgt ze.
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
     });
 
     it('een nieuwe lijst die meteen langer heet krijgt ze ook', async () => {

@@ -53,6 +53,9 @@ describe('dekkingRijen: welke lijst er gekozen is', () => {
   it('van naam naar rij: de eerste met die naam; niets gekozen en een naam zonder lijst blijven staan', () => {
     expect(['schooldag', 'zaterdag', '', 'weg'].map((n) => kiesOpNaam(n, LIJSTEN))).toEqual([1, 3, '', 'weg']);
   });
+  it('alleen de hele naam telt: een kortere, een langere of een andere hoofdletter is een andere naam', () => {
+    for (const naam of ['school', 'schooldag 2', 'Schooldag']) expect(kiesOpNaam(naam, LIJSTEN)).toBe(naam);
+  });
   it('een keuze die al een rij is blijft die rij, ook de tweede met dezelfde naam en een rij die er niet meer is', () => {
     expect([1, 2, 4, 9].map((k) => kiesOpNaam(k, LIJSTEN))).toEqual([1, 2, 4, 9]);
   });

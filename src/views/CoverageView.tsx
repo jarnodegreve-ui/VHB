@@ -564,11 +564,13 @@ export function CoverageView() {
     notify(`${uitzonderingen.length} uitzondering${uitzonderingen.length === 1 ? '' : 'en'} voorgezet${overgeslagen > 0 ? ` (${overgeslagen} al gedekt)` : ''}, controleer de lijst en sla op.`, 'success');
   };
   // Voorgezet terwijl die lijst net verwijderd was: de dagen dragen dan alleen
-  // haar naam. Is er weer een lijst met die naam, dan zijn het gewone dagen van
-  // die lijst, anders bleven ze bij een nieuwe naam achter (tegenlezing 22-12).
+  // haar naam. Komt er daarna een lijst met die naam bij, dan zijn het gewone
+  // dagen van die lijst, anders bleven ze bij een nieuwe naam achter. Een lijst
+  // die er al stond (een lagere sleutel) neemt ze niet over: wie haar naam even
+  // in de verkeerde kaart typt, zou ze stil verplaatsen (tegenlezingen 22-12).
   useEffect(() => {
     setUitzonderingKeuzes((prev) => {
-      const na = prev.map((o) => ({ ...o, dayType: kiesOpNaam(o.dayType, dayTypes) }));
+      const na = prev.map((o) => ({ ...o, dayType: kiesOpNaam(o.dayType, dayTypes.filter((d) => d._k > o._k)) }));
       return na.some((o, i) => o.dayType !== prev[i].dayType) ? na : prev;
     });
   }, [dayTypes]);

@@ -60,7 +60,7 @@ export function uitzonderingStatus(rij: { from: string; to: string; dayType: str
  * een lege keuze achter; alleen de voorzet, die niets bewaart, valt dan terug
  * op de naam (`useLijstKeuze`). Een tekst staat er alleen waar geen rij bij
  * hoort: '' is niets gekozen, anders een naam zonder lijst. In een uitzondering
- * wordt die naam weer een rij zodra er een lijst met die naam is.
+ * wordt die naam weer een rij zodra er een nieuwe lijst met die naam bijkomt.
  */
 export type LijstKeuze = number | string;
 type Lijst = { _k: number; name: string };
