@@ -2,14 +2,15 @@ import { kalenderUitDekking, type DagtypeKalender } from "../../shared/dagtype.j
 import { perDagVan } from "../../shared/dagtypeKalender.js";
 import { dekkingDagtypeVanDag } from "../../shared/dekkingDagtype.js";
 import { maakLijstHerkenner, opmerkingBij } from "../../shared/dekkingHerkenning.js";
-import { WEEKDAY_PERIOD_KEY_RE, type WeekdagPeriode } from "../../shared/coverageGaps.js";
-import { getDagtypeKalender, laadDekkingCodeKoppeling } from "./storage.js";
+import { DEFAULT_WEEKDAYS, parseOverrides, vergelijkVerwachtingenMetPraktijk, WEEKDAY_PERIOD_KEY_RE, type WeekdagPeriode } from "../../shared/coverageGaps.js";
+import { getCoverageExpectations, getDagtypeKalender, laadDekkingCodeKoppeling } from "./storage.js";
 
 /**
- * Welke lijst van verwachte diensten geldt op een dag (`dekkingNamen`)? Zonder
- * routes, zodat een ander onderdeel deze regels kan gebruiken zonder
- * coverageRoutes.ts te laden. De gatenlus waarnaar hieronder verwezen wordt,
- * is `berekenDekking` in dat bestand.
+ * Welke lijst van verwachte diensten geldt op een dag (`dekkingNamen`), en wat
+ * wijkt er in een reeks dagen van die lijsten af (`berekenVerwachtingsCheck`)?
+ * Zonder routes, zodat het import-voorbeeld van de planning dezelfde controle
+ * doet zonder coverageRoutes.ts te laden. De gatenlus waarnaar hieronder
+ * verwezen wordt, is `berekenDekking` in dat bestand.
  */
 
 // Gereserveerde sleutels in coverage_expectations om de weekdag-toewijzing en
@@ -80,4 +81,21 @@ export async function dekkingNamen(stored: Record<string, unknown>) {
   };
   const metNaam = <T extends DekkingRij>(rows: T[]): T[] => rows.map((r) => ({ ...r, day_type: voorRij(r).dayType }));
   return { voorRij, metNaam };
+}
+
+/** Verwachtingen-vs-praktijk over een set matrix-rijen, met de opgeslagen
+ *  dekking-config. Gedeeld door GET /api/coverage-expectation-check (rijen uit
+ *  de database) en de import-preview (rijen uit het geüploade bestand). */
+export async function berekenVerwachtingsCheck(rows: Array<{ source_date?: unknown; day_type?: unknown; assignments?: unknown }>) {
+  const stored = await getCoverageExpectations();
+  const weekdaysRaw = Array.isArray(stored[COVERAGE_WEEKDAYS_KEY]) ? stored[COVERAGE_WEEKDAYS_KEY] : null;
+  const weekdays = weekdaysRaw && weekdaysRaw.length === 7 ? weekdaysRaw.map((s) => String(s ?? "")) : [...DEFAULT_WEEKDAYS];
+  const { metNaam } = await dekkingNamen(stored);
+  return vergelijkVerwachtingenMetPraktijk(
+    metNaam(rows),
+    Object.fromEntries(Object.entries(stored).filter(([k]) => !isReservedCoverageKey(k))),
+    weekdays,
+    parseWeekdagPerioden(stored),
+    parseOverrides(stored[COVERAGE_OVERRIDES_KEY]),
+  );
 }

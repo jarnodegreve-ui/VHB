@@ -2,7 +2,7 @@ import { dagtypeVanDag, type DagtypeKalender } from "../../shared/dagtype.js";
 import { dienstenOpDag } from "../../shared/dienstregeling.js";
 import type express from "express";
 import { authenticate, requireRole } from "./middleware.js";
-import { computeDayGap, normalizeCode, REDEN_ACCOUNT_VERWIJDERD, REDEN_UIT_DIENST, vergelijkVerwachtingenMetPraktijk, stelVerwachtingenVoor, parseOverrides, encodeOverride, encodeWeekdagPeriodeKey, DEFAULT_DAY_TYPES, DEFAULT_WEEKDAYS, type DayTypeOverride, type DayGap } from "../../shared/coverageGaps.js";
+import { computeDayGap, normalizeCode, REDEN_ACCOUNT_VERWIJDERD, REDEN_UIT_DIENST, stelVerwachtingenVoor, parseOverrides, encodeOverride, encodeWeekdagPeriodeKey, DEFAULT_DAY_TYPES, DEFAULT_WEEKDAYS, type DayTypeOverride, type DayGap } from "../../shared/coverageGaps.js";
 import { beoordeelKandidaat, sorteerKandidaten, dagVenster, zoekKettingen, adviesSamenvatting, adviesVenster, adviesMaanden, controleerAdviesBereik, AdviesBereikFout, MIN_RUST_UREN, MAX_WERKDAGEN_NA_ELKAAR, type TijdRij, type KettingWerkende, type KettingPersoon } from "./advisor.js";
 import { addDagenIso, brusselsDay, toLookupToken, sortedNameToken, nameIdIndex, afwezigOp, vindOngeregistreerdeZiekte, normalizeSwapType } from "./helpers.js";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./storage.js";
 import { bordCellenVoor } from "./codeDienst.js";
 import { naGrens } from "./dagenTotGrens.js";
-import { COVERAGE_OVERRIDES_KEY, COVERAGE_WEEKDAYS_KEY, dekkingNamen, isReservedCoverageKey, parseWeekdagPerioden } from "./dekkingsControle.js";
+import { berekenVerwachtingsCheck, COVERAGE_OVERRIDES_KEY, COVERAGE_WEEKDAYS_KEY, dekkingNamen, isReservedCoverageKey, parseWeekdagPerioden } from "./dekkingsControle.js";
 import { vrijOpBord } from "../../shared/bordBezetting.js";
 import { isIsoDag } from "../../shared/rapporten/periode.js";
 
@@ -35,23 +35,6 @@ import { isIsoDag } from "../../shared/rapporten/periode.js";
  */
 
 const ISO_DAG_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-/** Verwachtingen-vs-praktijk over een set matrix-rijen, met de opgeslagen
- *  dekking-config. Gedeeld door GET /api/coverage-expectation-check (rijen uit
- *  de database) en de import-preview (rijen uit het geüploade bestand). */
-export async function berekenVerwachtingsCheck(rows: Array<{ source_date?: unknown; day_type?: unknown; assignments?: unknown }>) {
-  const stored = await getCoverageExpectations();
-  const weekdaysRaw = Array.isArray(stored[COVERAGE_WEEKDAYS_KEY]) ? stored[COVERAGE_WEEKDAYS_KEY] : null;
-  const weekdays = weekdaysRaw && weekdaysRaw.length === 7 ? weekdaysRaw.map((s) => String(s ?? "")) : [...DEFAULT_WEEKDAYS];
-  const { metNaam } = await dekkingNamen(stored);
-  return vergelijkVerwachtingenMetPraktijk(
-    metNaam(rows),
-    Object.fromEntries(Object.entries(stored).filter(([k]) => !isReservedCoverageKey(k))),
-    weekdays,
-    parseWeekdagPerioden(stored),
-    parseOverrides(stored[COVERAGE_OVERRIDES_KEY]),
-  );
-}
 
 /** De grens van de planning voor de dekking (24-11): de laatste matrixdag met
  *  minstens één dienst, de dag waarop Rooster en Maandplanning stoppen
