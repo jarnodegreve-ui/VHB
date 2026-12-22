@@ -130,7 +130,8 @@ const sleutel = () => ++sleutelTeller;
 /** Eén keuze van de kalender-voorzet: naam, zetter en de keuze zelf. Ze volgt
  *  haar lijst; is die weg, dan telt de naam waarop ze gekozen was. Zo houden de
  *  feestdagen een lijst die verwijderd en opnieuw gemaakt is, en komen ze niet
- *  vast te hangen aan een andere lijst die op dat moment even zo heet. */
+ *  vast te hangen aan een lijst die er bij de keuze al stond en even zo heet.
+ *  Wat tussen de keuze en het verwijderen gemaakt is, telt wel als nieuw. */
 const useLijstKeuze = (lijsten: Parameters<typeof naamVanKeuze>[1]) => {
   const [[rij, naam, _k], setKeuze] = useState<[LijstKeuze, string, number]>(['', '', 0]);
   const keuze = lijsten.some((d) => d._k === rij) ? rij : volgNieuweLijst({ _k, dayType: naam }, lijsten);

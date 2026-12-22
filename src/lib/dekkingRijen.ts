@@ -73,7 +73,8 @@ export const kiesOpNaam = (naam: LijstKeuze, lijsten: readonly Lijst[]): LijstKe
 /** Een keuze die alleen nog een naam is (die lijst is weg) hoort bij de lijst die
  *  er daarna met die naam bijkomt, en volgt haar dan. Een lijst die er al stond
  *  (een lagere sleutel dan `keuze._k`) neemt ze nooit over: zolang die zo heet
- *  telt gewoon de naam, ook als er een nieuwere lijst even zo heet. */
+ *  telt gewoon de naam, ook als er een nieuwere lijst even zo heet. `_k` is het
+ *  moment van de keuze, niet dat waarop haar lijst verdween. */
 export const volgNieuweLijst = (keuze: { _k: number; dayType: LijstKeuze }, lijsten: readonly Lijst[]): LijstKeuze =>
   lijsten.some((d) => d._k < keuze._k && d.name.trim() === keuze.dayType) ? keuze.dayType : kiesOpNaam(keuze.dayType, lijsten);
 

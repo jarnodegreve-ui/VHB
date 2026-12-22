@@ -533,6 +533,22 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       expect(await opslaan(c)).toBeUndefined();
     });
 
+    it('ook een kaart van dit bezoek stond er al, als je de lijst daarna met de hand koos', async () => {
+      const c = await opentVoorzet();
+      await nieuweLijst(c);
+      const avond = veld(c, '');
+      typ(avond, '', 'feestavond');
+      kiesFeest(c, 'schooldag');
+      await verwijder(veld(c, 'schooldag'));
+      typ(avond, '', 'schooldag');
+      await zetVoor(c);
+      typ(avond, '', 'feestavond');
+      expect(await opslaan(c)).toBeUndefined();
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'schooldag');
+      expect(await feestdagen(c)).toEqual(alle('schooldag'));
+    });
+
     it('een nieuwe lijst die meteen langer heet krijgt ze ook', async () => {
       const c = await opentVoorzet();
       await verwijder(veld(c, 'zondag'));
