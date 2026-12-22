@@ -84,7 +84,8 @@ jobs:
   # E2E in drie parallelle shards (21-09). In één job duurde deze stap 469 s
   # van de ±630 s, en Lighthouse wachtte daar nog eens 6,5 min achter: 17 min
   # per run. Nu lopen statische checks, drie e2e-shards en Lighthouse naast
-  # elkaar en bepaalt de traagste de doorlooptijd (±7 min). Playwright
+  # elkaar en bepaalt de traagste de doorlooptijd: ±21 min sinds de shards op
+  # 22-12 gewichten kregen (zie de stap E2E-smoke), daarvoor ±25. Playwright
   # verdeelt de tests zelf over de shards, over alle projecten heen
   # (`fullyParallel` staat aan in playwright.config.ts).
   # Tijdslimiet 40 min = de traagste shard plus speling; een job die echt
@@ -131,7 +132,19 @@ jobs:
       # playwright.config.ts). Mobiel en desktop in Chromium, plus mobiele
       # navigatieregressies in WebKit. a11y.spec.ts (axe, WCAG 2.1 AA) draait
       # op beide Chromium-viewports.
+      # Gewichten (22-12): Playwright verdeelt op aantal tests, niet op duur,
+      # en begint met WebKit, het traagst per test. In drie gelijke delen deed
+      # shard 1 daardoor 22 min en deden shard 2 en 3 er 11 en 15, nu elk ±18.
+      # Elk getal is het aandeel van de tests voor één shard, met de PWA-stap
+      # van shard 1 meegerekend. Eén run zegt weinig: de ene runner is ±25 %
+      # trager dan de andere. Blijft een shard over meerdere runs achter,
+      # verschuif dan een paar punten (1 punt = ±24 tests).
+      # Het is een interne optie, die Playwright in zijn eigen CI gebruikt.
+      # Kent een nieuwe versie ze niet meer, dan zijn de delen weer even groot:
+      # trager, maar elke test draait nog altijd precies één keer.
       - name: E2E-smoke (shard ${{ matrix.shard }} van 3)
+        env:
+          PWTEST_SHARD_WEIGHTS: "21:41:38"
         run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
 
       # PWA-e2e (golf 4, punt 20): het project `pwa` draait mét service
