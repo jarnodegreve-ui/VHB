@@ -398,7 +398,13 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
 
   // Een trage eerste laadbeurt en intussen een andere maand vragen de instellingen
   // allebei. Tot 22-12 wiste het tweede antwoord wat er na het eerste ingevuld was.
-  describe('de instellingen komen maar een keer binnen', () => {
+  describe('het laden van de instellingen', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-10T08:00:00Z') });
+      window.history.replaceState(null, '', '/openstaande-diensten/2030-01');
+    });
+    afterEach(() => { vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
+    /** Januari vraagt de instellingen, en voor ze er zijn vraagt februari ze ook. */
     const tweeOnderweg = async () => {
       const antwoord: { klaar: (c: typeof CONFIG) => void; mis: (e: Error) => void }[] = [];
       for (let i = 0; i < 2; i++) vi.mocked(fetchCoverageConfig).mockImplementationOnce(() => new Promise((klaar, mis) => { antwoord.push({ klaar, mis }); }));
@@ -437,6 +443,31 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
         c = scherm;
       }
       await opentInstellen(c);
+      expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
+    });
+
+    // De server vervangt bij Opslaan alles wat er stond: wat nog niet geladen
+    // is, zou leeg vertrekken en elke lijst wissen.
+    it.each(['nog onderweg', 'niet geladen door een fout'])('zijn ze %s, dan kan Opslaan niet; eens ze er zijn wel', async (stand) => {
+      const vraag = vi.mocked(fetchCoverageConfig);
+      let klaar!: (c: typeof CONFIG) => void;
+      if (stand === 'nog onderweg') vraag.mockImplementationOnce(() => new Promise((k) => { klaar = k; }));
+      else vraag.mockRejectedValueOnce(new Error('geen bereik')).mockResolvedValueOnce(structuredClone(CONFIG));
+      const { container: c } = await zetScherm();
+      await klik(findBtn(c, /Instellen/i));
+      const opslaan = await vi.waitFor(async () => {
+        await flush();
+        const knop = findBtn(c, /^Opslaan$/) as HTMLButtonElement | undefined;
+        expect(knop).toBeTruthy();
+        return knop!;
+      }, { timeout: 10_000, interval: 10 });
+      const save = vi.mocked(saveCoverageConfig).mockClear();
+      await klik(opslaan);
+      expect(save).not.toHaveBeenCalled();
+      expect(opslaan.disabled).toBe(true);
+      if (stand === 'nog onderweg') await act(async () => { klaar(structuredClone(CONFIG)); });
+      else await klik(findBtn(c, /Opnieuw proberen/));
+      await paneelStaatEr(c);
       expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
     });
   });
