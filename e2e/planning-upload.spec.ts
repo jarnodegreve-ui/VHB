@@ -586,6 +586,109 @@ test('een lang plan: de eerste tien chauffeurs, de rest met Toon meer', async ({
   await expect(importKnop(page)).toBeEnabled();
 });
 
+type PlanDag = { dag: string; was: string[]; wordt: string[]; soort: 'erbij' | 'weg' | 'gewijzigd' };
+/** Een plan waarvan de totalen bij de lijst passen, anders weigert het scherm het. */
+const planMet = (chauffeurs: Array<{ id: string; naam: string; dagen: PlanDag[] }>) => {
+  const dagen = chauffeurs.flatMap((c) => c.dagen);
+  const tel = (soort: PlanDag['soort']) => dagen.filter((d) => d.soort === soort).length;
+  return { ...PLAN, chauffeurs, totaal: { chauffeurs: chauffeurs.length, dagen: dagen.length, erbij: tel('erbij'), weg: tel('weg'), gewijzigd: tel('gewijzigd') } };
+};
+
+test('de telling van het plan: enkelvoud en meervoud, alleen de soorten die voorkomen, de dagen in de volgorde van de server', async ({ page }) => {
+  const a = dienst('2101', '05:42', '13:10');
+  const b = dienst('2102', '06:10', '14:02');
+  const gevallen = [
+    {
+      plan: planMet([{ id: 'c1', naam: 'Testchauffeur 01', dagen: [{ dag: '2030-09-16', was: [], wordt: [a], soort: 'erbij' }] }]),
+      regel: '1 chauffeur, 1 dag verandert (1 erbij).',
+      rijen: [['16/09/2030', 'erbij', a]],
+    },
+    {
+      // De regel noemt altijd eerst erbij, dan weg, dan gewijzigd; de dagen eronder staan op datum.
+      plan: planMet([{ id: 'c1', naam: 'Testchauffeur 01', dagen: [
+        { dag: '2030-09-16', was: [a], wordt: [b], soort: 'gewijzigd' },
+        { dag: '2030-09-17', was: [a], wordt: [], soort: 'weg' },
+        { dag: '2030-09-18', was: [], wordt: [b], soort: 'erbij' },
+      ] }]),
+      regel: '1 chauffeur, 3 dagen veranderen (1 erbij, 1 weg, 1 gewijzigd).',
+      rijen: [['16/09/2030', 'gewijzigd', `${a}, wordt ${b}`], ['17/09/2030', 'weg', a], ['18/09/2030', 'erbij', b]],
+    },
+    {
+      plan: planMet(['Testchauffeur 02', 'Testchauffeur 01'].map((naam) => ({ id: naam, naam, dagen: [{ dag: '2030-09-16', was: [a], wordt: [], soort: 'weg' }] }))),
+      regel: '2 chauffeurs, 2 dagen veranderen (2 weg).',
+      rijen: [['16/09/2030', 'weg', a], ['16/09/2030', 'weg', a]],
+    },
+  ];
+  await openBeheerPlanning(page);
+  for (const { plan, regel, rijen } of gevallen) {
+    await voorbeeldMet(page, { ...VOORBEELD, plan });
+    await kiesBestand(page, KLEIN);
+    await expect(planVak(page)).toBeVisible({ timeout: 15_000 });
+    await kiesPeriode(page);
+    await expect(planVak(page).getByRole('status')).toHaveText(regel);
+    // De namen in de volgorde van de server: het scherm sorteert niet zelf.
+    await expect(planVak(page).getByText(/^Testchauffeur \d\d$/)).toHaveText(plan.chauffeurs.map((c) => c.naam));
+    const dagen = planVak(page).locator('ul ul > li');
+    await expect(dagen).toHaveCount(rijen.length);
+    for (const [i, cellen] of rijen.entries()) await expect(dagen.nth(i).locator('span')).toHaveText(cellen);
+    await venster(page).getByRole('button', { name: 'Annuleren' }).click();
+    await expect(venster(page)).toHaveCount(0);
+    await page.unroute('**/api/planning-matrix/preview');
+  }
+});
+
+test('Toon meer in het plan houdt teller en focus bij, en een andere periode of een ander bestand begint weer bij tien', async ({ page }) => {
+  await openBeheerPlanning(page);
+  // Het bestand loopt zelf precies over de gekozen periode. Bij een tweede
+  // bestand met datzelfde bereik verschilt alleen nog de bestandsnaam.
+  const bereik = { startDate: PERIODE.van, endDate: PERIODE.tot, fileStartDate: PERIODE.van, fileEndDate: PERIODE.tot };
+  const plan = planMet(Array.from({ length: 23 }, (_, i) => ({
+    id: `c${i + 1}`, naam: `Testchauffeur ${String(i + 1).padStart(2, '0')}`,
+    dagen: [{ dag: '2030-09-16', was: [], wordt: [dienst('2101', '05:42', '13:10')], soort: 'erbij' }],
+  })));
+  await voorbeeldMet(page, { ...VOORBEELD, ...bereik, plan });
+  const namen = planVak(page).getByText(/^Testchauffeur \d\d$/);
+  const meer = planVak(page).getByRole('button', { name: /^Toon \d+ meer/ });
+  const verwachtStand = async (getoond: number, volgende: number) => {
+    await expect(namen).toHaveCount(getoond);
+    await expect(meer).toContainText(`Toon ${volgende} meer`);
+    await expect(meer).toContainText(`${getoond} van 23`);
+  };
+  /** Met het toetsenbord: de knop blijft dezelfde, dus de focus blijft erop staan. */
+  const toonMeer = async () => {
+    await meer.focus();
+    await page.keyboard.press('Enter');
+  };
+
+  await kiesBestand(page, KLEIN);
+  await expect(planVak(page)).toBeVisible({ timeout: 15_000 });
+  await kiesPeriode(page);
+  await verwachtStand(10, 10);
+  await toonMeer();
+  await verwachtStand(20, 3);
+  await expect(meer).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(namen).toHaveCount(23);
+  await expect(meer).toHaveCount(0);
+
+  // Een andere periode van hetzelfde bestand.
+  await kiesPeriode(page, { van: ANDERE_VAN, tot: PERIODE.tot });
+  await verwachtStand(10, 10);
+  await kiesPeriode(page);
+  await verwachtStand(10, 10);
+  await toonMeer();
+  await verwachtStand(20, 3);
+
+  // Een ander bestand over dezelfde periode. Escape wist niets bij het sluiten.
+  await page.keyboard.press('Escape');
+  await expect(venster(page)).toHaveCount(0);
+  await page.locator('input[type="file"][accept*=".xls"]').setInputFiles({ name: 'Dienstregeling ander.xls', mimeType: 'application/vnd.ms-excel', buffer: KLEIN });
+  await expect(planVak(page)).toBeVisible({ timeout: 15_000 });
+  await kiesPeriode(page);
+  await verwachtStand(10, 10);
+  await expect(importKnop(page)).toBeEnabled();
+});
+
 test('een ander bestand terwijl het vorige nog rekent: alleen het antwoord van het laatste bestand telt', async ({ page }) => {
   await openBeheerPlanning(page);
   let laatLos: () => void = () => {};
