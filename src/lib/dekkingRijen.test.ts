@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dagtypeStatus, kiesOpNaam, naamVanKeuze, onvolledigeRijen, periodeStatus, rijMelding, uitzonderingStatus } from './dekkingRijen';
+import { dagtypeStatus, kiesOpNaam, naamVanKeuze, onvolledigeRijen, periodeStatus, rijMelding, uitzonderingStatus, volgNieuweLijst } from './dekkingRijen';
 
 const LEGE_WEEK = ['', '', '', '', '', '', ''];
 const TYPES = new Set(['schooldag', 'zaterdag']);
@@ -61,6 +61,23 @@ describe('dekkingRijen: welke lijst er gekozen is', () => {
   });
   it('van rij naar de naam van nu, zonder spaties; een rij die er niet meer is geeft niets', () => {
     expect([1, 2, 4, 9, '', 'weg'].map((k) => naamVanKeuze(k, LIJSTEN))).toEqual(['schooldag', '', 'zaterdag', '', '', 'weg']);
+  });
+
+  // Een uitzondering met sleutel 10: lijst 3 stond er al, 12 en 15 kwamen erna.
+  const volgt = (dayType: number | string, ...lijsten: [number, string][]) =>
+    volgNieuweLijst({ _k: 10, dayType }, lijsten.map(([_k, name]) => ({ _k, name })));
+  it('een uitzondering met alleen een naam volgt een nieuwe lijst die zo heet, ook als dat niet de laatst gemaakte is', () => {
+    expect(volgt('zondag', [15, 'feestavond'], [12, ' zondag '], [3, 'schooldag'])).toBe(12);
+  });
+  it('een lijst die er al stond neemt haar niet over: zolang die zo heet telt de naam, wat er ook bijkomt', () => {
+    expect(volgt('zondag', [3, 'zondag'])).toBe('zondag');
+    expect(volgt('zondag', [3, 'zondag '])).toBe('zondag');
+    expect(volgt('zondag', [12, 'feestavond'], [3, 'zondag'])).toBe('zondag');
+    expect(volgt('zondag', [12, 'zondag'], [3, 'zondag'])).toBe('zondag');
+  });
+  it('een uitzondering die al een rij heeft of nog niets koos, blijft zoals ze is', () => {
+    expect(volgt(3, [12, 'zondag'], [3, 'zondag'])).toBe(3);
+    expect(volgt('', [12, ''], [3, ''])).toBe('');
   });
 });
 

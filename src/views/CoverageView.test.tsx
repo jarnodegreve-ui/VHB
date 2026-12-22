@@ -491,13 +491,14 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
     });
 
     // Stap 2 hieronder zette de feestdagen stil op de schooldagen (tegenlezing 22-12).
-    it('een lijst die er al stond neemt ze niet over als haar naam even zo luidt', async () => {
+    it.each(['na', 'voor'])('een lijst die er al stond neemt ze niet over als haar naam %s het voorzetten even zo luidt', async (wanneer) => {
       const c = await opentVoorzet();
       await verwijder(veld(c, 'zondag'));
-      await zetVoor(c);
+      if (wanneer === 'na') await zetVoor(c);
       const schooldag = veld(c, 'schooldag');
       // 1. In de verkeerde kaart getypt: zolang ze zo heet, telt die naam bij Opslaan.
       typ(schooldag, '', 'zondag');
+      if (wanneer === 'voor') await zetVoor(c);
       expect(await feestdagen(c)).toEqual(alle('zondag'));
       // 2. Rechtgezet: er is weer geen lijst met die naam, dus Opslaan wacht.
       typ(schooldag, '', 'schooldag');
@@ -506,6 +507,27 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       await nieuweLijst(c);
       typ(veld(c, ''), '', 'zondag');
       expect(await feestdagen(c)).toEqual(alle('zondag'));
+    });
+
+    // Een lege kaart van voor het voorzetten telt ook als een lijst die er al stond.
+    it('zolang zo\'n lijst hun naam draagt, houden ze die naam: een nieuwe lijst die onderweg even zo heet neemt ze niet mee', async () => {
+      const c = await opentVoorzet();
+      await verwijder(veld(c, 'zondag'));
+      await nieuweLijst(c);
+      const eerst = veld(c, '');
+      await zetVoor(c);
+      typ(eerst, '', 'zondag');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Stap 1 en 2 namen de feestdagen stil mee (tegenlezing 22-12).
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag laat');
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      typ(veld(c, 'zondag laat'), 'zondag la', 'zondag la');
+      await verwijder(veld(c, 'zondag la'));
+      expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Heet die eerste kaart toch anders, dan wacht Opslaan in plaats van ze mee te nemen.
+      typ(eerst, '', 'feestdag');
+      expect(await opslaan(c)).toBeUndefined();
     });
 
     it('een nieuwe lijst die meteen langer heet krijgt ze ook', async () => {

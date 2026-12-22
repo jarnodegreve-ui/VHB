@@ -4,7 +4,7 @@ import { isOnlineNu } from '../lib/useOnline';
 import type { InstellenActies, InstellenStaat } from '../components/dekking/InstellenPaneel';
 import { useVeldfouten, useVerlaatWaarschuwing, useVuil } from '../lib/formulier';
 import { focusEersteFout } from '../components/Formulier';
-import { kiesOpNaam, naamVanKeuze, onvolledigeRijen, rijSleutel, type LijstKeuze } from '../lib/dekkingRijen';
+import { kiesOpNaam, naamVanKeuze, onvolledigeRijen, rijSleutel, volgNieuweLijst, type LijstKeuze } from '../lib/dekkingRijen';
 import { meldSchrijffout } from '../lib/fouten';
 import { Settings2, AlertTriangle, Check, UserCheck, UserX, ListChecks } from 'lucide-react';
 import { useOptioneleAppData } from '../app/AppDataContext';
@@ -129,11 +129,12 @@ const sleutel = () => ++sleutelTeller;
 
 /** Eén keuze van de kalender-voorzet: naam, zetter en de keuze zelf. Ze volgt
  *  haar lijst; is die weg, dan telt de naam waarop ze gekozen was. Zo houden de
- *  feestdagen een lijst die verwijderd en opnieuw gemaakt is. */
+ *  feestdagen een lijst die verwijderd en opnieuw gemaakt is, en komen ze niet
+ *  vast te hangen aan een andere lijst die op dat moment even zo heet. */
 const useLijstKeuze = (lijsten: Parameters<typeof naamVanKeuze>[1]) => {
-  const [[rij, naam], setKeuze] = useState<[LijstKeuze, string]>(['', '']);
-  const keuze = lijsten.some((d) => d._k === rij) ? rij : kiesOpNaam(naam, lijsten);
-  return [naamVanKeuze(keuze, lijsten), (n: string) => setKeuze([kiesOpNaam(n, lijsten), n]), keuze] as const;
+  const [[rij, naam, _k], setKeuze] = useState<[LijstKeuze, string, number]>(['', '', 0]);
+  const keuze = lijsten.some((d) => d._k === rij) ? rij : volgNieuweLijst({ _k, dayType: naam }, lijsten);
+  return [naamVanKeuze(keuze, lijsten), (n: string) => setKeuze([kiesOpNaam(n, lijsten), n, sleutel()]), keuze] as const;
 };
 
 /** Maand in de URL (`/openstaande-diensten/2026-10`) — spiegel van `viewMonth`;
@@ -565,12 +566,12 @@ export function CoverageView() {
   };
   // Voorgezet terwijl die lijst net verwijderd was: de dagen dragen dan alleen
   // haar naam. Komt er daarna een lijst met die naam bij, dan zijn het gewone
-  // dagen van die lijst, anders bleven ze bij een nieuwe naam achter. Een lijst
-  // die er al stond (een lagere sleutel) neemt ze niet over: wie haar naam even
-  // in de verkeerde kaart typt, zou ze stil verplaatsen (tegenlezingen 22-12).
+  // dagen van die lijst, anders bleven ze bij een nieuwe naam achter. Wie haar
+  // naam even in de verkeerde kaart typt, of naast een lijst die zo heet een
+  // langere naam begint, verplaatst er geen dag mee (tegenlezingen 22-12).
   useEffect(() => {
     setUitzonderingKeuzes((prev) => {
-      const na = prev.map((o) => ({ ...o, dayType: kiesOpNaam(o.dayType, dayTypes.filter((d) => d._k > o._k)) }));
+      const na = prev.map((o) => ({ ...o, dayType: volgNieuweLijst(o, dayTypes) }));
       return na.some((o, i) => o.dayType !== prev[i].dayType) ? na : prev;
     });
   }, [dayTypes]);
