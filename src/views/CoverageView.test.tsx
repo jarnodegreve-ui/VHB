@@ -444,6 +444,9 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       expect(voorzet(c)[0].value).toBe('zondag');
       await zetVoor(c);
       expect(await feestdagen(c)).toEqual(alle('zondag'));
+      // Het zijn gewone dagen van die nieuwe lijst: ze volgen haar naam.
+      typ(veld(c, 'zondag'), '', 'feestdag');
+      expect(await feestdagen(c)).toEqual(alle('feestdag'));
     });
 
     it('ook als er tussendoor bewaard is, en ook een lijst die je zelf koos', async () => {
