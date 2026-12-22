@@ -612,6 +612,27 @@ describe('digest: proactieve sectie openstaande diensten', () => {
     expect(mem.pushesSent.find((p) => String(p.payload.title).includes('openstaande dienst'))?.payload.title).toBe('2 openstaande diensten komende 7 dagen');
   });
 
+  it('geeft per open dienst het advies van die dag, hoogstens acht, telt de rest, en zet het eerste ingekort in de pushmelding (22-12)', async () => {
+    // Vijf open diensten op dinsdag en vijf op woensdag. A heeft woensdag verlof, dan is alleen B vrij.
+    mem.planningMatrix = ['2026-06-16', '2026-06-17'].map((source_date) => ({ id: source_date, source_date, day_type: 'week', assignments: {}, raw_row: '' }));
+    mem.coverageExpectations = { week: ['10', '11', '12', '13', '14'] };
+    mem.planning = [];
+    mem.leave = [{ id: 'v1', userId: '3', startDate: '2026-06-17', endDate: '2026-06-17', type: 'betaald_verlof', status: 'approved', comment: '', createdAt: '2026-06-01T08:00:00Z' }];
+    const res = await api('GET', '/api/cron/error-digest', { headers: { Authorization: 'Bearer test-cron-secret' } });
+    expect(res.status).toBe(200);
+    const tekst = mem.emailsSent.find((m) => m.context === 'error-digest')?.text ?? '';
+    const adviezen: string[] = tekst.match(/\w+ \d+ jun, dienst \d+: .*/g) ?? [];
+    expect(adviezen.map((r) => r.match(/^(.*): Ik zou (.*) vragen/)?.slice(1))).toEqual([
+      ...['10', '11', '12', '13', '14'].map((d) => [`di 16 jun, dienst ${d}`, 'Chauffeur A']),
+      ...['10', '11', '12'].map((d) => [`wo 17 jun, dienst ${d}`, 'Chauffeur B']),
+    ]);
+    expect(tekst).toContain('…en nog 2 openstaande diensten, zie Openstaande diensten in het portaal.');
+    const push = mem.pushesSent.find((p) => String(p.payload.title).includes('openstaande dienst'))!;
+    expect(push.payload.title).toBe('10 openstaande diensten komende 7 dagen');
+    expect(adviezen[0].length).toBeGreaterThan(140);
+    expect(push.payload.body).toBe(adviezen[0].slice(0, 140));
+  });
+
   it('geen gaten → geen sectie en geen push', async () => {
     mem.planningMatrix = [];
     mem.coverageExpectations = {};
