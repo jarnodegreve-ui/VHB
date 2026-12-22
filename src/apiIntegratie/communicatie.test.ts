@@ -612,19 +612,23 @@ describe('digest: proactieve sectie openstaande diensten', () => {
     expect(mem.pushesSent.find((p) => String(p.payload.title).includes('openstaande dienst'))?.payload.title).toBe('2 openstaande diensten komende 7 dagen');
   });
 
-  it('geeft per open dienst het advies van die dag, hoogstens acht, telt de rest, en zet het eerste ingekort in de pushmelding (22-12)', async () => {
-    // Vijf open diensten op dinsdag en vijf op woensdag. A heeft woensdag verlof, dan is alleen B vrij.
+  it('geeft per open dienst het advies voor die dienst op die dag, hoogstens acht, telt de rest, en zet het eerste ingekort in de pushmelding (22-12)', async () => {
+    // Vijf open diensten op dinsdag en vijf op woensdag. A reed maandag tot 23.30 uur: te laat voor dienst 10 en 11,
+    // die om 06.00 en 07.00 uur beginnen, niet voor de andere. Woensdag heeft A verlof, dan is alleen B vrij. De
+    // planning loopt tot woensdag, want na de laatste geplande dag staat er niets open.
     mem.planningMatrix = ['2026-06-16', '2026-06-17'].map((source_date) => ({ id: source_date, source_date, day_type: 'week', assignments: {}, raw_row: '' }));
     mem.coverageExpectations = { week: ['10', '11', '12', '13', '14'] };
-    mem.planning = [];
+    mem.planning = [['3', '2026-06-15', '15:00', '23:30'], ['9', '2026-06-17', '10:00', '18:00']].map(([driverId, date, startTime, endTime]) => ({ id: `p-${date}`, driverId, date, startTime, endTime, line: '14' }));
     mem.leave = [{ id: 'v1', userId: '3', startDate: '2026-06-17', endDate: '2026-06-17', type: 'betaald_verlof', status: 'approved', comment: '', createdAt: '2026-06-01T08:00:00Z' }];
     const res = await api('GET', '/api/cron/error-digest', { headers: { Authorization: 'Bearer test-cron-secret' } });
     expect(res.status).toBe(200);
     const tekst = mem.emailsSent.find((m) => m.context === 'error-digest')?.text ?? '';
     const adviezen: string[] = tekst.match(/\w+ \d+ jun, dienst \d+: .*/g) ?? [];
-    expect(adviezen.map((r) => r.match(/^(.*): Ik zou (.*) vragen/)?.slice(1))).toEqual([
-      ...['10', '11', '12', '13', '14'].map((d) => [`di 16 jun, dienst ${d}`, 'Chauffeur A']),
-      ...['10', '11', '12'].map((d) => [`wo 17 jun, dienst ${d}`, 'Chauffeur B']),
+    const zin = 'Ik zou Chauffeur B vragen, geen aansluitende werkdagen, nog geen werkdag deze week.';
+    expect(adviezen).toEqual([
+      ...['10', '11'].map((d) => `di 16 jun, dienst ${d}: ${zin} Bij de rest past dit niet zonder een regel te breken.`),
+      ...['12', '13', '14'].map((d) => `di 16 jun, dienst ${d}: ${zin} Chauffeur A is de logische tweede keuze.`),
+      ...['10', '11', '12'].map((d) => `wo 17 jun, dienst ${d}: ${zin}`),
     ]);
     expect(tekst).toContain('…en nog 2 openstaande diensten, zie Openstaande diensten in het portaal.');
     const push = mem.pushesSent.find((p) => String(p.payload.title).includes('openstaande dienst'))!;
