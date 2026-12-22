@@ -807,6 +807,70 @@ describe('dekkingsinstellingen: een databasefout gaat niet naar de client (05-11
   });
 });
 
+// 22-12 (melding Jarno): een dienst die pas vanaf de volgende dienstregeling
+// rijdt was in de instellingen niet te kiezen, want de keuzelijst las alleen de
+// versie van vandaag. De lijsten voor januari moeten in december klaar zijn.
+describe('dekkingsinstellingen: ook de diensten van een volgende dienstregeling zijn te kiezen (22-12)', () => {
+  const versie = (id: string, geldigVanaf: string, nummers: string[]) => {
+    mem.dienstregelingen.push({ id, naam: null, geldigVanaf, opmerking: null, createdAt: '2025-01-01T00:00:00Z', createdBy: null });
+    mem.services.push(...nummers.map((serviceNumber, i) => ({ id: `${id}-${i}`, serviceNumber, startTime: '06:00', endTime: '14:00', dienstregelingId: id })));
+  };
+  const instellingen = async () => {
+    const res = await api('GET', '/api/coverage-expectations', { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    return res.json as { services: string[]; dayTypes: { name: string; services: string[] }[] };
+  };
+
+  beforeEach(() => {
+    // De testklok staat op 15/06/2026: daar geldt 'nu'. Elke versie heeft één
+    // nummer dat alleen bij haar bestaat (71, 72, 8 en 103).
+    mem.dienstregelingen = [];
+    mem.services = [];
+    versie('verlopen', '2025-09-01', ['10', '11', '71']);
+    versie('nu', '2026-01-01', ['10', '11', '72']);
+    versie('juli', '2026-07-01', ['10', '11', '8']);
+    versie('september', '2026-09-01', ['10', '11', '103']);
+    mem.coverageExpectations = {};
+  });
+
+  it('toont de diensten van vandaag en van elke latere versie, één keer en op nummer, in één lezing', async () => {
+    mem.servicesLezingen = 0;
+    expect((await instellingen()).services).toEqual(['8', '10', '11', '72', '103']);
+    expect(mem.servicesLezingen).toBe(1);
+  });
+
+  it('vanaf de ingangsdatum is de volgende versie die van vandaag en valt een nummer van de vorige weg', async () => {
+    vi.setSystemTime(new Date('2026-07-01T10:00:00Z'));
+    expect((await instellingen()).services).toEqual(['8', '10', '11', '103']);
+  });
+
+  it('een nummer dat nog op een lijst staat houdt zijn knop, ook als het nergens meer rijdt', async () => {
+    mem.coverageExpectations = {
+      school: ['10', '71'],
+      __weekdagen__: ['', 'school', 'school', 'school', 'school', 'school', ''],
+      '__weekdagen_2026-09-01__': ['', 'school', 'school', 'school', 'school', 'school', ''],
+    } as any;
+    // Alleen wat op de lijst zelf staat: een naam uit de weekdagen is geen dienst.
+    expect((await instellingen()).services).toEqual(['8', '10', '11', '71', '72', '103']);
+  });
+
+  it('een dienst van een volgende versie blijft na opslaan op de lijst staan en is er weer af te halen', async () => {
+    const bewaar = (services: string[]) => api('PUT', '/api/coverage-expectations', { token: 'tok-planner', body: { dayTypes: [{ name: 'school', services }], weekdays: [], overrides: [] } });
+    expect((await bewaar(['10', '103'])).status).toBe(200);
+    expect((await instellingen()).dayTypes).toEqual([{ name: 'school', services: ['10', '103'] }]);
+    expect((await bewaar(['10'])).status).toBe(200);
+    const na = await instellingen();
+    expect(na.dayTypes).toEqual([{ name: 'school', services: ['10'] }]);
+    expect(na.services).toContain('103');
+  });
+
+  it('zonder versies (migratie niet gedraaid) blijft het de hele dienstentabel', async () => {
+    mem.dienstregelingen = [];
+    mem.services = ['12', '9', '12'].map((serviceNumber, i) => ({ id: `los-${i}`, serviceNumber, startTime: '06:00', endTime: '14:00' }));
+    expect((await instellingen()).services).toEqual(['9', '12']);
+  });
+});
+
 // Nr. 48 (05-11): een dienst die via een ruil op naam staat van een account
 // dat intussen uit dienst is (of verwijderd) heeft geen rijder. Tot dan telde
 // de dekking hem als ingevuld, want de ruil wees naar een bestaand id.
