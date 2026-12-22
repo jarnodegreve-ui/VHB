@@ -22,8 +22,8 @@ import { isIsoDag } from "../../shared/rapporten/periode.js";
  * Dekking & advies — verhuisd uit api/index.ts (verbeterronde 22-08, nr. 8;
  * zelfde opknip-patroon als deviceRoutes). Pure verplaatsing: de
  * routes en berekeningen zijn ongewijzigd. De open diensten staan sinds 22-12
- * in dekkingsGaten.ts, de controle van de lijsten in dekkingsControle.ts. Het
- * advies staat nog hier, geëxporteerd voor de dagelijkse verwerking.
+ * in dekkingsGaten.ts, de controle van de lijsten in dekkingsControle.ts en het
+ * advies voor een vervanger in dekkingsAdvies.ts.
  */
 
 const ISO_DAG_RE = /^\d{4}-\d{2}-\d{2}$/;
