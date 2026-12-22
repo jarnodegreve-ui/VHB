@@ -441,6 +441,46 @@ test('gepland verlof bij GAR toont de details en laat importeren toe', async ({ 
   await expect(importKnop(page)).toBeEnabled();
 });
 
+test('verlof bij codediensten telt elke opdracht en blijft een waarschuwing bij dicht- en openklappen', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const verlofBijCodediensten = [
+    { driverId: '4', driverName: 'Chauffeur B', date: '2030-09-16', serviceNumber: 'BUR' },
+    { driverId: '3', driverName: 'Chauffeur A', date: '2030-09-17', serviceNumber: 'EEK6' },
+  ];
+  await voorbeeldMet(page, { ...VOORBEELD, verlofBijCodediensten, plan: PLAN });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  const kop = venster(page).getByRole('button', { name: /Gepland verlof bij een codedienst\s*2/i });
+  const uitleg = venster(page).getByText('Dit verlof houdt de import niet tegen. Controleer wie deze opdrachten uitvoert.');
+  await expect(kop).toHaveAttribute('aria-expanded', 'true');
+  await expect(uitleg).toBeVisible();
+  await expect(venster(page).getByText('Chauffeur B · 16/09/2030 · BUR')).toBeVisible();
+  await expect(venster(page).getByText('Chauffeur A · 17/09/2030 · EEK6')).toBeVisible();
+  await kop.click();
+  await expect(kop).toHaveAttribute('aria-expanded', 'false');
+  await expect(importKnop(page)).toBeEnabled();
+  await kop.press('Enter');
+  await expect(kop).toHaveAttribute('aria-expanded', 'true');
+  await expect(uitleg).toBeVisible();
+  await expect(importKnop(page)).toBeEnabled();
+});
+
+test('een waarschuwing voor GAR laat een verlofconflict bij een gewone dienst geblokkeerd', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const verlofBijCodediensten = [{ driverId: '4', driverName: 'Chauffeur B', date: '2030-09-16', serviceNumber: 'GAR' }];
+  const verlofConflicts = [{
+    driverId: '3', driverName: 'Chauffeur A', date: '2030-09-17', serviceNumber: '2101',
+    leaveStart: '2030-09-17', leaveEnd: '2030-09-18',
+  }];
+  await voorbeeldMet(page, { ...VOORBEELD, verlofBijCodediensten, verlofConflicts, plan: null });
+  await kiesBestand(page, KLEIN);
+  await kiesPeriode(page);
+  await expect(venster(page).getByText('Import geblokkeerd')).toBeVisible();
+  await expect(venster(page).getByText('Chauffeur B · 16/09/2030 · GAR')).toBeVisible();
+  await expect(venster(page).getByText(/17\/09\/2030, dienst 2101/)).toBeVisible();
+  await expect(importKnopElk(page)).toBeDisabled();
+});
+
 test('ontbrekende uren blijven een waarschuwing en geven geen groen oordeel', async ({ page }) => {
   await openBeheerPlanning(page);
   const controleMelding = 'Controleer de diensten zonder geldige uren in het Dienstoverzicht (2102).';

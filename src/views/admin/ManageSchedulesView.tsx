@@ -15,6 +15,7 @@ import { ToonMeer, useToonMeer } from '../../components/ToonMeer';
 import { ImportCodeWijzigingen, leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
 import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
 import { GedeeldeCodediensten, ImportDienstconflicten } from '../../components/ImportDienstconflicten';
+import { ImportVerlofBijCodediensten, type VerlofBijCodedienst } from '../../components/ImportVerlofBijCodediensten';
 import type { GedeeldeCodedienst, ImportDienstconflict } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlan, HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
 import { Badge, Button, MicroLabel } from '../../components/primitives';
@@ -153,7 +154,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     retainedDays: number;
     unknownCodes: string[];
     unmatchedDrivers: string[];
-    verlofBijCodediensten: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string }>;
+    verlofBijCodediensten: VerlofBijCodedienst[];
     verlofConflicts: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string; leaveStart: string; leaveEnd: string }>;
     /** Diensten op ziek gemelde chauffeurs — informatief, blokkeert niet:
      *  ziekte is onvoorzien en de herverdeel-flow vangt dit na de import op. */
@@ -1092,12 +1093,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
 
                 {matrixPreview.verlofBijCodediensten.length > 0 && (
                   <InklapSectie title="Gepland verlof bij een codedienst" aantal={matrixPreview.verlofBijCodediensten.length} tone="amber" defaultOpen>
-                    <p className="text-sm text-amber-900">Dit verlof houdt de import niet tegen. Controleer wie deze opdrachten uitvoert.</p>
-                    <ul className="mt-2 space-y-1 text-sm text-amber-900">
-                      {matrixPreview.verlofBijCodediensten.map(c => (
-                        <li key={c.driverId + ':' + c.date + ':' + c.serviceNumber}>{c.driverName} · {formatDatumDMJ(c.date)} · {c.serviceNumber}</li>
-                      ))}
-                    </ul>
+                    <ImportVerlofBijCodediensten diensten={matrixPreview.verlofBijCodediensten} />
                   </InklapSectie>
                 )}
 
