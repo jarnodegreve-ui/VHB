@@ -26,7 +26,8 @@ import { heeftRol, isTechnieker } from "../../shared/toegang.js";
 import { verstuurRoosterMeldingen } from "./planningHeropbouw.js";
 import { bewaakTweedeStapVeilig, leesTweedeStapCijfer } from "./tweedeStapBewaking.js";
 import { markeer } from "./serverTiming.js";
-import { berekenDekkingsGaten, berekenCoverageAdvies } from "./coverageRoutes.js";
+import { berekenCoverageAdvies } from "./coverageRoutes.js";
+import { berekenDekkingsGaten } from "./dekkingsGaten.js";
 import { invalidateUsersCache } from "./userCache.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { addDagenIso, brusselsDay, DAG_DMJ, DAG_KORT, isDigestRuis, SWAP_UITVOERING_ACTIES, EXPIRY_SOORT_LABEL, isActieveStaf } from "./helpers.js";

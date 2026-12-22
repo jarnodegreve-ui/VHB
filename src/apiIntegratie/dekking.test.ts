@@ -319,7 +319,7 @@ describe('dekking: de dag herkent zijn lijst uit de planning (14-12)', () => {
   });
 
   it('wat de ochtendmail en het rapport lezen kiest dezelfde lijst: een herkende dag is geen gat', async () => {
-    const { berekenDekkingsGaten } = await import('../../api/_lib/coverageRoutes.js');
+    const { berekenDekkingsGaten } = await import('../../api/_lib/dekkingsGaten.js');
     const dagen = await berekenDekkingsGaten('2030-09-02', '2030-09-06');
     const per = Object.fromEntries(dagen.map((d: any) => [d.date, d])) as Record<string, any>;
     expect(per['2030-09-03']).toMatchObject({ dayType: 'dinsdag-zwemrit', missing: [] });
@@ -1153,7 +1153,7 @@ describe('dekking: geen dagen na de grens van de planning (24-11)', () => {
   });
 
   it('de gedeelde berekening (ochtendmail, rapport) kapt op dezelfde grens', async () => {
-    const { berekenDekkingsGaten } = await import('../../api/_lib/coverageRoutes.js');
+    const { berekenDekkingsGaten } = await import('../../api/_lib/dekkingsGaten.js');
     const gaten = await berekenDekkingsGaten('2031-01-01', '2031-01-07');
     expect(gaten.map((d) => d.date)).toEqual(['2031-01-01', '2031-01-02', '2031-01-03', GRENS]);
   });
