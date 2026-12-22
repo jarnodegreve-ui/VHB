@@ -338,6 +338,9 @@ export function CoverageView() {
   const configGeladen = useRef(false);
   const laadConfig = async () => {
     const c = await fetchCoverageConfig();
+    // Twee laadbeurten tegelijk (een trage eerste en intussen een andere maand):
+    // het eerste antwoord telt, het tweede zou wissen wat er al ingevuld is.
+    if (configGeladen.current) return;
     setConfig(c);
     const lijsten = (c.dayTypes || []).map((dt) => ({ _k: sleutel(), name: dt.name, services: [...(dt.services || [])] }));
     const kies = (n: string) => kiesOpNaam(n, lijsten);
