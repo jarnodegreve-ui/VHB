@@ -995,9 +995,11 @@ describe('advies voor een vervanger: waarmee er gerekend wordt (22-12)', () => {
     expect(van(advies, 'Chauffeur A')).toMatchObject({ past: false, rustVoor: 8 * 60, rustNa: 6 * 60 + 30, redenen: ['maar 6u30 rust vóór de dienst van de dag erna'] });
   });
 
-  it('hoofdletters, spaties en leestekens in het gevraagde dienstnummer maken geen verschil', async () => {
+  it('hoofdletters, spaties en leestekens in het gevraagde dienstnummer maken geen verschil, en het antwoord noemt het nummer zoals het gevraagd is', async () => {
     mem.services = [{ id: 'd1', serviceNumber: 'Lijn 10', startTime: '06:00', endTime: '14:00' }];
     for (const code of ['Lijn 10', 'lijn-10', ' LIJN  10 ']) expect((await los(code)).tijdenOnbekend, code).toBe(false);
+    mem.planning = [werk('3', DAG), werk('4', DAG)];
+    expect(await los('lijn-10')).toMatchObject({ code: 'lijn-10', kandidaten: [], samenvatting: expect.stringContaining('Niemand is vrij op deze dag, dienst lijn-10 is alleen') });
   });
 
   it('alleen een chauffeur in dienst komt in aanmerking, het account Beheerder niet, met of zonder hoofdletter', async () => {
@@ -1054,11 +1056,11 @@ describe('advies voor een vervanger: waarmee er gerekend wordt (22-12)', () => {
       overname(3, '3', { decidedAt: undefined, createdAt: '2027-02-01T08:00:00Z' }), overname(4, '4', { decidedAt: undefined }),
       // Een beslissing van vorig jaar, en een aanvraag die nog open staat.
       overname(5, '4', { decidedAt: '2026-12-31T22:00:00Z', createdAt: '2027-01-01T08:00:00Z' }), overname(6, '4', { status: 'pending' }),
-      // Wie een dienst weggeeft neemt niets over.
-      overname(7, '2', { requesterId: '4' }),
+      // Wie een dienst weggeeft neemt niets over, wie er een ruilt wel.
+      overname(7, '2', { requesterId: '4' }), overname(8, '4', { swapType: 'ruil', returnDate: '2027-01-09', returnCode: '12' }),
     ] as any[];
     const keren = async (date: string) => (await los('10', date)).kandidaten.map((k: any) => [k.name, k.keren]);
-    expect(await keren('2027-03-10')).toEqual([['Chauffeur A', 3], ['Chauffeur B', 0]]);
+    expect(await keren('2027-03-10')).toEqual([['Chauffeur A', 3], ['Chauffeur B', 1]]);
     expect(await keren('2026-12-28')).toEqual([['Chauffeur A', 0], ['Chauffeur B', 2]]);
   });
 
