@@ -599,8 +599,9 @@ describe('digest: proactieve sectie openstaande diensten', () => {
     expect(push!.userIds.sort()).toEqual(['1', '2']);
   });
 
-  it('kijkt zeven dagen ver, vandaag inbegrepen: een open dienst op de achtste dag staat er nog niet in (22-12)', async () => {
-    // Vandaag is in het harnas maandag 15 juni.
+  it('kijkt zeven dagen ver vanaf vandaag in België: een open dienst op de achtste dag staat er nog niet in (22-12)', async () => {
+    // In België is het maandag 15 juni om 00.30 uur, in UTC nog zondag 14 juni.
+    vi.setSystemTime(new Date('2026-06-14T22:30:00Z'));
     mem.planningMatrix = ['2026-06-15', '2026-06-21', '2026-06-22'].map((source_date) => ({ id: source_date, source_date, day_type: 'week', assignments: {}, raw_row: '' }));
     mem.coverageExpectations = { week: ['11'] };
     mem.planning = [];

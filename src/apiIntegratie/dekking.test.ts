@@ -1285,15 +1285,18 @@ describe('dekking: wie een dienst echt rijdt (22-12)', () => {
   });
 
   it('leest elke bron één keer, alleen wat de periode raakt, en zet de dagen op datum', async () => {
-    const instellingen = vi.spyOn(await import('../../api/_lib/storage.js'), 'getCoverageExpectations');
-    spionnen.push(instellingen);
     mem.planningMatrix = [rij(MORGEN, { 'Chauffeur A': '12' }), rij(DAG, { 'Chauffeur B': '11' }), rij(GISTEREN, {})];
+    await vraag(DAG, MORGEN); // Ook de aanmelding leest de accounts, hierna komen die uit de cache.
+    const opslag = (await import('../../api/_lib/storage.js')) as any;
+    const bronnen = ['getCoverageExpectations', 'getPlanningMatrixRows', 'getUsersData', 'getLeaveData', 'getSwapsData', 'getPlanningMatrixGrenzen'];
+    const lezingen = bronnen.map((bron) => vi.spyOn(opslag, bron));
+    spionnen.push(...lezingen);
     mem.matrixMaandFilters = [];
     mem.leaveFilters = [];
     expect((await vraag(DAG, MORGEN)).days.map((d) => [d.date, d.missing])).toEqual([[DAG, ['12']], [MORGEN, ['11']]]);
+    expect(bronnen.map((bron, i) => [bron, lezingen[i].mock.calls.length])).toEqual(bronnen.map((bron) => [bron, 1]));
     expect(mem.matrixMaandFilters).toEqual([`${DAG}..${MORGEN}`]);
     expect(mem.leaveFilters).toEqual([{ endOnOrAfter: DAG }]);
-    expect(instellingen).toHaveBeenCalledTimes(1);
   });
 
   it('een grens die geen dag is kapt niets af', async () => {

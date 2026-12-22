@@ -32,7 +32,7 @@ export const leesDekkingsGrens = async (): Promise<string | null> => {
   }
 };
 
-/** Dekkingsgaten in [from, to] — gedeeld door GET /api/coverage-gaps en de
+/** Dekkingsgaten in [from, to], gedeeld door het rapport Openstaande diensten en de
  *  dagelijkse digest (proactieve sectie "Openstaande diensten"). Geen dagen
  *  na de grens van de planning (`leesDekkingsGrens`; welke dag erna valt zegt
  *  `naGrens`, dezelfde regel als de rapporten en het maandoverzicht). */
@@ -55,8 +55,8 @@ export async function berekenDekking(from: string, to: string): Promise<{ days: 
       leesDekkingsGrens(),
     ]);
     // Dekking op De Lijn-codes (11-10): de naam per dag komt uit
-    // dekkingDagtypeVanDag, met dezelfde weekdagen, periodes en
-    // uitzonderingen als hier (laadDagtypeKalender leest dezelfde config).
+    // dekkingDagtypeVanDag, met de weekdagen, periodes en uitzonderingen uit
+    // `stored` (laadDagtypeKalender leest dezelfde config).
     const { voorRij } = await dekkingNamen(stored);
     // Goedgekeurde afwezigheden: de matrix-cel van die chauffeur telt die dag
     // niet mee als invulling — zijn dienst valt dus (terecht) als gat uit de
