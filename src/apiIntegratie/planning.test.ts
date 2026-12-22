@@ -4148,6 +4148,83 @@ describe('verbeterronde 20-08, import-signalen & planning-aanwezigheid', () => {
     expect(verboden.status).toBe(403);
   });
 
+  it('preview vergelijkt het bestand met de verwachte diensten, en na de import zegt de verwachtingscheck hetzelfde (22-12)', async () => {
+    // Wat er nu staat wijkt anders af (2999): het voorbeeld kijkt alleen naar het bestand.
+    mem.planningMatrix = ['2030-09-02', '2030-09-03'].map((source_date) => ({ id: source_date, source_date, day_type: '21', assignments: { 'Chauffeur A': '2999' }, raw_row: '' }));
+    mem.planning = [];
+    mem.leave = [];
+    mem.swaps = [];
+    mem.services = ['2101', '2515', '4101'].map((serviceNumber) => ({ id: serviceNumber, serviceNumber, startTime: '06:00', endTime: '12:00' }));
+    mem.dagtypeKalender = [{ datum: '2030-09-05', typedag: '34', maxVerlof: 7, bron: 'csv' }];
+    mem.coverageExpectations = {
+      __weekdagen__: ['zondag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'zaterdag'],
+      __uitzonderingen__: ['2030-09-04..2030-09-04|vakantie'],
+      schooldag: ['2101', '2114'],
+      vakantie: ['4101', '4102'],
+    };
+    const body = {
+      xlsxBase64: await bouwXlsx([
+        ['datum', 'dagtype', 'Chauffeur A', 'Chauffeur B', 'aantal'],
+        [serial('2030-09-02'), '21', '2101', '2515', 2],
+        [serial('2030-09-03'), '22', '2101', '2515', 2],
+        // De planner zette hier een uitzondering op: vakantie, ook al zegt kolom B schooldag.
+        [serial('2030-09-04'), '23', '4101', '', 1],
+        // Geen code in kolom B: de dagtypekalender zegt schoolvakantie.
+        [serial('2030-09-05'), '', '4101', '', 1],
+        // Kolom B zegt schooldag, maar er rijdt een vakantiedienst: de dag herkent haar lijst.
+        [serial('2030-09-06'), '25', '4101', '', 1],
+      ]),
+    };
+    const verwacht = [
+      { dayType: 'schooldag', dagen: 2, nooitGereden: ['2114'], nietVerwacht: [{ code: '2515', dagen: 2 }] },
+      { dayType: 'vakantie', dagen: 3, nooitGereden: ['4102'], nietVerwacht: [] },
+    ];
+
+    // Alleen de lezingen van de controle: de opbouw van de planning heeft in het harnas haar eigen bron.
+    const storage = await import('../../api/_lib/storage.js');
+    const lezingen = [vi.spyOn(storage, 'getCoverageExpectations'), vi.spyOn(storage, 'getDagtypeKalender'), vi.spyOn(storage, 'laadDekkingCodeKoppeling')];
+    try {
+      const voorbeeld = await api('POST', '/api/planning-matrix/preview', { token: 'tok-planner', body });
+      expect(voorbeeld.status).toBe(200);
+      expect(voorbeeld.json.verwachtingsCheck).toEqual(verwacht);
+      expect(lezingen.map((l) => l.mock.calls.length)).toEqual([1, 1, 1]);
+    } finally {
+      lezingen.forEach((l) => l.mockRestore());
+    }
+
+    expect((await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body })).status).toBe(200);
+    const check = await api('GET', '/api/coverage-expectation-check?from=2030-09-01&to=2030-09-30', { token: 'tok-planner' });
+    expect(check.json).toEqual({ from: '2030-09-01', to: '2030-09-30', dagen: 5, afwijkingen: verwacht });
+  });
+
+  it('preview zonder verwachte diensten heeft geen afwijkingen, en een onleesbare dagtypekalender houdt het voorbeeld niet tegen (22-12)', async () => {
+    const body = {
+      xlsxBase64: await bouwXlsx([
+        ['datum', 'dagtype', 'Chauffeur A', 'Chauffeur B', 'aantal'],
+        [serial('2030-09-02'), '', '2101', '', 1],
+        [serial('2030-09-03'), '', '2101', '', 1],
+      ]),
+    };
+    const voorbeeld = async () => {
+      const res = await api('POST', '/api/planning-matrix/preview', { token: 'tok-planner', body });
+      expect(res.status).toBe(200);
+      return res.json.verwachtingsCheck;
+    };
+    mem.coverageExpectations = {};
+    expect(await voorbeeld()).toEqual([]);
+
+    mem.coverageExpectations = { schooldag: ['2101', '2114'], vakantie: ['4101'] };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lezing = vi.spyOn(await import('../../api/_lib/storage.js'), 'getDagtypeKalender').mockRejectedValue(new Error('dagtype_kalender: connection failure'));
+    try {
+      expect(await voorbeeld()).toEqual([{ dayType: 'schooldag', dagen: 2, nooitGereden: ['2114'], nietVerwacht: [] }]);
+      expect(warn).toHaveBeenCalledWith('Dagtypekalender niet gelezen:', 'dagtype_kalender: connection failure');
+    } finally {
+      warn.mockRestore();
+      lezing.mockRestore();
+    }
+  });
+
   it('GET /api/ziekte-zonder-registratie kijkt alleen vooruit', async () => {
     mem.planningMatrix = [
       { id: 'm-verleden', source_date: '2020-01-01', day_type: '', assignments: { 'Chauffeur A': 'ziek' }, raw_row: '' },

@@ -22,7 +22,7 @@ import type { ImportCodeWijziging } from "../../shared/importCodeWijziging.js";
 import { controleerImport } from "./importControle.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
-import { berekenVerwachtingsCheck } from "./coverageRoutes.js";
+import { berekenVerwachtingsCheck } from "./dekkingsControle.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNameToken, isTakeoverCode, bouwMaandoverzichtAoa, berekenMaandoverzicht, maandGrenzen, vindOngeregistreerdeZiekte, normalizeSwapType } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
