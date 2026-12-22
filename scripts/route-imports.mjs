@@ -5,7 +5,6 @@ const INGANG = 'api/index.ts';
 // Eén richting per uitzondering. Haal de regel weg zodra de laatste import
 // uit die route verdwijnt, zodat de verbinding niet stilletjes terugkomt.
 const BESTAAND = [
-  'api/_lib/cronRoutes.ts -> api/_lib/coverageRoutes.ts',
   'api/_lib/cronRoutes.ts -> api/_lib/ocpi.ts',
 ];
 

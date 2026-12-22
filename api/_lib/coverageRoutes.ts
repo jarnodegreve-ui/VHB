@@ -28,9 +28,6 @@ import { isIsoDag } from "../../shared/rapporten/periode.js";
 
 const ISO_DAG_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// De dagelijkse verwerking leest het advies nog via dit bestand.
-export { berekenCoverageAdvies };
-
 export function mountCoverageRoutes(app: express.Express) {
   // === Dekking: verwachte diensten per dag-type + niet-ingevulde diensten ===
   // Config + gaten-overzicht voor planner/admin. Een "gat" = een verwachte
