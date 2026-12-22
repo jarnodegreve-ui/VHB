@@ -376,9 +376,14 @@ export function CoverageView() {
   };
 
   // Laad, fout, focus-refresh en versheid via de gedeelde hook (punt 17).
+  // Begon er tijdens het wachten op de instellingen een nieuwere laadbeurt, zoals
+  // voor een andere maand, dan haalt deze geen open diensten meer op: ook voor
+  // de hook telt alleen de nieuwste.
+  const laadbeurt = useRef(0);
   const zl = useZelfLadend(async () => {
+    const mijn = ++laadbeurt.current;
     if (!configGeladen.current) await laadConfig();
-    await laadGaps(from, to);
+    if (mijn === laadbeurt.current) await laadGaps(from, to);
   }, { deps: [from, to], boodschap: (e) => (e instanceof Error && e.message ? e.message : 'Kon de dekking niet berekenen.') });
 
   useEffect(() => {

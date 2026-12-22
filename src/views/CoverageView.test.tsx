@@ -446,6 +446,35 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
     });
 
+    it.each([['de eerste maand', 0, 1], ['de tweede maand', 1, 0]])('komt het antwoord van %s eerst, dan zie je toch de open diensten van de maand in beeld', async (_eerst, eerst, daarna) => {
+      const gaten = vi.mocked(fetchCoverageGaps);
+      gaten.mockImplementation(async (van, tot) => ({ from: van, to: tot, days: [{ date: tot, dayType: 'vakantie', expected: 1, covered: 0, missing: [`dienst van ${van}`] }] }));
+      try {
+        const { c, antwoord } = await tweeOnderweg();
+        await act(async () => { antwoord[eerst].klaar(structuredClone(CONFIG)); });
+        await flush();
+        await act(async () => { antwoord[daarna].klaar(structuredClone(CONFIG)); });
+        await flush();
+        expect(c.textContent).toContain('dienst van 2030-02-01');
+        expect(c.textContent).not.toContain('dienst van 2030-01-01');
+      } finally { gaten.mockResolvedValue({ from: '', to: '', days: [] }); }
+    });
+
+    it('ga je meteen terug, dan maakt een oudere laadbeurt die mislukt de maand niet stil leeg', async () => {
+      const gaten = vi.mocked(fetchCoverageGaps);
+      try {
+        const { c, antwoord } = await tweeOnderweg();
+        let klaar!: () => void;
+        gaten.mockImplementationOnce((van, tot) => new Promise((k) => { klaar = () => k({ from: van, to: tot, days: [{ date: tot, dayType: 'vakantie', expected: 1, covered: 0, missing: [`dienst van ${van}`] }] }); }));
+        gaten.mockRejectedValueOnce(new Error('geen bereik'));
+        await klik(c.querySelector('button[aria-label="Vorige maand"]'));
+        await act(async () => { antwoord[0].klaar(structuredClone(CONFIG)); });
+        await act(async () => { klaar(); });
+        await flush();
+        expect(c.textContent).toContain('dienst van 2030-01-01');
+      } finally { gaten.mockReset().mockResolvedValue({ from: '', to: '', days: [] }); }
+    });
+
     // De server vervangt bij Opslaan alles wat er stond: wat nog niet geladen
     // is, zou leeg vertrekken en elke lijst wissen.
     it.each(['nog onderweg', 'niet geladen door een fout'])('zijn ze %s, dan kan Opslaan niet; eens ze er zijn wel', async (stand) => {
