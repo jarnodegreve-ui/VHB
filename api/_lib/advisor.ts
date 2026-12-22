@@ -10,7 +10,7 @@
  *  3. Een schoolvervoerchauffeur (sectie) springt niet in op een lijndienst.
  *
  * Pure logica zonder storage, zodat src/advisor.test.ts hem direct kan
- * testen; de endpoint (/api/coverage-advisor) voert alleen de data aan.
+ * testen; dekkingsAdvies.ts voert de data aan.
  */
 
 import { addDagenIso } from "./helpers.js";
@@ -200,7 +200,7 @@ export const beoordeelKandidaat = (invoer: {
   datum: string;
   keren: number;
 }): KandidaatAdvies => {
-  // vorigeDag en volgendeDag zijn de dag vóór en ná `datum` (coverageRoutes
+  // vorigeDag en volgendeDag zijn de dag vóór en ná `datum` (dekkingsAdvies
   // bouwt ze met addDagenIso), dus de rust kan in echte tijd gerekend worden,
   // ook over een uurwissel heen.
   const vorige = addDagenIso(invoer.datum, -1);

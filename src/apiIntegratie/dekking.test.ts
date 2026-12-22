@@ -900,6 +900,317 @@ describe('advisor: ketting-voorstellen en collega-samenvatting', () => {
   });
 });
 
+// Wat de server aan het advies meegeeft: de juiste dienst, wie meetelt en de
+// planning eromheen. De regels zelf (rust, dagen na elkaar, volgorde) hebben
+// hun eigen proeven in src/advisor.test.ts.
+describe('advies voor een vervanger: waarmee er gerekend wordt (22-12)', () => {
+  const DAG = '2026-09-16'; // Een woensdag. Het venster is heel september.
+  const BRONNEN = ['getUsersData', 'getLeaveData', 'getServicesPerVersie', 'getSwapsData', 'getPlanningMatrixRows', 'getPlanningCodesData', 'laadDagtypeKalender', 'getPlanningData'];
+  let usersVoor: typeof mem.users;
+  let spionnen: Array<{ mockRestore: () => void }> = [];
+  const dagen = (van: string, aantal: number) => Array.from({ length: aantal }, (_, i) => new Date(Date.parse(`${van}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+  const werk = (driverId: string, date: string, startTime = '08:00', endTime = '16:00', line: string | null = '12') => ({ id: `w-${driverId}-${date}-${startTime}`, driverId, date, startTime, endTime, line });
+  const rij = (source_date: string, day_type = '', assignments: Record<string, string> = {}) => ({ id: `r-${source_date}`, source_date, day_type, assignments, raw_row: '' });
+  const verlof = (userId: string, startDate: string, endDate = startDate, status = 'approved') => ({ id: `v-${userId}-${startDate}`, userId, startDate, endDate, type: 'betaald_verlof', status, comment: '', createdAt: '2026-08-01T08:00:00Z' });
+  const account = (id: string, name: string, velden: Record<string, unknown> = {}) => ({ id, name, email: `${id}@vhb.be`, role: 'chauffeur', isActive: true, ...velden });
+  const los = async (code = '10', date = DAG) => {
+    const res = await api('GET', `/api/coverage-advisor?date=${date}&code=${encodeURIComponent(code)}`, { token: 'tok-planner' });
+    expect(res.status).toBe(200);
+    return res.json;
+  };
+  const samen = (items: Array<{ date: string; code: string }>) => api('POST', '/api/coverage-advisor/batch', { token: 'tok-planner', body: { items } });
+  const namen = (advies: any) => advies.kandidaten.map((k: any) => k.name);
+  const van = (advies: any, naam: string) => advies.kandidaten.find((k: any) => k.name === naam);
+  const opslag = async () => (await import('../../api/_lib/storage.js')) as any;
+  /** Noteert van elke bron wanneer het lezen begint en eindigt. */
+  const volgBronnen = async () => {
+    await los(); // Ook de aanmelding leest de accounts, hierna komen die uit de cache.
+    const laag = await opslag();
+    const verloop: string[] = [];
+    for (const bron of BRONNEN) {
+      const gewoon = laag[bron];
+      spionnen.push(vi.spyOn(laag, bron).mockImplementation(async (...args: any[]) => {
+        verloop.push(`begin ${bron}`);
+        const waarde = await gewoon(...args);
+        verloop.push(`einde ${bron}`);
+        return waarde;
+      }));
+    }
+    return verloop;
+  };
+  beforeEach(() => {
+    usersVoor = mem.users;
+    spionnen = [];
+    mem.planning = [];
+    mem.planningMatrix = [];
+    mem.leave = [];
+    mem.swaps = [];
+  });
+  afterEach(() => { mem.users = usersVoor; spionnen.forEach((s) => s.mockRestore()); });
+
+  it('het hele antwoord: de dienst, de twee grenzen, per vrije collega de rust, de dagen en de redenen, en de samenvatting', async () => {
+    // B reed maandag en gisteren, gisteren tot 23.30 uur.
+    mem.planning = [werk('4', '2026-09-14'), werk('4', '2026-09-15', '15:00', '23:30')];
+    expect(await los()).toEqual({
+      date: DAG, code: '10', segmenten: [{ startTime: '06:00', endTime: '14:00' }], tijdenOnbekend: false, minRustUren: 8, maxDagenNaElkaar: 6,
+      kandidaten: [
+        { id: '3', name: 'Chauffeur A', rustVoor: null, rustNa: null, dagenNaElkaar: 1, dagenDezeWeek: 0, dagenDezeMaand: 0, keren: 0, past: true, redenen: [] },
+        { id: '4', name: 'Chauffeur B', rustVoor: 6 * 60 + 30, rustNa: null, dagenNaElkaar: 3, dagenDezeWeek: 2, dagenDezeMaand: 2, keren: 0, past: false, redenen: ['maar 6u30 rust na de dienst van de dag ervoor'] },
+      ],
+      kettingen: [],
+      samenvatting: 'Ik zou Chauffeur A vragen, geen aansluitende werkdagen, nog geen werkdag deze week. Bij de rest past dit niet zonder een regel te breken.',
+    });
+  });
+
+  it('de uren komen uit de dienstregeling van de gevraagde dag, ook als die pas later ingaat', async () => {
+    mem.dienstregelingen = [...mem.dienstregelingen, { id: 'dr-jan', naam: 'januari', geldigVanaf: '2027-01-01', opmerking: null, createdAt: '2026-06-01T00:00:00Z', createdBy: null }];
+    mem.services = [...mem.services, { id: 'j1', serviceNumber: '10', startTime: '07:30', endTime: '15:30', dienstregelingId: 'dr-jan' }, { id: 'j2', serviceNumber: '20', startTime: '09:00', endTime: '17:00', dienstregelingId: 'dr-jan' }];
+    expect((await los('10', '2026-12-31')).segmenten).toEqual([{ startTime: '06:00', endTime: '14:00' }]);
+    expect((await los('10', '2027-01-01')).segmenten).toEqual([{ startTime: '07:30', endTime: '15:30' }]);
+    expect(await los('20', '2026-12-31')).toMatchObject({ segmenten: [], tijdenOnbekend: true });
+    expect(await los('20', '2027-01-01')).toMatchObject({ segmenten: [{ startTime: '09:00', endTime: '17:00' }], tijdenOnbekend: false });
+  });
+
+  it('een dienst met andere uren op zondag: het dagtype komt uit de planning van die dag, en anders uit de dagtypekalender', async () => {
+    mem.services = mem.services.map((s) => (s.serviceNumber === '10' ? { ...s, varianten: [{ dagtypes: ['27'], startTime: '09:00', endTime: '17:00' }] } : s));
+    const begin = async (planning: any[], kalender: string) => {
+      mem.planningMatrix = planning;
+      mem.dagtypeKalender = [{ datum: DAG, typedag: kalender, maxVerlof: 1, bron: 'csv' }];
+      return (await los()).segmenten[0].startTime;
+    };
+    expect(await begin([rij('2026-09-15', '27'), rij(DAG, '23')], '27')).toBe('06:00');
+    expect(await begin([rij('2026-09-15', '23'), rij(DAG, '27')], '23')).toBe('09:00');
+    expect(await begin([], '27')).toBe('09:00');
+    expect(await begin([], '23')).toBe('06:00');
+  });
+
+  it('een dienst in twee delen telt van het eerste begin tot het laatste einde, en het antwoord toont van elk deel alleen de uren', async () => {
+    // Het harnas geeft alleen deel 1; hier de echte opbouw van de delen.
+    const echt = await vi.importActual<any>('../../api/_lib/storage.js');
+    spionnen.push(vi.spyOn(await opslag(), 'getServiceSegments').mockImplementation(echt.getServiceSegments));
+    mem.services = [{ id: 'd1', serviceNumber: '10', startTime: '06:00', endTime: '09:00', loopnr: '7', startTime2: '17:00', endTime2: '22:30', loopnr2: '8' }];
+    mem.planning = [werk('3', '2026-09-15', '14:00', '22:00'), werk('3', '2026-09-17', '05:00', '13:00')];
+    const advies = await los();
+    expect(advies.segmenten).toEqual([{ startTime: '06:00', endTime: '09:00' }, { startTime: '17:00', endTime: '22:30' }]);
+    expect(van(advies, 'Chauffeur A')).toMatchObject({ past: false, rustVoor: 8 * 60, rustNa: 6 * 60 + 30, redenen: ['maar 6u30 rust vóór de dienst van de dag erna'] });
+  });
+
+  it('hoofdletters, spaties en leestekens in het gevraagde dienstnummer maken geen verschil, en het antwoord noemt het nummer zoals het gevraagd is', async () => {
+    mem.services = [{ id: 'd1', serviceNumber: 'Lijn 10', startTime: '06:00', endTime: '14:00' }];
+    for (const code of ['Lijn 10', 'lijn-10', ' LIJN  10 ']) expect((await los(code)).tijdenOnbekend, code).toBe(false);
+    mem.planning = [werk('3', DAG), werk('4', DAG)];
+    expect(await los('lijn-10')).toMatchObject({ code: 'lijn-10', kandidaten: [], samenvatting: expect.stringContaining('Niemand is vrij op deze dag, dienst lijn-10 is alleen') });
+  });
+
+  it('alleen een chauffeur in dienst komt in aanmerking, het account Beheerder niet, met of zonder hoofdletter', async () => {
+    mem.users = [...usersVoor, account('5', 'Oud Account', { isActive: false }), account('6', 'Tom Techniek', { role: 'technieker' }), account('7', 'Beheerder'), account('8', 'Nieuw Account', { isActive: undefined }), account('9', 'beheerder')];
+    expect(namen(await los())).toEqual(['Chauffeur A', 'Chauffeur B', 'Nieuw Account']);
+  });
+
+  it('alleen goedgekeurd verlof telt, ook een ziekmelding, van de eerste tot en met de laatste dag', async () => {
+    const vrij = async (...velden: Parameters<typeof verlof>) => { mem.leave = [verlof(...velden)]; return namen(await los()).includes('Chauffeur A'); };
+    expect(await vrij('3', '2026-09-14', DAG)).toBe(false);
+    expect(await vrij('3', DAG, '2026-09-18')).toBe(false);
+    expect(await vrij('3', '2026-09-14', '2026-09-15')).toBe(true);
+    expect(await vrij('3', '2026-09-17', '2026-09-18')).toBe(true);
+    for (const status of ['pending', 'rejected']) expect(await vrij('3', DAG, DAG, status), status).toBe(true);
+    mem.leave = [{ ...verlof('3', DAG), type: 'ziekte' }];
+    expect(namen(await los())).toEqual(['Chauffeur B']);
+  });
+
+  it('een account, een dienst en een afwezigheid horen bij elkaar, of het nummer nu als tekst of als getal bewaard is', async () => {
+    mem.users = [...usersVoor, account('5', 'Chauffeur C', { id: 5 })];
+    mem.planning = [{ ...werk('3', DAG), driverId: 3 }, werk('5', '2026-09-15')];
+    mem.leave = [{ ...verlof('4', DAG), userId: 4 }];
+    const advies = await los();
+    expect(namen(advies)).toEqual(['Chauffeur C']);
+    expect(van(advies, 'Chauffeur C')).toMatchObject({ id: '5', dagenNaElkaar: 2 });
+  });
+
+  it('wie op het bord een andere dienst heeft, of een code waarbij overnemen niet mag, is niet vrij, ook als die pas overblijft nadat een geruilde dienst doorgegeven is', async () => {
+    mem.users = [...usersVoor, account('5', 'Chauffeur C')];
+    mem.planningCodes = [
+      { code: 'eek6', category: 'service', description: 'Schoolrit', countsAsShift: true },
+      { code: 'ziek', category: 'absence', description: 'Ziek', isDayOff: true },
+      { code: 'tk', category: 'absence', description: 'Tegenkeer', isDayOff: true },
+    ];
+    mem.dienstregelingen = [...mem.dienstregelingen, { id: 'dr-jan', naam: 'januari', geldigVanaf: '2027-01-01', opmerking: null, createdAt: '2026-06-01T00:00:00Z', createdBy: null }];
+    mem.services = [...mem.services, ...['14', '20'].map((serviceNumber) => ({ id: `j${serviceNumber}`, serviceNumber, startTime: '09:00', endTime: '17:00', dienstregelingId: 'dr-jan' }))];
+    const geeft = (requesterId: string, targetDriverId: string, shiftLine: string, uur: string, shiftDate = DAG) => ({ id: `g-${uur}`, shiftId: 'sh', requesterId, targetDriverId, shiftDate, shiftLine, status: 'approved', reason: '', swapType: 'overname', createdAt: '2026-08-20T08:00:00Z', decidedAt: `2026-09-01T${uur}:00:00Z` });
+    const vrij = async (bord: Record<string, string>, ruilen: any[] = [], date = DAG) => { mem.planningMatrix = [rij(date, '', bord)]; mem.swaps = ruilen; return namen(await los('10', date)); };
+    expect(await vrij({ 'Chauffeur A': 'ziek', 'Chauffeur B': 'tk' })).toEqual(['Chauffeur B', 'Chauffeur C']);
+    expect(await vrij({ 'Chauffeur A': 'EEK6' })).toEqual(['Chauffeur B', 'Chauffeur C']);
+    expect(await vrij({ 'Chauffeur A': 'EEK6' }, [geeft('3', '4', 'EEK6', '08')])).toEqual(['Chauffeur A', 'Chauffeur C']);
+    // A geeft dienst 14 aan B, B geeft ze door aan C en houdt de eigen schoolrit over.
+    expect(await vrij({ 'Chauffeur A': '14', 'Chauffeur B': 'EEK6' }, [geeft('3', '4', '14', '08'), geeft('4', '5', '14', '09')])).toEqual(['Chauffeur A']);
+    // Hetzelfde met dienst 20, die pas in januari bestaat.
+    const NIEUWJAAR = '2027-01-04';
+    expect(await vrij({ 'Chauffeur A': '14', 'Chauffeur B': '20' }, [geeft('3', '4', '14', '08', NIEUWJAAR), geeft('4', '5', '14', '09', NIEUWJAAR)], NIEUWJAAR)).toEqual(['Chauffeur A']);
+  });
+
+  it('telt per collega de overnames uit het jaar van de gevraagde dag, zodra ze goedgekeurd of voltooid zijn', async () => {
+    const overname = (id: number, targetDriverId: string, velden: Record<string, unknown> = {}) => ({ id: `o-${id}`, shiftId: 'sh', requesterId: '2', targetDriverId, status: 'approved', reason: '', swapType: 'overname', createdAt: '2026-12-20T08:00:00Z', decidedAt: '2027-01-02T08:00:00Z', ...velden });
+    mem.swaps = [
+      overname(1, '3'), overname(2, '3', { status: 'completed' }),
+      // Zonder beslismoment telt het moment van de aanvraag.
+      overname(3, '3', { decidedAt: undefined, createdAt: '2027-02-01T08:00:00Z' }), overname(4, '4', { decidedAt: undefined }),
+      // Een beslissing van vorig jaar, en een aanvraag die nog open staat.
+      overname(5, '4', { decidedAt: '2026-12-31T22:00:00Z', createdAt: '2027-01-01T08:00:00Z' }), overname(6, '4', { status: 'pending' }),
+      // Wie een dienst weggeeft neemt niets over, wie er een ruilt wel.
+      overname(7, '2', { requesterId: '4' }), overname(8, '4', { swapType: 'ruil', returnDate: '2027-01-09', returnCode: '12' }),
+    ] as any[];
+    const keren = async (date: string) => (await los('10', date)).kandidaten.map((k: any) => [k.name, k.keren]);
+    expect(await keren('2027-03-10')).toEqual([['Chauffeur A', 3], ['Chauffeur B', 1]]);
+    expect(await keren('2026-12-28')).toEqual([['Chauffeur A', 0], ['Chauffeur B', 2]]);
+  });
+
+  it('een collega met twee diensten op één dag heeft pas rust na de laatste, in welke volgorde ze ook bewaard zijn', async () => {
+    for (const planning of [[werk('3', '2026-09-15', '18:00', '23:30'), werk('3', '2026-09-15', '05:00', '08:00')], [werk('3', '2026-09-15', '05:00', '08:00'), werk('3', '2026-09-15', '18:00', '23:30')]]) {
+      mem.planning = planning as any[];
+      expect(van(await los(), 'Chauffeur A').rustVoor).toBe(6 * 60 + 30);
+    }
+  });
+
+  it('telt de werkdagen van de hele maand, van de eerste tot en met de laatste dag, en een reeks werkdagen loopt door over de maandgrens', async () => {
+    mem.planning = ['2026-08-31', '2026-09-01', '2026-09-30', '2026-10-01'].map((d) => werk('3', d));
+    expect(van(await los(), 'Chauffeur A').dagenDezeMaand).toBe(2);
+    // Vanaf 1 september loopt het venster zes dagen terug, tot in augustus: een reeks telt over de maandgrens heen.
+    mem.planning = dagen('2026-08-26', 6).map((d) => werk('3', d));
+    expect(van(await los('10', '2026-09-01'), 'Chauffeur A')).toMatchObject({ dagenNaElkaar: 7, dagenDezeMaand: 0, past: false });
+  });
+
+  it('een verzamelvraag zegt over elke dienst hetzelfde als het losse advies, ook als ze een ruimere periode laadt', async () => {
+    // A werkt van 20 augustus tot en met 15 september, het venster van DAG begint pas op 1 september. B heeft die dag verlof, dus de samenvatting gaat over de reeks van A.
+    mem.planning = dagen('2026-08-20', 27).map((d) => werk('3', d));
+    mem.leave = [verlof('4', DAG)];
+    const items = [{ date: DAG, code: '10' }, { date: '2026-08-10', code: '11' }, { date: '2026-09-28', code: '12' }, { date: '2026-10-05', code: '999' }];
+    const res = await samen(items);
+    expect(res.status).toBe(200);
+    for (const [i, item] of items.entries()) {
+      const advies = await los(item.code, item.date);
+      expect(res.json.items[i]).toEqual({ ...item, samenvatting: advies.samenvatting, passend: advies.kandidaten.filter((k: any) => k.past).map((k: any) => ({ id: k.id, name: k.name })) });
+    }
+    expect(res.json.items[0].samenvatting).toMatch(/^Dit past bij niemand .*Chauffeur A .*dagen na elkaar werken/);
+  });
+
+  it('een verzamelvraag noemt hoogstens drie namen, alleen van wie past', async () => {
+    mem.users = [...usersVoor, account('5', 'Chauffeur C'), account('6', 'Chauffeur D'), account('7', 'Chauffeur E', { section: 'Schoolvervoer' })];
+    const passend = async () => (await samen([{ date: DAG, code: '10' }])).json.items[0].passend;
+    expect(await passend()).toEqual([{ id: '3', name: 'Chauffeur A' }, { id: '4', name: 'Chauffeur B' }, { id: '5', name: 'Chauffeur C' }]);
+    mem.planning = ['3', '4', '5'].map((id) => werk(id, '2026-09-15', '15:00', '23:30'));
+    expect(await passend()).toEqual([{ id: '6', name: 'Chauffeur D' }]);
+  });
+
+  it('een verzamelvraag neemt veertig diensten aan en weigert er eenenveertig', async () => {
+    const items = Array.from({ length: 41 }, () => ({ date: DAG, code: '10' }));
+    expect((await samen(items.slice(1))).json.items).toHaveLength(40);
+    expect(await samen(items)).toMatchObject({ status: 400, json: { error: 'Maximaal 40 diensten per batch.' } });
+  });
+
+  it('een dag die niet bestaat, een lege code en een lege lijst: een 400 die zegt wat er ontbreekt, zonder iets te lezen', async () => {
+    const verloop = await volgBronnen();
+    const reden = { status: 400, json: { error: 'Geef een geldige datum (YYYY-MM-DD) en dienstcode mee.' } };
+    for (const vraag of ['date=2026-02-30&code=10', `date=${DAG}`, `date=${DAG}&code=%20`, 'code=10', '']) {
+      expect(await api('GET', `/api/coverage-advisor?${vraag}`, { token: 'tok-planner' }), vraag).toMatchObject(reden);
+    }
+    for (const items of [[], [{ date: '2026-02-30', code: '10' }], [{ date: DAG, code: ' ' }]]) {
+      expect(await samen(items), JSON.stringify(items)).toMatchObject({ status: 400, json: { error: 'Geef items mee als [{ date, code }].' } });
+    }
+    expect(verloop).toEqual([]);
+  });
+
+  it('één dienst die niet te berekenen is laat de rest van de verzamelvraag staan', async () => {
+    const laag = await opslag();
+    const gewoon = laag.getServiceSegments;
+    spionnen.push(vi.spyOn(laag, 'getServiceSegments').mockImplementation((...args: any[]) => { if (args[0].serviceNumber === '11') throw new Error('proef'); return gewoon(...args); }));
+    const res = await samen(['10', '11', '12'].map((code) => ({ date: DAG, code })));
+    expect(res.status).toBe(200);
+    expect(res.json.items[1]).toEqual({ date: DAG, code: '11', samenvatting: 'Advies kon niet berekend worden.', passend: [] });
+    for (const i of [0, 2]) expect(res.json.items[i].samenvatting).toContain('Ik zou Chauffeur A vragen');
+  });
+
+  it('in twee stappen: de rust, de reeks werkdagen, het verlof en de sectie tellen voor wie een dienst afstaat én voor wie ze overneemt', async () => {
+    const [GISTEREN, MORGEN] = ['2026-09-15', '2026-09-17'];
+    mem.services = [...mem.services, { id: 'laat', serviceNumber: '20', startTime: '16:00', endTime: '23:30' }];
+    const voorstel = async (code: string, planning: any[]) => { mem.planning = planning; return (await los(code)).kettingen.map((k: any) => `${k.vanNaam} geeft ${k.viaCode} aan ${k.naarNaam}`); };
+    const wel = ['Chauffeur A geeft 12 aan Chauffeur B'];
+    // A rijdt dienst 12 (08.00 tot 16.00 uur), B is vrij. Dienst 10 begint om 06.00 uur: te vroeg voor B na gisterenavond, dienst 12 niet.
+    const vroeg = [werk('3', DAG), werk('4', GISTEREN, '15:00', '23:30')];
+    expect(await voorstel('10', vroeg)).toEqual(wel);
+    expect(await voorstel('10', [...vroeg, werk('3', GISTEREN, '15:00', '23:00')]), 'A stopte gisteren te laat').toEqual([]);
+    expect(await voorstel('10', [werk('3', DAG), werk('4', GISTEREN, '16:00', '00:30')]), 'B stopte gisteren te laat voor dienst 12').toEqual([]);
+    // Dienst 20 eindigt om 23.30 uur: te laat voor B, die morgen vroeg begint, dienst 12 niet.
+    const laat = [werk('3', DAG), werk('4', MORGEN, '05:00', '13:00')];
+    expect(await voorstel('20', laat)).toEqual(wel);
+    expect(await voorstel('20', [...laat, werk('3', MORGEN, '06:00', '14:00')]), 'A begint morgen te vroeg').toEqual([]);
+    expect(await voorstel('20', [werk('3', DAG, '14:00', '22:30', '14'), werk('4', MORGEN, '05:00', '13:00')]), 'B begint morgen te vroeg na dienst 14').toEqual([]);
+    // Een zevende werkdag na elkaar, verlof of schoolvervoer: bij A of bij B.
+    expect(await voorstel('10', [...vroeg, ...dagen('2026-09-10', 6).map((d) => werk('3', d))]), 'zevende dag van A').toEqual([]);
+    expect(await voorstel('10', [...vroeg, ...dagen('2026-09-10', 5).map((d) => werk('4', d))]), 'zevende dag van B').toEqual([]);
+    for (const id of ['3', '4']) {
+      mem.leave = [verlof(id, DAG)];
+      expect(await voorstel('10', vroeg), `verlof van ${id}`).toEqual([]);
+      mem.leave = [];
+      mem.users = usersVoor.map((u) => (String(u.id) === id ? { ...u, section: 'Schoolvervoer' } : u));
+      expect(await voorstel('10', vroeg), `schoolvervoer van ${id}`).toEqual([]);
+      mem.users = usersVoor;
+    }
+    expect(await voorstel('10', vroeg)).toEqual(wel);
+    // B staat ziek op het bord, of rijdt zelf al.
+    mem.planningMatrix = [rij(DAG, '', { 'Chauffeur B': 'ziek' })];
+    expect(await voorstel('10', vroeg)).toEqual([]);
+    mem.planningMatrix = [];
+    expect(await voorstel('10', [werk('3', DAG), werk('4', DAG, '10:00', '18:00', '14')])).toEqual([]);
+    // Past er iemand rechtstreeks, dan komt er geen voorstel.
+    mem.users = [...usersVoor, account('5', 'Chauffeur C')];
+    expect(await voorstel('10', vroeg)).toEqual([]);
+  });
+
+  it('een voorstel in twee stappen noemt elk dienstnummer van die dag één keer, en een stip voor een dienst zonder nummer', async () => {
+    const voorstel = async (...rijen: any[]) => {
+      mem.planning = [werk('4', '2026-09-15', '15:00', '23:30'), ...rijen];
+      return (await los()).kettingen.map((k: any) => [k.viaCode, k.viaTijden]);
+    };
+    expect(await voorstel(werk('3', DAG, '15:41', '18:20', '4101'), werk('3', DAG, '08:12', '11:30', '4101'))).toEqual([['4101', '08:12–11:30 + 15:41–18:20']]);
+    expect(await voorstel(werk('3', DAG, '08:12', '11:30', '4101'), werk('3', DAG, '15:41', '18:20', '4103'))).toEqual([['4101/4103', '08:12–11:30 + 15:41–18:20']]);
+    expect(await voorstel(werk('3', DAG, '08:12', '11:30', null))).toEqual([['•', '08:12–11:30']]);
+  });
+
+  it('leest alles tegelijk en elke bron één keer, los en in een verzamelvraag: verlof vanaf het begin van het venster, de planning één keer per maand', async () => {
+    const verloop = await volgBronnen();
+    const vragen: Array<[() => Promise<unknown>, string[]]> = [
+      [() => los(), ['2026-09']],
+      [() => samen([{ date: DAG, code: '10' }, { date: '2026-09-17', code: '11' }]), ['2026-09']],
+      [() => samen([{ date: DAG, code: '10' }, { date: '2026-10-07', code: '11' }]), ['2026-09', '2026-10']],
+    ];
+    for (const [vraag, maanden] of vragen) {
+      verloop.length = 0;
+      mem.leaveFilters = []; mem.planningMaandFilters = []; mem.matrixMaandFilters = [];
+      await vraag();
+      const lezingen = [...BRONNEN, ...maanden.slice(1).map(() => 'getPlanningData')];
+      expect(verloop.slice(0, lezingen.length)).toEqual(lezingen.map((bron) => `begin ${bron}`));
+      expect(verloop.slice(lezingen.length).sort()).toEqual(lezingen.map((bron) => `einde ${bron}`).sort());
+      expect(mem.leaveFilters).toEqual([{ endOnOrAfter: '2026-09-01' }]);
+      expect(mem.planningMaandFilters).toEqual(maanden);
+      expect(mem.matrixMaandFilters).toEqual([null]);
+    }
+  });
+
+  it('een bron die niet te lezen is geeft een fout, nooit een half advies', async () => {
+    await los();
+    const laag = await opslag();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    spionnen.push(log);
+    for (const bron of BRONNEN) {
+      const spion = vi.spyOn(laag, bron).mockRejectedValue(new Error(`proef ${bron}`));
+      expect(await api('GET', `/api/coverage-advisor?date=${DAG}&code=10`, { token: 'tok-planner' }), bron).toMatchObject({ status: 500, json: { error: 'Kon het advies niet berekenen.' } });
+      expect(await samen([{ date: DAG, code: '10' }]), bron).toMatchObject({ status: 500, json: { error: 'Kon het batch-advies niet berekenen.' } });
+      spion.mockRestore();
+      expect(log.mock.calls.map((c) => String(c[1])).filter((r) => r.includes(`proef ${bron}`)), bron).toHaveLength(2);
+    }
+  });
+});
+
 describe('verbeterronde 22-08, voorstel, batch-advies en maandoverzicht', () => {
   it('GET /api/coverage-expectations/voorstel stelt lijsten voor uit de praktijk (staf-only)', async () => {
     mem.planningMatrix = [
