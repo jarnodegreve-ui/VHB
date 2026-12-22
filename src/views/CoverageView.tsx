@@ -127,10 +127,13 @@ function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat; actie
 let sleutelTeller = 0;
 const sleutel = () => ++sleutelTeller;
 
-/** Eén keuze uit de lijsten, los van een rij: onthoudt de rij, toont en kiest met de naam. */
+/** Eén keuze van de kalender-voorzet: naam, zetter en de keuze zelf. Ze volgt
+ *  haar lijst; is die weg, dan telt de naam waarop ze gekozen was. Zo houden de
+ *  feestdagen een lijst die verwijderd en opnieuw gemaakt is. */
 const useLijstKeuze = (lijsten: Parameters<typeof naamVanKeuze>[1]) => {
-  const [keuze, setKeuze] = useState<LijstKeuze>('');
-  return [naamVanKeuze(keuze, lijsten), (naam: string) => setKeuze(kiesOpNaam(naam, lijsten))] as const;
+  const [[rij, naam], setKeuze] = useState<[LijstKeuze, string]>(['', '']);
+  const keuze = lijsten.some((d) => d._k === rij) ? rij : kiesOpNaam(naam, lijsten);
+  return [naamVanKeuze(keuze, lijsten), (n: string) => setKeuze([kiesOpNaam(n, lijsten), n]), keuze] as const;
 };
 
 /** Maand in de URL (`/openstaande-diensten/2026-10`) — spiegel van `viewMonth`;
@@ -494,8 +497,8 @@ export function CoverageView() {
     const weg = dayTypes[i]?._k;
     setDayTypes((prev) => prev.filter((_, idx) => idx !== i));
     setOpenDayTypes((prev) => new Set(Array.from(prev).filter((x) => x !== i).map((x) => (x > i ? x - 1 : x))));
-    // Haar dagen (weekdagen, periodes, kalender-voorzet) zijn nu vanzelf leeg
-    // (`naamVanKeuze`); haar uitzonderingen gaan mee weg.
+    // Haar dagen (weekdagen, periodes) zijn nu vanzelf leeg (`naamVanKeuze`);
+    // haar uitzonderingen gaan mee weg.
     setUitzonderingKeuzes((prev) => prev.filter((o) => o.dayType !== weg));
   };
 
@@ -521,10 +524,10 @@ export function CoverageView() {
   // Zonder dit tikte de planner elke vakantie en feestdag handmatig in als
   // uitzondering — één vergeten krokusvakantie = wéér fantoomgaten. De
   // dag-type-koppeling is instelbaar; standaard fuzzy op de bestaande namen.
-  const [kalFeest, setKalFeest] = useLijstKeuze(dayTypes);
-  const [kalMaDiWo, setKalMaDiWo] = useLijstKeuze(dayTypes);
-  const [kalDo, setKalDo] = useLijstKeuze(dayTypes);
-  const [kalVr, setKalVr] = useLijstKeuze(dayTypes);
+  const [kalFeest, setKalFeest, feestLijst] = useLijstKeuze(dayTypes);
+  const [kalMaDiWo, setKalMaDiWo, maDiWoLijst] = useLijstKeuze(dayTypes);
+  const [kalDo, setKalDo, doLijst] = useLijstKeuze(dayTypes);
+  const [kalVr, setKalVr, vrLijst] = useLijstKeuze(dayTypes);
   // Standaard dicht, zoals de dag-type-kaarten (#385): het Instellen-paneel
   // moet scanbaar blijven — dit is een af-en-toe-actie, geen dagelijks werk.
   const [kalenderOpen, setKalenderOpen] = useState(false);
@@ -535,10 +538,10 @@ export function CoverageView() {
     if (!config) return;
     const namen = (config.dayTypes || []).map((d) => d.name);
     const vind = (test: (n: string) => boolean) => namen.find((n) => test(n.toLowerCase())) ?? '';
-    if (!kalFeest) setKalFeest(vind((n) => n.includes('zondag')));
-    if (!kalMaDiWo) setKalMaDiWo(vind((n) => n.includes('ma/di/wo')));
-    if (!kalDo) setKalDo(vind((n) => n.includes('vakantie') && n.includes('donderdag')));
-    if (!kalVr) setKalVr(vind((n) => n.includes('vakantie') && n.includes('vrijdag')));
+    setKalFeest(kalFeest || vind((n) => n.includes('zondag')));
+    setKalMaDiWo(kalMaDiWo || vind((n) => n.includes('ma/di/wo')));
+    setKalDo(kalDo || vind((n) => n.includes('vakantie') && n.includes('donderdag')));
+    setKalVr(kalVr || vind((n) => n.includes('vakantie') && n.includes('vrijdag')));
   }, [config]);
   const voegKalenderToe = () => {
     // Lokale kalenderdag, niet de UTC-dag: tussen 00:00 en 02:00 was
@@ -546,9 +549,9 @@ export function CoverageView() {
     // terwijl de lijst eronder hem al als verlopen toonde (controle-ronde
     // 27-08, bevinding 27). Zelfde bron als overrideVandaag hieronder.
     const vandaag = isoDate(new Date());
-    const { uitzonderingen, overgeslagen } = bouwKalenderUitzonderingen({
-      feestdagType: kalFeest || undefined,
-      vakantieTypes: { maDiWo: kalMaDiWo || undefined, donderdag: kalDo || undefined, vrijdag: kalVr || undefined },
+    const { uitzonderingen, overgeslagen } = bouwKalenderUitzonderingen<LijstKeuze>({
+      feestdagType: feestLijst,
+      vakantieTypes: { maDiWo: maDiWoLijst, donderdag: doLijst, vrijdag: vrLijst },
       bestaande: overrides,
       vanafDatum: vandaag,
     });
@@ -557,7 +560,7 @@ export function CoverageView() {
       return;
     }
     setKalFout('');
-    setUitzonderingKeuzes((prev) => [...prev, ...uitzonderingen.map((u) => ({ ...u, _k: sleutel(), dayType: kiesOpNaam(u.dayType, dayTypes) }))]);
+    setUitzonderingKeuzes((prev) => [...prev, ...uitzonderingen.map((u) => ({ ...u, _k: sleutel() }))]);
     notify(`${uitzonderingen.length} uitzondering${uitzonderingen.length === 1 ? '' : 'en'} voorgezet${overgeslagen > 0 ? ` (${overgeslagen} al gedekt)` : ''}, controleer de lijst en sla op.`, 'success');
   };
 

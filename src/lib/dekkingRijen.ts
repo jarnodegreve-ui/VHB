@@ -57,8 +57,9 @@ export function uitzonderingStatus(rij: { from: string; to: string; dayType: str
  * naam (22-12). Met de naam als verwijzing volgde een nieuwe naam niet in de
  * periodes (Opslaan maakte die dagen dan stil leeg), en wie onderweg de naam
  * van een andere lijst typte nam haar dagen over. Een verwijderde rij laat zo
- * een lege keuze achter. Een tekst staat er alleen waar geen rij bij hoort: ''
- * is niets gekozen, anders een bewaarde naam waar geen lijst bij bestaat.
+ * een lege keuze achter; alleen de voorzet, die niets bewaart, valt dan terug
+ * op de naam (`useLijstKeuze`). Een tekst staat er alleen waar geen rij bij
+ * hoort: '' is niets gekozen, anders een bewaarde naam zonder lijst.
  */
 export type LijstKeuze = number | string;
 type Lijst = { _k: number; name: string };
