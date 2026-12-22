@@ -95,8 +95,7 @@ export function berekenCoverageAdviesUitBron(bron: AdviesBron, date: string, cod
       if (l?.status === "approved" && String(l.startDate) <= date && date <= String(l.endDate)) verlofOpDag.add(String(l.userId));
     }
 
-    // Eerlijkheidsteller: hoe vaak nam iemand dit jaar al een dienst over —
-    // zelfde telling als overnameTellingDitJaar (src/lib/vervangers.ts),
+    // Eerlijkheidsteller: hoe vaak nam iemand dit jaar al een dienst over,
     // met het jaar van de gevraagde dag als peiljaar.
     const jaar = date.slice(0, 4);
     const keren = new Map<string, number>();
