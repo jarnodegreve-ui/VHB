@@ -6,7 +6,6 @@ const INGANG = 'api/index.ts';
 // uit die route verdwijnt, zodat de verbinding niet stilletjes terugkomt.
 const BESTAAND = [
   'api/_lib/cronRoutes.ts -> api/_lib/coverageRoutes.ts',
-  'api/_lib/rapporten/ruilPlanningLaders.ts -> api/_lib/coverageRoutes.ts',
   'api/_lib/cronRoutes.ts -> api/_lib/ocpi.ts',
 ];
 

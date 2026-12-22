@@ -37,7 +37,7 @@ import { weekdagVan } from './dekkingDagtype.js';
  * **De cellen zijn de ruwe matrixcellen van de dag, ook die van afwezigen**:
  * een zieke chauffeur verandert de soort dag niet. Welke diensten open staan
  * rekent de dekking daarna zelf, zonder de cellen van afwezigen
- * (`berekenDekking` in api/_lib/coverageRoutes.ts); haal die twee niet door
+ * (`berekenDekking` in api/_lib/dekkingsGaten.ts); haal die twee niet door
  * elkaar.
  *
  * Verworpen (nagerekend op 215 dagen, 14-12): "een lijst die exact past wint
