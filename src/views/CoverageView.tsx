@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { metRetry } from '../lib/lazyRetry';
 import { isOnlineNu } from '../lib/useOnline';
 import type { InstellenActies, InstellenStaat } from '../components/dekking/InstellenPaneel';
+import { DagType } from '../components/dekking/DagType';
 import { useVeldfouten, useVerlaatWaarschuwing, useVuil } from '../lib/formulier';
 import { focusEersteFout } from '../components/Formulier';
 import { kiesOpNaam, naamVanKeuze, onvolledigeRijen, rijSleutel, volgNieuweLijst, type LijstKeuze } from '../lib/dekkingRijen';
@@ -40,7 +41,7 @@ import {
   type CoverageOverride,
   type DayGap,
 } from '../lib/coverage';
-import { isUitDienstReden, normalizeCode, type DayTypeBron, type VerwachtingAfwijking, type VerwachtingVoorstel } from '../../shared/coverageGaps';
+import { isUitDienstReden, normalizeCode, type VerwachtingAfwijking, type VerwachtingVoorstel } from '../../shared/coverageGaps';
 import { VerwachtingAfwijkingLijst } from '../components/planningSignalen';
 import { bouwKalenderUitzonderingen } from '../lib/schoolkalender';
 import { useRecordParam, useRouteParam } from '../app/router';
@@ -800,69 +801,17 @@ export function CoverageView() {
     </Zijvak>
   );
 
-  /** Uitleg bij het dag-type van een dag: waar komt het vandaan? */
-  const bronUitleg = (bron?: DayTypeBron): string | undefined => {
-    if (!bron) return undefined;
-    // Dekking op De Lijn-codes (11-10): een code in kolom B of de dagtypekalender
-    // bevestigt de keuze van de dekkingskalender (`code`), of koos zelf een
-    // lijst van dezelfde periode (soort 'dagtype').
-    const bevestiging = 'code' in bron && bron.code
-      ? ` De Lijn-dagtype ${bron.code} uit de planning geeft dezelfde periode.`
-      : 'zonderLijst' in bron && bron.zonderLijst
-        ? ` De Lijn-dagtype ${bron.zonderLijst.code} (${bron.zonderLijst.label.toLowerCase()}) uit de planning heeft in de dekking geen lijst, dus geldt de dekkingskalender.`
-        : 'anders' in bron && bron.anders
-          ? ` De Lijn-dagtype ${bron.anders.code} (${bron.anders.label.toLowerCase()}) uit de planning zegt een andere soort dag, de uitzondering gaat voor.`
-          : '';
-    switch (bron.soort) {
-      case 'excel': return 'Dag-type komt uit de Excel-import (kolom B) en gaat vóór alle instellingen.';
-      case 'uitzondering': return `Via de uitzondering ${formatDatumDMJ(bron.from)} t/m ${formatDatumDMJ(bron.to)} (Instellen → Uitzonderingen).${bevestiging}`;
-      case 'periode': return `Via de weekdagperiode vanaf ${formatDatumDMJ(bron.vanaf)} (Instellen → Standaard per weekdag).${bevestiging}`;
-      case 'basis': return `Via de basis-weekdagtoewijzing (Instellen → Standaard per weekdag).${bevestiging}`;
-      case 'dagtype': return `Via De Lijn-dagtype ${bron.code} (${bron.label.toLowerCase()}) uit de planning: de lijst “${bron.naam}” van dezelfde periode, want de dekkingskalender gaf een andere.`;
-      default: return undefined;
-    }
-  };
-
   // Bouwstenen van één dag, gedeeld door de tabel (desktop) en de lijst
   // (telefoon), zodat beide precies hetzelfde tonen en doen.
 
-  /** Dag-type als badge; met een bekende herkomst klapt een tik de uitleg open.
-   *  De opmerking van de herkenning (shared/dekkingHerkenning.ts) staat er
-   *  altijd bij, zonder tik: een andere lijst dan voorspeld is nooit stil. Bij
-   *  een herkende lijst valt de uitleg weg, want de herkomst beschrijft dan de
-   *  voorspelde lijst en niet de lijst op de badge. */
-  const dagTypeVan = (d: DayGap) => {
-    const uitleg = d.opmerking?.soort === 'herkend' ? undefined : bronUitleg(d.bron);
-    const tekst = 'max-w-[15rem] text-xs font-medium leading-snug text-slate-500';
-    const badge = <Badge tone="slate" className={cn('capitalize', d.dayType && 'text-slate-800')}>{d.dayType || '—'}</Badge>;
-    return (
-      <>
-        {uitleg ? (
-          <>
-            {/* Herkomst van het dag-type ("waarom is dit di/vrij?"):
-                tik/klik op de badge klapt de uitleg inline uit, een
-                title alleen zou op touch onzichtbaar zijn. -m-2/p-2 =
-                hit-slop zodat het doel raakbaar blijft zonder de rij
-                te laten groeien. */}
-            {/* rauw: badge-als-knop met hit-slop (-m-2/p-2), geen knopvorm */}
-            <button
-              type="button"
-              onClick={() => setBronOpenDate((cur) => (cur === d.date ? null : d.date))}
-              aria-expanded={bronOpenDate === d.date}
-              aria-label={`Waarom is ${dayLabel(d.date)} een ${d.dayType || 'dag zonder type'}?`}
-              title={uitleg}
-              className="ios-pressable -m-2 rounded-xl p-2 text-left"
-            >
-              {/* Typedag = informatie, geen status: neutrale chip, geen goud (tranche 3B, 23-09). */}
-              {badge}
-            </button>
-            {bronOpenDate === d.date && <p className={cn('mt-1.5', tekst)}>{uitleg}</p>}
-          </>
-        ) : badge}
-        {d.opmerking && <p className={cn('mt-1.5', tekst)}>{d.opmerking.tekst}</p>}
-      </>
-    );
-  };
+  /** Het dag-type met zijn uitleg: één dag tegelijk staat open. */
+  const dagTypeVan = (d: DayGap) => (
+    <DagType
+      dag={d}
+      open={bronOpenDate === d.date}
+      onToggle={() => setBronOpenDate((cur) => (cur === d.date ? null : d.date))}
+    />
+  );
 
   /** Gedekt = stille chip; een gat blijft rood (afwerking 04-09, nr. 6). */
   const dekkingVan = (d: DayGap) => {
