@@ -1167,18 +1167,18 @@ describe('Dienstruil: de lijst van Mijn verzoeken', () => {
     expect(server.gevraagd).toEqual(['/api/swaps/archief?vanaf=0&aantal=10', '/api/swaps/archief?vanaf=10&aantal=10']);
   });
 
-  it('konden de ruilen zelf niet laden, dan gaat die fout voor, ook boven rijen; mislukt pas een latere verversing, dan blijft de lijst staan', async () => {
+  it.each([['chauffeur', CHAUFFEUR], ['planner', PLANNER], ['beheerder', ADMIN]])('%s: konden de ruilen zelf niet laden, dan gaat die fout voor, ook boven rijen; mislukt pas een latere verversing, dan blijft de lijst staan', async (_rol, kijker) => {
     const herlaadCollectie = vi.fn().mockResolvedValue(undefined);
     appData.waarde = { collectieStaat: { swaps: { geslaagd: false, mislukt: true } }, herlaadCollectie };
     archief([]);
-    const { ververs } = await scherm(CHAUFFEUR, eigen(1));
+    const { ververs } = await scherm(kijker, eigen(1, kijker));
     expect(within(kolom()).getByRole('alert').textContent).toContain('De dienstruilen konden niet laden.');
     expect(staat()).toBe(within(kolom()).getByRole('alert').textContent);
     await klik(knop(OPNIEUW));
     expect(herlaadCollectie.mock.calls).toEqual([['swaps']]);
     for (const mislukt of [false, true]) {
       appData.waarde = { collectieStaat: { swaps: { geslaagd: true, mislukt } }, herlaadCollectie };
-      await ververs(eigen(1));
+      await ververs(eigen(1, kijker));
       expect(diensten()).toEqual(['5001']);
       expect(screen.queryByRole('alert')).toBeNull();
     }
