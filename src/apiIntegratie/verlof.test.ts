@@ -996,6 +996,62 @@ describe('verlof: twee beslissers op hetzelfde moment (05-11)', () => {
   });
 });
 
+// Alleen het versienummer verraadt een oude lijst (23-12), zoals bij het wissen van
+// dienstruilen. Daarom haalt de app voor planner en admin de lijst en haar nummer
+// uit één antwoord: `saveLeave` met een opdracht (src/lib/verlofOpdracht.ts), met de
+// helft van de app in src/app/data/verlofLijst.test.tsx.
+describe('verlof: de hele lijst van staf (23-12)', () => {
+  const stand = () => mem.leave.map((l: any) => `${l.id}:${l.status}`);
+  const nummer = (antwoord: { headers: Headers }) => ({ 'x-collection-revision': antwoord.headers.get('x-collection-revision')! });
+  const lees = () => api('GET', '/api/leave', { token: 'tok-planner' });
+  /** Verlof vastleggen: de lijst met één aanvraag erbij. */
+  const legVast = (lijst: any[], opties: { headers?: Record<string, string>; revisie?: null }) => api('POST', '/api/leave', {
+    token: 'tok-planner', body: [...lijst, { id: 'l-plan', userId: '3', startDate: '2027-11-08', endDate: '2027-11-09', type: 'betaald_verlof', status: 'approved', comment: '' }], ...opties,
+  });
+  const INTUSSEN = ['l-a1:pending', 'l-a2:approved', 'l-b1:approved', 'l-nieuw:pending', 'l-ziek:approved'];
+  let scherm: Awaited<ReturnType<typeof lees>>;
+  beforeEach(async () => {
+    scherm = await lees();
+    // Terwijl het scherm openstaat keurt een collega goed, komt er een aanvraag bij en meldt een collega iemand ziek.
+    mem.leave.find((l: any) => l.id === 'l-b1')!.status = 'approved';
+    mem.leave.push(
+      { id: 'l-nieuw', userId: '4', startDate: '2026-09-01', endDate: '2026-09-02', type: 'betaald_verlof', status: 'pending', createdAt: '2026-06-12T07:59:00Z' },
+      { id: 'l-ziek', userId: '4', startDate: '2026-06-12', endDate: '2026-06-14', type: 'ziekte', status: 'approved', createdAt: '2026-06-12T08:00:00Z' },
+    );
+    expect(stand()).toEqual(INTUSSEN);
+  });
+
+  it('lijst en nummer uit één antwoord: alleen de eigen wijziging', async () => {
+    const vers = await lees();
+    expect((await legVast(vers.json, { headers: nummer(vers) })).status).toBe(200);
+    expect(stand()).toEqual([...INTUSSEN, 'l-plan:approved']);
+  });
+
+  it.each([
+    ['met haar eigen nummer', () => ({ headers: nummer(scherm) }), [409, 'revision']],
+    ['zonder nummer', () => ({ revisie: null }), [428, 'revision-missing']],
+  ] as const)('de oude lijst %s: geweigerd, en er verandert niets', async (_hoe, opties, uitkomst) => {
+    const res = await legVast(scherm.json, opties());
+    expect([res.status, res.json.conflict]).toEqual(uitkomst);
+    expect(stand()).toEqual(INTUSSEN);
+  });
+
+  // Deze twee wil niemand: ze leggen vast waarom de app een oude lijst nooit met
+  // een jonger nummer mag versturen. De server kan het niet zien.
+  it('de oude lijst met het nummer van een verversing: een aanvraag en een ziekmelding weg, een goedkeuring terug naar af', async () => {
+    expect((await legVast(scherm.json, { headers: nummer(await lees()) })).status).toBe(200);
+    expect(stand()).toEqual(['l-a1:pending', 'l-a2:approved', 'l-b1:pending', 'l-plan:approved']);
+  });
+
+  it('ook met het nummer van een eigen beslissing: dat gaat over de volle lijst, het scherm werkt alleen die ene aanvraag bij', async () => {
+    const af = await api('PATCH', '/api/leave/l-a1', { token: 'tok-planner', body: { status: 'approved', ifStatus: 'pending' } });
+    expect(af.status).toBe(200);
+    const bijgewerkt = scherm.json.map((l: any) => (l.id === 'l-a1' ? { ...l, ...af.json.leave } : l));
+    expect((await legVast(bijgewerkt, { headers: nummer(af) })).status).toBe(200);
+    expect(stand()).toEqual(['l-a1:approved', 'l-a2:approved', 'l-b1:pending', 'l-plan:approved']);
+  });
+});
+
 describe('verlof: toelichting begrensd en createdAt van de server (05-11)', () => {
   const eigen = () => mem.leave.filter((l: any) => l.userId === '3');
   const aanvraag = (over: Record<string, unknown> = {}) => ({ id: 'l-nieuw', userId: '3', startDate: '2027-12-20', endDate: '2027-12-21', type: 'betaald_verlof', status: 'pending', comment: '', createdAt: '2000-01-01T00:00:00Z', ...over });

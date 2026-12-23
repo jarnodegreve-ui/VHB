@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LeaveRequest } from '../../types';
-import { apiFetch, apiJson } from '../../lib/api';
+import type { VerlofOpdracht } from '../../lib/verlofOpdracht';
+import { apiFetch, apiJson, apiLijst } from '../../lib/api';
 import { stelExtraFeestdagenIn } from '../../lib/leaveBalance';
 // Zod-vrij (shared/feestdagen.ts): deze hook zit in de startbundel.
 import { parseExtraFeestdagenLos, type ExtraFeestdag } from '../../../shared/feestdagen';
@@ -92,7 +93,15 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
     }
   };
 
-  const saveLeave = async (newLeave: LeaveRequest[]): Promise<boolean> => {
+  /** Bewaart de lijst. Planner en admin geven een opdracht
+   *  (src/lib/verlofOpdracht.ts): die krijgt de lijst zoals de server ze nu
+   *  geeft, en het resultaat vertrekt met het nummer van datzelfde antwoord
+   *  (23-12-2026, zoals wissen in ruil.ts). De lijst van het scherm kan ouder
+   *  zijn dan het nummer hier: het antwoord op een eigen beslissing of opslag
+   *  draagt het nummer van de volle lijst, en "Ongedaan maken" kende na het
+   *  verlaten van het scherm alleen de lijst van toen. Zo verdween een aanvraag
+   *  of ziekmelding van een ander mee, of viel een goedkeuring terug. */
+  const saveLeave = async (newLeave: LeaveRequest[] | VerlofOpdracht): Promise<boolean> => {
     if (!ctx.guardCollectionLoaded('leave', 'De verlofaanvragen zijn')) return false;
     const k = kruising.current!;
     const isActueel = () => kruising.current === k;
@@ -102,13 +111,27 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
       await fetchLeave();
       return false;
     };
+    const intussenGewijzigd = () => verversVoorOpnieuw('De verlofaanvragen zijn intussen door iemand anders gewijzigd, ik ververs ze, probeer je wijziging opnieuw.');
     // Een actie uit de vorige render kan nog haar samengestelde lijst hebben
     // terwijl een verse lezing de interne revisie al heeft vervangen.
-    if (k.samengesteld || collectie.samengesteld) return verversVoorOpnieuw('De verlofaanvragen worden ververst. Probeer je wijziging opnieuw.');
+    if (typeof newLeave !== 'function' && (k.samengesteld || collectie.samengesteld)) return verversVoorOpnieuw('De verlofaanvragen worden ververst. Probeer je wijziging opnieuw.');
     try {
+      let headers = ctx.revisionHeader('leave');
+      let vorigeLijst = leaveRequests;
+      if (typeof newLeave === 'function') {
+        const vers = await apiLijst<LeaveRequest[]>('/api/leave');
+        if (!isActueel()) return false;
+        // Zonder bereik geeft de service worker zijn oude lijst: geen lijst van nu.
+        if (antwoordUitCache(vers.response)) throw new TypeError('Failed to fetch');
+        const nieuweLijst = newLeave(vers.data);
+        if (!nieuweLijst) return intussenGewijzigd();
+        newLeave = nieuweLijst;
+        vorigeLijst = vers.data;
+        headers = { 'x-collection-revision': vers.response.headers.get('x-collection-revision') ?? '' };
+      }
       const response = await apiFetch('/api/leave', {
         method: 'POST',
-        headers: ctx.revisionHeader('leave'),
+        headers,
         body: JSON.stringify(newLeave),
       });
       if (!isActueel()) return false;
@@ -120,12 +143,12 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
         void refreshCoverageGaps();
         // Logboek stil op de achtergrond: de overlay wacht er niet op.
         if (currentUser?.role === 'admin') void fetchActivityLog();
-        const isNewRequest = newLeave.some((r) => !leaveRequests.some((p) => p.id === r.id));
+        const isNewRequest = newLeave.some((r) => !vorigeLijst.some((p) => p.id === r.id));
         // Ziekte is geen verlof (Jarno 06-10): raakt de wijziging alleen
         // ziekmeldingen (einddatum bijstellen of intrekken in Beheer ›
         // Ziekte), dan zegt de toast dat ook.
         const gewijzigd = newLeave.filter((r) => {
-          const vorige = leaveRequests.find((p) => p.id === r.id);
+          const vorige = vorigeLijst.find((p) => p.id === r.id);
           return !vorige || vorige.status !== r.status || vorige.startDate !== r.startDate || vorige.endDate !== r.endDate;
         });
         const alleenZiekte = gewijzigd.length > 0 && gewijzigd.every((r) => r.type === 'ziekte');
@@ -137,9 +160,7 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
       // Zelfde onderscheid als bij de dienstruilen (ruil.ts): alleen een echt
       // revisieconflict ververst en vraagt opnieuw; een 409 met een reden
       // ("al afgehandeld") toont die reden.
-      if (isRevisieConflict(response.status, err)) {
-        return verversVoorOpnieuw('De verlofaanvragen zijn intussen door iemand anders gewijzigd, ik ververs ze, probeer je wijziging opnieuw.');
-      }
+      if (isRevisieConflict(response.status, err)) return intussenGewijzigd();
       laatSchrijffout('Opslaan van verlofaanvragen', { status: response.status, message: err.details || err.error }, toonSchrijffout);
       return false;
     } catch (error) {
