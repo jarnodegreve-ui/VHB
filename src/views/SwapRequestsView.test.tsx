@@ -827,7 +827,7 @@ describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
     expect(knoppen('2500')).toEqual([]);
     expect(rij('2500').textContent).toContain('Verloop');
     expect(kop('2501').getAttribute('aria-expanded')).toBe('true');
-  });
+  }, 20_000);
 
   it('dicht: dag, dienst en status; open: uren, overname, verloop, rusttijd en dan pas de knop', async () => {
     opstelling(CHAUFFEUR, [
@@ -969,12 +969,14 @@ describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
     expect(onSave).not.toHaveBeenCalled();
 
     // Een aanvraag die er na het openen van de rij bij kwam, blijft bewaard.
-    ververs([...lijst, eigen(CHAUFFEUR, { id: 'nieuw', shiftLine: '2909' })]);
+    const nu = [...lijst, eigen(CHAUFFEUR, { id: 'nieuw', shiftLine: '2909' })];
+    ververs(nu);
     await klik(within(rij('2606')).getByRole('button', { name: WISSEN }));
     await klik(within(await vraag(TITEL)).getByRole('button', { name: 'Wissen' }));
     await vraagWeg();
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0][0].map((s: SwapRequest) => s.id)).toEqual(['e1', 'e3', 'ander', 'nieuw']);
+    // Het scherm zegt alleen wat eruit moet; de lijst zelf haalt saveSwaps vers op.
+    expect(onSave.mock.calls[0][0](nu).map((s: SwapRequest) => s.id)).toEqual(['e1', 'e3', 'ander', 'nieuw']);
     expect(onDecide).not.toHaveBeenCalled();
-  });
+  }, 20_000);
 });

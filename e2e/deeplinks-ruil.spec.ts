@@ -1516,4 +1516,69 @@ test.describe('Mijn verzoeken: intrekken en wissen in de rij zelf', () => {
     expect(schrijf).toEqual([{ methode: 'POST', pad: '/api/swaps', body: [ander] }]);
     await expect(page.getByRole('list', { name: 'Mijn verzoeken' })).toHaveCount(0);
   });
+
+  // Wissen bewaart de hele lijst en de server haalt weg wat erin ontbreekt.
+  // Alleen het versienummer verraadt een oude lijst (23-12). Deze server geeft
+  // dat nummer mee zoals de echte, ook bij een beslissing over één ruil.
+  const nummerServer = async (page: Page, status: string) => {
+    const server = {
+      nummer: 1,
+      ruilen: [teBeoordelen({ requesterId: ADMIN.id, status }), teBeoordelen({ id: 'rr2', shiftLine: '2606', status: 'pending' })],
+      stand: () => server.ruilen.map((r) => `${r.id}:${r.status}`),
+      /** Een collega gaat akkoord en er komt een aanvraag bij. */
+      intussen: () => {
+        server.ruilen = [server.ruilen[0], { ...server.ruilen[1], status: 'accepted' }, teBeoordelen({ id: 'rr3', shiftLine: '2707', status: 'pending' })];
+        server.nummer += 1;
+      },
+    };
+    await page.route(/\/api\/swaps(\/rr1)?$/, async (route) => {
+      const request = route.request();
+      const antwoord = (json: unknown, code = 200) => route.fulfill({ status: code, json, headers: { 'x-collection-revision': `v${server.nummer}` } });
+      if (request.method() === 'GET') return antwoord(server.ruilen);
+      if (request.method() === 'POST' && request.headers()['x-collection-revision'] !== `v${server.nummer}`) return antwoord({ error: 'Gewijzigd door iemand anders', conflict: 'revision' }, 409);
+      const body = request.postDataJSON();
+      server.ruilen = request.method() === 'POST' ? body : server.ruilen.map((r) => (r.id === 'rr1' ? { ...r, status: body.status } : r));
+      server.nummer += 1;
+      return antwoord({ success: true, swap: server.ruilen[0] });
+    });
+    return server;
+  };
+  const wis = async (page: Page, knop: Locator, tussendoor = async () => {}) => {
+    await knop.click();
+    const bevestig = vraagVan(page, 'Wissel uit de geschiedenis wissen').getByRole('button', { name: 'Wissen', exact: true });
+    await expect(bevestig).toBeVisible();
+    await tussendoor();
+    await bevestig.click();
+    await expect(page.getByText('Dienstruil bijgewerkt.')).toBeVisible();
+  };
+
+  test('staf: ververst de lijst terwijl de vraag openstaat, dan gaat alleen die ene ruil weg', async ({ page }) => {
+    await seed(page, { user: ADMIN });
+    const server = await nummerServer(page, 'cancelled');
+    await page.goto('/dienstruil');
+    // Onder Afgehandeld staat de knop zonder dat iemand de rij openklapt.
+    await wis(page, page.getByRole('button', { name: 'Uit geschiedenis wissen', exact: true }).last(), async () => {
+      server.intussen();
+      // Even geen bereik: daarna haalt de app alles opnieuw op.
+      await page.evaluate(() => { for (const soort of ['offline', 'online']) window.dispatchEvent(new Event(soort)); });
+      await expect(page.getByText(/Dienst 2707/).first(), 'het scherm kent de nieuwe aanvraag').toBeAttached();
+    });
+    expect(server.stand()).toEqual(['rr2:accepted', 'rr3:pending']);
+  });
+
+  test('staf: intrekken en meteen wissen, terwijl het scherm een nieuwe aanvraag nog niet kent: die blijft', async ({ page }) => {
+    await seed(page, { user: ADMIN });
+    const server = await nummerServer(page, 'accepted');
+    await page.goto('/dienstruil');
+    await kopVan(page).click();
+    server.intussen();
+    const intrekken = knopIn(page, 'Aanvraag intrekken');
+    await uitgeklapt(intrekken);
+    await intrekken.click();
+    await vraagVan(page, 'Aanvraag intrekken').getByRole('button', { name: 'Intrekken', exact: true }).click();
+    await expect(page.getByText(/Dienst 2707/), 'het scherm weet nog van niets').toHaveCount(0);
+    await wis(page, knopIn(page, 'Uit geschiedenis wissen'));
+    expect(server.stand()).toEqual(['rr2:accepted', 'rr3:pending']);
+    await expect(page.getByText(/Dienst 2707/).first()).toBeAttached();
+  });
 });

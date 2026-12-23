@@ -35,15 +35,29 @@ export function useRuilData(ctx: DataCtx) {
     }
   };
 
-  const saveSwaps = async (newSwaps: SwapRequest[]): Promise<boolean> => {
+  /** Bewaart de lijst. Een functie krijgt de lijst zoals de server ze nu geeft,
+   *  en het resultaat vertrekt met het nummer van datzelfde antwoord (wissen,
+   *  23-12-2026). De server verwijdert namelijk wat in de lijst ontbreekt, en
+   *  alleen dat nummer verraadt een oude lijst. De lijst van het scherm kan
+   *  ouder zijn dan het nummer hier: een bevestiging bewaart ze van bij het
+   *  openen, en het antwoord op een eigen beslissing draagt het nummer van de
+   *  volle lijst terwijl het scherm maar één ruil bijwerkt. Dan verdween een
+   *  nieuwe aanvraag mee en viel een akkoord van een collega terug. */
+  const saveSwaps = async (newSwaps: SwapRequest[] | ((vers: SwapRequest[]) => SwapRequest[])): Promise<boolean> => {
     if (!ctx.guardCollectionLoaded('swaps', 'De dienstruilen zijn')) return false;
     // Nieuw verzoek vs. wijziging: andere boodschap, zodat de aanvrager weet
     // dat de collega eerst moet accepteren (anders lijkt de ruil al rond).
-    const isNewRequest = newSwaps.length > swaps.length;
+    const isNewRequest = typeof newSwaps !== 'function' && newSwaps.length > swaps.length;
     try {
+      let headers = ctx.revisionHeader('swaps');
+      if (typeof newSwaps === 'function') {
+        const vers = await apiLijst<SwapRequest[]>('/api/swaps');
+        headers = { 'x-collection-revision': vers.response.headers.get('x-collection-revision') ?? '' };
+        newSwaps = newSwaps(vers.data);
+      }
       const response = await apiFetch('/api/swaps', {
         method: 'POST',
-        headers: ctx.revisionHeader('swaps'),
+        headers,
         body: JSON.stringify(newSwaps),
       });
       if (response.ok) {
