@@ -951,7 +951,7 @@ describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
       eigen(PLANNER, { id: 'e3', shiftLine: '2707', status: 'cancelled' }),
       eigen(CHAUFFEUR, { id: 'ander', shiftLine: '2808', status: 'approved' }),
     ];
-    const { onDecide, onSave, ververs } = opstelling(PLANNER, lijst);
+    const { onDecide, onSave } = opstelling(PLANNER, lijst);
     const TITEL = 'Wissel uit de geschiedenis wissen';
     for (const [nummer, status, woord] of [['2505', 'Afgewezen', 'afgewezen'], ['2606', 'Geweigerd', 'geweigerd'], ['2707', 'Geannuleerd', 'ingetrokken']]) {
       const kopje = kop(nummer);
@@ -968,14 +968,13 @@ describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
     }
     expect(onSave).not.toHaveBeenCalled();
 
-    // Een aanvraag die er na het openen van de rij bij kwam, blijft bewaard.
-    const nu = [...lijst, eigen(CHAUFFEUR, { id: 'nieuw', shiftLine: '2909' })];
-    ververs(nu);
     await klik(within(rij('2606')).getByRole('button', { name: WISSEN }));
     await klik(within(await vraag(TITEL)).getByRole('button', { name: 'Wissen' }));
     await vraagWeg();
     expect(onSave).toHaveBeenCalledTimes(1);
-    // Het scherm zegt alleen wat eruit moet; de lijst zelf haalt saveSwaps vers op.
+    // Het scherm zegt alleen wat eruit moet, saveSwaps haalt de lijst vers op.
+    // Een aanvraag die het scherm nog niet kent, blijft dus bewaard.
+    const nu = [...lijst, eigen(CHAUFFEUR, { id: 'nieuw', shiftLine: '2909' })];
     expect(onSave.mock.calls[0][0](nu).map((s: SwapRequest) => s.id)).toEqual(['e1', 'e3', 'ander', 'nieuw']);
     expect(onDecide).not.toHaveBeenCalled();
   }, 20_000);

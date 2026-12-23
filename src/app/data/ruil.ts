@@ -39,10 +39,10 @@ export function useRuilData(ctx: DataCtx) {
    *  en het resultaat vertrekt met het nummer van datzelfde antwoord (wissen,
    *  23-12-2026). De server verwijdert namelijk wat in de lijst ontbreekt, en
    *  alleen dat nummer verraadt een oude lijst. De lijst van het scherm kan
-   *  ouder zijn dan het nummer hier: een bevestiging bewaart ze van bij het
-   *  openen, en het antwoord op een eigen beslissing draagt het nummer van de
-   *  volle lijst terwijl het scherm maar één ruil bijwerkt. Dan verdween een
-   *  nieuwe aanvraag mee en viel een akkoord van een collega terug. */
+   *  ouder zijn dan het nummer hier: het antwoord op een eigen beslissing draagt
+   *  het nummer van de volle lijst terwijl het scherm maar één ruil bijwerkt, en
+   *  de bevestiging van wissen hield vroeger de lijst van bij het openen vast.
+   *  Zo verdween een nieuwe aanvraag mee en viel een akkoord terug. */
   const saveSwaps = async (newSwaps: SwapRequest[] | ((vers: SwapRequest[]) => SwapRequest[])): Promise<boolean> => {
     if (!ctx.guardCollectionLoaded('swaps', 'De dienstruilen zijn')) return false;
     // Nieuw verzoek vs. wijziging: andere boodschap, zodat de aanvrager weet

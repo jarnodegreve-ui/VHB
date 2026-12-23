@@ -79,6 +79,7 @@ const ruil = (id: string, status: SwapRequest['status'], extra: Partial<SwapRequ
 describe('Dienstruil: wissen uit de geschiedenis neemt niets anders mee', () => {
   let toasts: string[];
   let data: ReturnType<typeof useRuilData>;
+  let lijst: ReturnType<typeof within>;
 
   /** Intussen op de server: een nieuwe aanvraag, en een collega gaat akkoord. */
   const intussen = () => {
@@ -89,9 +90,7 @@ describe('Dienstruil: wissen uit de geschiedenis neemt niets anders mee', () => 
   const klik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
   const vraag = () => screen.findByRole('dialog', { name: 'Wissel uit de geschiedenis wissen' });
   const openVraag = async () => {
-    const rij = within(screen.getByRole('list', { name: 'Mijn verzoeken' }));
-    await klik(rij.getByRole('button', { name: /Dienst 2505/ }));
-    await klik(rij.getByRole('button', { name: 'Uit geschiedenis wissen' }));
+    await klik(lijst.getByRole('button', { name: 'Uit geschiedenis wissen' }));
     return vraag();
   };
   const bevestig = async () => {
@@ -117,6 +116,8 @@ describe('Dienstruil: wissen uit de geschiedenis neemt niets anders mee', () => 
     }
     render(<Dienstruil />);
     await act(async () => { await data.fetchSwaps(); });
+    lijst = within(screen.getByRole('list', { name: 'Mijn verzoeken' }));
+    await klik(lijst.getByRole('button', { name: /Dienst 2505/ }));
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
