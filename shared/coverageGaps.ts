@@ -31,7 +31,8 @@ export function parseOverrides(raw: unknown): DayTypeOverride[] {
   const out: DayTypeOverride[] = [];
   for (const item of raw) {
     const s = String(item ?? '').trim();
-    const bar = s.lastIndexOf('|');
+    // De eerste streep scheidt: in een datum staat er nooit een, in de naam van een lijst kan dat wel.
+    const bar = s.indexOf('|');
     if (bar < 0) continue;
     const dayType = s.slice(bar + 1).trim();
     const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(s.slice(0, bar));

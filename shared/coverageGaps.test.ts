@@ -92,6 +92,11 @@ describe('coverageGaps', () => {
     expect(encodeOverride({ from: '2026-08-31', to: '2026-07-01', dayType: 'feestdag' })).toBe('2026-07-01..2026-08-31|feestdag');
   });
 
+  it.each(['zondag | winter', 'zondag|winter', '|zondag', 'a|b|c', '2026-07-01..2026-08-31|vakantie'])('een lijst met een streep in haar naam houdt haar uitzondering: %s', (dayType) => {
+    const uitzondering = { from: '2026-07-01', to: '2026-08-31', dayType };
+    expect(parseOverrides([encodeOverride(uitzondering)])).toEqual([uitzondering]);
+  });
+
   it('weekdaysVoorDatum: recentste ingangsdatum ≤ datum wint, anders de basis', () => {
     const basis = ['b', 'b', 'b', 'b', 'b', 'b', 'b'];
     const zomer = { vanaf: '2026-07-01', weekdays: ['z', 'z', 'z', 'z', 'z', 'z', 'z'] };

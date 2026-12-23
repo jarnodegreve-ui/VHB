@@ -396,6 +396,111 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
     expect(voorzet(c).map((s) => s.value)).toEqual(['zondag', 'vakantie ma/di/wo', '', 'vakantie vrijdag']);
   });
 
+  // Een trage eerste laadbeurt en intussen een andere maand vragen de instellingen
+  // allebei. Tot 22-12 wiste het tweede antwoord wat er na het eerste ingevuld was.
+  describe('het laden van de instellingen', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-10T08:00:00Z') });
+      window.history.replaceState(null, '', '/openstaande-diensten/2030-01');
+    });
+    afterEach(() => { vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
+    /** Januari vraagt de instellingen, en voor ze er zijn vraagt februari ze ook. */
+    const tweeOnderweg = async () => {
+      const antwoord: { klaar: (c: typeof CONFIG) => void; mis: (e: Error) => void }[] = [];
+      for (let i = 0; i < 2; i++) vi.mocked(fetchCoverageConfig).mockImplementationOnce(() => new Promise((klaar, mis) => { antwoord.push({ klaar, mis }); }));
+      const { container: c } = await zetScherm();
+      await klik(c.querySelector('button[aria-label="Volgende maand"]'));
+      expect(antwoord).toHaveLength(2);
+      return { c, antwoord };
+    };
+    const opentInstellen = async (c: HTMLElement) => {
+      await klik(findBtn(c, /Instellen/i));
+      await paneelStaatEr(c);
+    };
+
+    it.each([['de eerste maand', 0, 1], ['de tweede maand', 1, 0]])('wat je invult na het antwoord van %s blijft staan als het andere nog binnenkomt', async (_eerst, eerst, daarna) => {
+      const { c, antwoord } = await tweeOnderweg();
+      await act(async () => { antwoord[eerst].klaar(structuredClone(CONFIG)); });
+      await opentInstellen(c);
+      typ(veld(c, 'school DI'), 'school DI', 'school DI (winter)');
+      await nieuweLijst(c);
+      typ(veld(c, ''), '', 'zondag');
+      await act(async () => { antwoord[daarna].klaar(structuredClone(CONFIG)); });
+      await flush();
+      expect(await bewaard(c)).toEqual({ namen: ['zondag', 'school DI (winter)', 'school DI extra', 'vakantie'], ...zoals('school DI (winter)', 'school DI extra') });
+    });
+
+    it.each(['Opnieuw proberen', 'een andere maand'])('mislukt de eerste keer, dan komen ze met %s alsnog binnen', async (hoe) => {
+      let c: HTMLElement;
+      if (hoe === 'Opnieuw proberen') {
+        vi.mocked(fetchCoverageConfig).mockRejectedValueOnce(new Error('geen bereik')).mockResolvedValueOnce(structuredClone(CONFIG));
+        c = (await zetScherm()).container;
+        await klik(findBtn(c, /Opnieuw proberen/));
+      } else {
+        const { c: scherm, antwoord } = await tweeOnderweg();
+        await act(async () => { antwoord[0].mis(new Error('geen bereik')); });
+        await act(async () => { antwoord[1].klaar(structuredClone(CONFIG)); });
+        c = scherm;
+      }
+      await opentInstellen(c);
+      expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
+    });
+
+    it.each([['de eerste maand', 0, 1], ['de tweede maand', 1, 0]])('komt het antwoord van %s eerst, dan zie je toch de open diensten van de maand in beeld', async (_eerst, eerst, daarna) => {
+      const gaten = vi.mocked(fetchCoverageGaps);
+      gaten.mockImplementation(async (van, tot) => ({ from: van, to: tot, days: [{ date: tot, dayType: 'vakantie', expected: 1, covered: 0, missing: [`dienst van ${van}`] }] }));
+      try {
+        const { c, antwoord } = await tweeOnderweg();
+        await act(async () => { antwoord[eerst].klaar(structuredClone(CONFIG)); });
+        await flush();
+        await act(async () => { antwoord[daarna].klaar(structuredClone(CONFIG)); });
+        await flush();
+        expect(c.textContent).toContain('dienst van 2030-02-01');
+        expect(c.textContent).not.toContain('dienst van 2030-01-01');
+      } finally { gaten.mockResolvedValue({ from: '', to: '', days: [] }); }
+    });
+
+    it('ga je meteen terug, dan maakt een oudere laadbeurt die mislukt de maand niet stil leeg', async () => {
+      const gaten = vi.mocked(fetchCoverageGaps);
+      try {
+        const { c, antwoord } = await tweeOnderweg();
+        let klaar!: () => void;
+        gaten.mockImplementationOnce((van, tot) => new Promise((k) => { klaar = () => k({ from: van, to: tot, days: [{ date: tot, dayType: 'vakantie', expected: 1, covered: 0, missing: [`dienst van ${van}`] }] }); }));
+        gaten.mockRejectedValueOnce(new Error('geen bereik'));
+        await klik(c.querySelector('button[aria-label="Vorige maand"]'));
+        await act(async () => { antwoord[0].klaar(structuredClone(CONFIG)); });
+        await act(async () => { klaar(); });
+        await flush();
+        expect(c.textContent).toContain('dienst van 2030-01-01');
+      } finally { gaten.mockReset().mockResolvedValue({ from: '', to: '', days: [] }); }
+    });
+
+    // De server vervangt bij Opslaan alles wat er stond: wat nog niet geladen
+    // is, zou leeg vertrekken en elke lijst wissen.
+    it.each(['nog onderweg', 'niet geladen door een fout'])('zijn ze %s, dan kan Opslaan niet; eens ze er zijn wel', async (stand) => {
+      const vraag = vi.mocked(fetchCoverageConfig);
+      let klaar!: (c: typeof CONFIG) => void;
+      if (stand === 'nog onderweg') vraag.mockImplementationOnce(() => new Promise((k) => { klaar = k; }));
+      else vraag.mockRejectedValueOnce(new Error('geen bereik')).mockResolvedValueOnce(structuredClone(CONFIG));
+      const { container: c } = await zetScherm();
+      await klik(findBtn(c, /Instellen/i));
+      const opslaan = await vi.waitFor(async () => {
+        await flush();
+        const knop = findBtn(c, /^Opslaan$/) as HTMLButtonElement | undefined;
+        expect(knop).toBeTruthy();
+        return knop!;
+      }, { timeout: 10_000, interval: 10 });
+      const save = vi.mocked(saveCoverageConfig).mockClear();
+      await klik(opslaan);
+      expect(save).not.toHaveBeenCalled();
+      expect(opslaan.disabled).toBe(true);
+      if (stand === 'nog onderweg') await act(async () => { klaar(structuredClone(CONFIG)); });
+      else await klik(findBtn(c, /Opnieuw proberen/));
+      await paneelStaatEr(c);
+      expect(await bewaard(c)).toEqual({ namen: ['school DI', 'school DI extra', 'vakantie'], ...zoals('school DI', 'school DI extra') });
+    });
+  });
+
   // De voorzet bewaart niets: is haar lijst weg, dan telt de naam waarop ze
   // gekozen was. Anders kregen de feestdagen in een vakantieweek stil de
   // vakantielijst, en de andere niets (tegenlezing 22-12).
@@ -586,13 +691,13 @@ describe('CoverageView, een nieuwe naam voor een lijst volgt overal waar ze geko
       await klik(c.querySelector('button[aria-label="Volgende maand"]'));
       await act(async () => { antwoord[0](instellingen()); });
       await opentPaneel(c);
-      const eigen = ['schooldag', 'vakantie vrijdag', 'schooldag', 'zondag'];
+      const eigen = ['schooldag', '', 'schooldag', 'zondag'];
       eigen.forEach((naam, i) => fireEvent.change(voorzet(c)[i], { target: { value: naam } }));
       await act(async () => { antwoord[1](instellingen()); });
       await flush();
       expect(voorzet(c).map((s) => s.value)).toEqual(eigen);
       typ(veld(c, 'schooldag'), 'schooldag', 'schooldag 2');
-      expect(voorzet(c).map((s) => s.value)).toEqual(['schooldag 2', 'vakantie vrijdag', 'schooldag 2', 'zondag']);
+      expect(voorzet(c).map((s) => s.value)).toEqual(['schooldag 2', '', 'schooldag 2', 'zondag']);
       await zetVoor(c);
       expect(await feestdagen(c)).toEqual(alle('schooldag 2'));
     });

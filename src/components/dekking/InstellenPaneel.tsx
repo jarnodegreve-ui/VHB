@@ -200,7 +200,8 @@ export function InstellenPaneel({ staat, acties }: { staat: InstellenStaat; acti
             title="Dekkingsinstellingen"
             description="Beheer je dag-types, de verwachte diensten per type, welk type elke weekdag is, en uitzonderingen."
             aside={(
-              <Button variant="primary" size="md" className="shrink-0" disabled={saving} onClick={handleSave}>
+              // Zonder geladen instellingen (nog onderweg, of het laden mislukte) zou Opslaan alles leegmaken.
+              <Button variant="primary" size="md" className="shrink-0" disabled={saving || !config} onClick={handleSave}>
                 {saving ? 'Opslaan…' : 'Opslaan'}
               </Button>
             )}
