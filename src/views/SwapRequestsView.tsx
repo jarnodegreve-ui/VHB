@@ -85,7 +85,7 @@ const TakeoverBadge = ({ compact = false }: { compact?: boolean }) => (
   </Badge>
 );
 
-export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [], onSave, onDecide, preselectShiftId = null, onPreselectConsumed, onConfirmSeen }: { user: User, swaps: SwapRequest[], shifts: Shift[], users: User[], leaveRequests?: LeaveRequest[], onSave: (s: SwapRequest[]) => void | boolean | Promise<void | boolean>, onDecide?: (id: string, status: SwapRequest['status'], seenStatus?: string) => Promise<boolean>, preselectShiftId?: string | null, onPreselectConsumed?: () => void, onConfirmSeen?: (id: string) => Promise<boolean> }) {
+export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [], onSave, onDecide, preselectShiftId = null, onPreselectConsumed, onConfirmSeen }: { user: User, swaps: SwapRequest[], shifts: Shift[], users: User[], leaveRequests?: LeaveRequest[], onSave: (s: SwapRequest[] | ((vers: SwapRequest[]) => SwapRequest[])) => void | boolean | Promise<void | boolean>, onDecide?: (id: string, status: SwapRequest['status'], seenStatus?: string) => Promise<boolean>, preselectShiftId?: string | null, onPreselectConsumed?: () => void, onConfirmSeen?: (id: string) => Promise<boolean> }) {
   const [showOfferModal, setShowOfferModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Bevestigingen via de nette ConfirmationModal i.p.v. kale window.confirm
@@ -314,7 +314,8 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
       message: `Deze ${swap.status === 'rejected' ? statusLabel(ruilStatusMap(swap), 'rejected', true) : 'ingetrokken'} wissel van ${naam} definitief wissen? Dit kan niet ongedaan gemaakt worden; het activiteitenlog houdt wel bij dat hij verwijderd is.`,
       confirmText: 'Wissen',
       variant: 'danger',
-      run: () => { void onSave(swaps.filter((s) => s.id !== swap.id)); },
+      // Op de lijst van de server, niet op die van hier: zie saveSwaps.
+      run: () => { void onSave((vers) => vers.filter((s) => s.id !== swap.id)); },
     });
   };
   const todayIso = isoDate(new Date());

@@ -2102,6 +2102,52 @@ describe('dienstruil: afgehandelde wissels wissen', () => {
     expect(res.status).toBe(200);
     expect(mem.swaps.some((s: any) => s.id === 's-ander')).toBe(true);
   });
+
+  // Alleen het versienummer verraadt een oude lijst (23-12). Daarom haalt de app
+  // bij het wissen de lijst en haar nummer uit één antwoord: `saveSwaps` met een
+  // functie, met de helft van de app in src/app/data/ruilWissen.test.tsx.
+  describe('terwijl het scherm openstaat komt er een aanvraag bij en gaat een collega akkoord', () => {
+    const stand = () => mem.swaps.map((s: any) => `${s.id}:${s.status}`);
+    const nummer = (antwoord: { headers: Headers }) => ({ 'x-collection-revision': antwoord.headers.get('x-collection-revision')! });
+    const lees = () => api('GET', '/api/swaps', { token: 'tok-planner' });
+    const wis = (lijst: any[], headers: Record<string, string>) => (
+      api('POST', '/api/swaps', { token: 'tok-planner', body: lijst.filter((s) => s.id !== 's-weg'), headers })
+    );
+    let scherm: Awaited<ReturnType<typeof lees>>;
+    beforeEach(async () => {
+      mem.swaps.push({ ...mem.swaps[0], id: 's-weg', shiftId: 'sh-weg', status: 'rejected', createdAt: '2026-06-10T08:00:00Z' });
+      scherm = await lees();
+      mem.swaps.find((s: any) => s.id === 's-1')!.status = 'accepted';
+      mem.swaps.push({ ...mem.swaps[0], id: 's-nieuw', shiftId: 'sh-nieuw', status: 'pending', createdAt: '2026-06-12T07:59:00Z' });
+    });
+
+    it('lijst en nummer uit één antwoord: precies de gewiste wissel gaat weg', async () => {
+      const vers = await lees();
+      expect((await wis(vers.json, nummer(vers))).status).toBe(200);
+      expect(stand()).toEqual(['s-1:accepted', 's-2:pending', 's-nieuw:pending']);
+    });
+
+    it('de oude lijst met haar eigen nummer: geweigerd, en er verandert niets', async () => {
+      const res = await wis(scherm.json, nummer(scherm));
+      expect([res.status, res.json.conflict]).toEqual([409, 'revision']);
+      expect(stand()).toEqual(['s-1:accepted', 's-2:pending', 's-weg:rejected', 's-nieuw:pending']);
+    });
+
+    // Deze twee wil niemand: ze leggen vast waarom de app een oude lijst nooit met
+    // een jonger nummer mag versturen. De server kan het niet zien.
+    it('de oude lijst met het nummer van een verversing wist te veel', async () => {
+      expect((await wis(scherm.json, nummer(await lees()))).status).toBe(200);
+      expect(stand()).toEqual(['s-1:pending', 's-2:pending']);
+    });
+
+    it('ook met het nummer van een eigen beslissing: dat gaat over de volle lijst, het scherm werkt alleen die ene ruil bij', async () => {
+      const af = await api('PATCH', '/api/swaps/s-2', { token: 'tok-planner', body: { status: 'rejected', ifStatus: 'pending' } });
+      expect(af.status).toBe(200);
+      const bijgewerkt = scherm.json.map((s: any) => (s.id === 's-2' ? { ...s, ...af.json.swap } : s));
+      expect((await wis(bijgewerkt, nummer(af))).status).toBe(200);
+      expect(stand()).toEqual(['s-1:pending', 's-2:rejected']);
+    });
+  });
 });
 
 // --- Rusttijd bij een dienstruil (shared/ruilRust.ts, 22-09) ---
