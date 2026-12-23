@@ -6,6 +6,8 @@ import { CoverageView } from './CoverageView';
 import { voorrangVoor } from '../components/dekking/InstellenPaneel';
 import { fetchCoverageConfig, fetchCoverageGaps, fetchExpectationVoorstel, saveCoverageConfig } from '../lib/coverage';
 import { FEESTDAGEN } from '../lib/schoolkalender';
+import { _resetOnlineStoreVoorTests } from '../lib/useOnline';
+import type { DayGap, DayTypeBron } from '../../shared/coverageGaps';
 
 // React's act(...) verwacht deze vlag in een testomgeving.
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -929,6 +931,203 @@ describe('CoverageView, de opmerking bij de lijst van een dag', () => {
     expect(rij('2027-01-06').textContent).toContain('Via de uitzondering 06/01/2027 t/m 06/01/2027 (Instellen → Uitzonderingen). De Lijn-dagtype 33 (woensdag schoolvakantie) uit de planning zegt een andere soort dag, de uitzondering gaat voor.');
     // De opmerking blijft erbij staan.
     expect(rij('2027-01-06').textContent).toContain(VAST);
+  });
+});
+
+// De uitleg bij het dag-type ("waarom is dit een schooldag?"), vastgelegd vóór
+// de badge met haar uitleg een eigen bestand kreeg (ronde 17L). De tabel en de
+// telefoonlijst staan allebei in de DOM en tonen dezelfde stand: elke controle
+// hieronder kijkt naar allebei. De rij van een herkende lijst staat hierboven.
+describe('CoverageView, de uitleg bij het dag-type van een dag', () => {
+  const gaten = vi.mocked(fetchCoverageGaps);
+  afterEach(() => {
+    gaten.mockReset();
+    gaten.mockResolvedValue({ from: '', to: '', days: [] });
+    vi.unstubAllGlobals();
+    _resetOnlineStoreVoorTests();
+  });
+  const wacht = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); await flush(); };
+  const dag = (date: string, rest: Partial<DayGap>): DayGap => ({ date, dayType: 'schooldag', expected: 2, covered: 1, missing: ['2102'], ...rest });
+  /** Het scherm op januari 2027 met deze dagen; `dagen` mag onderweg wijzigen. */
+  const toon = async (dagen: DayGap[]) => {
+    gaten.mockImplementation(async (van, tot) => ({ from: van, to: tot, planningTot: '2027-12-31', days: structuredClone(dagen.filter((d) => d.date >= van && d.date <= tot)) }));
+    window.history.replaceState(null, '', '/openstaande-diensten/2027-01');
+    const { container } = await zetScherm();
+    await wacht();
+    const rijen = (datum: string) => ['tr', 'li'].map((soort) => container.querySelector<HTMLElement>(`${soort}[data-record="${datum}"]`)!);
+    /** Het vak onder de datum, met de badge en haar uitleg. */
+    const vak = (rij: HTMLElement) => rij.querySelector('th > span:last-child, li > div > div > div')!;
+    const knoppen = (datum: string) => rijen(datum).map((rij) => vak(rij).querySelector('button'));
+    /** De ene stand van tabel en lijst; verschillen ze, dan faalt de proef hier. */
+    const stand = (datum: string) => {
+      const [tabel, lijst] = rijen(datum).map((rij, i) => {
+        const knop = knoppen(datum)[i];
+        // Van boven naar beneden: eerst de badge, dan de regels eronder.
+        const [badge, ...regels] = [...vak(rij).children].map((deel) => deel.textContent);
+        return {
+          badge,
+          regels,
+          knop: knop && { naam: knop.getAttribute('aria-label'), tip: knop.title, open: knop.getAttribute('aria-expanded') },
+        };
+      });
+      expect(lijst, `tabel en lijst tonen hetzelfde op ${datum}`).toEqual(tabel);
+      return tabel;
+    };
+    const tik = async (datum: string, waar: 'tabel' | 'lijst') => {
+      const knop = knoppen(datum)[waar === 'tabel' ? 0 : 1]!;
+      await act(async () => { knop.click(); });
+      await flush();
+    };
+    return { container, stand, tik, knoppen };
+  };
+  const BASIS = 'Via de basis-weekdagtoewijzing (Instellen → Standaard per weekdag).';
+
+  const UITZONDERING = { soort: 'uitzondering', from: '2027-01-04', to: '2027-01-08' } as const;
+  const PERIODE = { soort: 'periode', vanaf: '2026-09-01' } as const;
+  const EXAMEN = { code: '54', label: 'Donderdag examen' };
+  const BEVESTIGD = ' De Lijn-dagtype 24 uit de planning geeft dezelfde periode.';
+  const ZONDER_LIJST = ' De Lijn-dagtype 54 (donderdag examen) uit de planning heeft in de dekking geen lijst, dus geldt de dekkingskalender.';
+  const BRONNEN: [string, DayTypeBron, string][] = [
+    ['kolom B van de Excel', { soort: 'excel' }, 'Dag-type komt uit de Excel-import (kolom B) en gaat vóór alle instellingen.'],
+    ['een uitzondering', UITZONDERING, 'Via de uitzondering 04/01/2027 t/m 08/01/2027 (Instellen → Uitzonderingen).'],
+    ['een uitzondering, bevestigd', { ...UITZONDERING, code: '24' }, `Via de uitzondering 04/01/2027 t/m 08/01/2027 (Instellen → Uitzonderingen).${BEVESTIGD}`],
+    ['een uitzondering, de lijst van de code ontbreekt', { ...UITZONDERING, zonderLijst: EXAMEN }, `Via de uitzondering 04/01/2027 t/m 08/01/2027 (Instellen → Uitzonderingen).${ZONDER_LIJST}`],
+    ['een uitzondering, de code zegt een andere soort dag', { ...UITZONDERING, anders: EXAMEN }, 'Via de uitzondering 04/01/2027 t/m 08/01/2027 (Instellen → Uitzonderingen). De Lijn-dagtype 54 (donderdag examen) uit de planning zegt een andere soort dag, de uitzondering gaat voor.'],
+    ['een weekdagperiode', PERIODE, 'Via de weekdagperiode vanaf 01/09/2026 (Instellen → Standaard per weekdag).'],
+    ['een weekdagperiode, bevestigd', { ...PERIODE, code: '24' }, `Via de weekdagperiode vanaf 01/09/2026 (Instellen → Standaard per weekdag).${BEVESTIGD}`],
+    ['een weekdagperiode, de lijst van de code ontbreekt', { ...PERIODE, zonderLijst: EXAMEN }, `Via de weekdagperiode vanaf 01/09/2026 (Instellen → Standaard per weekdag).${ZONDER_LIJST}`],
+    ['de basis', { soort: 'basis' }, BASIS],
+    ['de basis, bevestigd', { soort: 'basis', code: '24' }, `${BASIS}${BEVESTIGD}`],
+    ['de basis, de lijst van de code ontbreekt', { soort: 'basis', zonderLijst: EXAMEN }, `${BASIS}${ZONDER_LIJST}`],
+    ['een De Lijn-dagtype', { soort: 'dagtype', code: '34', label: 'Donderdag schoolvakantie', naam: 'vakantie' }, 'Via De Lijn-dagtype 34 (donderdag schoolvakantie) uit de planning: de lijst “vakantie” van dezelfde periode, want de dekkingskalender gaf een andere.'],
+  ];
+
+  it('elke herkomst heeft haar eigen zin: vooraf alleen als tip op de badge, na een tik eronder', async () => {
+    const datum = (i: number) => `2027-01-${String(i + 4).padStart(2, '0')}`;
+    const { stand, tik } = await toon(BRONNEN.map(([, bron], i) => dag(datum(i), { bron })));
+    for (const [i, [wat, , zin]] of BRONNEN.entries()) {
+      expect(stand(datum(i)), `${wat}, dicht`).toMatchObject({ badge: 'schooldag', regels: [], knop: { tip: zin, open: 'false' } });
+      await tik(datum(i), 'tabel');
+      expect(stand(datum(i)), `${wat}, open`).toMatchObject({ badge: 'schooldag', regels: [zin], knop: { tip: zin, open: 'true' } });
+    }
+  });
+
+  it('de knop heet naar de dag en haar type; een dag zonder type toont een streepje en heet ook zo', async () => {
+    const { stand, tik } = await toon([dag('2027-01-07', { bron: { soort: 'basis' } }), dag('2027-01-08', { dayType: '', bron: UITZONDERING })]);
+    expect(stand('2027-01-07')).toMatchObject({ badge: 'schooldag', knop: { naam: 'Waarom is do 7 jan een schooldag?' } });
+    expect(stand('2027-01-08')).toMatchObject({ badge: '—', knop: { naam: 'Waarom is vr 8 jan een dag zonder type?' } });
+    await tik('2027-01-08', 'lijst');
+    expect(stand('2027-01-08').regels).toEqual(['Via de uitzondering 04/01/2027 t/m 08/01/2027 (Instellen → Uitzonderingen).']);
+  });
+
+  it('is de herkomst niet bekend, dan is de badge gewoon tekst zonder knop', async () => {
+    const { stand } = await toon([
+      dag('2027-01-04', { dayType: '', bron: { soort: 'geen' } }),
+      // Een antwoord uit de cache van een oudere versie, en een soort die deze versie nog niet kent.
+      dag('2027-01-05', {}),
+      dag('2027-01-06', { bron: { soort: 'iets nieuws' } as unknown as DayTypeBron }),
+    ]);
+    expect(stand('2027-01-04')).toEqual({ badge: '—', regels: [], knop: null });
+    expect(stand('2027-01-05')).toEqual({ badge: 'schooldag', regels: [], knop: null });
+    expect(stand('2027-01-06')).toEqual({ badge: 'schooldag', regels: [], knop: null });
+  });
+
+  it('één uitleg tegelijk, dezelfde in tabel en lijst, boven de opmerking; een tweede tik sluit ze en verder gebeurt er niets', async () => {
+    const opmerking = { soort: 'extra', tekst: 'Ook gepland: 4111.' } as const;
+    const { container, stand, tik } = await toon([dag('2027-01-07', { bron: { soort: 'basis' }, opmerking }), dag('2027-01-08', { bron: { soort: 'excel' } })]);
+    const open = () => ['2027-01-07', '2027-01-08'].map((d) => stand(d).knop?.open);
+    expect(open()).toEqual(['false', 'false']);
+    await tik('2027-01-07', 'lijst');
+    expect(open()).toEqual(['true', 'false']);
+    expect(stand('2027-01-07').regels).toEqual([BASIS, 'Ook gepland: 4111.']);
+    await tik('2027-01-08', 'tabel');
+    expect(open()).toEqual(['false', 'true']);
+    expect(stand('2027-01-07').regels).toEqual(['Ook gepland: 4111.']);
+    // Wat in de tabel openging, gaat in de lijst ook dicht.
+    await tik('2027-01-08', 'lijst');
+    expect(open()).toEqual(['false', 'false']);
+    expect(gaten).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/openstaande-diensten/2027-01');
+    expect(container.ownerDocument.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('de open uitleg hoort bij haar dag: weg in een andere maand, open bij het terugkeren', async () => {
+    // Twee keer de vierde van de maand: de hele datum telt, niet alleen het nummer van de dag.
+    const { container, stand, tik } = await toon([dag('2027-01-04', { bron: { soort: 'basis' } }), dag('2027-02-04', { bron: { soort: 'basis' } })]);
+    await tik('2027-01-04', 'tabel');
+    const blader = async (naam: string) => {
+      await act(async () => { container.querySelector<HTMLButtonElement>(`button[aria-label="${naam}"]`)!.click(); });
+      await wacht();
+    };
+    await blader('Volgende maand');
+    expect(stand('2027-02-04')).toMatchObject({ regels: [], knop: { open: 'false' } });
+    expect(container.textContent).not.toContain(BASIS);
+    await blader('Vorige maand');
+    expect(stand('2027-01-04')).toMatchObject({ regels: [BASIS], knop: { open: 'true' } });
+  });
+
+  it('het filter, Instellen en een toewijzing laten de open uitleg staan, en een tik op de badge laat het filter met rust', async () => {
+    const dagen = [dag('2027-01-07', { bron: { soort: 'basis' } }), dag('2027-01-08', { covered: 2, missing: [], bron: { soort: 'excel' } })];
+    const { container, stand, tik } = await toon(dagen);
+    const getoond = () => [...container.querySelectorAll('tr[data-record]')].map((rij) => rij.getAttribute('data-record'));
+    const klik = async (naam: RegExp) => { await act(async () => { findBtn(document.body, naam)!.click(); }); await wacht(); };
+    const open = { regels: [BASIS], knop: { open: 'true' } };
+    expect(getoond()).toEqual(['2027-01-07']);
+    await tik('2027-01-07', 'tabel');
+    expect(stand('2027-01-07')).toMatchObject(open);
+    expect(getoond()).toEqual(['2027-01-07']);
+    await klik(/^Alleen dagen met gaten$/);
+    expect(getoond()).toEqual(['2027-01-07', '2027-01-08']);
+    expect(stand('2027-01-07')).toMatchObject(open);
+    await klik(/^Instellen$/);
+    await paneelStaatEr(container);
+    expect(stand('2027-01-07')).toMatchObject(open);
+    // De open dienst toewijzen: daarna haalt het scherm de dagen stil opnieuw op.
+    const kandidaat = { id: '7', name: 'Test Chauffeur', rustVoor: null, rustNa: null, dagenNaElkaar: 1, dagenDezeWeek: 0, dagenDezeMaand: 0, keren: 0, past: true, redenen: [] };
+    const verzoeken: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (adres: string, init?: RequestInit) => {
+      verzoeken.push(`${init?.method ?? 'GET'} ${adres}`);
+      return Response.json({ segmenten: [], kandidaten: [kandidaat], kettingen: [], samenvatting: 'Test Chauffeur is vrij.', minRustUren: 8, maxDagenNaElkaar: 6 });
+    }));
+    await klik(/^2102$/);
+    await klik(/^Wijs toe$/);
+    dagen[0] = dag('2027-01-07', { covered: 2, missing: [], bron: { soort: 'basis' } });
+    await klik(/^Toewijzen$/);
+    expect(verzoeken).toContain('POST /api/planning/assign-service');
+    expect(container.querySelector('tr[data-record="2027-01-07"]')!.textContent).toContain('volledig gedekt');
+    expect(stand('2027-01-07')).toMatchObject(open);
+  });
+
+  it('een verversing op de achtergrond laat de uitleg open en toont de nieuwe herkomst', async () => {
+    const dagen = [dag('2027-01-07', { bron: { soort: 'basis' } })];
+    const { stand, tik, knoppen } = await toon(dagen);
+    const knop = knoppen('2027-01-07')[0]!;
+    knop.focus();
+    await tik('2027-01-07', 'tabel');
+    // Het bereik valt weg en komt terug: dan haalt het scherm de dagen stil opnieuw op.
+    let bereik = false;
+    vi.stubGlobal('fetch', vi.fn(async () => { if (!bereik) throw new TypeError('geen bereik'); return new Response(null, { status: 200 }); }));
+    const ververs = async (wordt: Partial<DayGap>) => {
+      dagen[0] = dag('2027-01-07', wordt);
+      const keren = gaten.mock.calls.length;
+      for (const nu of [false, true]) {
+        bereik = nu;
+        await act(async () => { window.dispatchEvent(new Event(nu ? 'online' : 'offline')); });
+        await wacht();
+      }
+      expect(gaten).toHaveBeenCalledTimes(keren + 1);
+    };
+    await ververs({ dayType: 'zaterdag', bron: { soort: 'excel' } });
+    const excel = 'Dag-type komt uit de Excel-import (kolom B) en gaat vóór alle instellingen.';
+    expect(stand('2027-01-07')).toEqual({ badge: 'zaterdag', regels: [excel], knop: { naam: 'Waarom is do 7 jan een zaterdag?', tip: excel, open: 'true' } });
+    // Het is nog dezelfde knop: wie met het toetsenbord werkt, blijft erop staan.
+    expect(document.activeElement).toBe(knop);
+    // Herkent de dekking intussen een andere lijst, dan valt de uitleg weg.
+    const tekst = 'Herkend uit de planning: “vakantie”.';
+    await ververs({ dayType: 'vakantie', bron: { soort: 'excel' }, opmerking: { soort: 'herkend', tekst } });
+    expect(stand('2027-01-07')).toEqual({ badge: 'vakantie', regels: [tekst], knop: null });
+    await ververs({ bron: { soort: 'basis' } });
+    expect(stand('2027-01-07')).toMatchObject({ badge: 'schooldag', regels: [BASIS], knop: { open: 'true' } });
   });
 });
 
