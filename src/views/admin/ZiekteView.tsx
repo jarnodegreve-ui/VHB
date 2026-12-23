@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useOptioneleAppData } from '../../app/AppDataContext';
 import { AlertTriangle, CalendarDays, Mail, Plus, Thermometer, ChevronDown } from 'lucide-react';
 import type { LeaveRequest, Shift, User } from '../../types';
@@ -30,6 +30,7 @@ import { openZiekteDiensten } from '../../lib/ziekteInzicht';
 import { ZiekteReeksRij, ziekteReeksSleutel, type ZiekteReeks } from '../../components/planningSignalen';
 import { meldSchrijffout } from '../../lib/fouten';
 import { metOngedaan } from '../../lib/ongedaan';
+import { haalWeg, voegToe, zetEinde, type VerlofOpdracht } from '../../lib/verlofOpdracht';
 import { useRecordLink } from '../../app/useRecordLink';
 import { RecordOnbekend } from '../../components/RecordOnbekend';
 import { AanwezigOpScherm } from '../../components/AanwezigOpScherm';
@@ -64,7 +65,7 @@ export function ZiekteView({
   leaveRequests: LeaveRequest[];
   shifts: Shift[];
   onSickReport: (payload: { userId: string; startDate?: string; endDate?: string; comment?: string }) => Promise<boolean>;
-  onSave: (requests: LeaveRequest[]) => Promise<boolean> | boolean;
+  onSave: (opdracht: VerlofOpdracht) => Promise<boolean> | boolean;
   /** Ververst planning + ruilen na een dienstwissel vanuit dit blad. */
   onShiftSwapped?: () => Promise<void> | void;
 }) {
@@ -290,9 +291,10 @@ export function ZiekteView({
   // de einddatum bij (realtime), dan toont het detail die wijziging. Alleen
   // als het record uit de lijst verdween (verwijderd) blijft de laatst geziene
   // versie staan zolang hetzelfde id in het adres staat, zodat het paneel niet
-  // onder je handen dichtklapt. Het veld Nieuwe einddatum houdt de waarde van
-  // het openen: na zo'n wijziging staat het op de oude datum en leest het
-  // formulier als gewijzigd, tot je het veld zelf aanpast of het paneel sluit.
+  // onder je handen dichtklapt; wie dan bewaart of verwijdert, sluit het (isWeg).
+  // Het veld Nieuwe einddatum houdt de waarde van het openen: na zo'n wijziging
+  // staat het op de oude datum en leest het formulier als gewijzigd, tot je het
+  // veld zelf aanpast of het paneel sluit.
   const goedgekeurd = useMemo(() => ziektes.filter((r) => r.status === 'approved'), [ziektes]);
   const link = useRecordLink('ziekte', goedgekeurd);
   const linkId = link.staat === 'geen' ? null : link.id;
@@ -353,28 +355,28 @@ export function ZiekteView({
   // Geen kandidaten tot de matrix én het bord van die dag er zijn (of het
   // bord mislukte): anders stond iemand met een schoolrit even als vrij.
   const lijstKlaar = (datum: string) => planningMatrixGeladen && bordVan(datum) !== undefined;
+  /** Verdween de geopende melding intussen uit de lijst, dan valt er niets meer te
+   *  bewaren of te verwijderen: het paneel sluit en de nette melding staat er. */
+  const isWeg = () => { if (!detailLive) setDetail(null); return !detailLive; };
   const bewaarEinde = async (endDate: string) => {
-    if (!detail || isOpslaan || geremd) return;
+    if (!detail || isOpslaan || geremd || isWeg()) return;
     if (!endDate || endDate < detail.startDate) { return; }
     setIsOpslaan(true);
-    const ok = await Promise.resolve(onSave(leaveRequests.map((r) => (r.id === detail.id ? { ...r, endDate } : r))))
+    const ok = await Promise.resolve(onSave(zetEinde(detail, endDate, leaveRequests)))
       .finally(() => setIsOpslaan(false));
     if (ok) sluitDetail();
   };
   // Verkeerd ingegeven = weg (Jarno 07-10): geen tussenstatus "ingetrokken"
   // die de historiek vult. Meteen verwijderen met een weg terug (ongedaan-
   // toast, src/lib/ongedaan.ts); het activiteitenlog houdt het spoor bij.
-  // De verse lijst via een ref: het herstel loopt na de nieuwe render.
-  const leaveRef = useRef(leaveRequests);
-  leaveRef.current = leaveRequests;
   const verwijder = async () => {
-    if (!detail || isOpslaan || geremd) return;
+    if (!detail || isOpslaan || geremd || isWeg()) return;
     const record = detail;
     setIsOpslaan(true);
     const ok = await metOngedaan({
       boodschap: `Ziekmelding van ${naamVan(record.userId)} verwijderd.`,
-      uitvoeren: () => Promise.resolve(onSave(leaveRef.current.filter((r) => r.id !== record.id))),
-      herstellen: () => Promise.resolve(onSave([...leaveRef.current.filter((r) => r.id !== record.id), record])),
+      uitvoeren: () => Promise.resolve(onSave(haalWeg(record))),
+      herstellen: () => Promise.resolve(onSave(voegToe(record, leaveRequests))),
       toast: (message, tone, action, opties) => notify(message, tone, { action, opties }),
     }).finally(() => setIsOpslaan(false));
     if (ok) sluitDetail();

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { LeaveRequest, Shift, User } from '../../types';
+import type { VerlofOpdracht } from '../../lib/verlofOpdracht';
 
 // Het detailpaneel van een ziekmelding leest het record uit de live lijst
 // (controle 04-11, punt 34): stelt een collega intussen de einddatum bij
@@ -151,7 +152,7 @@ describe('Ziekte: ziek melden schakelt door naar het detail van de nieuwe meldin
     const knop = (naam: RegExp) => screen.getByRole('button', { name: naam }) as HTMLButtonElement;
     /** Een gesloten venster ruimt zijn stap in de historiek op (src/lib/lagen.ts); wacht daarop. */
     const historiekSchoon = () => vi.waitFor(() => expect((window.history.state as { vhbOverlay?: unknown } | null)?.vhbOverlay).toBeUndefined(), { timeout: 2000 });
-    const metOnSave = (leaveRequests: LeaveRequest[], onSickReport: () => Promise<boolean>, onSave: (r: LeaveRequest[]) => Promise<boolean>) => (
+    const metOnSave = (leaveRequests: LeaveRequest[], onSickReport: () => Promise<boolean>, onSave: (opdracht: VerlofOpdracht) => Promise<boolean>) => (
       <ZiekteView user={PLANNER} users={[PLANNER, CHAUFFEUR, TWEEDE]} leaveRequests={leaveRequests} shifts={[] as Shift[]} onSickReport={onSickReport} onSave={onSave} />
     );
 
@@ -175,7 +176,7 @@ describe('Ziekte: ziek melden schakelt door naar het detail van de nieuwe meldin
       expect(onSave).not.toHaveBeenCalled();
       await act(async () => { fireEvent.click(knop(/^Melding verwijderen/)); });
       await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-      expect(onSave).toHaveBeenCalledWith([ZIEK]);
+      expect(onSave.mock.calls[0][0]([ZIEK, NIEUW])).toEqual([ZIEK]);
       // Het detail sluit na het verwijderen en ruimt zijn stap in de historiek op.
       await vi.waitFor(() => expect(detailVan('Chauffeur B')).toBeUndefined(), { timeout: 2000 });
       await historiekSchoon();

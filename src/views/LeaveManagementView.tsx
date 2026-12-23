@@ -35,6 +35,7 @@ import { formatLeaveType, WEEKDAY_SHORT_MON } from '../lib/format';
 import { apiJson } from '../lib/api';
 import { bulkUitvoeren, meldBulkResultaat } from '../lib/bulk';
 import { metOngedaan } from '../lib/ongedaan';
+import { haalWeg, voegToe, type VerlofOpdracht } from '../lib/verlofOpdracht';
 import { VerlofLimietenModal } from '../components/VerlofLimietenModal';
 import { limietVoorDag, parseVerlofLimieten, STANDAARD_VERLOF_LIMIETEN, verlofLimietenSchema, type VerlofLimieten } from '../../shared/schemas/verlofLimieten';
 import { uitersteVerlofdag, verlofGrensMelding } from '../../shared/verlofGrens';
@@ -62,7 +63,7 @@ const BEZETTING_STIP: Record<ReturnType<typeof bezettingVanDag>, string> = {
 
 const VERLEDEN_MELDING = 'Je kan geen verlof aanvragen in het verleden.';
 
-export function LeaveManagementView({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = [], onFeestdagenSaved }: { user: User; leaveRequests: LeaveRequest[]; users: User[]; onSave: (l: LeaveRequest[]) => void | boolean | Promise<void | boolean>; onDecide?: (id: string, status: LeaveRequest['status'], seenStatus?: string, reden?: string) => Promise<boolean>; lastSeenDecisionAt?: string | null; onMarkDecisionsSeen?: () => void; shifts?: Shift[]; feestdagenExtra?: ExtraFeestdag[]; onFeestdagenSaved?: (extra: ExtraFeestdag[]) => void }) {
+export function LeaveManagementView({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = [], onFeestdagenSaved }: { user: User; leaveRequests: LeaveRequest[]; users: User[]; onSave: (l: LeaveRequest[] | VerlofOpdracht) => void | boolean | Promise<void | boolean>; onDecide?: (id: string, status: LeaveRequest['status'], seenStatus?: string, reden?: string) => Promise<boolean>; lastSeenDecisionAt?: string | null; onMarkDecisionsSeen?: () => void; shifts?: Shift[]; feestdagenExtra?: ExtraFeestdag[]; onFeestdagenSaved?: (extra: ExtraFeestdag[]) => void }) {
   const [showRequestModal, setShowRequestModal] = useState(false);
   // 'registratie' (verzoek Jarno 09-09): een planner/admin legt verlof vast
   // dat al op papier goedgekeurd was, zodat de papieren en de digitale versie
@@ -383,7 +384,7 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
       createdAt: new Date().toISOString(),
       ...(namensIemandAnders ? { decidedAt: new Date().toISOString() } : {}),
     };
-    const ok = await Promise.resolve(onSave([...leaveRequests, nieuw])).finally(() => setIsSubmitting(false));
+    const ok = await Promise.resolve(onSave(isPlanner ? voegToe(nieuw, leaveRequests) : [...leaveRequests, nieuw])).finally(() => setIsSubmitting(false));
     if (ok === false) return;
     const naam = users.find((u) => String(u.id) === aanvraagVoorId)?.name ?? 'de chauffeur';
     if (registratie) {
@@ -652,8 +653,10 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   // (planner/admin) zodat de rij-/rusttijden-check intact blijft.
   // Eén record verwijderen gaat met een weg terug, niet met een bevestigvenster
   // (huisregel, zelfde recept als een ziekmelding verwijderen in ZiekteView):
-  // meteen doen en een ongedaan-toast. De verse lijst via een ref, want het
-  // herstel loopt na de nieuwe render.
+  // meteen doen en een ongedaan-toast. Planner en admin geven een opdracht
+  // (src/lib/verlofOpdracht.ts), bij vastleggen ook: de server verwijdert wat in
+  // hun lijst ontbreekt. Voor wie geen staf is: de lijst van het scherm via een
+  // ref, want het herstel loopt na de nieuwe render.
   const leaveRef = useRef(leaveRequests);
   leaveRef.current = leaveRequests;
   const handleWithdraw = (requestId: string) => {
@@ -661,8 +664,8 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
     if (!target || target.status !== 'pending') return;
     void metOngedaan({
       boodschap: 'Aanvraag ingetrokken.',
-      uitvoeren: () => Promise.resolve(onSave(leaveRef.current.filter((r) => r.id !== requestId))),
-      herstellen: () => Promise.resolve(onSave([...leaveRef.current.filter((r) => r.id !== requestId), target])),
+      uitvoeren: () => Promise.resolve(onSave(isPlanner ? haalWeg(target) : leaveRef.current.filter((r) => r.id !== requestId))),
+      herstellen: () => Promise.resolve(onSave(isPlanner ? voegToe(target, leaveRequests) : [...leaveRef.current.filter((r) => r.id !== requestId), target])),
       toast: (message, tone, action, opties) => notify(message, tone, { action, opties }),
     });
   };
