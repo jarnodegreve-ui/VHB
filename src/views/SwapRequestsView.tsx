@@ -12,7 +12,6 @@ import { Uitklap } from '../components/Uitklap';
 import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
 import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
-import { ToonMeer } from '../components/ToonMeer';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
 import { Card } from '../components/Card';
@@ -39,7 +38,8 @@ import { sorteerRuilen } from '../lib/ruilVolgorde';
 import { canRespondToSwap } from '../lib/authorization';
 import { cn, notify, openPdfInNewTab } from '../lib/ui';
 import { verminderdeBeweging } from '../lib/motion';
-import { AllesGedaan, LegeLijst } from '../components/illustraties';
+import { AllesGedaan } from '../components/illustraties';
+import { MijnRuilen } from '../components/ruil/MijnRuilen';
 import { TableShell, Td, Th } from '../components/TabelBasis';
 import { RecordOnbekend } from '../components/RecordOnbekend';
 import { useRecordLink } from '../app/useRecordLink';
@@ -1028,66 +1028,35 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
             dan verplaatst React ze en begint er niets opnieuw. De inhoud van de
             blokken is in beide volgordes dezelfde. */}
         {((blokken) => (openEerst ? blokken.reverse() : blokken))([
-        <div key="mijn" className="space-y-4">
-          <MicroLabel className="ml-1">Mijn verzoeken</MicroLabel>
-          {laad.foutZonderData ? foutkaart : mijnLijst.getoond > 0 ? (
-            /* Het rijrecept (RecordRij, 22-09): één lijstkaart met hairlines
-               in plaats van een stapel losse kaarten, de dag als titel
-               (daaraan herken je de ruil), de dienst eronder. De lijst groeit
-               met de historiek mee: tien tegelijk met "Toon meer" eronder, in
-               plaats van een eigen scrollvak (Jarno 15-10). */
-              <LijstKaart
-                aria-label="Mijn verzoeken"
-                voet={<ToonMeer getoond={mijnLijst.getoond} totaal={mijnLijst.totaal} volgende={mijnLijst.volgende} onMeer={mijnLijst.meer} bezig={mijnLijst.bezig} fout={mijnLijst.fout} />}
-              >
-              {mijnLijst.zichtbaar.map(swap => (
-                <MijnRuilRij
-                  key={swap.id}
-                  swap={swap}
-                  info={shiftInfoFor(swap)}
-                  open={expandedSwapIds.includes(swap.id)}
-                  onToggle={() => toggleSwapExpanded(swap.id)}
-                  // Intrekken zolang de ruil nog niet door de planner is
-                  // goedgekeurd — verlof kon dit al, dienstruil dwong
-                  // een belletje naar de planner af.
-                  onIntrekken={swap.status === 'pending' || swap.status === 'accepted' ? () => setConfirmAction({
-                    title: 'Aanvraag intrekken',
-                    message: 'Deze ruilaanvraag intrekken? Je collega en de planner zien hem dan niet meer.',
-                    confirmText: 'Intrekken',
-                    variant: 'warning',
-                    run: () => handleStatusUpdate(swap.id, 'cancelled'),
-                  }) : undefined}
-                  onVraagWissen={kanWissen(swap) ? () => vraagWissen(swap) : undefined}
-                >
-                  {isTakeoverSwap(swap) && <div className="mt-1.5"><TakeoverBadge /></div>}
-                  {/* Wie staat waar: de collega en wat elk krijgt staan
-                      in het verloop, dus geen losse "Aan:" en "In ruil:"
-                      meer erboven. */}
-                  <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="mt-3" />
-                  <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
-                </MijnRuilRij>
-              ))}
-              </LijstKaart>
-          ) : mijnLijst.leeg === 'fout' ? (
-            // Het archief kwam niet: nooit "nog geen ruilverzoeken", wel de knop die opnieuw vraagt.
-            <ToonMeer los getoond={0} totaal={null} volgende={mijnLijst.volgende} onMeer={mijnLijst.meer} bezig={mijnLijst.bezig} fout />
-          ) : mijnLijst.leeg === 'laden' ? (
-            <p className="px-1 text-body-sm text-slate-500">Laden…</p>
-          ) : availableSwaps.length > 0 ? (
-            // Wacht er een ruil van een collega op antwoord, dan is dát de
-            // inhoud van dit scherm: de lege staat duwde ze op een telefoon
-            // onder de vouw (dichtheidsronde 22-09). Een lege sectie is dan één
-            // stille regel, geen kaart.
-            <p className="px-1 text-body-sm text-slate-500">Je hebt zelf geen ruil lopen.</p>
-          ) : (
-            <EmptyState
-              compact
-              illustratie={<LegeLijst />}
-              title="Nog geen ruilverzoeken"
-              message="Kies “Dienstruil aanvragen”, je collega en de planner keuren daarna goed."
-            />
-          )}
-        </div>,
+        <MijnRuilen key="mijn" mijnLijst={mijnLijst} foutkaart={laad.foutZonderData ? foutkaart : null} openstaand={availableSwaps.length > 0}>
+          {mijnLijst.zichtbaar.map(swap => (
+            <MijnRuilRij
+              key={swap.id}
+              swap={swap}
+              info={shiftInfoFor(swap)}
+              open={expandedSwapIds.includes(swap.id)}
+              onToggle={() => toggleSwapExpanded(swap.id)}
+              // Intrekken zolang de ruil nog niet door de planner is
+              // goedgekeurd — verlof kon dit al, dienstruil dwong
+              // een belletje naar de planner af.
+              onIntrekken={swap.status === 'pending' || swap.status === 'accepted' ? () => setConfirmAction({
+                title: 'Aanvraag intrekken',
+                message: 'Deze ruilaanvraag intrekken? Je collega en de planner zien hem dan niet meer.',
+                confirmText: 'Intrekken',
+                variant: 'warning',
+                run: () => handleStatusUpdate(swap.id, 'cancelled'),
+              }) : undefined}
+              onVraagWissen={kanWissen(swap) ? () => vraagWissen(swap) : undefined}
+            >
+              {isTakeoverSwap(swap) && <div className="mt-1.5"><TakeoverBadge /></div>}
+              {/* Wie staat waar: de collega en wat elk krijgt staan
+                  in het verloop, dus geen losse "Aan:" en "In ruil:"
+                  meer erboven. */}
+              <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="mt-3" />
+              <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
+            </MijnRuilRij>
+          ))}
+        </MijnRuilen>,
 
         <div key="open" className="space-y-4">
           <MicroLabel className="ml-1">Openstaande dienstruilen</MicroLabel>

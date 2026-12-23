@@ -979,3 +979,241 @@ describe('Dienstruil: een eigen aanvraag onder Mijn verzoeken', () => {
     expect(onDecide).not.toHaveBeenCalled();
   }, 20_000);
 });
+
+// Ronde 17M: de lijst rond die rijen, met Toon meer eronder, en de vijf toestanden
+// zonder rijen in beeld. Naar Laden… en naar de stille regel bij een vraag van een
+// collega keek nog geen enkele test. `staat` leest alles onder het kopje, zodat er
+// precies één toestand kan staan. Wat een echte browser toevoegt (draaien, de focus)
+// staat in e2e/deeplinks-ruil.spec.ts.
+describe('Dienstruil: de lijst van Mijn verzoeken', () => {
+  const ALEX = { id: 'c2', name: 'Alex Collega', employeeId: 'C2', role: 'chauffeur', isActive: true } as User;
+  const ADMIN = { id: 'a1', name: 'Ada Admin', employeeId: 'A1', role: 'admin', isActive: true } as User;
+  const KOP = 'Mijn verzoeken';
+  const LADEN = 'Laden…';
+  const STIL = 'Je hebt zelf geen ruil lopen.';
+  const LEEG = 'Nog geen ruilverzoekenKies “Dienstruil aanvragen”, je collega en de planner keuren daarna goed.';
+  const MISLUKT = 'Opnieuw proberenLaden mislukt';
+  const OPNIEUW = /^Opnieuw proberen/;
+  const twee = (n: number) => String(n).padStart(2, '0');
+  const ruil = (id: string, extra: Partial<SwapRequest>): SwapRequest => ({
+    id, shiftId: `s-${id}`, requesterId: CHAUFFEUR.id, targetDriverId: ALEX.id, status: 'pending',
+    createdAt: '2026-11-04T08:00:00.000Z', returnDate: '2026-12-29', returnCode: 'vrij', ...extra,
+  });
+  /** `n` eigen aanvragen die nog lopen, de vroegste dag eerst: dienst 5001 en verder. */
+  const eigen = (n: number, kijker: User = CHAUFFEUR) => Array.from({ length: n }, (_, i) => ruil(`e${i + 1}`, { requesterId: kijker.id, shiftDate: `2026-12-${twee(i + 1)}`, shiftLine: String(5001 + i) }));
+  /** `n` eigen aanvragen van vroeger, zoals het archief ze geeft: dienst 6001 en verder. */
+  const oud = (n: number, kijker: User = CHAUFFEUR) => Array.from({ length: n }, (_, i) => ruil(`o${i + 1}`, {
+    requesterId: kijker.id, status: 'rejected', shiftDate: `2026-05-${twee(28 - i)}`, shiftLine: String(6001 + i), createdAt: '2026-05-01T08:00:00.000Z', decidedAt: `2026-05-${twee(28 - i)}T08:00:00.000Z`,
+  }));
+  /** Een collega vraagt iets aan de chauffeur; staf ziet elke open ruil. */
+  const VRAAG = ruil('vraag', { requesterId: ALEX.id, targetDriverId: CHAUFFEUR.id, shiftDate: '2026-11-20', shiftLine: '2404' });
+
+  /** Het archief in het klein: per pagina, met het totaal. `traag` = elk antwoord
+   *  wacht tot `geef()`, `stuk` = het komt niet. */
+  const archief = (alle: SwapRequest[], begin: { traag?: boolean; stuk?: boolean } = {}) => {
+    const s = { traag: false, stuk: false, ...begin, gevraagd: [] as string[], geef: async () => {} };
+    let wacht: Array<() => void> = [];
+    s.geef = async () => { const nu = wacht; wacht = []; await act(async () => { nu.forEach((klaar) => klaar()); }); };
+    apiJsonMock.mockImplementation(async (pad: string) => {
+      const { pathname, searchParams } = new URL(pad, 'http://portaal.test');
+      if (pathname !== '/api/swaps/archief') return {};
+      s.gevraagd.push(pad);
+      if (s.traag) await new Promise<void>((klaar) => { wacht.push(klaar); });
+      if (s.stuk) throw new Error('stuk');
+      const vanaf = Number(searchParams.get('vanaf'));
+      return { ruilen: alle.slice(vanaf, vanaf + Number(searchParams.get('aantal'))), totaal: alle.length, grens: '2026-08-01' };
+    });
+    return s;
+  };
+  const scherm = async (kijker: User, swaps: SwapRequest[]) => {
+    const beeld = (lijst: SwapRequest[]) => (
+      <SwapRequestsView user={kijker} swaps={lijst} shifts={[] as Shift[]} users={[CHAUFFEUR, ALEX, PLANNER, ADMIN]} onSave={vi.fn().mockResolvedValue(true)} onDecide={vi.fn().mockResolvedValue(true)} />
+    );
+    const { rerender } = render(beeld(swaps));
+    await act(async () => {});
+    return { ververs: (lijst: SwapRequest[]) => act(async () => { rerender(beeld(lijst)); }) };
+  };
+  const kolom = () => screen.getByText(KOP).parentElement!;
+  const lijst = () => within(kolom()).getByRole('list', { name: KOP });
+  const rijen = () => [...lijst().children] as HTMLElement[];
+  const diensten = () => rijen().map((rij) => /Dienst (\d+)/.exec(rij.textContent!)![1]);
+  /** Alles onder het kopje, en bij een lijst alleen de voet onder haar rijen. */
+  const staat = () => kolom().textContent!.replace(KOP, '');
+  const voet = () => lijst().parentElement!.textContent!.replace(lijst().textContent!, '');
+  const knop = (naam: RegExp) => within(kolom()).getByRole<HTMLButtonElement>('button', { name: naam });
+  const klik = async (doel: HTMLElement) => { await act(async () => { fireEvent.click(doel); }); };
+
+  it('zonder aanvraag: Laden… tot het archief antwoordt, en pas dan de lege kaart; ook als de laatste aanvraag wegvalt', async () => {
+    const server = archief([], { traag: true });
+    const { ververs } = await scherm(CHAUFFEUR, []);
+    expect(staat()).toBe(LADEN);
+    await server.geef();
+    expect(staat()).toBe(LEEG);
+    expect(within(kolom()).queryByRole('button')).toBeNull();
+    await ververs(eigen(1));
+    expect(diensten()).toEqual(['5001']);
+    // Valt ze uit het venster, dan kan ze in het archief staan: eerst opnieuw vragen.
+    await ververs([]);
+    expect(staat()).toBe(LADEN);
+    await server.geef();
+    expect(staat()).toBe(LEEG);
+    expect(server.gevraagd).toEqual(Array(2).fill('/api/swaps/archief?vanaf=0&aantal=10'));
+  });
+
+  it('wacht er een vraag van een collega: één stille regel in de plaats van de lege kaart, ook als die vraag later komt of wegvalt', async () => {
+    const server = archief([], { traag: true });
+    const { ververs } = await scherm(CHAUFFEUR, [VRAAG]);
+    expect(staat()).toBe(LADEN);
+    await server.geef();
+    expect(staat()).toBe(STIL);
+    await ververs([]);
+    expect(staat()).toBe(LEEG);
+    await ververs([VRAAG]);
+    expect(staat()).toBe(STIL);
+    // Ernaast staat ook nog wat al aanvaard is, en een goedgekeurde wissel die de
+    // chauffeur nog moet bevestigen. Een geweigerde vraag niet meer.
+    for (const status of ['accepted', 'approved'] as const) {
+      await ververs([{ ...VRAAG, status }]);
+      expect(staat(), status).toBe(STIL);
+    }
+    await ververs([{ ...VRAAG, status: 'rejected' }]);
+    expect(staat()).toBe(LEEG);
+    // Een eigen aanvraag erbij: de lijst, en van de stille regel blijft niets staan.
+    await ververs([VRAAG, ...eigen(1)]);
+    expect(diensten()).toEqual(['5001']);
+    expect(staat()).toBe(lijst().textContent);
+  });
+
+  it.each([['planner', PLANNER], ['beheerder', ADMIN]])('%s: deze kolom wacht nooit op het archief en toont er niets uit', async (_rol, kijker) => {
+    const server = archief(oud(1, kijker), { traag: true });
+    const { ververs } = await scherm(kijker, []);
+    expect(staat()).toBe(LEEG);
+    await server.geef();
+    // De ene vraag is van Afgehandeld: daar staat de eigen aanvraag van vroeger, hier niet.
+    expect(server.gevraagd).toEqual(['/api/swaps/archief?vanaf=0&aantal=10']);
+    expect(screen.getByText(/Dienst 6001/)).toBeTruthy();
+    expect(staat()).toBe(LEEG);
+    // Een open ruil tussen twee collega's staat bij staf ernaast: ook dan de stille regel.
+    await ververs([VRAAG]);
+    expect(staat()).toBe(STIL);
+    await ververs(eigen(1, kijker));
+    expect(diensten()).toEqual(['5001']);
+    await ververs([]);
+    expect(staat()).toBe(LEEG);
+  });
+
+  it('komt het archief niet en is er geen rij: de knop die opnieuw vraagt, nooit een lege staat', async () => {
+    const server = archief(oud(2), { stuk: true });
+    await scherm(CHAUFFEUR, [VRAAG]);
+    expect(staat()).toBe(MISLUKT);
+    expect(within(kolom()).queryByRole('list')).toBeNull();
+    server.traag = true;
+    await klik(knop(OPNIEUW));
+    expect(staat()).toBe(LADEN);
+    await server.geef();
+    expect(staat()).toBe(MISLUKT);
+    server.stuk = false;
+    await klik(knop(OPNIEUW));
+    await server.geef();
+    expect(diensten()).toEqual(['6001', '6002']);
+    expect(voet()).toBe('');
+    expect(server.gevraagd).toEqual(Array(3).fill('/api/swaps/archief?vanaf=0&aantal=10'));
+  });
+
+  it('komt het archief niet en zijn er wel rijen: die blijven staan, met de knop eronder in dezelfde kaart', async () => {
+    const server = archief(oud(12), { stuk: true });
+    await scherm(CHAUFFEUR, eigen(3));
+    expect(diensten()).toEqual(['5001', '5002', '5003']);
+    expect(voet()).toBe(MISLUKT);
+    expect(staat()).toBe(lijst().textContent! + MISLUKT);
+    await klik(knop(OPNIEUW));
+    expect(server.gevraagd).toHaveLength(2);
+    expect(voet()).toBe(MISLUKT);
+    server.stuk = false;
+    await klik(knop(OPNIEUW));
+    expect(diensten()).toEqual(['5001', '5002', '5003', '6001', '6002', '6003', '6004', '6005', '6006', '6007']);
+    expect(voet()).toBe('Toon 5 meer10 van 15');
+  });
+
+  it.each([
+    [1, 0, ['']],
+    [10, 0, ['']],
+    [11, 0, ['Toon 1 meer10 van 11', '']],
+    [14, 0, ['Toon 4 meer10 van 14', '']],
+    [3, 22, ['Toon 10 meer10 van 25', 'Toon 5 meer20 van 25', '']],
+  ])('%i in het venster en %i in het archief: tien per tik, met de teller onder de rijen', async (lopend, vroeger, voeten) => {
+    archief(oud(vroeger));
+    await scherm(CHAUFFEUR, eigen(lopend));
+    const alle = [...eigen(lopend), ...oud(vroeger)].map((r) => r.shiftLine);
+    for (const [tik, verwacht] of voeten.entries()) {
+      if (tik) await klik(knop(/^Toon \d+ meer/));
+      expect(diensten(), `na ${tik} tikken`).toEqual(alle.slice(0, 10 * (tik + 1)));
+      expect(voet(), `na ${tik} tikken`).toBe(verwacht);
+    }
+  });
+
+  it('komt de volgende pagina nog, dan staat er al bij wat geladen was en is de knop bezig', async () => {
+    const server = archief(oud(22));
+    await scherm(CHAUFFEUR, eigen(3));
+    server.traag = true;
+    await klik(knop(/^Toon 10 meer/));
+    expect(diensten()).toHaveLength(13);
+    expect(voet()).toBe('Toon 10 meer13 van 25');
+    expect([knop(/^Toon/).disabled, knop(/^Toon/).getAttribute('aria-busy')]).toEqual([true, 'true']);
+    await server.geef();
+    expect(diensten()).toHaveLength(20);
+    expect(voet()).toBe('Toon 5 meer20 van 25');
+    expect([knop(/^Toon/).disabled, knop(/^Toon/).getAttribute('aria-busy')]).toEqual([false, null]);
+    expect(server.gevraagd).toEqual(['/api/swaps/archief?vanaf=0&aantal=10', '/api/swaps/archief?vanaf=10&aantal=10']);
+  });
+
+  it.each([['chauffeur', CHAUFFEUR], ['planner', PLANNER], ['beheerder', ADMIN]])('%s: konden de ruilen zelf niet laden, dan gaat die fout voor, ook boven rijen; mislukt pas een latere verversing, dan blijft de lijst staan', async (_rol, kijker) => {
+    const herlaadCollectie = vi.fn().mockResolvedValue(undefined);
+    appData.waarde = { collectieStaat: { swaps: { geslaagd: false, mislukt: true } }, herlaadCollectie };
+    archief([]);
+    const { ververs } = await scherm(kijker, eigen(1, kijker));
+    expect(within(kolom()).getByRole('alert').textContent).toContain('De dienstruilen konden niet laden.');
+    expect(staat()).toBe(within(kolom()).getByRole('alert').textContent);
+    await klik(knop(OPNIEUW));
+    expect(herlaadCollectie.mock.calls).toEqual([['swaps']]);
+    for (const mislukt of [false, true]) {
+      appData.waarde = { collectieStaat: { swaps: { geslaagd: true, mislukt } }, herlaadCollectie };
+      await ververs(eigen(1, kijker));
+      expect(diensten()).toEqual(['5001']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  });
+
+  it('een stille verversing en een gedraaide telefoon: dezelfde rijen, evenveel, de open rij blijft open en houdt de focus', async () => {
+    let breed = false;
+    const luisteraars = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      get matches() { return breed; }, media, addEventListener: (_: string, cb: () => void) => luisteraars.add(cb), removeEventListener: (_: string, cb: () => void) => luisteraars.delete(cb),
+    }));
+    const draai = () => act(async () => { breed = !breed; luisteraars.forEach((cb) => cb()); });
+    const koppen = () => screen.getAllByText(/^(Mijn verzoeken|Openstaande dienstruilen)$/).map((kop) => kop.textContent);
+    archief([]);
+    const { ververs } = await scherm(CHAUFFEUR, [VRAAG, ...eigen(14)]);
+    await klik(knop(/^Toon 4 meer/));
+    const twaalfde = knop(/Dienst 5012/);
+    await klik(twaalfde);
+    twaalfde.focus();
+    const vak = kolom();
+    const kijk = (volgorde: string[], wat: string) => {
+      expect(koppen(), wat).toEqual(volgorde);
+      expect(kolom(), wat).toBe(vak);
+      expect(rijen(), wat).toHaveLength(14);
+      expect(twaalfde.getAttribute('aria-expanded'), wat).toBe('true');
+      expect(document.activeElement, wat).toBe(twaalfde);
+    };
+    // Op de telefoon staat voor een chauffeur eerst wat op zijn antwoord wacht.
+    const STAAND = ['Openstaande dienstruilen', KOP];
+    kijk(STAAND, 'staand');
+    await draai();
+    kijk([KOP, 'Openstaande dienstruilen'], 'gedraaid');
+    await ververs([VRAAG, ...eigen(14)]);
+    kijk([KOP, 'Openstaande dienstruilen'], 'gedraaid en ververst');
+    await draai();
+    kijk(STAAND, 'weer staand');
+  }, 20_000);
+});

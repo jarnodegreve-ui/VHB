@@ -1582,3 +1582,58 @@ test.describe('Mijn verzoeken: intrekken en wissen in de rij zelf', () => {
     await expect(page.getByText(/Dienst 2707/).first()).toBeAttached();
   });
 });
+
+// ── Ronde 17M: de lijst rond die rijen. Welke toestand er wanneer staat ligt vast
+//    in src/views/SwapRequestsView.test.tsx; hier twee wegen door een echte browser,
+//    ook in Safari's engine: laden, en de telefoon draaien. ──
+test.describe('Mijn verzoeken: de lijst rond de rijen', () => {
+  const kolomVan = (page: Page) => page.getByText('Mijn verzoeken', { exact: true }).locator('..');
+  const vraag = teBeoordelen({ id: 'vraag', requesterId: '43', targetDriverId: '42', status: 'pending', shiftLine: '2404' });
+
+  test('Laden… tot het archief antwoordt, dan de stille regel; trekt de collega zijn vraag in, dan de lege kaart', async ({ page }) => {
+    const ruilen = [vraag];
+    await seed(page, { user: CHAUFFEUR, extra: ruilServer(ruilen).extra });
+    let antwoord!: () => void;
+    const wacht = new Promise<void>((klaar) => { antwoord = klaar; });
+    await page.route('**/api/swaps/archief**', async (route) => { await wacht; await route.fulfill({ json: { ruilen: [], totaal: 0, grens: '2026-07-01' } }); });
+    await page.goto('/dienstruil');
+    const kolom = kolomVan(page);
+    await expect(page.locator('[data-record="vraag"]')).toBeVisible();
+    await expect(kolom).toHaveText('Mijn verzoekenLaden…');
+    antwoord();
+    await expect(kolom).toHaveText('Mijn verzoekenJe hebt zelf geen ruil lopen.');
+    ruilen.length = 0;
+    // Even geen bereik: daarna haalt de app alles opnieuw op.
+    await page.evaluate(() => { for (const soort of ['offline', 'online']) window.dispatchEvent(new Event(soort)); });
+    await expect(kolom).toHaveText(/^Mijn verzoekenNog geen ruilverzoeken/);
+  });
+
+  test('draaien rond 768 px: dezelfde lijst verhuist, met evenveel rijen, de open rij open en de focus erop', async ({ page }) => {
+    const eigen = Array.from({ length: 14 }, (_, i) => teBeoordelen({ id: `e${i + 1}`, status: 'pending', shiftDate: vandaagIso(i + 3), shiftLine: String(5001 + i) }));
+    await seed(page, { user: CHAUFFEUR, extra: ruilServer([vraag, ...eigen]).extra });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/dienstruil');
+    const kolom = kolomVan(page);
+    const rijen = page.getByRole('list', { name: 'Mijn verzoeken' }).locator(':scope > li');
+    const rij = kolom.getByRole('button', { name: /Dienst 5012/ });
+    const koppen = () => page.getByText(/^(Mijn verzoeken|Openstaande dienstruilen)$/).allTextContents();
+    await expect(rijen).toHaveCount(10);
+    await kolom.getByRole('button', { name: /^Toon 4 meer/ }).click();
+    await expect(rijen).toHaveCount(14);
+    await rij.press('Enter');
+    await kolom.evaluate((el) => { el.dataset.proef = 'dezelfde'; });
+    const kijk = async (volgorde: string[]) => {
+      await expect.poll(koppen).toEqual(volgorde);
+      await expect(kolom).toHaveAttribute('data-proef', 'dezelfde');
+      await expect(rijen).toHaveCount(14);
+      await expect(rij).toHaveAttribute('aria-expanded', 'true');
+      await expect(rij).toBeFocused();
+    };
+    const STAAND = ['Openstaande dienstruilen', 'Mijn verzoeken'];
+    await kijk(STAAND);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await kijk([...STAAND].reverse());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await kijk(STAAND);
+  });
+});
