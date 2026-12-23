@@ -1,5 +1,5 @@
-import { test, expect, type Page, type Request } from '@playwright/test';
-import { ADMIN, USERS, historiekOpgeruimd, kanScrollen, seed } from './helpers';
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
+import { ADMIN, USERS, historiekOpgeruimd, kanScrollen, seed, wachtOpAnimaties } from './helpers';
 
 /**
  * Elke rij opent het juiste record (ronde 6, punt 17).
@@ -799,5 +799,134 @@ test.describe('"Stel kandidaten voor" is één bewuste klik', () => {
     expect(server.wissels).toEqual([{ date: dag(0), line: '2203', fromDriverId: DERDE.id, toDriverId: VERVANGER.id, reason: 'Ziekte' }]);
     // Alles rond: het voorstel heeft niets meer te doen.
     await expect(stap2.getByRole('button', { name: 'Stel kandidaten voor', exact: true })).toHaveCount(0);
+  });
+});
+
+// ── Ronde 17L: de badge met het dag-type en haar uitleg in de rij van een dag.
+//    Welke zin bij welke herkomst hoort ligt vast in
+//    src/views/CoverageView.test.tsx; hier wat een toets, een vinger en een
+//    muis ermee doen, in de lijst en in de tabel, ook in Safari's engine. ──
+test.describe('Openstaande diensten: waarom een dag dit type heeft', () => {
+  const NU = Date.parse('2026-12-14T08:00:00+01:00');
+  const BASIS = 'Via de basis-weekdagtoewijzing (Instellen → Standaard per weekdag).';
+  const EXCEL = 'Dag-type komt uit de Excel-import (kolom B) en gaat vóór alle instellingen.';
+  const dagMet = (date: string, soort: 'basis' | 'excel') => ({ date, dayType: 'schooldag', expected: 4, covered: 3, missing: ['2203'], bron: { soort } });
+  /** Donderdag 7 en vrijdag 8 januari, en één dag in februari; de proef mag ze onderweg wijzigen. */
+  const driedagen = () => [dagMet('2027-01-07', 'basis'), dagMet('2027-01-08', 'excel'), dagMet('2027-02-04', 'basis')];
+  /** De rij, de knop en de uitleg van een dag, in de weergave die in beeld staat. */
+  const rijVan = (page: Page, datum: string) => page.locator(`[data-record="${datum}"]`).locator('visible=true');
+  const knopVan = (page: Page, datum: string) => rijVan(page, datum).getByRole('button', { name: /^Waarom is .+ een schooldag\?$/ });
+  const uitleg = (page: Page, zin: string) => page.getByText(zin, { exact: true }).locator('visible=true');
+  const druk = (knop: Locator, isMobile: boolean) => (isMobile ? knop.tap() : knop.click());
+
+  async function open(page: Page, adres: string, user: typeof ADMIN, dagen = driedagen()) {
+    /** Wat dit scherm aan de server vraagt: de dagen van een maand, en elk advies. */
+    const gevraagd: string[] = [];
+    await page.clock.setFixedTime(new Date(NU));
+    await seed(page, {
+      user,
+      extra: (p, request) => {
+        const url = new URL(request.url());
+        const van = url.searchParams.get('from') ?? '';
+        const eigen = p.endsWith('/api/coverage-gaps') && van.startsWith('2027-');
+        if (eigen || p.includes('/api/coverage-advisor')) gevraagd.push(`${request.method()} ${p}${url.search}`);
+        if (eigen) return { from: van, to: url.searchParams.get('to'), planningTot: '2027-12-31', days: dagen.filter((d) => d.date.startsWith(van.slice(0, 7))) };
+        return extra(p, request);
+      },
+    });
+    await page.goto(adres);
+    await expect(knopVan(page, '2027-01-07')).toBeVisible({ timeout: 15_000 });
+    await wachtOpAnimaties(page);
+    return { dagen, gevraagd };
+  }
+
+  test('een link naar de dag opent ze niet, een toets, een vinger of een muis wel: één tegelijk en zonder verzoek', async ({ page, isMobile, browserName }) => {
+    const adres = '/openstaande-diensten/2027-01/2027-01-07';
+    const { gevraagd } = await open(page, adres, { ...ADMIN, role: 'planner' });
+    await dagInBeeld(page, '2027-01-07');
+    const [donderdag, vrijdag] = ['2027-01-07', '2027-01-08'].map((d) => knopVan(page, d));
+    await expect(donderdag).toHaveAccessibleName('Waarom is do 7 jan een schooldag?');
+    await expect(donderdag).toHaveAttribute('aria-expanded', 'false');
+    await expect(uitleg(page, BASIS)).toHaveCount(0);
+
+    // De rij heeft de focus van de link, de badge is de eerste stop erna. Safari
+    // slaat met Tab knoppen over zolang de gebruiker dat niet anders instelt.
+    if (browserName === 'chromium') await page.keyboard.press('Tab');
+    else await donderdag.focus();
+    await expect(donderdag).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(uitleg(page, BASIS)).toBeVisible();
+    // Echt te lezen, want ook een vakje van één punt heet zichtbaar. En het
+    // raakvlak is groter dan de badge zelf, zodat een vinger ze raakt.
+    expect((await uitleg(page, BASIS).boundingBox())!.width).toBeGreaterThan(100);
+    expect((await donderdag.boundingBox())!.height).toBeGreaterThan(40);
+    await expect(donderdag).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Space');
+    await expect(uitleg(page, BASIS)).toHaveCount(0);
+    await expect(donderdag).toBeFocused();
+
+    await druk(donderdag, isMobile);
+    await expect(uitleg(page, BASIS)).toBeVisible();
+    await druk(vrijdag, isMobile);
+    await expect(uitleg(page, EXCEL)).toBeVisible();
+    await expect(uitleg(page, BASIS)).toHaveCount(0);
+    await expect(donderdag).toHaveAttribute('aria-expanded', 'false');
+    await druk(vrijdag, isMobile);
+    await expect(uitleg(page, EXCEL)).toHaveCount(0);
+    // Alleen de maand zelf is gevraagd, en het adres en de gekozen dag bleven staan.
+    expect(gevraagd).toEqual(['GET /api/coverage-gaps?from=2027-01-01&to=2027-01-31']);
+    expect(pad(page)).toBe(adres);
+    await expect(rijVan(page, '2027-01-07')).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('tabel en lijst wisselen met dezelfde uitleg open, en wat in de ene dichtgaat is ook in de andere dicht', async ({ page, isMobile }) => {
+    await open(page, '/openstaande-diensten/2027-01', ADMIN);
+    // De breedte van de kolom beslist, niet die van het venster: op 1024 px staat
+    // ze naast zijbalk en zijvak en is het de lijst, op een gedraaide telefoon de tabel.
+    const tabel = { vak: page.getByRole('table', { name: /^Openstaande diensten/ }), maat: isMobile ? { width: 844, height: 390 } : { width: 1440, height: 900 } };
+    const lijst = { vak: page.getByRole('list', { name: /^Openstaande diensten/ }), maat: isMobile ? { width: 390, height: 664 } : { width: 1024, height: 900 } };
+    const [eerst, daarna] = isMobile ? [lijst, tabel] : [tabel, lijst];
+    const knopIn = (vak: Locator) => vak.getByRole('button', { name: 'Waarom is do 7 jan een schooldag?' });
+    await expect(daarna.vak).toHaveCount(0);
+    await druk(knopIn(eerst.vak), isMobile);
+    await expect(eerst.vak.getByText(BASIS)).toBeVisible();
+
+    await page.setViewportSize(daarna.maat);
+    await expect(eerst.vak).toHaveCount(0);
+    await expect(daarna.vak.getByText(BASIS)).toBeVisible();
+    await wachtOpAnimaties(page);
+    await druk(knopIn(daarna.vak), isMobile);
+    await expect(daarna.vak.getByText(BASIS)).toHaveCount(0);
+
+    await page.setViewportSize(eerst.maat);
+    await expect(daarna.vak).toHaveCount(0);
+    await expect(knopIn(eerst.vak)).toHaveAttribute('aria-expanded', 'false');
+    await expect(eerst.vak.getByText(BASIS)).toHaveCount(0);
+  });
+
+  test('een verversing op de achtergrond laat ze open met de nieuwe herkomst, en na een uitstap naar een andere maand staat ze er nog', async ({ page, isMobile }) => {
+    const { dagen, gevraagd } = await open(page, '/openstaande-diensten/2027-01', ADMIN);
+    const donderdag = knopVan(page, '2027-01-07');
+    await druk(donderdag, isMobile);
+    await expect(uitleg(page, BASIS)).toBeVisible();
+
+    // Een minuut later weer op dit tabblad: het scherm haalt de maand stil opnieuw op.
+    dagen[0] = dagMet('2027-01-07', 'excel');
+    await page.clock.setFixedTime(new Date(NU + 61_000));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(uitleg(page, EXCEL)).toBeVisible();
+    await expect(uitleg(page, BASIS)).toHaveCount(0);
+    await expect(donderdag).toHaveAttribute('aria-expanded', 'true');
+
+    await page.getByRole('button', { name: 'Volgende maand' }).click();
+    await expect(knopVan(page, '2027-02-04')).toHaveAttribute('aria-expanded', 'false');
+    await expect(uitleg(page, EXCEL)).toHaveCount(0);
+    await wachtOpAnimaties(page);
+    await page.getByRole('button', { name: 'Vorige maand' }).click();
+    await expect(uitleg(page, EXCEL)).toBeVisible();
+    await expect(donderdag).toHaveAttribute('aria-expanded', 'true');
+    const [jan, feb] = ['from=2027-01-01&to=2027-01-31', 'from=2027-02-01&to=2027-02-28'].map((q) => `GET /api/coverage-gaps?${q}`);
+    expect(gevraagd).toEqual([jan, jan, feb, jan]);
   });
 });
