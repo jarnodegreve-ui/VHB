@@ -1290,6 +1290,7 @@ describe('Dienstruil: de rij van een open ruil bij de staf', () => {
       await klik(kop(i));
       expect([isOpen(i), knoppen(i)], DICHT[i]).toEqual(['true', KNOPPEN[i]]);
       expect(inhoud(i), DICHT[i]).toMatch(/^Dienst 2505Verloop/);
+      expect(inhoud(i).includes(`${kijker.name} (jij)`), DICHT[i]).toBe(DICHT[i].includes(kijker.name));
     }
     expect(koppen()).toEqual(DICHT);
     // Weer dicht: de inhoud blijft staan voor de beweging, maar is niet te bereiken.
@@ -1320,15 +1321,22 @@ describe('Dienstruil: de rij van een open ruil bij de staf', () => {
     await bevestig('Accepteren');
     expect(onDecide.mock.calls).toEqual([['r1', 'rejected', 'pending'], ['r2', 'accepted', 'pending']]);
     // De planner keurde ze goed: nu vraagt dezelfde open rij een bevestiging.
-    await ververs([ruil({ id: 'r2', shiftDate: '2026-11-21', status: 'approved', ...aanMij })]);
-    expect(isOpen()).toBe('true');
+    const BEGREPEN = 'Begrepen, ik rijd deze dienst';
+    await ververs([ruil({ id: 'r2', shiftDate: '2026-11-21', status: 'approved', ...aanMij }), ruil({ id: 'r3', shiftDate: '2026-11-22', status: 'approved', ...aanMij })]);
+    expect(isOpen(0)).toBe('true');
+    await klik(kop(1));
     let antwoord!: (gelukt: boolean) => void;
     onConfirmSeen.mockReturnValueOnce(new Promise<boolean>((klaar) => { antwoord = klaar; }));
-    await druk(0, 'Begrepen, ik rijd deze dienst');
+    await druk(0, BEGREPEN);
     expect(onConfirmSeen.mock.calls).toEqual([['r2']]);
-    expect(knoppen(), 'tot de server antwoordt').toEqual(['Bevestigen…']);
+    expect([knoppen(0), knoppen(1)], 'tot de server antwoordt').toEqual([['Bevestigen…'], [BEGREPEN]]);
+    expect(within(rijen()[0]).getByRole<HTMLButtonElement>('button', { name: 'Bevestigen…' }).disabled).toBe(true);
     await act(async () => { antwoord(false); });
-    expect(knoppen(), 'niet gelukt').toEqual(['Begrepen, ik rijd deze dienst']);
+    expect(knoppen(0), 'niet gelukt').toEqual([BEGREPEN]);
+    // Lukt het wel, dan is daarna ook de volgende te bevestigen.
+    await druk(0, BEGREPEN);
+    await druk(1, BEGREPEN);
+    expect(onConfirmSeen.mock.calls).toEqual([['r2'], ['r2'], ['r3']]);
     expect(onDecide).toHaveBeenCalledTimes(2);
   }, 20_000);
 
@@ -1484,16 +1492,17 @@ describe('Dienstruil: de rij van een open ruil bij de staf', () => {
       waarnemers.forEach((w) => w.inBeeld());
       await wacht(5000);
       expect(verzoeken()).toHaveLength(1);
-      // De server meldt het terug: de uitklap blijft staan, ook de knop waar de kijker op stond.
+      // De server meldt het terug, en de rust komt mee: de rij blijft open, met de focus waar de kijker stond.
       const accepteren = within(rijen()[0]).getByRole('button', { name: 'Accepteren' });
       act(() => accepteren.focus());
-      await ververs([ruil({ targetDriverId: kijker.id, verloop: BEKEKEN }), ander]);
+      await ververs([ruil({ targetDriverId: kijker.id, verloop: BEKEKEN, rust: [rust('collega', true)] }), ander]);
+      expect([isOpen(0), knoppen(0)]).toEqual(['true', ['Weigeren', 'Accepteren']]);
       expect(document.activeElement).toBe(accepteren);
     });
 
-    it('nooit voor een ruil die al bekeken is, die tussen twee anderen loopt of die geen antwoord meer vraagt', async () => {
-      const aanMij = { targetDriverId: PLANNER.id };
-      await opstelling(PLANNER, [
+    it.each(STAF)('%s: nooit voor een ruil die al bekeken is, die tussen twee anderen loopt of die geen antwoord meer vraagt', async (_rol, kijker) => {
+      const aanMij = { targetDriverId: kijker.id };
+      await opstelling(kijker, [
         ruil({ id: 'bekeken', verloop: BEKEKEN, ...aanMij }),
         ruil({ id: 'ander' }),
         ruil({ id: 'aanvaard', status: 'accepted', ...aanMij }),
@@ -1501,6 +1510,7 @@ describe('Dienstruil: de rij van een open ruil bij de staf', () => {
       ]);
       expect(koppen().filter((tekst) => tekst!.endsWith('Jouw antwoord'))).toHaveLength(1);
       for (const i of rijen().keys()) await klik(kop(i));
+      expect([...rijen().keys()].map((i) => isOpen(i))).toEqual(['true', 'true', 'true', 'true']);
       await wacht(5000);
       expect([waarnemers, verzoeken()]).toEqual([[], []]);
     });

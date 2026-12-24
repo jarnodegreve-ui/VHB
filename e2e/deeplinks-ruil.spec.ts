@@ -1653,6 +1653,8 @@ test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
     return schrijf;
   };
   const isOpen = (rij: Locator, open: boolean) => expect(rij).toHaveAttribute('aria-expanded', String(open));
+  /** Halverwege het beeld, zodat er onder de rij genoeg plaats is voor wat openklapt, wat er ook boven de lijst staat. */
+  const halverwege = (rij: Locator) => rij.evaluate((el) => { el.closest('ul')!.style.marginBottom = '1500px'; el.scrollIntoView({ block: 'center' }); });
   const EEN = [{ methode: 'POST', pad: '/api/swaps/rr1/bekeken', body: null }];
 
   for (const kijker of [PLANNER, ADMIN]) {
@@ -1662,8 +1664,7 @@ test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
       await expect(rij).toBeInViewport();
       await page.waitForTimeout(1200);
       expect(schrijf, 'dicht').toEqual([]);
-      // Halverwege het beeld, zodat er onder de rij genoeg plaats is voor wat openklapt, wat er ook boven de lijst staat.
-      await rij.evaluate((el) => { el.closest('ul')!.style.marginBottom = '1500px'; el.scrollIntoView({ block: 'center' }); });
+      await halverwege(rij);
       // Beide klikken in de pagina zelf: een trage computer rekt de tijd ertussen dan niet.
       await rij.evaluate((el: HTMLElement) => new Promise<void>((klaar) => { el.click(); setTimeout(() => { el.click(); klaar(); }, 300); }));
       await isOpen(rij, false);
@@ -1718,9 +1719,9 @@ test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
       await expect(rij).toBeFocused();
     }
     // Nog eens open, en nu lang genoeg in beeld: een ruil tussen twee anderen meldt geen "bekeken".
+    await halverwege(rij);
     await page.keyboard.press('Enter');
     await isOpen(rij, true);
-    await verloop.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1200);
     expect(schrijf, 'lang genoeg in beeld').toEqual([]);
   });
