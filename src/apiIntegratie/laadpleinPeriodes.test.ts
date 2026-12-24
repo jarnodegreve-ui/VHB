@@ -177,6 +177,7 @@ describe('laadplein: de gevraagde periode', () => {
     ['maand 0', '?maand=2026-00', MAAND],
     ['een maand zonder voorloopnul', '?maand=2026-8', MAAND],
     ['een dag als maand', '?maand=2026-08-01', MAAND],
+    ['tekst voor de maand', '?maand=a2026-08', MAAND],
   ])('weigert %s, zonder iets te lezen', async (_naam, vraag, error) => {
     const lezingen = await volgLezingen();
     for (const adres of ['verbruik', 'maandverbruik', 'maand', 'sessies', 'export']) {
@@ -194,6 +195,14 @@ describe('laadplein: de gevraagde periode', () => {
       expect(lezingen).toEqual([]);
     },
   );
+
+  it('het verbruik is alleen voor de beheerder, ook langs het oude adres', async () => {
+    for (const adres of ['verbruik', 'maandverbruik']) {
+      expect((await api('GET', `/api/ocpi/${adres}`)).status, adres).toBe(401);
+      expect((await api('GET', `/api/ocpi/${adres}`, { token: 'tok-planner' })).status, adres).toBe(403);
+      expect((await api('GET', `/api/ocpi/${adres}`, { token: 'tok-a' })).status, adres).toBe(403);
+    }
+  });
 
   it('leest een dag ruimer aan beide kanten, zodat het tijdsverschil met UTC niets laat vallen', async () => {
     const lezingen = await volgLezingen();
