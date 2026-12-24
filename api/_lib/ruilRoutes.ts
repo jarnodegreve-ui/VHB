@@ -19,14 +19,13 @@ import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
 import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
-import { ruilGezien } from "./ruilOntvangst.js";
+import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
-import { RUIL_BEKEKEN_ACTIE, regelsVanRuil } from "../../shared/ruilVerloop.js";
 import { DAG_DMJ, DAG_KORT, toLookupToken, isTakeoverCode, normalizeSwapType, TAKEOVER_CODES, isActieveStaf, brusselsDay } from "./helpers.js";
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapVerloopRegels, getSwapsByIds, getSwapsVenster, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
+import { applySwapToPlanning, revertSwapFromPlanning, swapToestandInPlanning, getSwapsByIds, getSwapsVenster, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe, type SwapBenen, type SwapCarryResult } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
@@ -1392,46 +1391,5 @@ export function mountRuilRoutes(app: express.Express) {
 
   app.post("/api/swaps/:id/gezien", authenticate, ruilGezien);
 
-  // --- Aanvraag bekeken door de aangezochte collega ---------------------------
-  //
-  // Iets anders dan /gezien hierboven. Dáár bevestigt de nieuwe rijder een
-  // DOORGEVOERDE wissel (knop, `target_seen_at`). Hier registreert de server dat
-  // de aangezochte collega een nog ONBEANTWOORDE aanvraag in beeld kreeg, zodat
-  // de aanvrager en de planning in het verloop "Bekeken, nog geen antwoord"
-  // lezen i.p.v. te moeten gissen (Jarno 20-09). Geen kolom en geen migratie:
-  // één logregel per ruil, de bron van het verloop (shared/ruilVerloop.ts).
-  //
-  // Alleen de collega van díe ruil, alleen zolang ze 'pending' is; al het andere
-  // schrijft niets. De lezing is op de aanroeper gescoped, dus een derde of een
-  // planner die niet in de ruil zit krijgt dezelfde 403 als bij een onbestaand
-  // id. Idempotent: staat de regel er al, dan komt er geen tweede. Het schrijfblok
-  // van de onderhoudsmodus en de rate-limit gelden zoals voor elke POST.
-  app.post("/api/swaps/:id/bekeken", authenticate, async (req: AuthenticatedRequest, res) => {
-    try {
-      const id = String(req.params.id ?? "");
-      const selfId = String(req.appUser?.id ?? "");
-      const swap = (await getSwapsData({ betrokkenUserId: selfId })).find((s) => String(s.id) === id);
-      if (!swap || String(swap.targetDriverId ?? "") !== selfId) {
-        return res.status(403).json({ error: "Alleen de collega aan wie de ruil gevraagd is, kan ze als bekeken melden." });
-      }
-      if (swap.status !== "pending") {
-        return res.status(409).json({ error: "Deze dienstruil wacht niet meer op een antwoord.", currentStatus: swap.status });
-      }
-      const regels = regelsVanRuil(await getSwapVerloopRegels([id]), id);
-      if (regels.some((r) => r.action === RUIL_BEKEKEN_ACTIE)) {
-        return res.json({ success: true, nieuw: false });
-      }
-      await logActivity(
-        req,
-        "swaps",
-        "Dienstruil bekeken",
-        `${req.appUser?.name ?? "Chauffeur"} bekeek de aanvraag${swap.shiftLine ? ` voor dienst ${swap.shiftLine}` : ""}${swap.shiftDate ? ` op ${DAG_DMJ(String(swap.shiftDate))}` : ""}.`,
-        { type: "swap", id },
-      );
-      res.json({ success: true, nieuw: true });
-    } catch (err) {
-      console.error("Bekeken-registratie van de dienstruil is mislukt.", err);
-      res.status(500).json({ error: "Registreren is mislukt." });
-    }
-  });
+  app.post("/api/swaps/:id/bekeken", authenticate, ruilBekeken);
 }
