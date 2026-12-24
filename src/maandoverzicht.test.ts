@@ -142,7 +142,7 @@ const NOVEMBER = Array.from({ length: 30 }, (_, i) => `2026-11-${String(i + 1).p
 const bevroren = <T,>(x: T): T => { if (x && typeof x === 'object') { Object.values(x).forEach(bevroren); Object.freeze(x); } return x; };
 const NUL = { diensten: 0, minuten: 0, anderWerk: 0, ziek: 0, betaald: 0, vrij: 0, overig: 0, dagen: 0 };
 
-// Rechtstreeks, zonder tijdenOpDag ervoor. Zo roept ook het rapport Diensten per dag ze op, met één deel per rij.
+// Rechtstreeks, zonder tijdenOpDag ervoor. Zo roept ook het rapport Diensten per dag dienstMinuten op, met één deel per rij.
 describe('dienstMinuten en formatMinutenAlsUren: welke tijden tellen', () => {
   const duur = (startTime: unknown, endTime: unknown) => dienstMinuten({ startTime, endTime } as Parameters<typeof dienstMinuten>[0]);
 
@@ -168,7 +168,7 @@ describe('dienstMinuten en formatMinutenAlsUren: welke tijden tellen', () => {
     expect(dienstMinuten({ ...half, endTime: '07:00', startTime3: '22:00' })).toBe(120 + 195);
   });
 
-  it.each([[5, '0:05'], [59, '0:59'], [60, '1:00'], [599, '9:59'], [6005, '100:05'], [90.4, '1:30']])('%d minuten wordt %s', (minuten, tekst) => expect(formatMinutenAlsUren(minuten)).toBe(tekst));
+  it.each([[5, '0:05'], [59, '0:59'], [60, '1:00'], [599, '9:59'], [6005, '100:05'], [90.4, '1:30'], [90.6, '1:31']])('%d minuten wordt %s', (minuten, tekst) => expect(formatMinutenAlsUren(minuten)).toBe(tekst));
 });
 
 describe('berekenMaandoverzicht: de uren van een dienst uit het dienstoverzicht', () => {
@@ -203,6 +203,8 @@ describe('berekenMaandoverzicht: waar een code meetelt', () => {
     ['Vrij.', 'vrij'], ['ta', 'overig'], ['onbekend', 'overig'], ['?', 'overig'],
     // Zonder de spatie is het een andere code, en een andere dienst.
     ['eek5', 'overig'], ['2101a', 'overig'],
+    // Een code die alleen met ziek begint, is geen ziekte.
+    ['ziekenbezoek', 'overig'],
   ])('%j telt één keer, onder %s', (code, vak) => {
     const { rijen, totaal } = tel([code]);
     const minuten = vak === 'diensten' ? 480 : 0;
