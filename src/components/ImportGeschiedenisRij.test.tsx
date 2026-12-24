@@ -32,6 +32,8 @@ beforeEach(() => {
   // Op een signaal als `vhb-planning-changed` haalt een ander deel van het portaal iets op.
   vi.stubGlobal('dispatchEvent', verstuurd);
   vi.useFakeTimers();
+  // Een halve minuut na de import hieronder.
+  vi.setSystemTime(new Date('2026-12-21T09:30:30Z'));
 });
 afterEach(() => {
   cleanup();
@@ -45,7 +47,7 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
   it.each<[string, Partial<PlanningMatrixImportHistory>]>([
     ['met een herstelpunt', {}],
     ['zonder herstelpunt', { snapshotPath: null }],
-    ['met iets om na te kijken', { unknownCodes: ['XQ9'], unmatchedDrivers: ['T. Voorbeeld'] }],
+    ['met veel om na te kijken', { unknownCodes: ['XQ1', 'XQ2', 'XQ3', 'XQ4', 'XQ5', 'XQ6'], unmatchedDrivers: ['T. Voorbeeld'] }],
     ['voor een periode die voorbij is', { periodStart: '2019-01-01', periodEnd: '2019-01-31' }],
     ['van jaren geleden, met nul dagen en zonder bestand, naam of periode', { createdAt: '2019-03-04T08:00:00Z', importedDays: 0, generatedShifts: 0, filename: null, importedBy: null, periodStart: null, periodEnd: null, snapshotPath: undefined }],
   ])('een import %s: de knop staat er alleen als het scherm een actie geeft, en staat dan aan', (_naam, velden) => {
@@ -65,6 +67,8 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     render(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} onVraagTerugzetten={vraag} />);
     vi.advanceTimersByTime(60_000);
     expect(vraag).not.toHaveBeenCalled();
+    fireEvent.click(knop()!);
+    expect(vraag).toHaveBeenCalledTimes(1);
   });
 
   it('vraagt het één keer per klik op de knop, en nooit uit zichzelf', () => {
@@ -122,6 +126,8 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     // Een lijst van wat mag, want aan een naam zie je niet of een bestand iets verstuurt. Komt hier iets bij, kijk dat dan eerst na.
     expect(bronnen.sort()).toEqual(['../lib/format', '../types', './Card', './primitives', 'lucide-react']);
     // De rij krijgt alles van het scherm. Ook van de browser zelf heeft ze niets nodig.
-    expect(bron).not.toMatch(/\bimport\s*\(|\b(?:fetch|dispatchEvent|XMLHttpRequest|WebSocket|EventSource|Image|window|document|navigator|location|globalThis|self)\b/);
+    expect(bron).not.toMatch(/\bimport\s*\(|\b(?:fetch|open|dispatchEvent|XMLHttpRequest|WebSocket|BroadcastChannel|EventSource|Worker|Image|window|document|navigator|location|globalThis|self|style)\b/);
+    // Ze luistert op één plaats: de klik op de knop.
+    expect(bron.match(/\bon[A-Z]\w*=/g)).toEqual(['onClick=']);
   });
 });
