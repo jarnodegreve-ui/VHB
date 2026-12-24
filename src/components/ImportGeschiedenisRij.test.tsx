@@ -24,6 +24,8 @@ const invoer = (extra: Partial<PlanningMatrixImportHistory> = {}): PlanningMatri
   ...extra,
 });
 const knop = () => screen.queryByRole('button') as HTMLButtonElement | null;
+/** Zoveel dat elke grens die iemand erin zou zetten, overschreden is. */
+const veel = (wat: string) => Array.from({ length: 40 }, (_, i) => `${wat} ${i + 1}`);
 
 beforeEach(() => {
   verstuurd.mockReset();
@@ -47,7 +49,7 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
   it.each<[string, Partial<PlanningMatrixImportHistory>]>([
     ['met een herstelpunt', {}],
     ['zonder herstelpunt', { snapshotPath: null }],
-    ['met veel om na te kijken', { unknownCodes: ['XQ1', 'XQ2', 'XQ3', 'XQ4', 'XQ5', 'XQ6'], unmatchedDrivers: ['T. Voorbeeld'] }],
+    ['met veel om na te kijken', { unknownCodes: veel('XQ'), unmatchedDrivers: veel('T. Voorbeeld') }],
     ['voor een periode die voorbij is', { periodStart: '2019-01-01', periodEnd: '2019-01-31' }],
     ['van jaren geleden, met nul dagen en zonder bestand, naam of periode', { createdAt: '2019-03-04T08:00:00Z', importedDays: 0, generatedShifts: 0, filename: null, importedBy: null, periodStart: null, periodEnd: null, snapshotPath: undefined }],
   ])('een import %s: de knop staat er alleen als het scherm een actie geeft, en staat dan aan', (_naam, velden) => {
@@ -126,8 +128,10 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     // Een lijst van wat mag, want aan een naam zie je niet of een bestand iets verstuurt. Komt hier iets bij, kijk dat dan eerst na.
     expect(bronnen.sort()).toEqual(['../lib/format', '../types', './Card', './primitives', 'lucide-react']);
     // De rij krijgt alles van het scherm. Ook van de browser zelf heeft ze niets nodig.
-    expect(bron).not.toMatch(/\bimport\s*\(|\b(?:fetch|open|dispatchEvent|XMLHttpRequest|WebSocket|BroadcastChannel|EventSource|Worker|Image|window|document|navigator|location|globalThis|self|style)\b/);
+    expect(bron).not.toMatch(/\bimport\s*\(|\b(?:fetch|open|dispatchEvent|XMLHttpRequest|WebSocket|BroadcastChannel|EventSource|Worker|Image|window|document|navigator|location|history|localStorage|sessionStorage|indexedDB|globalThis|self|style)\b/);
     // Ze luistert op één plaats: de klik op de knop.
     expect(bron.match(/\bon[A-Z]\w*=/g)).toEqual(['onClick=']);
+    // En ze beslist niets: of de knop er staat en wat ze doet, komt van de actie, en of ze aan staat van `knopUit`.
+    for (const stuk of [/\{onVraagTerugzetten && \(\s*<Button\b/, /\sonClick=\{onVraagTerugzetten\}/, /\sdisabled=\{knopUit\}/]) expect(bron).toMatch(stuk);
   });
 });

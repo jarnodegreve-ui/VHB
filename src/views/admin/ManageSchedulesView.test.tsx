@@ -273,13 +273,16 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     // Ze blijft staan tot er een antwoord komt.
     await wachtEenMinuut();
     expect(openVragen()).toHaveLength(1);
+    // Wie dan het scherm verlaat, zet niets terug.
+    cleanup();
+    await wachtEenMinuut();
     expect(verzoeken).toHaveLength(bijHetOpenen);
     expect(meldingen).toEqual([]);
   });
 
   it.each([1, 8])('bij %i import(s) vraagt elke knop eerst een bevestiging voor haar eigen import', async (hoeveel) => {
-    // Om de andere een import van zonet, met nul dagen en veel om na te kijken, en een tik met shift, alt, ctrl en cmd ingedrukt: ook dan komt eerst de vraag.
-    const bijzonder = { createdAt: '2026-12-21T10:59:30Z', importedDays: 0, generatedShifts: 0, unknownCodes: ['XQ1', 'XQ2', 'XQ3', 'XQ4', 'XQ5', 'XQ6'], unmatchedDrivers: ['T. Voorbeeld'] };
+    // Om de andere een import van zonet, zonder naam, met nul dagen, een periode die voorbij is en veel om na te kijken, en een tik met shift, alt, ctrl en cmd ingedrukt: ook dan komt eerst de vraag.
+    const bijzonder = { createdAt: '2026-12-21T10:59:30Z', importedBy: null, importedDays: 0, generatedShifts: 0, periodStart: '2020-01-01', periodEnd: '2020-01-31', unknownCodes: ['XQ1', 'XQ2', 'XQ3', 'XQ4', 'XQ5', 'XQ6'], unmatchedDrivers: ['T. Voorbeeld'] };
     const lijst = Array.from({ length: hoeveel }, (_, i) => invoer(`import-${i + 1}`, i % 2 ? bijzonder : {}));
     await teken(lijst);
     expect(knoppen()).toHaveLength(hoeveel);
@@ -373,11 +376,16 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(knoppen().map((k) => k.disabled)).toEqual([true, true, true]);
     await act(async () => { klaar(); });
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
-    // De volgende keer komt opnieuw eerst de vraag.
+    // De volgende keer komt opnieuw eerst de vraag, ook bij dezelfde rij, en gaat het verzoek over de import die je dan kiest.
+    await tik(knoppen()[1]);
+    expect(openVragen()).toHaveLength(1);
+    await annuleer();
     await tik(knoppen()[0]);
     expect(venster().textContent).toContain('(maart.xlsx)');
     expect(openVragen()).toHaveLength(1);
     expect(herstelVerzoeken()).toHaveLength(1);
+    await bevestig();
+    expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'februari' }, { historyId: 'maart' }]);
   });
 
   it.each([
@@ -394,6 +402,11 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(openVragen()).toEqual([]);
     expect(onMatrixImported).not.toHaveBeenCalled();
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
+    // Er vertrekt niets vanzelf opnieuw, ook niet na een tijd of als de verbinding terug is.
+    fireEvent(window, new Event('online'));
+    await wachtEenMinuut();
+    expect(herstelVerzoeken()).toHaveLength(1);
+    expect(openVragen()).toEqual([]);
     // Dezelfde rij vraagt het opnieuw, en een andere rij gaat over haar eigen import, ook al heet het bestand hetzelfde.
     await tik(knoppen()[0]);
     expect(openVragen()).toHaveLength(1);
