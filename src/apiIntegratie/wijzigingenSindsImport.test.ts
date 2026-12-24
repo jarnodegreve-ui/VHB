@@ -114,7 +114,7 @@ describe('wijzigingen sinds de laatste import: wie ze mag opvragen', () => {
     expect(verloop.filter((regel) => LEZERS.some((lezer) => regel.endsWith(` ${lezer}`)))).toEqual([]);
   });
 
-  it.each([['POST', PAD], ['GET', `${PAD}/iets`], ['GET', '/api/planning-matrix/iets']])('alleen GET op precies dit adres: %s %s bestaat niet', async (methode, pad) => {
+  it.each([['POST', PAD], ['GET', `${PAD}/iets`], ['GET', '/api/planning-matrix/iets']])('%s %s bestaat niet', async (methode, pad) => {
     expect((await api(methode, pad, { token: 'tok-planner' })).status).toBe(404);
   });
 });
@@ -187,9 +187,10 @@ describe('wijzigingen sinds de laatste import: sinds wanneer', () => {
   it.each([undefined, null, ''])('een import zonder moment (%s): alles wat sinds 1970 goedgekeurd is', async (createdAt) => {
     mem.importHistory = [{ ...importRij(IMPORT), createdAt, importedDays: null }];
     mem.leave = [verlof('l-1969', { decidedAt: '1969-12-31T23:59:59.999Z' }), verlof('l-oud', { decidedAt: '2024-01-02T08:00:00.000Z' })];
+    mem.swaps = [ruil('s-1969', { decidedAt: '1969-12-31T23:59:59.999Z' }), ruil('s-oud', { decidedAt: '2024-01-02T08:00:00.000Z' })];
     const antwoord = await haal();
     expect(antwoord.lastImport).toEqual({ createdAt, importedDays: null });
-    expect(ids(antwoord.approvedLeave)).toEqual(['l-oud']);
+    expect([ids(antwoord.approvedLeave), ids(antwoord.approvedSwaps)]).toEqual([['l-oud'], ['s-oud']]);
   });
 
   // De database geeft het moment van de import met `+00:00` en zonder nullen
@@ -240,7 +241,7 @@ describe('wijzigingen sinds de laatste import: wat meetelt', () => {
     expect(approvedSwaps).toEqual([]);
   });
 
-  it('van dienstruilen alleen wat goedgekeurd is na de import: een afgehandelde ruil staat er niet bij', async () => {
+  it('van dienstruilen alleen wat goedgekeurd is na de import, in de volgorde van de opslag: een afgehandelde ruil staat er niet bij', async () => {
     mem.swaps = [
       ruil('s-2', dooreen(2)),
       ruil('voor', { decidedAt: NET_VOOR }),
@@ -256,9 +257,16 @@ describe('wijzigingen sinds de laatste import: wat meetelt', () => {
     expect(approvedLeave).toEqual([]);
   });
 
-  it('laat geen enkele rij vallen, ook niet bij honderden', async () => {
-    mem.leave = Array.from({ length: 300 }, (_, i) => verlof(`l-${i}`));
-    mem.swaps = Array.from({ length: 300 }, (_, i) => ruil(`s-${i}`));
+  it('laat geen enkele rij vallen, ook niet bij honderden, van lang voorbij tot ver vooruit', async () => {
+    // Telkens één dag, om de twee dagen van 1 januari 2026 tot 22 augustus 2027, om de beurt van een andere chauffeur.
+    // Er komt elk uur een beslissing bij, ook voorbij de klok van het harnas: een computer kan voorlopen.
+    const rijen = Array.from({ length: 300 }, (_, i) => {
+      const dag = new Date(Date.UTC(2026, 0, 1 + 2 * i)).toISOString().slice(0, 10);
+      const wie = `${3 + (i % 2)}`;
+      return { userId: wie, requesterId: wie, startDate: dag, endDate: dag, shiftDate: dag, returnDate: dag, decidedAt: new Date(Date.parse(IMPORT) + (i + 1) * 3_600_000).toISOString() };
+    });
+    mem.leave = rijen.map((rij, i) => verlof(`l-${i}`, rij));
+    mem.swaps = rijen.map((rij, i) => ruil(`s-${i}`, rij));
     const { approvedLeave, approvedSwaps } = await haal();
     expect([ids(approvedLeave), ids(approvedSwaps)]).toEqual([ids(mem.leave), ids(mem.swaps)]);
   });
@@ -276,6 +284,7 @@ describe('wijzigingen sinds de laatste import: de namen', () => {
 
   it.each([
     ['een gewone chauffeur', '3', 'Chauffeur A'],
+    ['iemand van de planning', '2', 'Pieter Planner'],
     ['iemand die uit dienst is, met een nummer als getal in de lijst', '7', 'Chauffeur C'],
     ['een nummer als getal in de aanvraag', 3, 'Chauffeur A'],
     ['iemand die niet meer bestaat', '99', 'Onbekend (99)'],
@@ -321,7 +330,7 @@ describe('wijzigingen sinds de laatste import: als een lezing mislukt', () => {
     expect(verloop.filter((regel) => regel.startsWith('begin '))).toEqual((functie === LEZERS[0] ? LEZERS.slice(0, 1) : LEZERS).map((lezer) => `begin ${lezer}`));
   });
 
-  it.each(LEZERS)('%s geeft geen lijst: ook een 500, nooit een antwoord zonder wijzigingen', async (functie) => {
+  it.each(LEZERS)('%s geeft niets terug: ook een 500, nooit een antwoord zonder wijzigingen', async (functie) => {
     mem.leave = [verlof('l-1')];
     mem.swaps = [ruil('s-1')];
     await haal();
