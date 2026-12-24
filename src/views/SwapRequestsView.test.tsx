@@ -1516,3 +1516,141 @@ describe('Dienstruil: de rij van een open ruil bij de staf', () => {
     });
   });
 });
+
+// Ronde 17O: de kaart waarmee je in stap 2 van een ruilaanvraag een collega kiest.
+// Wie er staat en in welke volgorde, ligt vast in e2e/ruil.spec.ts. Hier wat nog geen
+// enkele proef bekeek: wie als gekozen getoond wordt als je uit stap 3 terugkomt, en
+// wat er overblijft van de aanvraag als je dan een andere collega kiest.
+describe('Dienstruil: een collega kiezen in stap 2', () => {
+  const collega = (id: string, name: string) => ({ id, name, employeeId: id, role: 'chauffeur', isActive: true }) as User;
+  const [ANNA, BERT, CARL, ZOE] = [collega('k1', 'Anna Baert'), collega('k2', 'Bert Claeys'), collega('k3', 'Carl Dhondt'), collega('k4', 'Zoë Verhaeghe')];
+  const DAG = '2026-11-20';
+  /** Anna (BV) en Zoë (vrij) kunnen de dienst overnemen, Bert rijdt zelf en Carl heeft verlof. */
+  const DIE_DAG = {
+    date: DAG, working: [BERT.id], leave: [ANNA.id, CARL.id], free: [ZOE.id],
+    lines: { [BERT.id]: '2303' }, takeover: { [ANNA.id]: 'bv', [ZOE.id]: 'vrij' }, reden: { [CARL.id]: 'Verlof' },
+  };
+  /** Daarna heeft iedereen dezelfde tien vrije dagen: wat van een vorige collega bleef staan, zou meteen opvallen. */
+  const LATER = Array.from({ length: 10 }, (_, i) => ({
+    date: `2026-12-${String(i + 1).padStart(2, '0')}`, working: [], leave: [], free: [ANNA.id, BERT.id, CARL.id, ZOE.id], lines: {},
+  }));
+  const ROLLEN: Array<[string, User]> = [['chauffeur', CHAUFFEUR], ['planner', PLANNER]];
+
+  const klik = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el); }); };
+  const wizard = () => within(screen.getByRole('dialog'));
+  const knop = (naam: string | RegExp) => wizard().getByRole<HTMLButtonElement>('button', { name: naam });
+  const kaarten = () => wizard().getAllByRole<HTMLButtonElement>('button', { name: /Baert|Claeys|Dhondt|Verhaeghe/ });
+  /** De naam en de korte regel op elke kaart; zonder regel alleen de naam. */
+  const opschrift = (kaart: HTMLElement) => [...kaart.firstElementChild!.children].map((regel) => regel.textContent);
+  /** Wie als gekozen getoond wordt. jsdom tekent niets: hoe dat eruitziet, meet e2e/deeplinks-ruil.spec.ts. */
+  const gekozen = () => kaarten().filter((kaart) => kaart.classList.contains('bg-surface-muted')).map((kaart) => opschrift(kaart)[0]);
+  const terug = () => klik(knop('Vorige stap'));
+  const kies = async (u: User) => {
+    await klik(knop(new RegExp(u.name)));
+    expect(wizard().getByText('Stap 3 van 3')).toBeTruthy();
+    // De tegenprestaties van die collega: ze komen telkens opnieuw van de server.
+    await waitFor(() => expect(wizard().queryByText('Diensten laden…')).toBeNull());
+  };
+  const vrijeDagen = () => wizard().queryAllByRole('button', { name: /Vrije dag van de collega/ });
+  /** De knop onderaan stap 3: haar tekst zegt welke vorm de aanvraag heeft. */
+  const versturen = () => {
+    const { textContent, disabled } = knop(/^(Ruilverzoek versturen|Vraag om over te nemen)$/);
+    return [textContent, disabled ? 'uit' : 'aan'];
+  };
+  const openStap2 = async (kijker: User, dag: typeof DIE_DAG | null = DIE_DAG) => {
+    apiJsonMock.mockImplementation(async (url: string) => {
+      if (url.includes('takeover=1')) {
+        if (!dag) throw new Error('geen bereik');
+        return { days: [dag] };
+      }
+      return url.startsWith('/api/availability') ? { days: LATER } : { ruilen: [], totaal: 0 };
+    });
+    const onSave = vi.fn().mockResolvedValue(true);
+    const dienst = { id: 's1', date: DAG, startTime: '08:00', endTime: '16:00', line: '2101', busNumber: '', loopnr: '', driverId: kijker.id };
+    render(<SwapRequestsView user={kijker} swaps={[]} shifts={[dienst]} users={[ZOE, CARL, CHAUFFEUR, BERT, PLANNER, ANNA]} onSave={onSave} />);
+    await klik(screen.getByRole('button', { name: 'Dienstruil aanvragen' }));
+    await klik(knop(/Dienst 2101/));
+    return onSave;
+  };
+
+  it.each(ROLLEN)('%s: terug uit stap 3 staat de gekozen collega nog als gekozen, en niemand anders', async (_rol, kijker) => {
+    await openStap2(kijker);
+    expect(gekozen()).toEqual([]);
+    // Ook wie apart onder de lijst staat, en ook als het zoekveld de anderen verbergt.
+    for (const u of [BERT, CARL, ANNA]) {
+      await kies(u);
+      await terug();
+      expect(gekozen()).toEqual([u.name]);
+    }
+    const zoek = wizard().getByRole('searchbox', { name: 'Zoek een collega' });
+    fireEvent.change(zoek, { target: { value: 'anna' } });
+    expect([kaarten().length, gekozen()]).toEqual([1, [ANNA.name]]);
+    fireEvent.change(zoek, { target: { value: '' } });
+    expect([kaarten().length, gekozen()]).toEqual([4, [ANNA.name]]);
+    // Een dienst kiezen in stap 1 begint opnieuw, ook als het dezelfde is.
+    await terug();
+    await klik(knop(/Dienst 2101/));
+    expect(gekozen()).toEqual([]);
+  });
+
+  it.each(ROLLEN)('%s: een andere collega na een overname is weer een gewone ruil, behalve als ook die mag overnemen', async (_rol, kijker) => {
+    const onSave = await openStap2(kijker);
+    await kies(ANNA);
+    await klik(knop(/^Zonder tegenprestatie/));
+    expect(versturen()).toEqual(['Vraag om over te nemen', 'aan']);
+    await terug();
+    await kies(ZOE);
+    expect(versturen()).toEqual(['Vraag om over te nemen', 'aan']);
+    await terug();
+    await kies(BERT);
+    expect(knop(/^Zonder tegenprestatie/).disabled).toBe(true);
+    expect(versturen()).toEqual(['Ruilverzoek versturen', 'uit']);
+    expect(onSave).not.toHaveBeenCalled();
+
+    await klik(vrijeDagen()[2]);
+    await klik(knop('Ruilverzoek versturen'));
+    expect(onSave.mock.calls.map(([lijst]) => lijst)).toEqual([[expect.objectContaining({
+      shiftId: 's1', requesterId: kijker.id, targetDriverId: BERT.id, status: 'pending', swapType: 'ruil', returnDate: '2026-12-03', returnCode: 'vrij',
+    })]]);
+  });
+
+  it('opnieuw een collega kiezen, ook dezelfde: de tegenprestatie en de fout zijn weg, en de lange lijst staat weer ingeklapt', async () => {
+    const onSave = await openStap2(CHAUFFEUR);
+    await kies(ANNA);
+    for (const volgende of [BERT, BERT, CARL]) {
+      expect(vrijeDagen()).toHaveLength(8);
+      await klik(knop('Meer tonen (2 extra)'));
+      expect(vrijeDagen()).toHaveLength(10);
+      await klik(vrijeDagen()[1]);
+      expect(versturen()).toEqual(['Ruilverzoek versturen', 'aan']);
+      await terug();
+      await kies(volgende);
+      expect(versturen()).toEqual(['Ruilverzoek versturen', 'uit']);
+    }
+    expect(vrijeDagen()).toHaveLength(8);
+
+    await act(async () => { fireEvent.submit(screen.getByRole('dialog').querySelector('form')!); });
+    expect(wizard().getByRole('alert').textContent).toBe('Kies eerst wat je van je collega overneemt.');
+    await terug();
+    await kies(ANNA);
+    expect(wizard().queryByRole('alert')).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('onder de naam staat één korte regel: de code, vrij, het dienstnummer of waarom niet', async () => {
+    await openStap2(CHAUFFEUR, { ...DIE_DAG, leave: [CARL.id], free: [], takeover: { [ANNA.id]: 'tk', [ZOE.id]: 'ta' }, reden: {} });
+    expect(kaarten().map(opschrift)).toEqual([['Anna Baert', 'TK'], ['Bert Claeys', 'Dienst 2303'], ['Zoë Verhaeghe', 'TA'], ['Carl Dhondt', 'Niet beschikbaar']]);
+    // Een kaart kiest alleen: ze dient het formulier waarin ze staat nooit in.
+    expect(kaarten().map((kaart) => kaart.type)).toEqual(['button', 'button', 'button', 'button']);
+    // Ook wie die dag niet beschikbaar is, blijft te kiezen.
+    await kies(CARL);
+  });
+
+  it('kon de beschikbaarheid niet laden: één lijst met alleen de namen, en kiezen kan nog altijd', async () => {
+    await openStap2(CHAUFFEUR, null);
+    expect(kaarten().map(opschrift)).toEqual([['Anna Baert'], ['Bert Claeys'], ['Carl Dhondt'], ['Zoë Verhaeghe']]);
+    await kies(CARL);
+    await terug();
+    expect(gekozen()).toEqual([CARL.name]);
+  });
+});
