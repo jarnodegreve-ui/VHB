@@ -246,7 +246,8 @@ describe('Beheer planning, recente matriximports: wie de planning mag terugzette
 describe('Beheer planning, recente matriximports: van de tik tot het terugzetten', () => {
   const HERSTEL = '/api/planning-matrix/restore';
   const herstelVerzoeken = () => verzoeken.filter((v) => v.methode !== 'GET' || v.pad === HERSTEL);
-  const venster = () => screen.queryByRole('dialog');
+  /** De vraag. Staat ze er niet, dan zakt de test hier al. */
+  const venster = () => screen.getByRole('dialog');
   const drie = () => [invoer('maart', { createdAt: '2026-12-20T09:00:00Z' }), invoer('februari', { createdAt: '2026-12-12T23:20:00Z' }), invoer('januari', { filename: null, createdAt: '2026-12-01T08:05:00Z' })];
   const tik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
   /** Een antwoord dat pas komt als de test het zegt. */
@@ -260,8 +261,8 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     await teken(drie());
     const bijHetOpenen = verzoeken.length;
     await tik(knoppen()[1]);
-    expect(within(venster()!).getByRole('heading').textContent).toBe('Planning terugzetten?');
-    expect(venster()!.textContent).toContain('De volledige planning en matrix gaan terug naar de stand van vóór de import van zo 13 dec, 00:20 (februari.xlsx). Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.');
+    expect(within(venster()).getByRole('heading').textContent).toBe('Planning terugzetten?');
+    expect(venster().textContent).toContain('De volledige planning en matrix gaan terug naar de stand van vóór de import van zo 13 dec, 00:20 (februari.xlsx). Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.');
     expect(verzoeken).toHaveLength(bijHetOpenen);
     expect(meldingen).toEqual([]);
   });
@@ -272,8 +273,8 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(knoppen()).toHaveLength(hoeveel);
     for (const [i, knop] of knoppen().entries()) {
       await tik(knop);
-      expect(venster()!.textContent).toContain(`(${lijst[i].filename})`);
-      await tik(within(venster()!).getByRole('button', { name: 'Annuleren' }));
+      expect(venster().textContent).toContain(`(${lijst[i].filename})`);
+      await tik(within(venster()).getByRole('button', { name: 'Annuleren' }));
     }
     expect(herstelVerzoeken()).toEqual([]);
   });
@@ -281,18 +282,18 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
   it('zonder bestandsnaam noemt de bevestiging alleen het tijdstip', async () => {
     await teken(drie());
     await tik(knoppen()[2]);
-    expect(venster()!.textContent).toContain('vóór de import van di 1 dec, 09:05. Alles wat je');
+    expect(venster().textContent).toContain('vóór de import van di 1 dec, 09:05. Alles wat je');
   });
 
   it.each([
-    ['Annuleren', () => fireEvent.click(within(venster()!).getByRole('button', { name: 'Annuleren' }))],
+    ['Annuleren', () => fireEvent.click(within(venster()).getByRole('button', { name: 'Annuleren' }))],
     ['Escape', () => fireEvent.keyDown(window, { key: 'Escape' })],
   ] as const)('%s zet het toetsenbord terug op de knop waar je vandaan kwam', async (_naam, sluit) => {
     await teken(drie());
     const knop = knoppen()[1];
     knop.focus();
     await tik(knop);
-    expect(venster()!.contains(document.activeElement)).toBe(true);
+    expect(venster().contains(document.activeElement)).toBe(true);
     // Achter de vraag blijven de knoppen aan. Naar een knop die uit staat, kan het toetsenbord niet terug.
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
     await act(async () => { sluit(); });
@@ -304,12 +305,12 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     const { onMatrixImported } = await teken(drie());
     const bijHetOpenen = verzoeken.length;
     await tik(knoppen()[0]);
-    await tik(within(venster()!).getByRole('button', { name: 'Annuleren' }));
+    await tik(within(venster()).getByRole('button', { name: 'Annuleren' }));
     expect(verzoeken).toHaveLength(bijHetOpenen);
     expect(onMatrixImported).not.toHaveBeenCalled();
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
     await tik(knoppen()[2]);
-    expect(venster()!.textContent).toContain('di 1 dec, 09:05');
+    expect(venster().textContent).toContain('di 1 dec, 09:05');
   });
 
   it('ververst de lijst terwijl de vraag openstaat, dan gaat ze nog altijd over dezelfde import', async () => {
@@ -318,9 +319,11 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     // Eerst schuift ze een rij op, dan staat ze er niet meer bij.
     for (const lijst of [[invoer('april'), ...drie()], [invoer('april')]]) {
       await ververs(lijst);
-      expect(venster()!.textContent).toContain('vóór de import van zo 13 dec, 00:20 (februari.xlsx)');
+      expect(venster().textContent).toContain('vóór de import van zo 13 dec, 00:20 (februari.xlsx)');
+      // Nog open: een vraag die dichtgaat, staat hier nog even met haar oude tekst en knoppen, maar dan op slot.
+      expect(venster().closest('[inert]')).toBeNull();
     }
-    await tik(within(venster()!).getByRole('button', { name: 'Zet terug' }));
+    await tik(within(venster()).getByRole('button', { name: 'Zet terug' }));
     expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
   });
 
@@ -330,7 +333,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     const onMatrixImported = vi.fn(() => new Promise<void>((r) => { klaar = r; }));
     await teken(drie(), { onMatrixImported });
     await tik(knoppen()[1]);
-    const bevestig = within(venster()!).getByRole('button', { name: 'Zet terug' });
+    const bevestig = within(venster()).getByRole('button', { name: 'Zet terug' });
     await tik(bevestig);
     // Het venster is meteen op slot: een tweede tik komt er in een browser niet meer in (jsdom kent `inert` niet).
     expect(bevestig.closest('[inert]')).not.toBeNull();
@@ -339,7 +342,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     // Een tik op een andere rij doet nu niets: geen tweede verzoek en geen nieuwe vraag.
     await tik(knoppen()[0]);
     expect(herstelVerzoeken()).toHaveLength(1);
-    expect(venster()?.textContent ?? '').not.toContain('maart.xlsx');
+    expect(screen.queryByRole('dialog')?.textContent ?? '').not.toContain('maart.xlsx');
     expect(onMatrixImported).not.toHaveBeenCalled();
     await antwoord(new Response('{"success":true}'));
     // Teruggezet, maar de lijsten zijn nog niet vernieuwd: de knoppen blijven uit.
@@ -358,7 +361,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     herstel = antwoord;
     const { onMatrixImported } = await teken(drie());
     await tik(knoppen()[0]);
-    await tik(within(venster()!).getByRole('button', { name: 'Zet terug' }));
+    await tik(within(venster()).getByRole('button', { name: 'Zet terug' }));
     expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'maart' } }]);
     // Zonder knop om het meteen opnieuw te proberen: wie wil terugzetten, bevestigt telkens opnieuw.
     expect(meldingen).toEqual([{ message: expect.stringMatching(tekst), tone: 'error' }]);
