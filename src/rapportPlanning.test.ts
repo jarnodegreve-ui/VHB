@@ -238,6 +238,11 @@ describe('Diensten per dag', () => {
     expect(bouwDienstenPerDag(dienstenBron, filters(...WEEK, { voertuig: 'v23' })).rijen).toHaveLength(4);
   });
 
+  it('een rij zonder tijden heeft geen duur: leeg, geen nul', () => {
+    const [rij] = bouwDienstenPerDag({ ...dienstenBron, planning: [{ ...planning[0], startTime: '', endTime: '' }] }, filters(...WEEK)).rijen;
+    expect([rij.start, rij.einde, rij.duur]).toEqual([null, null, null]);
+  });
+
   it('een verwijderde chauffeur blijft staan als "Onbekend (<id>)"', () => {
     expect(bouwDienstenPerDag(dienstenBron, filters('2026-10-01', '2026-10-01')).rijen[0].chauffeur).toBe('Onbekend (9)');
   });

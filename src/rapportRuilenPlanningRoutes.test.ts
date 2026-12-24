@@ -12,6 +12,8 @@ import type { Server } from 'node:http';
 import express from 'express';
 
 const gelezen = { swaps: 0, planning: 0, matrix: 0, dekking: [] as string[][] };
+/** Leeg in elke test, behalve in die over een oudere dienstregeling en de dagtypekalender. */
+const extra = { versies: [] as unknown[], perDag: undefined as Record<string, { typedag: string; maxVerlof: number | null }> | undefined };
 
 vi.mock('../api/_lib/middleware.js', async (origineel) => {
   const echt = await origineel<typeof import('../api/_lib/middleware')>();
@@ -51,10 +53,10 @@ vi.mock('../api/_lib/storage.js', async (origineel) => ({
   },
   getPlanningMatrixGrenzen: async () => ({ eerste: '2026-07-01', laatste: '2099-12-31' }),
   // De dagtypekalender (10-10): zonder dekkingsconfig de standaard weekdagen.
-  laadDagtypeKalender: async () => ({ weekdays: [], perioden: [], overrides: [] }),
+  laadDagtypeKalender: async () => ({ weekdays: [], perioden: [], overrides: [], perDag: extra.perDag }),
   getServicesData: async () => [{ serviceNumber: '2109', startTime: '06:53', endTime: '08:23', startTime2: '13:10', endTime2: '19:15' }],
   // Het overzicht per chauffeur leest sinds 13-10 alle versies (per dag de juiste); zonder versies geldt deze ene lijst.
-  getServicesPerVersie: async () => ({ versies: [], services: [{ serviceNumber: '2109', startTime: '06:53', endTime: '08:23', startTime2: '13:10', endTime2: '19:15' }] }),
+  getServicesPerVersie: async () => ({ versies: extra.versies, services: [{ serviceNumber: '2109', startTime: '06:53', endTime: '08:23', startTime2: '13:10', endTime2: '19:15' }] }),
   getPlanningCodesData: async () => [{ code: 'vrij', category: 'absence', description: 'Vrij', isDayOff: true }],
   getLeaveData: async () => [],
 }));
@@ -166,6 +168,23 @@ describe('antwoord', () => {
     const res = await haal(`/api/rapporten/overzicht-per-chauffeur${SEPTEMBER}`, 'planner');
     expect(res.json.rijen.map((r: { naam: string; diensten: number; minuten: number; vrij: number }) => [r.naam, r.diensten, r.minuten, r.vrij])).toEqual([['Bert Buschauffeur', 1, 455, 0], ['Dirk Nacht', 0, 0, 1]]);
     expect(res.json.totalen).toMatchObject({ diensten: 1, minuten: 455, dagen: 2 });
+  });
+
+  it('overzicht per chauffeur: de uren komen uit de dienstregeling van die dag, met het dagtype uit de kalender', async () => {
+    // De lijst van vandaag geeft 455 minuten. Op 21/09 gold een oudere dienstregeling (60), met een afwijking voor een dagtype dat alleen de kalender kent (95).
+    const dienst = (rest: object) => [{ serviceNumber: '2109', startTime: '06:00', endTime: '07:00', ...rest }];
+    extra.versies = [
+      { id: 'oud', geldigVanaf: '2026-07-01', services: dienst({ varianten: [{ dagtypes: ['31'], startTime: '06:00', endTime: '07:35' }] }) },
+      { id: 'nieuw', geldigVanaf: '2026-11-14', services: dienst({ endTime: '10:00' }) },
+    ];
+    extra.perDag = { '2026-09-21': { typedag: '31', maxVerlof: null } };
+    try {
+      const res = await haal(`/api/rapporten/overzicht-per-chauffeur${SEPTEMBER}`, 'planner');
+      expect(res.json.totalen).toMatchObject({ diensten: 1, minuten: 95, vrij: 1, dagen: 2 });
+    } finally {
+      extra.versies = [];
+      extra.perDag = undefined;
+    }
   });
 
   it('diensten per dag: twee delen, zonder bus; een voertuig in de URL doet niets meer en het rapport per voertuig bestaat niet', async () => {
