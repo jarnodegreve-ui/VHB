@@ -4,13 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Wie rijdt er op een dag, wie heeft verlof, wie is vrij, wie mag een dienst
 // overnemen en waarom kan iemand niet? Stap 2 en 3 van een ruilaanvraag steunen
-// op dit antwoord, en voor een chauffeur is het de enige bron over collega's.
+// op dit antwoord. Elke rol mag het opvragen, er staat dus niet meer in dan nodig.
 //
-// De terugblik voor wie geen staf is staat ook in planning.test.ts, wie mag
-// overnemen ook in dienstruil.test.ts. Hier staat de rest: wie het adres mag
-// opvragen, de periode, wat er per dag uitkomt en wat er bij een fout gebeurt.
-//
-// De klok van het harnas staat op maandag 15/06/2026, 12:00 in Brussel.
+// De klok van het harnas staat op maandag 15/06/2026, 12:00 in Brussel. Dat de
+// eerste zichtbare dag de maandag van die week is en niet vandaag, en dat de week
+// om middernacht wisselt, ligt daarom alleen vast in planning.test.ts. Wie mag
+// overnemen staat ook in dienstruil.test.ts. Hier staat de rest: wie het adres
+// mag opvragen, de periode, wat er per dag uitkomt en wat er bij een fout gebeurt.
 const PAD = '/api/availability';
 const LEZERS = ['getUsersData', 'getLeaveData', 'getPlanningMatrixRows', 'getServicesPerVersie', 'getPlanningCodesData', 'getSwapsData', 'laadDagtypeKalender'];
 const PER_MAAND = 'getPlanningData';
@@ -36,7 +36,8 @@ const wissel = (requesterId: string, targetDriverId: string, shiftLine: string, 
 /** Het bord van één dag: per naam de code uit de Excel. */
 const bord = (assignments: Record<string, string>, source_date = DAG) => ({ id: `m-${source_date}`, source_date, day_type: 'week', assignments, raw_row: 'ruwe rij' });
 
-const reeks = (van: string, aantal: number) => Array.from({ length: aantal }, (_, i) => new Date(Date.parse(`${van}T00:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+const plus = (datum: string, dagen: number) => new Date(Date.parse(`${datum}T00:00:00Z`) + dagen * 86_400_000).toISOString().slice(0, 10);
+const reeks = (van: string, aantal: number) => Array.from({ length: aantal }, (_, i) => plus(van, i));
 
 const vraag = (from: string, to: string, token = 'tok-planner', extra = '') => api('GET', `${PAD}?from=${from}&to=${to}${extra}`, { token });
 type Dag = { date: string; working: string[]; leave: string[]; free: string[]; lines: Record<string, string>; takeover: Record<string, string>; reden: Record<string, string> };
@@ -50,7 +51,7 @@ const dag = async (datum = DAG): Promise<Dag> => {
 /** Hoe die dag eruit hoort te zien: alles leeg, behalve wat er staat. Vergelijk
  *  altijd met toEqual, anders valt een naam te veel niet op. */
 const dagMet = (wat: Partial<Dag>): Dag => ({ date: DAG, working: [], leave: [], free: [], lines: {}, takeover: {}, reden: {}, ...wat });
-/** Het antwoord zoals het over de lijn gaat: `json` verliest de volgorde van de velden. */
+/** Het antwoord zoals het over de lijn gaat: `toEqual` kijkt niet naar de volgorde van de velden. */
 const ruw = async (zoek: string, token?: string) => {
   const res = await fetch(`${baseUrl}${PAD}${zoek}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'X-Device-Token': 'dev-ok' } });
   return { status: res.status, tekst: await res.text(), kop: Object.fromEntries(res.headers) as Record<string, string> };
@@ -98,16 +99,20 @@ afterEach(() => { for (const s of spionnen) s.mockRestore(); spionnen = []; });
 
 describe('beschikbaarheid: wie ze mag opvragen', () => {
   beforeEach(() => {
-    mem.users = [...mem.users, { id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true }];
+    mem.users = [...mem.users, { id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true }, chauffeur(DIRK, 'Dirk Evens'), chauffeur(EVA, 'Eva Evens')];
     invalidateUsersCache();
     mem.planning = [dienst(AN, '12')];
-    mem.planningMatrix = [bord({ 'An Evens': '12', 'Bo Evens': 'bv' })];
+    mem.planningMatrix = [bord({ 'An Evens': '12', 'Bo Evens': 'bv', 'Cas Evens': 'vrij', 'Dirk Evens': 'EEK6', 'Eva Evens': 'ziek' })];
+    mem.leave = [verlof(CAS), verlof(EVA, { type: 'ziekte' })];
   });
 
   it('elke rol krijgt voor een dag die nog komt hetzelfde antwoord. Wie geen staf is, krijgt er de eerste zichtbare dag bij', async () => {
     const staf = await ruw(`?from=${DAG}&to=${DAG}&takeover=1`, 'tok-admin');
     expect(staf.status).toBe(200);
-    expect(staf.tekst).toContain(`"working":["${AN}"]`);
+    expect(JSON.parse(staf.tekst).days).toEqual([dagMet({
+      working: [AN], leave: [CAS, EVA], free: [BO], lines: { [AN]: '12' }, takeover: { [BO]: 'bv', [CAS]: 'vrij' },
+      reden: { [CAS]: 'Verlof', [DIRK]: 'Dienst EEK6', [EVA]: 'Ziek' },
+    })]);
     expect((await ruw(`?from=${DAG}&to=${DAG}&takeover=1`, 'tok-planner')).tekst).toBe(staf.tekst);
     // Een chauffeur, een chauffeur die ook technieker is, en een technieker.
     for (const token of ['tok-a', 'tok-b', 'tok-tech']) {
@@ -135,13 +140,15 @@ describe('beschikbaarheid: wie ze mag opvragen', () => {
 
 describe('beschikbaarheid: het antwoord', () => {
   it('staat letter voor letter vast, ook de volgorde van de velden: nummers, namen, dienstnummers en de reden, en verder niets over een collega', async () => {
-    mem.users = [...mem.users, chauffeur(EVA, 'Eva Evens'), chauffeur(DIRK, 'Dirk Evens')];
+    // Fien staat achteraan op naam, maar heeft het hoogste nummer: zo valt het op als iets op nummer gesorteerd wordt.
+    const FIEN = '1772800000009';
+    mem.users = [...mem.users, chauffeur(FIEN, 'Fien Evens'), chauffeur(EVA, 'Eva Evens'), chauffeur(DIRK, 'Dirk Evens')];
     mem.planning = [
       dienst(CAS, '12', { startTime: '06:00', endTime: '10:00' }), dienst(CAS, '12', { startTime: '15:00', endTime: '19:00' }),
-      dienst(BO, '15', { date: '2026-07-09' }), dienst(AN, '14', { date: '2026-07-09' }), dienst(AN, '15', { date: '2026-07-09', startTime: '17:00' }),
+      dienst(BO, '15', { date: '2026-07-09' }), dienst(AN, '14', { date: '2026-07-09' }), dienst(CAS, '16', { date: '2026-07-09' }), dienst(AN, '15', { date: '2026-07-09', startTime: '17:00' }),
     ];
     mem.planningMatrix = [
-      bord({ 'Eva Evens': 'opl', 'Dirk Evens': 'bv', 'Cas Evens': '12', 'An Evens': 'vrij', 'Bo Evens': 'bv' }),
+      bord({ 'Eva Evens': 'opl', 'Fien Evens': 'EEK6', 'Dirk Evens': 'bv', 'Cas Evens': '12', 'An Evens': 'vrij', 'Bo Evens': 'bv' }),
       bord({ 'Eva Evens': 'vrij', 'An Evens': '14' }, '2026-07-09'),
     ];
     mem.leave = [verlof(DIRK, { type: 'ziekte', comment: 'griep' }), verlof(EVA, { startDate: '2026-07-09', endDate: '2026-07-20', type: 'klein_verlet' })];
@@ -149,10 +156,10 @@ describe('beschikbaarheid: het antwoord', () => {
     expect(res.status).toBe(200);
     expect(res.tekst).toBe(
       `{"from":"2026-07-08","to":"2026-07-09","drivers":[`
-      + `{"id":"${AN}","name":"An Evens"},{"id":"${BO}","name":"Bo Evens"},{"id":"${CAS}","name":"Cas Evens"},{"id":"${DIRK}","name":"Dirk Evens"},{"id":"${EVA}","name":"Eva Evens"}],"days":[`
+      + `{"id":"${AN}","name":"An Evens"},{"id":"${BO}","name":"Bo Evens"},{"id":"${CAS}","name":"Cas Evens"},{"id":"${DIRK}","name":"Dirk Evens"},{"id":"${EVA}","name":"Eva Evens"},{"id":"${FIEN}","name":"Fien Evens"}],"days":[`
       + `{"date":"2026-07-08","working":["${CAS}"],"leave":["${DIRK}"],"free":["${AN}","${BO}"],"lines":{"${CAS}":"12"},`
-      + `"takeover":{"${DIRK}":"bv","${AN}":"vrij","${BO}":"bv"},"reden":{"${DIRK}":"Ziek","${EVA}":"Opleiding"}},`
-      + `{"date":"2026-07-09","working":["${BO}","${AN}"],"leave":["${EVA}"],"free":["${CAS}","${DIRK}"],"lines":{"${BO}":"15","${AN}":"14/15"},`
+      + `"takeover":{"${DIRK}":"bv","${AN}":"vrij","${BO}":"bv"},"reden":{"${DIRK}":"Ziek","${EVA}":"Opleiding","${FIEN}":"Dienst EEK6"}},`
+      + `{"date":"2026-07-09","working":["${BO}","${AN}","${CAS}"],"leave":["${EVA}"],"free":["${DIRK}","${FIEN}"],"lines":{"${BO}":"15","${AN}":"14/15","${CAS}":"16"},`
       + `"takeover":{"${EVA}":"vrij"},"reden":{"${EVA}":"Klein verlet"}}]}`,
     );
   });
@@ -192,19 +199,18 @@ describe('beschikbaarheid: het antwoord', () => {
 
 describe('beschikbaarheid: de periode', () => {
   const ONGELDIG = 'Geef geldige from/to-datums (YYYY-MM-DD), met from <= to.';
+  const FOUTE_DAG = [['leeg', ''], ['in een andere schrijfwijze', '8/7/2026'], ['zonder nul', '2026-7-8'], ['met een cijfer te veel', '42026-07-08'], ['met een spatie ervoor', '%202026-07-08'], ['met een spatie erna', '2026-07-08%20'], ['met een tijd erbij', '2026-07-08T00:00:00Z']];
 
   it.each([
     ['geen periode', ''],
     ['geen einde', '?from=2026-07-08'],
     ['geen begin', '?to=2026-07-08'],
-    ['een leeg begin', '?from=&to=2026-07-08'],
-    ['een andere schrijfwijze', '?from=8/7/2026&to=2026-07-08'],
-    ['een dag zonder nul', '?from=2026-07-08&to=2026-7-9'],
-    ['een spatie ervoor', '?from=%202026-07-08&to=2026-07-08'],
-    ['een tijd erbij', '?from=2026-07-08&to=2026-07-08T00:00:00Z'],
     ['twee keer een begin', '?from=2026-07-08&from=2026-07-08&to=2026-07-08'],
     ['twee keer een einde', '?from=2026-07-08&to=2026-07-08&to=2026-07-08'],
     ['een einde voor het begin', '?from=2026-07-09&to=2026-07-08'],
+    // Een einde dat ver weg ligt: anders lijkt het voor zo'n begin te liggen, en dan is dat de reden van de weigering.
+    ...FOUTE_DAG.map(([hoe, waarde]) => [`een begin ${hoe}`, `?from=${waarde}&to=9999-12-31`]),
+    ...FOUTE_DAG.map(([hoe, waarde]) => [`een einde ${hoe}`, `?from=2026-07-01&to=${waarde}`]),
   ])('%s wordt geweigerd voor er iets gelezen wordt', async (_wat, zoek) => {
     const verloop = await volgOpslag();
     const res = await ruw(zoek, 'tok-planner');
@@ -212,12 +218,16 @@ describe('beschikbaarheid: de periode', () => {
     expect(begonnen(verloop)).toEqual([]);
   });
 
-  it('120 dagen mag, 121 niet, en dan wordt er niets gelezen', async () => {
-    const goed = await vraag('2026-07-01', '2026-10-28');
+  it.each([['een planner', 'tok-planner'], ['een chauffeur', 'tok-a']])('voor %s mag 120 dagen, en elke dag is volledig. 121 mag niet, en dan wordt er niets gelezen', async (_wie, token) => {
+    const dagen = reeks('2026-07-01', 120);
+    mem.planning = dagen.map((date, i) => dienst(AN, String(100 + i), { date }));
+    mem.planningMatrix = dagen.map((date) => bord({ 'Bo Evens': 'opl' }, date));
+    mem.leave = [verlof(CAS, { startDate: dagen[0], endDate: dagen[119] })];
+    const goed = await vraag(dagen[0], dagen[119], token, '&takeover=1');
     expect(goed.status).toBe(200);
-    expect(goed.json.days.map((d: any) => d.date)).toEqual(reeks('2026-07-01', 120));
+    expect(goed.json.days).toEqual(dagen.map((date, i) => dagMet({ date, working: [AN], leave: [CAS], lines: { [AN]: String(100 + i) }, reden: { [BO]: 'Opleiding', [CAS]: 'Verlof' } })));
     const verloop = await volgOpslag();
-    const teLang = await vraag('2026-07-01', '2026-10-29');
+    const teLang = await vraag(dagen[0], plus(dagen[0], 120), token);
     expect([teLang.status, teLang.json]).toEqual([400, { error: 'Bereik te groot: maximaal 120 dagen per aanvraag.' }]);
     expect(begonnen(verloop)).toEqual([]);
   });
@@ -228,6 +238,7 @@ describe('beschikbaarheid: de periode', () => {
     ['de nacht dat het winteruur begint', '2026-10-24', 3, ['2026-10']],
     ['de nacht dat het zomeruur begint', '2027-03-27', 3, ['2027-03']],
     ['29 februari', '2028-02-28', 3, ['2028-02', '2028-03']],
+    ['een volledige maand met een dag ervoor en erna', '2026-06-30', 33, ['2026-06', '2026-07', '2026-08']],
   ])('%s: elke dag staat er één keer in, en de planning van elke maand wordt gelezen', async (_wat, van, aantal, maanden) => {
     const dagen = reeks(van, aantal);
     mem.planning = dagen.map((date, i) => dienst(AN, `${21 + i}`, { date }));
@@ -241,9 +252,13 @@ describe('beschikbaarheid: de periode', () => {
   // De route kijkt alleen na of een dag eruitziet als een dag. Zo'n vraag komt niet
   // van een scherm: vastgelegd is wat er dan vandaag uitkomt.
   it('een dag die niet bestaat schuift door naar de volgende maand, of geeft een antwoord zonder dagen', async () => {
-    mem.planning = [dienst(AN, '12', { date: '2027-03-01' })];
-    const februari = await vraag('2027-02-30', '2027-03-03');
-    expect([februari.status, februari.json.from, februari.json.days.map((d: any) => d.date)]).toEqual([200, '2027-02-30', ['2027-03-02', '2027-03-03']]);
+    mem.planning = [dienst(AN, '12', { date: '2027-03-02' }), dienst(AN, '12', { date: '2027-05-01' })];
+    const wieRijdt = (dagen: any[]) => dagen.map((d) => [d.date, d.working]);
+    const begin = await vraag('2027-02-30', '2027-03-03');
+    expect([begin.status, begin.json.from, wieRijdt(begin.json.days)]).toEqual([200, '2027-02-30', [['2027-03-02', [AN]], ['2027-03-03', []]]]);
+    // Bij 31 april komt 1 mei erbij, maar de diensten van die dag niet.
+    const einde = await vraag('2027-04-30', '2027-04-31');
+    expect([einde.status, einde.json.to, wieRijdt(einde.json.days)]).toEqual([200, '2027-04-31', [['2027-04-30', []], ['2027-05-01', []]]]);
     const verloop = await volgOpslag();
     for (const [van, tot] of [['2026-13-01', '2026-13-02'], ['2026-07-08', '2026-13-01'], ['2026-00-10', '2026-07-08']]) {
       const res = await vraag(van, tot);
@@ -259,6 +274,7 @@ describe('beschikbaarheid: wat er per dag uitkomt', () => {
     ['een gesplitste dienst telt één keer', [dienst(AN, '12'), dienst(AN, '12', { startTime: '17:00' })], '12'],
     ['twee diensten', [dienst(AN, '14'), dienst(AN, '12')], '14/12'],
     ['twee diensten, één ervan gesplitst', [dienst(AN, '14'), dienst(AN, '12'), dienst(AN, '14', { startTime: '17:00' })], '14/12'],
+    ['drie diensten, met een nummer dat ook in een ander zit', [dienst(AN, '4121'), dienst(AN, '412'), dienst(AN, '12')], '4121/412/12'],
     ['een dienst zonder nummer', [dienst(AN, '')], '•'],
     ['twee diensten zonder nummer en één met', [dienst(AN, null), dienst(AN, '  '), dienst(AN, ' 12 ')], '•/12'],
     ['een nummer als getal', [dienst(AN, 12)], '12'],
@@ -284,9 +300,21 @@ describe('beschikbaarheid: wat er per dag uitkomt', () => {
     expect(await dag('2026-07-10')).toEqual(dagMet({ date: '2026-07-10', free: [AN, BO, CAS] }));
   });
 
+  it('ziekte die lang voor de periode begint en pas lang erna eindigt, telt op elke dag ervan', async () => {
+    mem.leave = [verlof(AN, { type: 'ziekte', startDate: '2026-02-02', endDate: '2027-01-31', decidedAt: '2026-02-02T08:00:00Z' })];
+    const res = await vraag('2026-07-06', '2026-07-08', 'tok-planner', '&takeover=1');
+    expect(res.json.days).toEqual(reeks('2026-07-06', 3).map((date) => dagMet({ date, leave: [AN], free: [BO, CAS], reden: { [AN]: 'Ziek' } })));
+  });
+
   it('ziekte naast verlof: de collega staat er één keer in, en de reden is ziekte', async () => {
     mem.leave = [verlof(AN), verlof(AN, { type: 'ziekte' }), verlof(BO, { type: 'klein_verlet' }), verlof(BO, { type: 'onbekend' }), verlof(CAS, { type: 'onbekend' })];
     expect(await dag()).toEqual(dagMet({ leave: [AN, BO, CAS], reden: { [AN]: 'Ziek', [BO]: 'Klein verlet', [CAS]: 'Verlof' } }));
+  });
+
+  it('de reden is die van de dag zelf, niet van verlof dat voorbij is of nog moet beginnen', async () => {
+    mem.planningMatrix = [bord({ 'An Evens': 'opl', 'Bo Evens': 'opl' })];
+    mem.leave = [verlof(AN, { type: 'ziekte', startDate: '2026-07-01', endDate: '2026-07-07' }), verlof(BO, { startDate: '2026-07-09', endDate: '2026-07-20' })];
+    expect(await dag()).toEqual(dagMet({ free: [CAS], reden: { [AN]: 'Opleiding', [BO]: 'Opleiding' } }));
   });
 
   it('wie rijdt en verlof heeft staat in beide lijsten, zonder reden', async () => {
@@ -318,12 +346,23 @@ describe('beschikbaarheid: wat er per dag uitkomt', () => {
     expect(await dag()).toEqual(dagMet({ working: [BO], free: [AN, CAS], lines: { [BO]: '12' }, takeover: { [AN]: code.trim().toLowerCase() } }));
   });
 
+  it.each([
+    ['bij de planningscodes', () => { mem.planningCodes = [...mem.planningCodes, { code: 'tk', category: 'service', description: 'Tijdskrediet' }]; }],
+    ['in het dienstoverzicht', () => { mem.services = [{ id: 'd-tk', serviceNumber: 'TK', startTime: '08:00', endTime: '16:00' }]; }],
+  ])('staat „tk” %s als dienst, dan is wie erop staat niet vrij, maar mag die wel overnemen', async (_waar, zet) => {
+    zet();
+    mem.planningMatrix = [bord({ 'An Evens': 'tk' })];
+    expect(await dag()).toEqual(dagMet({ free: [BO, CAS], takeover: { [AN]: 'tk' }, reden: { [AN]: 'Dienst tk' } }));
+  });
+
   // Zo is het vandaag: in stap 2 van een ruilaanvraag is zo iemand te kiezen, en de
   // server weigert de aanvraag pas bij het versturen.
   it.each([['betaald_verlof', 'Verlof'], ['ziekte', 'Ziek']])('wie %s heeft en in de planning op vrij, bv, tk of ta staat, staat toch bij wie mag overnemen, met de reden %s', async (type, reden) => {
-    mem.planningMatrix = [bord({ 'An Evens': 'vrij', 'Bo Evens': 'bv', 'Cas Evens': 'tk' })];
     mem.leave = [verlof(AN, { type }), verlof(BO, { type })];
-    expect(await dag()).toEqual(dagMet({ leave: [AN, BO], free: [CAS], takeover: { [AN]: 'vrij', [BO]: 'bv', [CAS]: 'tk' }, reden: { [AN]: reden, [BO]: reden } }));
+    for (const [codeAn, codeBo] of [['vrij', 'bv'], ['tk', 'ta']]) {
+      mem.planningMatrix = [bord({ 'An Evens': codeAn, 'Bo Evens': codeBo, 'Cas Evens': 'vrij' })];
+      expect(await dag()).toEqual(dagMet({ leave: [AN, BO], free: [CAS], takeover: { [AN]: codeAn, [BO]: codeBo, [CAS]: 'vrij' }, reden: { [AN]: reden, [BO]: reden } }));
+    }
   });
 });
 
@@ -356,10 +395,45 @@ describe('beschikbaarheid: na een doorgevoerde ruil', () => {
     }
   });
 
-  it.each(['pending', 'accepted', 'rejected'])('een ruil die nog niet goedgekeurd is (%s) verandert niets', async (status) => {
+  it.each(['pending', 'accepted', 'rejected', 'cancelled'])('een ruil die niet goedgekeurd is (%s) verandert niets', async (status) => {
     mem.planningMatrix = [bord({ 'An Evens': 'EEK6', 'Bo Evens': 'vrij' })];
     mem.swaps = [wissel(AN, BO, 'EEK6', { status })];
     expect(await dag()).toEqual(dagMet({ free: [BO, CAS], takeover: { [BO]: 'vrij' }, reden: { [AN]: 'Dienst EEK6' } }));
+  });
+});
+
+describe('beschikbaarheid: niets valt weg', () => {
+  it('ook niet bij 480 collega’s, met ziekte van maanden en ruilen tot meer dan twee jaar oud', async () => {
+    const AANTAL = 120;
+    const dagen = reeks('2026-07-01', 10);
+    // Op nummer staan ze omgekeerd aan op naam.
+    const groep = (g: number, naam: string) => Array.from({ length: AANTAL }, (_, i) => chauffeur(`17728001${9 - g}0${999 - i}`, `${naam} ${String(i).padStart(3, '0')}`));
+    const [gevers, krijgers, rijders, zieken] = ['Gever', 'Krijger', 'Rijder', 'Zieke'].map((naam, g) => groep(g, naam));
+    const nummers = (lijst: typeof gevers) => lijst.map((c) => String(c.id));
+    const per = (lijst: typeof gevers, wat: (i: number) => string) => Object.fromEntries(lijst.map((c, i) => [String(c.id), wat(i)]));
+    mem.users = [...mem.users.filter((u: any) => u.role !== 'chauffeur'), ...zieken, ...rijders, ...krijgers, ...gevers];
+    mem.planning = dagen.flatMap((date) => rijders.map((c, i) => dienst(c.id, String(2000 + i), { date })));
+    mem.planningMatrix = dagen.map((date) => bord(Object.fromEntries([...gevers.map((c) => [c.name, 'EEK6']), ...krijgers.map((c) => [c.name, 'vrij'])]), date));
+    mem.leave = zieken.map((c, i) => verlof(c.id, { type: 'ziekte', startDate: plus(DAG, -3 * i), endDate: plus(DAG, 2 * i) }));
+    mem.swaps = gevers.map((c, i) => wissel(String(c.id), String(krijgers[i].id), 'EEK6', { createdAt: `${plus('2026-06-01', -7 * i)}T08:00:00Z`, decidedAt: `${plus('2026-06-02', -7 * i)}T08:00:00Z` }));
+
+    const res = await vraag(dagen[0], dagen[9], 'tok-planner', '&takeover=1');
+    expect(res.json.drivers.map((c: any) => c.id)).toEqual([...nummers(gevers), ...nummers(krijgers), ...nummers(rijders), ...nummers(zieken)]);
+    expect(res.json.days.map((d: any) => d.working)).toEqual(dagen.map(() => nummers(rijders)));
+    expect(res.json.days.find((d: any) => d.date === DAG)).toEqual(dagMet({
+      working: nummers(rijders), leave: nummers(zieken), free: nummers(gevers),
+      lines: per(rijders, (i) => String(2000 + i)), takeover: per(gevers, () => 'vrij'), reden: { ...per(zieken, () => 'Ziek'), ...per(krijgers, () => 'Dienst EEK6') },
+    }));
+  });
+
+  it('ook niet van een voorbije dag: de planning ziet nog wie reed, wie ziek was en waar een ruil iets veranderde', async () => {
+    const VOORBIJ = '2026-05-20';
+    mem.users = [...mem.users, chauffeur(DIRK, 'Dirk Evens')];
+    mem.planning = [dienst(AN, '12', { date: VOORBIJ })];
+    mem.planningMatrix = [bord({ 'An Evens': '12', 'Bo Evens': 'EEK6', 'Cas Evens': 'vrij', 'Dirk Evens': '14' }, VOORBIJ)];
+    mem.leave = [verlof(DIRK, { type: 'ziekte', startDate: VOORBIJ, endDate: VOORBIJ })];
+    mem.swaps = [wissel(BO, CAS, 'EEK6', { shiftDate: VOORBIJ, createdAt: '2026-05-01T08:00:00Z', decidedAt: '2026-05-02T08:00:00Z' })];
+    expect(await dag(VOORBIJ)).toEqual(dagMet({ date: VOORBIJ, working: [AN], leave: [DIRK], free: [BO], lines: { [AN]: '12' }, takeover: { [BO]: 'vrij' }, reden: { [CAS]: 'Dienst EEK6', [DIRK]: 'Ziek' } }));
   });
 });
 
