@@ -29,6 +29,8 @@ beforeEach(() => {
   verstuurd.mockReset();
   vi.stubGlobal('fetch', verstuurd);
   vi.stubGlobal('XMLHttpRequest', verstuurd);
+  // Op een signaal als `vhb-planning-changed` haalt een ander deel van het portaal iets op.
+  vi.stubGlobal('dispatchEvent', verstuurd);
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -44,15 +46,25 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     ['met een herstelpunt', {}],
     ['zonder herstelpunt', { snapshotPath: null }],
     ['met iets om na te kijken', { unknownCodes: ['XQ9'], unmatchedDrivers: ['T. Voorbeeld'] }],
-    ['van vroeger, zonder bestand, naam en periode', { filename: null, importedBy: null, periodStart: null, periodEnd: null, snapshotPath: undefined }],
-  ])('een import %s: de knop staat er alleen als het scherm een actie geeft', (_naam, velden) => {
-    const gegevens = invoer(velden);
-    const { rerender } = render(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} />);
-    expect(knop()).toBeNull();
-    rerender(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} onVraagTerugzetten={vi.fn()} />);
+    ['voor een periode die voorbij is', { periodStart: '2019-01-01', periodEnd: '2019-01-31' }],
+    ['van jaren geleden, met nul dagen en zonder bestand, naam of periode', { createdAt: '2019-03-04T08:00:00Z', importedDays: 0, generatedShifts: 0, filename: null, importedBy: null, periodStart: null, periodEnd: null, snapshotPath: undefined }],
+  ])('een import %s: de knop staat er alleen als het scherm een actie geeft, en staat dan aan', (_naam, velden) => {
+    const gegevens = invoer(velden), vraag = vi.fn();
+    const { container, rerender, unmount } = render(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} />);
+    /** Alles waar je op kan tikken, met het toetsenbord naartoe kan, of wat zelf iets ophaalt. */
+    const bruikbaar = () => container.querySelectorAll('a, button, input, form, [role], [tabindex], [src], [href]');
+    expect(bruikbaar()).toHaveLength(0);
+    rerender(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} onVraagTerugzetten={vraag} />);
+    expect(bruikbaar()).toHaveLength(1);
     expect(knop()?.textContent).toBe('Zet terug');
+    expect(knop()?.disabled).toBe(false);
     rerender(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} />);
-    expect(knop()).toBeNull();
+    expect(bruikbaar()).toHaveLength(0);
+    // Ook wie de knop meteen krijgt, vraagt niets uit zichzelf, wat er ook in de rij staat.
+    unmount();
+    render(<ImportGeschiedenisRij gegevens={gegevens} knopUit={false} onVraagTerugzetten={vraag} />);
+    vi.advanceTimersByTime(60_000);
+    expect(vraag).not.toHaveBeenCalled();
   });
 
   it('vraagt het één keer per klik op de knop, en nooit uit zichzelf', () => {
@@ -60,8 +72,16 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     const { container, rerender, unmount } = render(<ImportGeschiedenisRij gegevens={invoer()} knopUit={false} onVraagTerugzetten={vraag} />);
     rerender(<ImportGeschiedenisRij gegevens={invoer({ createdAt: '2026-12-22T09:30:00Z' })} knopUit={false} onVraagTerugzetten={vraag} />);
     vi.advanceTimersByTime(60_000);
-    for (const gebaar of [fireEvent.mouseOver, fireEvent.focus, fireEvent.pointerDown, fireEvent.mouseDown, fireEvent.touchStart, fireEvent.contextMenu, fireEvent.blur]) gebaar(knop()!);
-    for (const naast of container.querySelectorAll('div, p, span')) if (!naast.closest('button')) fireEvent.click(naast);
+    for (const deel of container.querySelectorAll('*')) {
+      for (const gebaar of [
+        fireEvent.mouseEnter, fireEvent.mouseOver, fireEvent.mouseMove, fireEvent.mouseLeave, fireEvent.focus, fireEvent.blur,
+        fireEvent.pointerDown, fireEvent.mouseDown, fireEvent.touchStart, fireEvent.pointerUp, fireEvent.mouseUp, fireEvent.touchEnd,
+        fireEvent.doubleClick, fireEvent.contextMenu, fireEvent.wheel,
+      ]) gebaar(deel);
+      // Van een toets op de knop maakt de browser zelf een klik. Luistert de rij daarnaast ook naar de toets, dan vraagt ze het twee keer.
+      for (const key of ['Enter', ' ', 'Escape', 'Delete']) { fireEvent.keyDown(deel, { key }); fireEvent.keyUp(deel, { key }); }
+      if (!deel.closest('button')) fireEvent.click(deel);
+    }
     expect(vraag).not.toHaveBeenCalled();
     fireEvent.click(knop()!);
     expect(vraag).toHaveBeenCalledTimes(1);
@@ -76,6 +96,8 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     const vraag = vi.fn();
     const { rerender } = render(<ImportGeschiedenisRij gegevens={invoer()} knopUit onVraagTerugzetten={vraag} />);
     expect(knop()?.disabled).toBe(true);
+    // Uit, niet bezig: het terugzetten kan ook bij een andere rij lopen.
+    expect(knop()?.getAttribute('aria-busy')).toBeNull();
     fireEvent.click(knop()!);
     expect(vraag).not.toHaveBeenCalled();
     rerender(<ImportGeschiedenisRij gegevens={invoer()} knopUit={false} onVraagTerugzetten={vraag} />);
@@ -84,11 +106,22 @@ describe('De rij van een import: het scherm beslist, de rij vraagt alleen', () =
     expect(vraag).toHaveBeenCalledTimes(1);
   });
 
-  it('haalt niets binnen waarmee iets te versturen is', () => {
+  it('volgt wat het scherm nu meegeeft: de gegevens en de actie', () => {
+    const eerst = vi.fn(), nu = vi.fn();
+    const { container, rerender } = render(<ImportGeschiedenisRij gegevens={invoer()} knopUit={false} onVraagTerugzetten={eerst} />);
+    rerender(<ImportGeschiedenisRij gegevens={invoer({ importedDays: 7, filename: 'week.xlsx' })} knopUit={false} onVraagTerugzetten={nu} />);
+    expect(container.textContent).toContain('week.xlsx');
+    expect(container.textContent).toContain('7 dagen');
+    fireEvent.click(knop()!);
+    expect([eerst.mock.calls.length, nu.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  it('haalt alleen binnen wat nodig is om te tekenen', () => {
     const bron = readFileSync(`${__dirname}/ImportGeschiedenisRij.tsx`, 'utf8');
     const bronnen = [...bron.matchAll(/(?:from|import)\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-    expect(bronnen).toContain('./primitives');
-    expect(bronnen.filter((pad) => /api|supabase|realtime|\/(app|views)\//i.test(pad))).toEqual([]);
-    expect(bron).not.toMatch(/\bimport\s*\(|\bfetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource/i);
+    // Een lijst van wat mag, want aan een naam zie je niet of een bestand iets verstuurt. Komt hier iets bij, kijk dat dan eerst na.
+    expect(bronnen.sort()).toEqual(['../lib/format', '../types', './Card', './primitives', 'lucide-react']);
+    // De rij krijgt alles van het scherm. Ook van de browser zelf heeft ze niets nodig.
+    expect(bron).not.toMatch(/\bimport\s*\(|\b(?:fetch|dispatchEvent|XMLHttpRequest|WebSocket|EventSource|Image|window|document|navigator|location|globalThis|self)\b/);
   });
 });

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ReactElement } from 'react';
 import type { PlanningMatrixImportHistory } from '../../types';
 
-// Niets verlaat de test: elk verzoek van het scherm of van een rij komt hier binnen.
+// Niets verlaat de test: elk verzoek langs apiFetch komt hier binnen, en op een rechtstreekse fetch zakt de test.
 const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 vi.mock('../../lib/api', async (echt) => ({ ...(await echt<typeof import('../../lib/api')>()), apiFetch: apiFetchMock }));
 
@@ -58,12 +58,12 @@ afterEach(() => {
 });
 
 const teken = async (history: PlanningMatrixImportHistory[], { beheerder = true, onMatrixImported = vi.fn().mockResolvedValue(undefined) } = {}) => {
-  const scherm = (lijst: PlanningMatrixImportHistory[]) => (
-    <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={lijst} canAdminOverride={beheerder} onMatrixImported={onMatrixImported} />
+  const scherm = (lijst: PlanningMatrixImportHistory[], alsBeheerder = beheerder) => (
+    <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={lijst} canAdminOverride={alsBeheerder} onMatrixImported={onMatrixImported} />
   );
   const { rerender } = render(scherm(history));
   await act(async () => {});
-  return { onMatrixImported, ververs: async (lijst: PlanningMatrixImportHistory[]) => { await act(async () => { rerender(scherm(lijst)); }); } };
+  return { onMatrixImported, ververs: async (lijst: PlanningMatrixImportHistory[], alsBeheerder?: boolean) => { await act(async () => { rerender(scherm(lijst, alsBeheerder)); }); } };
 };
 
 const vak = () => screen.getByRole('heading', { name: 'Recente matriximports' }).closest('.surface-card') as HTMLElement;
@@ -117,6 +117,7 @@ describe('Beheer planning, recente matriximports: wat er in een rij staat', () =
     ['allebei, en meer dan één', ['XQ9', 'XQ8'], ['T. Voorbeeld', 'U. Voorbeeld', 'V. Voorbeeld'], 'Controle nodig', true, 'red', 'amber'],
   ] as const)('de tekst en de kleur van elk etiket: %s', async (_naam, unknownCodes, unmatchedDrivers, status, nakijken, kleurCodes, kleurNamen) => {
     await teken([invoer('januari', { unknownCodes: [...unknownCodes], unmatchedDrivers: [...unmatchedDrivers] })]);
+    expect(rijen()[0].textContent).toBe(`ma 21 dec, 10:30${status}januari.xlsx · Test Planner · 2027-01-01 t/m 2027-01-3131 dagen612 diensten${unknownCodes.length} onbekend${unmatchedDrivers.length} chauffeurZet terug`);
     expect(etiketten(rijen()[0])).toEqual([
       etiket(<Badge tone={nakijken ? 'amber' : 'emerald'} dot stil={!nakijken}>{status}</Badge>),
       etiket(<Badge tone="slate" className="tabular-nums">31 dagen</Badge>),
@@ -150,7 +151,7 @@ describe('Beheer planning, recente matriximports: wat er in een rij staat', () =
     ['alleen een einde, de rest leeg', { filename: null, importedBy: null, periodStart: null }, null],
     ['lege teksten', { filename: '', importedBy: '', periodStart: '', periodEnd: '' }, null],
     ['velden die er niet zijn', { filename: undefined, importedBy: undefined, periodStart: undefined, periodEnd: undefined }, null],
-  ] as const)('de regel onder het tijdstip bij een oude import: %s', async (_naam, velden, verwacht) => {
+  ] as const)('de regel onder het tijdstip: %s', async (_naam, velden, verwacht) => {
     await teken([invoer('januari', velden)]);
     expect(lees(rijen()[0]).regel).toBe(verwacht);
   });
@@ -167,10 +168,11 @@ describe('Beheer planning, recente matriximports: wat er in een rij staat', () =
 });
 
 describe('Beheer planning, recente matriximports: de lijst', () => {
-  it('toont de acht nieuwste in de volgorde van de server, en telt ze in de kop allemaal', async () => {
-    const twaalf = Array.from({ length: 12 }, (_, i) => invoer(`import-${i + 1}`));
+  it('toont de eerste acht in de volgorde van de server, elk met haar knop, en telt ze in de kop allemaal', async () => {
+    const twaalf = Array.from({ length: 12 }, (_, i) => invoer(`import-${i + 1}`, { createdAt: `2026-12-${21 - i}T09:30:00Z` }));
     await teken(twaalf);
     expect(rijen().map((rij) => lees(rij).regel?.split(' · ')[0])).toEqual(twaalf.slice(0, 8).map((e) => e.filename));
+    expect(knoppen()).toHaveLength(8);
     expect(within(vak()).getByText('12 imports')).toBeTruthy();
   });
 
@@ -206,12 +208,12 @@ describe('Beheer planning, recente matriximports: de lijst', () => {
 });
 
 describe('Beheer planning, recente matriximports: wie de planning mag terugzetten', () => {
-  const lijst = () => [invoer('met'), invoer('leeg', { snapshotPath: '' }), invoer('null', { snapshotPath: null }), invoer('zonder', { snapshotPath: undefined })];
+  const lijst = () => [invoer('met'), invoer('leeg', { snapshotPath: '' }), invoer('null', { snapshotPath: null }), invoer('zonder', { snapshotPath: undefined }), invoer('oud', { createdAt: '2025-03-04T08:00:00Z' })];
 
-  it('een beheerder ziet de knop alleen bij een import met een herstelpunt', async () => {
+  it('een beheerder ziet de knop bij elke import met een herstelpunt, hoe oud ook, en bij geen andere', async () => {
     await teken(lijst());
-    expect(rijen().map((rij) => lees(rij).knop)).toEqual(['Zet terug', null, null, null]);
-    expect(knoppen()).toHaveLength(1);
+    expect(rijen().map((rij) => lees(rij).knop)).toEqual(['Zet terug', null, null, null, 'Zet terug']);
+    expect(knoppen()).toHaveLength(2);
   });
 
   it('een planner ziet dezelfde rijen, zonder één knop', async () => {
@@ -221,6 +223,16 @@ describe('Beheer planning, recente matriximports: wie de planning mag terugzette
     await teken(lijst(), { beheerder: false });
     expect(rijen().map(lees)).toEqual(beheerder.map((rij) => ({ ...rij, knop: null })));
     expect(within(vak()).queryAllByRole('button')).toEqual([]);
+  });
+
+  it('verandert de rol terwijl het scherm openstaat, dan gaan de knoppen mee', async () => {
+    const imports = lijst();
+    const { ververs } = await teken(imports);
+    await ververs(imports, false);
+    expect(rijen()).toHaveLength(5);
+    expect(within(vak()).queryAllByRole('button')).toEqual([]);
+    await ververs(imports, true);
+    expect(knoppen()).toHaveLength(2);
   });
 });
 
@@ -246,6 +258,18 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(meldingen).toEqual([]);
   });
 
+  it.each([1, 8])('bij %i import(s) vraagt elke knop eerst een bevestiging voor haar eigen import', async (hoeveel) => {
+    const lijst = Array.from({ length: hoeveel }, (_, i) => invoer(`import-${i + 1}`));
+    await teken(lijst);
+    expect(knoppen()).toHaveLength(hoeveel);
+    for (const [i, knop] of knoppen().entries()) {
+      await tik(knop);
+      expect(venster()!.textContent).toContain(`(${lijst[i].filename})`);
+      await tik(within(venster()!).getByRole('button', { name: 'Annuleren' }));
+    }
+    expect(herstelVerzoeken()).toEqual([]);
+  });
+
   it('zonder bestandsnaam noemt de bevestiging alleen het tijdstip', async () => {
     await teken(drie());
     await tik(knoppen()[2]);
@@ -261,6 +285,8 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     knop.focus();
     await tik(knop);
     expect(venster()!.contains(document.activeElement)).toBe(true);
+    // Achter de vraag blijven de knoppen aan. Naar een knop die uit staat, kan het toetsenbord niet terug.
+    expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
     await act(async () => { sluit(); });
     expect(document.activeElement).toBe(knop);
     expect(herstelVerzoeken()).toEqual([]);
@@ -277,7 +303,19 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(venster()!.textContent).toContain('di 1 dec, 09:05');
   });
 
-  it('bevestigen verstuurt één verzoek met die import, en zolang het loopt staan alle knoppen uit', async () => {
+  it('ververst de lijst terwijl de vraag openstaat, dan gaat ze nog altijd over dezelfde import', async () => {
+    const { ververs } = await teken(drie());
+    await tik(knoppen()[1]);
+    // Eerst schuift ze een rij op, dan staat ze er niet meer bij.
+    for (const lijst of [[invoer('april'), ...drie()], [invoer('april')]]) {
+      await ververs(lijst);
+      expect(venster()!.textContent).toContain('vóór de import van zo 13 dec, 00:20 (februari.xlsx)');
+    }
+    await tik(within(venster()!).getByRole('button', { name: 'Zet terug' }));
+    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
+  });
+
+  it('bevestigen verstuurt één verzoek met die import, en zolang het loopt staan alle knoppen Zet terug uit', async () => {
     const antwoord = houd();
     let klaar: () => void = () => {};
     const onMatrixImported = vi.fn(() => new Promise<void>((r) => { klaar = r; }));
@@ -312,9 +350,8 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     await tik(knoppen()[0]);
     await tik(within(venster()!).getByRole('button', { name: 'Zet terug' }));
     expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'maart' } }]);
-    expect(meldingen).toHaveLength(1);
-    expect(meldingen[0].tone).toBe('error');
-    expect(meldingen[0].message).toMatch(tekst);
+    // Zonder knop om het meteen opnieuw te proberen: wie wil terugzetten, bevestigt telkens opnieuw.
+    expect(meldingen).toEqual([{ message: expect.stringMatching(tekst), tone: 'error' }]);
     expect(onMatrixImported).not.toHaveBeenCalled();
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
   });

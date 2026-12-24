@@ -1070,7 +1070,7 @@ test('herstel: de importlijst, de bevestiging en de melding erna noemen hetzelfd
 //    src/views/admin/ManageSchedulesView.test.tsx; hier wat een echte browser
 //    toevoegt, ook in Safari's engine: de plaats van het toetsenbord, een dubbele
 //    tik op bevestigen, en de knoppen zolang de server niet antwoordt. ──
-test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele tik op bevestigen verstuurt één verzoek, en tot het antwoord er is staan alle knoppen uit', async ({ page }) => {
+test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele tik op bevestigen verstuurt één verzoek, en tot het antwoord er is staan alle knoppen Zet terug uit', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
   await page.clock.setFixedTime(new Date('2026-11-12T08:00:00Z'));
@@ -1104,7 +1104,7 @@ test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele
   }
   expect(verstuurd).toEqual([]);
 
-  // Na de eerste tik is het venster op slot. De tweede valt op de pagina eronder, en daar staat elke knop uit.
+  // Na de eerste tik is het venster op slot. De tweede valt op de pagina eronder, en daar staat elke knop Zet terug uit.
   await knop.click();
   await bevestig.dblclick();
   await expect(venster).toHaveCount(0);
