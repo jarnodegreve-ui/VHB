@@ -1,3 +1,13 @@
+/**
+ * Wat een beslissing over een dienstruil in de planning verplaatst: doorvoeren,
+ * terugdraaien, en rechtzetten als iemand anders net ervoor besliste. De
+ * adressen staan in ruilRoutes.ts.
+ *
+ * Ze gebruiken dit bewust elk op hun manier. PATCH /api/swaps/:id geeft de
+ * opgeslagen ruil mee, POST /api/swaps de ruil zoals ze bewaard wordt. Alleen
+ * POST kan in dezelfde beslissing ook de wissel zelf wijzigen, en kijkt dat na
+ * met `zelfdeWisselInPlanning`.
+ */
 import { isRuilDoorgevoerd } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, type BordVast } from "./codeDienst.js";
 import { DAG_DMJ } from "./helpers.js";
