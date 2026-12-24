@@ -1033,6 +1033,62 @@ describe('de grens van de planning in het import-voorbeeld, het Maandoverzicht e
       expect(vroeger['Chauffeur B']).toMatchObject({ diensten: 2, betaald: 1, vrij: 2, dagen: 5 });
     });
 
+    it('zonder enige dienstregeling tellen scherm en Excel met de gewone dienstenlijst: dezelfde cijfers', async () => {
+      const telling = async () => ({ scherm: (await api('GET', '/api/month-planning?month=2027-01&format=summary', { token: 'tok-planner' })).json, excel: (await xlsx()).overzicht });
+      const met = await telling();
+      expect(met.scherm.totaal).toMatchObject({ diensten: 4, minuten: 4 * 480 });
+      mem.dienstregelingen = [];
+      expect(await telling()).toEqual(met);
+    });
+
+    it('een afwijking per dagtype samen met een nieuwe dienstregeling: het hele antwoord, het hele tabblad en de opbouw van het rapport', async () => {
+      // Dienst 12 rijdt op woensdag (23) korter. Vanaf 11/01 geldt een nieuwe dienstregeling: andere uren, ook op woensdag.
+      mem.dienstregelingen = [{ id: 'dr-oud', geldigVanaf: '2026-09-01' }, { id: 'dr-nieuw', geldigVanaf: '2027-01-11' }];
+      mem.services = [
+        { id: 'o1', dienstregelingId: 'dr-oud', serviceNumber: '12', startTime: '08:00', endTime: '16:00', varianten: [{ dagtypes: ['23'], startTime: '08:00', endTime: '12:15' }] },
+        { id: 'n1', dienstregelingId: 'dr-nieuw', serviceNumber: '12', startTime: '22:00', endTime: '02:30', varianten: [{ dagtypes: ['23'], startTime: '07:00', endTime: '08:10', startTime2: '15:30', endTime2: '17:00' }] },
+      ];
+      mem.planningCodes = [...mem.planningCodes, { code: 'eek', description: 'Ander werk', category: 'service', countsAsShift: true }];
+      // Een naam en een code die in Excel met een formule verward kunnen worden.
+      mem.users = mem.users.map((u: any) => (u.id === '4' ? { ...u, name: '=Chauffeur B' } : u));
+      mem.leave = [verlof('l-g4', '4', '2027-01-12', '2027-01-12', 'ziekte')];
+      const dag = (datum: string, dagtype: string, a: string, b: string) => ({ ...rij(datum, { 'Chauffeur A': a, '=Chauffeur B': b }), day_type: dagtype });
+      mem.planningMatrix = [
+        dag('2027-01-05', '22', '12', '12'), dag('2027-01-06', '23', '12', 'vrij'), dag('2027-01-07', '24', 'EEK', '+ta'),
+        dag('2027-01-12', '22', '12', '12'), dag('2027-01-13', '23', '12', 'bv'), dag('2027-01-14', '24', '', '+ta'),
+        // Na de grens van de planning: telt niet meer mee.
+        dag('2027-01-15', '25', 'vrij', 'vrij'),
+      ];
+      mem.planning = [dienst('2027-01-05', '3', '12'), dienst('2027-01-14', '3', '12')];
+
+      const summary = (await api('GET', '/api/month-planning?month=2027-01&format=summary', { token: 'tok-planner' })).json;
+      const rijA = { driverId: '3', naam: 'Chauffeur A', diensten: 4, minuten: 480 + 255 + 270 + 160, anderWerk: 1, ziek: 0, betaald: 0, vrij: 0, overig: [], dagen: 5 };
+      const rijB = { driverId: '4', naam: '=Chauffeur B', diensten: 1, minuten: 480, anderWerk: 0, ziek: 1, betaald: 1, vrij: 1, overig: [{ code: '+ta', keren: 2 }], dagen: 6 };
+      expect(summary).toEqual({
+        month: '2027-01', dagen: 6, rijen: [rijB, rijA],
+        totaal: { diensten: 5, minuten: 1645, anderWerk: 1, ziek: 1, betaald: 1, vrij: 1, overig: 2, dagen: 11 },
+      });
+
+      expect((await xlsx()).overzicht).toEqual([
+        ['Maandoverzicht 2027-01'],
+        ['Stand ná dienstruilen, toewijzingen en geregistreerde afwezigheden (6 dagen, t/m 14/01/2027). Uren = som van de dienstsegmenten uit het Dienstoverzicht; diensten zonder tijden tellen alleen in de dagtelling.'],
+        [],
+        ['chauffeur', 'diensten', 'uren diensten', 'ander werk', 'ziek', 'betaalde afwezigheid', 'vrij', 'overig', 'dagen ingepland'],
+        ["'=Chauffeur B", 1, '8:00', 0, 1, 1, 1, "'+ta×2", 6],
+        ['Chauffeur A', 4, '19:25', 1, 0, 0, 0, '', 5],
+        [],
+        ['totaal', 5, '27:25', 1, 1, 1, 1, 2, 11],
+      ]);
+
+      const { bouwOverzichtPerChauffeur } = await import('../../api/_lib/rapporten/planning');
+      const { getServicesPerVersie } = await import('../../api/_lib/storage.js');
+      const rapport = bouwOverzichtPerChauffeur({
+        rows: mem.planningMatrix, users: mem.users, ...(await getServicesPerVersie()), codes: mem.planningCodes, leave: mem.leave, swaps: mem.swaps, grenzen: { eerste: '2027-01-05', laatste: '2027-01-14' },
+      } as any, { van: '2027-01-01', tot: '2027-01-31', keuzes: {} });
+      const inRapport = ({ driverId, overig, ...cijfers }: any) => ({ id: driverId, sectie: null, ...cijfers, overig: overig.reduce((n: number, o: any) => n + o.keren, 0) });
+      expect(rapport.rijen).toEqual([inRapport(rijB), inRapport(rijA)]);
+    });
+
     it('zonder grens (laatste null) terwijl de matrix er staat: niets wordt afgekapt, het gedrag van vóór 24-11', async () => {
       const storage = await import('../../api/_lib/storage.js');
       // Twee verzoeken (summary en xlsx): een blijvende mock, hersteld in finally.
