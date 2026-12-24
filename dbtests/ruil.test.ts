@@ -5,10 +5,11 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  applySwapToPlanning, getSwapDoorvoerRegels, getSwapsArchief, getSwapsData, getSwapsOpDienstdag, getSwapsVenster, replacePlanningData, revertSwapFromPlanning,
-  schrijfSwapAlsStatus, swapToestandInPlanning, voegSwapsToe,
+  applySwapToPlanning, getSwapDoorvoerRegels, getSwapVerloopRegels, getSwapsArchief, getSwapsData, getSwapsOpDienstdag, getSwapsVenster, logActivity, markSwapTargetSeen,
+  replacePlanningData, revertSwapFromPlanning, schrijfSwapAlsStatus, swapToestandInPlanning, voegSwapsToe,
 } from '../api/_lib/storage';
 import { archiefVolgorde, ruilInVenster } from '../shared/ruilVenster';
+import { RUIL_BEKEKEN_ACTIE } from '../shared/ruilVerloop';
 import { db } from '../api/_lib/db';
 import { SWAP_UITVOERING_ACTIES } from '../api/_lib/helpers';
 import { dienst, leegDatabase, planningKort } from './hulp';
@@ -188,5 +189,35 @@ describe('doorvoerregels per ruil', () => {
     expect(uit.r1.map((r) => r.id)).toEqual(['l2', 'l3']);
     expect(uit.r2.map((r) => r.id)).toEqual(['l4']);
     expect(uit.zonder).toEqual([]);
+  });
+});
+
+// Wat de collega van een ruil laat bewaren (24-12): het tijdstip waarop die een
+// doorgevoerde wissel zag, en de logregel waaraan de server merkt dat een open
+// aanvraag al bekeken is. Het logboek slikt een databasefout in, dus een regel
+// die niet bewaard raakt valt alleen hier op.
+describe('gezien en bekeken door de collega', () => {
+  it('het tijdstip komt in precies één kolom van precies één ruil', async () => {
+    const rijen = async (): Promise<Record<string, Record<string, unknown>>> => {
+      const { data, error } = await db!.from('swaps').select('*');
+      if (error) throw error;
+      return Object.fromEntries((data ?? []).map((rij) => [rij.id, rij]));
+    };
+    await voegSwapsToe([ruil, { ...ruil, id: 'r2' }, { ...ruil, id: 'r10', status: 'approved' }]);
+    const voor = await rijen();
+    expect(Object.values(voor).map((rij) => rij.target_seen_at)).toEqual([null, null, null]);
+    await markSwapTargetSeen('r1', '2026-11-13T07:15:00.000Z');
+    expect(await rijen()).toEqual({ ...voor, r1: { ...voor.r1, target_seen_at: '2026-11-13T07:15:00.000Z' } });
+    expect((await getSwapsData()).find((s) => s.id === 'r1')).toMatchObject({ ...ruil, targetSeenAt: '2026-11-13T07:15:00.000Z' });
+  });
+
+  it.each(['chauffeur', 'technieker', 'planner', 'admin'] as const)('een bekeken aanvraag is terug te lezen als de collega %s is, alleen bij die ruil', async (role) => {
+    const door = { appUser: { id: 'c2', name: 'Bo Collega', role } } as Parameters<typeof logActivity>[0];
+    await logActivity(door, 'swaps', RUIL_BEKEKEN_ACTIE, 'Bo Collega bekeek de aanvraag voor dienst 2501 op 10/11/2026.', { type: 'swap', id: 'r1' });
+    await logActivity(door, 'swaps', 'Dienstruil aangevraagd', 'Een andere ruil.', { type: 'swap', id: 'r2' });
+    await logActivity(door, 'leave', 'Verlof aangevraagd', 'Geen ruil, wel hetzelfde nummer.', { type: 'leave', id: 'r1' });
+    expect({ ...(await getSwapVerloopRegels(['r1', 'zonder'])) }).toEqual({
+      r1: [{ createdAt: expect.any(String), action: RUIL_BEKEKEN_ACTIE, actorRole: role, actorName: 'Bo Collega', details: 'Bo Collega bekeek de aanvraag voor dienst 2501 op 10/11/2026.' }],
+    });
   });
 });
