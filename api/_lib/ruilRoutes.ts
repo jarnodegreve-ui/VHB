@@ -1,7 +1,8 @@
 /**
  * Dienstruil: aanvragen, accepteren, beslissen, doorvoeren en terugdraaien.
- * De handmatige wissel staat in handmatigeDienstwissel.ts en het overzicht
- * van uitgevoerde wissels in uitgevoerdeDienstwissels.ts.
+ * De handmatige wissel staat in handmatigeDienstwissel.ts, het overzicht van
+ * uitgevoerde wissels in uitgevoerdeDienstwissels.ts, en wat de collega laat
+ * weten (gezien, bekeken) in ruilOntvangst.ts.
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
@@ -21,7 +22,6 @@ import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
 import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
-// Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { DAG_DMJ, DAG_KORT, toLookupToken, isTakeoverCode, normalizeSwapType, TAKEOVER_CODES, isActieveStaf, brusselsDay } from "./helpers.js";
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.

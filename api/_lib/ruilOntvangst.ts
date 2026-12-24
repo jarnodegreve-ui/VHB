@@ -1,3 +1,12 @@
+/**
+ * Wat de collega van een dienstruil laat weten: *gezien* bij een doorgevoerde
+ * wissel en *bekeken* bij een open aanvraag. De adressen en de aanmelding staan
+ * in ruilRoutes.ts.
+ *
+ * De twee lijken op elkaar en zijn bewust aparte functies. Ze lezen andere
+ * ruilen, geven een ander antwoord bij een onbekend nummer, mogen bij andere
+ * standen en schrijven de datum anders in het logboek.
+ */
 import type { RequestHandler } from "express";
 import { RUIL_BEKEKEN_ACTIE, regelsVanRuil } from "../../shared/ruilVerloop.js";
 import { DAG_DMJ } from "./helpers.js";
