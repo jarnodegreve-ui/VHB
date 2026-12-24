@@ -28,11 +28,13 @@ const vraag = async (methode: 'GET' | 'PUT', pad: string, token?: string, body?:
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  // Geen enkel antwoord mag ergens bewaard blijven.
+  expect(res.headers.get('cache-control')).toBe('no-store');
   return { status: res.status, tekst: await res.text() };
 };
 
-/** Volgt wie dagtype_codes opvraagt. Met `fout` antwoordt die tabel zoals
- *  Supabase bij een storing: geen gegevens, wel een foutmelding. */
+/** Telt hoe vaak dagtype_codes gevraagd wordt. Met `fout` antwoordt die tabel
+ *  zoals Supabase bij een storing: geen gegevens, wel een foutmelding. */
 const volgTabel = async (fout?: { code: string; message: string }) => {
   const { db } = await import('../../api/_lib/db.js');
   const echt = db!.from;
@@ -54,11 +56,12 @@ beforeEach(() => { mem.loonRijen.dagtype_codes = []; });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('dagtypecodes: lezen en bewaren', () => {
-  it('geeft de codes op volgorde, een leeg veld als null en een getal als getal', async () => {
+  it('geeft de codes op volgorde, een getal als getal en een leeg veld als null, alleen de omschrijving als lege tekst', async () => {
     mem.loonRijen.dagtype_codes = [
       rij('51', { omschrijving: 'Maandag examen', periode: '5', aantal_per_jaar: '12', portaal_dagtype: null }),
       rij('21', { omschrijving: 'Maandag schooldag', aantal_per_jaar: 141 }),
-      { code: '28' },
+      // Een code is altijd tekst, en wat ontbreekt is leeg.
+      { code: 28 },
       rij('0', { omschrijving: null, periode: '', aantal_per_jaar: 0, portaal_dagtype: '' }),
     ];
     const verwacht = {
@@ -96,11 +99,14 @@ describe('dagtypecodes: lezen en bewaren', () => {
     expect(mem.loonRijen.dagtype_codes).toEqual([rij('26', { portaal_dagtype: bewaard, updated_at: KLOK_ISO })]);
   });
 
-  it('neemt de code uit het adres zoals ze is, ook met een schuine streep of een spatie', async () => {
-    mem.loonRijen.dagtype_codes = [rij('7'), rij('7/a b'), rij('7/a')];
-    const res = await vraag('PUT', `${PAD}/${encodeURIComponent('7/a b')}`, 'tok-planner', { portaalDagtype: 'zondag' });
-    expect(res).toEqual({ status: 200, tekst: '{"code":"7/a b","omschrijving":"Dag 7/a b","periode":"2","aantalPerJaar":10,"portaalDagtype":"zondag"}' });
-    expect(mem.loonRijen.dagtype_codes).toEqual([rij('7'), rij('7/a b', { portaal_dagtype: 'zondag', updated_at: KLOK_ISO }), rij('7/a')]);
+  it('neemt de code uit het adres zoals ze is, ook met een schuine streep, spaties, een hoofdletter en een procentteken', async () => {
+    const code = ' 7/A b%20 ';
+    // Wat er overblijft als iemand de code afkapt, bijknipt, omzet of nog eens ontcijfert.
+    const buren = ['7', '7/A b%20', ' 7/a b%20 ', ' 7/A B%20 ', ' 7/A b  '];
+    mem.loonRijen.dagtype_codes = [...buren, code].map((c) => rij(c));
+    expect(await vraag('PUT', `${PAD}/${encodeURIComponent(code)}`, 'tok-planner', { portaalDagtype: 'zondag' }))
+      .toEqual({ status: 200, tekst: `{"code":"${code}","omschrijving":"Dag ${code}","periode":"2","aantalPerJaar":10,"portaalDagtype":"zondag"}` });
+    expect(mem.loonRijen.dagtype_codes).toEqual([...buren.map((c) => rij(c)), rij(code, { portaal_dagtype: 'zondag', updated_at: KLOK_ISO })]);
   });
 
   it('een code die niet bestaat geeft 404 en komt er niet bij', async () => {
@@ -227,7 +233,8 @@ describe('dagtypecodes: wat de dekking ermee doet', () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
   it('de koppeling noemt elke code met haar portaaltype, ook een code zonder', async () => {
-    expect(await koppeling()).toEqual({ '0': null, '21': 'schooldag', '51': 'vakantie' });
+    mem.loonRijen.dagtype_codes.push(rij(' 7/A b ', { portaal_dagtype: 'zaterdag' }));
+    expect(await koppeling()).toEqual({ '0': null, '21': 'schooldag', '51': 'vakantie', ' 7/A b ': 'zaterdag' });
   });
 
   it.each(AFNEMERS)('%s: de lijst van het bewaarde portaaltype, met één lezing', async (_naam, lijsten) => {
@@ -238,9 +245,17 @@ describe('dagtypecodes: wat de dekking ermee doet', () => {
   });
 
   it.each(AFNEMERS)('%s: gaat door als de codes niet te lezen zijn, met één regel in het log', async (_naam, lijsten) => {
-    await volgTabel({ code: '08006', message: 'connection failure' });
+    const vragen = await volgTabel({ code: '08006', message: 'connection failure' });
     expect(await lijsten()).toEqual(['schooldag']);
+    expect(vragen()).toBe(1);
     expect(log()).toEqual([['connection failure']]);
+  });
+
+  it('zonder de tabel is de koppeling leeg, met één regel in het log', async () => {
+    const message = 'relation "public.dagtype_codes" does not exist';
+    await volgTabel({ code: '42P01', message });
+    expect(await koppeling()).toEqual({});
+    expect(log()).toEqual([[message]]);
   });
 
   it('zonder database is de koppeling leeg en zegt het log welke instellingen ontbreken', async () => {
