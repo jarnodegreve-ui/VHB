@@ -1,17 +1,31 @@
 # Restore-runbook VHB Portaal
 
-## Versleutelde mail-bijlage ontsleutelen (sinds 30-07-2026)
+## Een versleutelde back-up ontsleutelen (`.json.enc`)
 
-De wekelijkse off-site mail bevat een `.json.enc`-bijlage (AES-256). Ontsleutelen op een Mac:
+Een back-up die eindigt op `.json.enc` is versleuteld (AES-256): de bijlage
+van de wekelijkse off-site mail (sinds 30-07-2026) en, sinds 04-12-2026, ook
+het bestand van elke nacht in de bucket `backups`. Het is één en hetzelfde
+bestand, met dezelfde wachtwoordzin. Ontsleutelen op een Mac:
 
 ```bash
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000   -in vhb-backup-JJJJ-MM-DD.json.enc -out vhb-backup-JJJJ-MM-DD.json
 ```
 
 OpenSSL vraagt om de wachtwoordzin: die staat in Jarno's wachtwoordmanager
-(en als `BACKUP_PASSPHRASE` in Vercel). Zonder die zin is de bijlage
-onbruikbaar, dat is precies de bedoeling. Daarna verdergaan met de gewone
+(en als `BACKUP_PASSPHRASE` in Vercel). Zonder die zin is het bestand
+onbruikbaar, dat is precies de bedoeling. Het herstelscherm neemt alleen het
+ontsleutelde `.json`-bestand aan; daarna verdergaan met de gewone
 restore-stappen hieronder.
+
+Twee dingen om te onthouden:
+
+- **De zin hoort bij het bestand, niet bij vandaag.** Verandert
+  `BACKUP_PASSPHRASE`, dan gaan de bestanden van vóór de wijziging alleen met
+  de oude zin open. Bewaar een oude zin dus tot de back-ups van toen verlopen
+  zijn (30 dagen in de bucket; de mails blijven zolang ze in de mailbox staan).
+- **Zin kwijt = die back-ups kwijt.** Er is geen achterdeur. De handmatige
+  download in Systeemstatus (punt 3 hieronder) is niet versleuteld en blijft
+  werken zolang het portaal draait.
 
 Hoe je een back-up terugzet, en hoe dat pad geoefend wordt zonder risico.
 Alles hieronder bestaat al in het portaal; dit document is de handleiding voor
@@ -20,11 +34,14 @@ het moment waarop je het onder stress nodig hebt.
 ## Waar staan de back-ups?
 
 1. **Nachtelijke cron** (`/api/cron/backup`, 02:00 UTC, zie vercel.json):
-   bewaart `vhb-backup-YYYY-MM-DD.json` in de **private Supabase-bucket
-   `backups`** en ruimt oude exemplaren op. Te vinden in Supabase → Storage →
-   backups.
-2. **Wekelijkse off-site mail** (zondag, dezelfde cron): dezelfde JSON,
-   versleuteld als `.json.enc`-bijlage, naar `ALERT_EMAIL` (of alle actieve
+   bewaart `vhb-backup-YYYY-MM-DD.json.enc` (versleuteld, zie hierboven) in de
+   **private Supabase-bucket `backups`** en ruimt exemplaren ouder dan 30
+   dagen op. Te vinden in Supabase → Storage → backups. Ontbreekt
+   `BACKUP_PASSPHRASE`, dan komt de back-up er toch, als platte
+   `vhb-backup-YYYY-MM-DD.json`, en zegt de cron-hartslag "onversleuteld".
+   Bestanden van vóór 04-12-2026 zijn platte `.json` en verlopen vanzelf.
+2. **Wekelijkse off-site mail** (zondag, dezelfde cron): hetzelfde
+   `.json.enc`-bestand als bijlage, naar `ALERT_EMAIL` (of alle actieve
    admins). Vereist `BACKUP_PASSPHRASE` (zonder die zin wordt er bewust NIET
    gemaild) en de SMTP-gegevens in Vercel (zonder SMTP wordt de mail alleen
    gelogd).
@@ -106,7 +123,9 @@ het moment waarop je het onder stress nodig hebt.
 ## De oefening
 
 **Automatisch, elke maand**: de cron `/api/cron/restore-proef` (vercel.json:
-de 1e van de maand, 04:23 UTC) leest de laatste back-up uit de bucket terug,
+de 1e van de maand, 04:23 UTC) leest de laatste back-up uit de bucket terug
+(een `.json.enc` ontsleutelt hij met `BACKUP_PASSPHRASE`; ontbreekt de zin of
+past ze niet, dan is dat een alarm),
 parseert hem, draait dezelfde integriteitscheck als bij het maken, controleert
 dat een back-up met 0 gebruikers niet naast een gevulde live tabel staat, en
 doet de droge herstelrun tegen de live stand. Alleen blokkades alarmeren: dan
