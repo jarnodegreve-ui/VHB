@@ -1,11 +1,15 @@
 // @vitest-environment node
 /**
  * Verbruik per laadpunt (27-08-2026): de zuivere rekenhelpers uit
- * api/_lib/ocpi.ts. De dag-/maandgrens is het verraderlijke stuk: depotladen
+ * api/_lib/ocpiPeriode.ts (dagen en periodes) en api/_lib/ocpi.ts (de som per
+ * laadpunt). De dag-/maandgrens is het verraderlijke stuk: depotladen
  * start 's avonds laat, dus een sessie die om 00:30 Brusselse tijd begint
  * staat in UTC nog op de vorige kalenderdag.
  */
 import { describe, it, expect, beforeAll } from 'vitest';
+import {
+  brusselseMaand, dagPlus, huidigeBrusselseDag, huidigeBrusselseMaand, isGeldigeDag, MAAND_RE, maandGrenzen, periodeVenster,
+} from '../api/_lib/ocpiPeriode.js';
 
 // Vóór de import: api/_lib/ocpi.ts leidt zijn host-allowlist bij module-load af.
 process.env.OCPI_CPO_VERSIONS_URL = 'https://cpo.example.com/ocpi/versions';
@@ -23,20 +27,20 @@ const AUG = { van: '2026-08-01', tot: '2026-08-31' };
 
 describe('brusselseMaand / huidigeBrusselseDag / huidigeBrusselseMaand', () => {
   it('bucket op de Brusselse kalendermaand, niet op UTC', () => {
-    expect(ocpi.brusselseMaand('2026-07-31T21:30:00Z')).toBe('2026-07'); // 23:30 lokaal (zomertijd)
-    expect(ocpi.brusselseMaand('2026-07-31T22:30:00Z')).toBe('2026-08'); // 00:30 lokaal, 1 augustus
-    expect(ocpi.brusselseMaand('2026-12-31T23:30:00Z')).toBe('2027-01'); // wintertijd +1
-    expect(ocpi.brusselseMaand('2026-08-15T12:00:00Z')).toBe('2026-08');
+    expect(brusselseMaand('2026-07-31T21:30:00Z')).toBe('2026-07'); // 23:30 lokaal (zomertijd)
+    expect(brusselseMaand('2026-07-31T22:30:00Z')).toBe('2026-08'); // 00:30 lokaal, 1 augustus
+    expect(brusselseMaand('2026-12-31T23:30:00Z')).toBe('2027-01'); // wintertijd +1
+    expect(brusselseMaand('2026-08-15T12:00:00Z')).toBe('2026-08');
   });
   it('geeft een lege string bij ontbrekende of onleesbare input', () => {
-    expect(ocpi.brusselseMaand(null)).toBe('');
-    expect(ocpi.brusselseMaand(undefined)).toBe('');
-    expect(ocpi.brusselseMaand('rommel')).toBe('');
+    expect(brusselseMaand(null)).toBe('');
+    expect(brusselseMaand(undefined)).toBe('');
+    expect(brusselseMaand('rommel')).toBe('');
   });
   it('kent de huidige dag en maand in Brusselse tijd', () => {
-    expect(ocpi.huidigeBrusselseDag(new Date('2026-08-31T22:30:00Z'))).toBe('2026-09-01');
-    expect(ocpi.huidigeBrusselseMaand(new Date('2026-08-31T22:30:00Z'))).toBe('2026-09');
-    expect(ocpi.huidigeBrusselseMaand(new Date('2026-08-31T21:30:00Z'))).toBe('2026-08');
+    expect(huidigeBrusselseDag(new Date('2026-08-31T22:30:00Z'))).toBe('2026-09-01');
+    expect(huidigeBrusselseMaand(new Date('2026-08-31T22:30:00Z'))).toBe('2026-09');
+    expect(huidigeBrusselseMaand(new Date('2026-08-31T21:30:00Z'))).toBe('2026-08');
   });
 });
 
@@ -101,34 +105,34 @@ describe('verbruikPerLaadpunt', () => {
 
 describe('periode-helpers', () => {
   it('maandGrenzen kent de maandlengte (incl. schrikkeljaar)', () => {
-    expect(ocpi.maandGrenzen('2026-08')).toEqual({ van: '2026-08-01', tot: '2026-08-31' });
-    expect(ocpi.maandGrenzen('2026-02')).toEqual({ van: '2026-02-01', tot: '2026-02-28' });
-    expect(ocpi.maandGrenzen('2028-02')).toEqual({ van: '2028-02-01', tot: '2028-02-29' });
+    expect(maandGrenzen('2026-08')).toEqual({ van: '2026-08-01', tot: '2026-08-31' });
+    expect(maandGrenzen('2026-02')).toEqual({ van: '2026-02-01', tot: '2026-02-28' });
+    expect(maandGrenzen('2028-02')).toEqual({ van: '2028-02-01', tot: '2028-02-29' });
   });
   it('periodeVenster neemt een dag marge aan beide kanten, tot inclusief', () => {
-    expect(ocpi.periodeVenster('2026-08-01', '2026-08-31')).toEqual({ van: '2026-07-31T00:00:00.000Z', tot: '2026-09-02T00:00:00.000Z' });
-    expect(ocpi.periodeVenster('2026-08-04', '2026-08-05')).toEqual({ van: '2026-08-03T00:00:00.000Z', tot: '2026-08-07T00:00:00.000Z' });
-    expect(ocpi.periodeVenster('2026-12-31', '2026-12-31')).toEqual({ van: '2026-12-30T00:00:00.000Z', tot: '2027-01-02T00:00:00.000Z' });
+    expect(periodeVenster('2026-08-01', '2026-08-31')).toEqual({ van: '2026-07-31T00:00:00.000Z', tot: '2026-09-02T00:00:00.000Z' });
+    expect(periodeVenster('2026-08-04', '2026-08-05')).toEqual({ van: '2026-08-03T00:00:00.000Z', tot: '2026-08-07T00:00:00.000Z' });
+    expect(periodeVenster('2026-12-31', '2026-12-31')).toEqual({ van: '2026-12-30T00:00:00.000Z', tot: '2027-01-02T00:00:00.000Z' });
   });
   it('dagPlus loopt over maand- en jaargrenzen heen', () => {
-    expect(ocpi.dagPlus('2026-12-31', 1)).toBe('2027-01-01');
-    expect(ocpi.dagPlus('2026-03-01', -1)).toBe('2026-02-28');
-    expect(ocpi.dagPlus('2026-08-04', 366)).toBe('2027-08-05');
+    expect(dagPlus('2026-12-31', 1)).toBe('2027-01-01');
+    expect(dagPlus('2026-03-01', -1)).toBe('2026-02-28');
+    expect(dagPlus('2026-08-04', 366)).toBe('2027-08-05');
   });
   it('isGeldigeDag eist een bestaande kalenderdag in YYYY-MM-DD', () => {
-    expect(ocpi.isGeldigeDag('2026-08-05')).toBe(true);
-    expect(ocpi.isGeldigeDag('2028-02-29')).toBe(true);
-    expect(ocpi.isGeldigeDag('2026-02-30')).toBe(false);
-    expect(ocpi.isGeldigeDag('2026-8-5')).toBe(false);
-    expect(ocpi.isGeldigeDag('2026-08')).toBe(false);
-    expect(ocpi.isGeldigeDag("2026-08-05' or 1=1")).toBe(false);
-    expect(ocpi.isGeldigeDag(20260805)).toBe(false);
-    expect(ocpi.isGeldigeDag(null)).toBe(false);
+    expect(isGeldigeDag('2026-08-05')).toBe(true);
+    expect(isGeldigeDag('2028-02-29')).toBe(true);
+    expect(isGeldigeDag('2026-02-30')).toBe(false);
+    expect(isGeldigeDag('2026-8-5')).toBe(false);
+    expect(isGeldigeDag('2026-08')).toBe(false);
+    expect(isGeldigeDag("2026-08-05' or 1=1")).toBe(false);
+    expect(isGeldigeDag(20260805)).toBe(false);
+    expect(isGeldigeDag(null)).toBe(false);
   });
   it('MAAND_RE accepteert alleen YYYY-MM', () => {
-    expect(ocpi.MAAND_RE.test('2026-08')).toBe(true);
-    expect(ocpi.MAAND_RE.test('2026-13')).toBe(false);
-    expect(ocpi.MAAND_RE.test('2026-8')).toBe(false);
-    expect(ocpi.MAAND_RE.test('2026-08-01')).toBe(false);
+    expect(MAAND_RE.test('2026-08')).toBe(true);
+    expect(MAAND_RE.test('2026-13')).toBe(false);
+    expect(MAAND_RE.test('2026-8')).toBe(false);
+    expect(MAAND_RE.test('2026-08-01')).toBe(false);
   });
 });
