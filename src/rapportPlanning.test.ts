@@ -6,7 +6,7 @@
  * zijn de som van hun maandoverzichten.
  */
 import { describe, expect, it } from 'vitest';
-import { berekenMaandoverzicht, telMaandoverzichtenOp } from '../api/_lib/helpers';
+import { berekenMaandoverzicht, telMaandoverzichtenOp } from '../api/_lib/maandoverzicht';
 import { berekenCelWaarheid } from '../api/_lib/celWaarheid';
 import { dagenTotGrens } from '../api/_lib/dagenTotGrens';
 import { bouwDienstenPerDag, bouwOpenstaandeDiensten, bouwOverzichtPerChauffeur, maandoverzichtVan, type DienstenBron, type OverzichtBron } from '../api/_lib/rapporten/planning';
@@ -236,6 +236,11 @@ describe('Diensten per dag', () => {
     for (const rij of bouwDienstenPerDag(dienstenBron, filters(...WEEK)).rijen) expect(Object.keys(rij)).not.toContain('bus');
     // Een voertuig in de filters (een oude link) verandert niets aan de rijen.
     expect(bouwDienstenPerDag(dienstenBron, filters(...WEEK, { voertuig: 'v23' })).rijen).toHaveLength(4);
+  });
+
+  it('een rij zonder tijden heeft geen duur: leeg, geen nul', () => {
+    const [rij] = bouwDienstenPerDag({ ...dienstenBron, planning: [{ ...planning[0], startTime: '', endTime: '' }] }, filters(...WEEK)).rijen;
+    expect([rij.start, rij.einde, rij.duur]).toEqual([null, null, null]);
   });
 
   it('een verwijderde chauffeur blijft staan als "Onbekend (<id>)"', () => {
