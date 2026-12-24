@@ -1064,3 +1064,74 @@ test('herstel: de importlijst, de bevestiging en de melding erna noemen hetzelfd
   expect(herstelVerzoeken).toEqual([{ historyId: 'i2' }]);
   await expect(bevestiging).toHaveCount(0);
 });
+
+// ── Ronde 17U: de rij van één import in Recente matriximports. Wat er in een rij
+//    staat, wie de knop ziet en wat een tik in gang zet, ligt vast in
+//    src/views/admin/ManageSchedulesView.test.tsx; hier wat een echte browser
+//    toevoegt, ook in Safari's engine: de plaats van het toetsenbord, een dubbele
+//    tik op bevestigen, en de knoppen zolang de server niet antwoordt. ──
+test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele tik op bevestigen verstuurt één verzoek, en tot het antwoord er is staan alle knoppen uit', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await page.clock.setFixedTime(new Date('2026-11-12T08:00:00Z'));
+  let lijst = IMPORTS;
+  const verstuurd: unknown[] = [];
+  let antwoord: (status: number, inhoud: unknown) => void = () => {};
+  await seed(page, { user: ADMIN, extra: (pad) => (pad.endsWith('/api/planning-matrix/history') ? lijst : undefined) });
+  // Na seed geregistreerd, dus deze route wint van de algemene mock. Het antwoord komt pas als de test het zegt.
+  await page.route('**/api/planning-matrix/restore', (route) => {
+    verstuurd.push(route.request().postDataJSON());
+    antwoord = (status, inhoud) => { void route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(inhoud) }); };
+  });
+  await page.goto('/beheer/planning');
+
+  // Alleen de knoppen in de lijst: het venster met de bevestiging ligt buiten de inhoud van de pagina.
+  const knoppen = page.locator('#hoofdinhoud').getByRole('button', { name: 'Zet terug' });
+  await expect(knoppen).toHaveCount(3, { timeout: 15_000 });
+  const staan = async (aan: boolean[]) => { for (const [i, ja] of aan.entries()) await expect(knoppen.nth(i)).toBeEnabled({ enabled: ja }); };
+  const venster = page.getByRole('dialog');
+  const bevestig = venster.getByRole('button', { name: 'Zet terug' });
+  const knop = knoppen.nth(1);
+
+  for (const sluit of [() => page.keyboard.press('Escape'), () => venster.getByRole('button', { name: 'Annuleren' }).press('Enter')]) {
+    await knop.focus();
+    await page.keyboard.press('Enter');
+    await expect(venster).toContainText('(november v1.xlsx)');
+    await expect(knop).not.toBeFocused();
+    await sluit();
+    await expect(venster).toHaveCount(0);
+    await expect(knop).toBeFocused();
+  }
+  expect(verstuurd).toEqual([]);
+
+  // Na de eerste tik is het venster op slot. De tweede valt op de pagina eronder, en daar staat elke knop uit.
+  await knop.click();
+  await bevestig.dblclick();
+  await expect(venster).toHaveCount(0);
+  await staan([false, false, false]);
+  await knoppen.first().click({ force: true });
+  await expect(venster).toHaveCount(0);
+  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2' }]);
+
+  antwoord(500, { error: 'Het herstelpunt kon niet gelezen worden.' });
+  await expect(page.getByRole('status').filter({ hasText: 'Terugzetten is mislukt.' })).toBeVisible();
+  await staan([true, true, true]);
+  // Het toetsenbord staat dan niet meer op een knop: toen het venster sloot, stond de knop uit en kon de browser er niet
+  // naar terug. Enter opent of verstuurt dus niets.
+  expect(await page.evaluate(() => document.activeElement?.closest('button')?.textContent ?? null)).toBeNull();
+  await page.keyboard.press('Enter');
+  await expect(venster).toHaveCount(0);
+  expect(verstuurd).toHaveLength(1);
+
+  // Opnieuw, en nu lukt het. De lijst ververst terwijl ze in beeld staat.
+  lijst = [importRij('i4', '2026-11-12T07:55:00.123456+00:00', 'december.xlsx'), ...IMPORTS];
+  await knop.click();
+  await bevestig.click();
+  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2' }, { historyId: 'i2' }]);
+  await staan([false, false, false]);
+  antwoord(200, { success: true });
+  await expect(knoppen).toHaveCount(4);
+  await staan([true, true, true, true]);
+  await expect(page.getByText('4 imports', { exact: true })).toBeVisible();
+  expect(pageErrors, `page errors:\n${pageErrors.join('\n')}`).toEqual([]);
+});

@@ -1,0 +1,321 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import type { PlanningMatrixImportHistory } from '../../types';
+
+// Niets verlaat de test: elk verzoek van het scherm of van een rij komt hier binnen.
+const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
+vi.mock('../../lib/api', async (echt) => ({ ...(await echt<typeof import('../../lib/api')>()), apiFetch: apiFetchMock }));
+
+import { Badge } from '../../components/primitives';
+import { ManageSchedulesView } from './ManageSchedulesView';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** Een import zoals de server ze geeft (PostgREST: microseconden en +00:00). Alles is verzonnen. */
+const invoer = (id: string, extra: Partial<PlanningMatrixImportHistory> = {}): PlanningMatrixImportHistory => ({
+  id,
+  createdAt: '2026-12-21T09:30:00.123456+00:00',
+  importedDays: 31, detectedDrivers: 24, generatedShifts: 612, matchedServices: 598, skippedAbsences: 8,
+  unknownCodes: [], unmatchedDrivers: [],
+  filename: `${id}.xlsx`, importedBy: 'Test Planner', periodStart: '2027-01-01', periodEnd: '2027-01-31',
+  fileStart: '2026-12-01', fileEnd: '2027-03-31', snapshotPath: `herstel/${id}.json`,
+  ...extra,
+});
+
+type Verzoek = { pad: string; methode: string; inhoud: unknown };
+let verzoeken: Verzoek[] = [];
+let meldingen: { message: string; tone: string }[] = [];
+const vangMelding = (e: Event) => { meldingen.push((e as CustomEvent).detail); };
+/** Alles hoort langs apiFetch te gaan. */
+const fetchVal = vi.fn(() => { throw new Error('geen enkel onderdeel mag zelf iets versturen'); });
+/** Het antwoord op het terugzetten: standaard gelukt. */
+let herstel: () => Promise<Response> = async () => new Response('{"success":true}');
+
+beforeEach(() => {
+  verzoeken = [];
+  meldingen = [];
+  herstel = async () => new Response('{"success":true}');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-21T11:00:00Z'));
+  window.addEventListener('vhb-toast', vangMelding);
+  vi.stubGlobal('fetch', fetchVal);
+  fetchVal.mockClear();
+  apiFetchMock.mockReset();
+  apiFetchMock.mockImplementation(async (pad: string, init: RequestInit = {}) => {
+    verzoeken.push({ pad, methode: init.method ?? 'GET', inhoud: init.body ? JSON.parse(String(init.body)) : null });
+    if (pad === '/api/planning-matrix/restore') return herstel();
+    return new Response(JSON.stringify({ lastImport: null, approvedLeave: [], approvedSwaps: [] }));
+  });
+});
+afterEach(() => {
+  cleanup();
+  // Ook een verzoek waarvan iemand de fout opvangt, valt hier op.
+  expect(fetchVal).not.toHaveBeenCalled();
+  window.removeEventListener('vhb-toast', vangMelding);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const teken = async (history: PlanningMatrixImportHistory[], { beheerder = true, onMatrixImported = vi.fn().mockResolvedValue(undefined) } = {}) => {
+  const scherm = (lijst: PlanningMatrixImportHistory[]) => (
+    <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={lijst} canAdminOverride={beheerder} onMatrixImported={onMatrixImported} />
+  );
+  const { rerender } = render(scherm(history));
+  await act(async () => {});
+  return { onMatrixImported, ververs: async (lijst: PlanningMatrixImportHistory[]) => { await act(async () => { rerender(scherm(lijst)); }); } };
+};
+
+const vak = () => screen.getByRole('heading', { name: 'Recente matriximports' }).closest('.surface-card') as HTMLElement;
+const rijen = () => [...vak().querySelectorAll<HTMLElement>('.surface-muted')];
+const knopVan = (rij: HTMLElement) => within(rij).queryByRole('button');
+const knoppen = () => within(vak()).queryAllByRole('button', { name: 'Zet terug' }) as HTMLButtonElement[];
+/** Wat er in een rij staat, stuk voor stuk en in volgorde. */
+const lees = (rij: HTMLElement) => {
+  const [links, rechts] = rij.firstElementChild!.children;
+  const [kop, regel, ...rest] = links.children;
+  expect(rest).toEqual([]);
+  return {
+    moment: kop.children[0].textContent,
+    status: kop.children[1].textContent,
+    regel: regel?.textContent ?? null,
+    tellers: [...rechts.querySelectorAll(':scope > span')].map((e) => e.textContent),
+    knop: rechts.querySelector('button')?.textContent ?? null,
+  };
+};
+/** Zoals de bouwsteen zelf een etiket tekent: zo ligt de kleur vast zonder klassen over te schrijven. */
+const etiket = (element: ReactElement) => {
+  const plek = document.createElement('div');
+  const { container, unmount } = render(element, { container: document.body.appendChild(plek) });
+  const html = container.innerHTML;
+  unmount();
+  plek.remove();
+  return html;
+};
+const etiketten = (rij: HTMLElement) => {
+  const [links, rechts] = rij.firstElementChild!.children;
+  return [links.firstElementChild!.children[1].outerHTML, ...[...rechts.querySelectorAll(':scope > span')].map((e) => e.outerHTML)];
+};
+
+describe('Beheer planning, recente matriximports: wat er in een rij staat', () => {
+  it('tijdstip, uitslag, bestand met naam en periode, en vier tellers, in die volgorde', async () => {
+    await teken([invoer('januari')]);
+    expect(rijen().map(lees)).toEqual([{
+      moment: 'ma 21 dec, 10:30',
+      status: 'Volledig herkend',
+      regel: 'januari.xlsx · Test Planner · 2027-01-01 t/m 2027-01-31',
+      tellers: ['31 dagen', '612 diensten', '0 onbekend', '0 chauffeur'],
+      knop: 'Zet terug',
+    }]);
+    expect(rijen()[0].textContent).toBe('ma 21 dec, 10:30Volledig herkendjanuari.xlsx · Test Planner · 2027-01-01 t/m 2027-01-3131 dagen612 diensten0 onbekend0 chauffeurZet terug');
+  });
+
+  it.each([
+    ['geen van beide', [], [], 'Volledig herkend', false, 'emerald', 'emerald'],
+    ['een onbekende code', ['XQ9'], [], 'Controle nodig', true, 'red', 'emerald'],
+    ['een naam die niet gevonden is', [], ['T. Voorbeeld'], 'Controle nodig', true, 'emerald', 'amber'],
+    ['allebei, en meer dan één', ['XQ9', 'XQ8'], ['T. Voorbeeld', 'U. Voorbeeld', 'V. Voorbeeld'], 'Controle nodig', true, 'red', 'amber'],
+  ] as const)('de tekst en de kleur van elk etiket: %s', async (_naam, unknownCodes, unmatchedDrivers, status, nakijken, kleurCodes, kleurNamen) => {
+    await teken([invoer('januari', { unknownCodes: [...unknownCodes], unmatchedDrivers: [...unmatchedDrivers] })]);
+    expect(etiketten(rijen()[0])).toEqual([
+      etiket(<Badge tone={nakijken ? 'amber' : 'emerald'} dot stil={!nakijken}>{status}</Badge>),
+      etiket(<Badge tone="slate" className="tabular-nums">31 dagen</Badge>),
+      etiket(<Badge tone="slate" className="tabular-nums">612 diensten</Badge>),
+      etiket(<Badge tone={kleurCodes} stil={unknownCodes.length === 0} className="tabular-nums">{unknownCodes.length} onbekend</Badge>),
+      etiket(<Badge tone={kleurNamen} stil={unmatchedDrivers.length === 0} className="tabular-nums">{unmatchedDrivers.length} chauffeur</Badge>),
+    ]);
+  });
+
+  it('één dag en één dienst staan in het enkelvoud, nul en meer in het meervoud', async () => {
+    await teken([
+      invoer('een', { importedDays: 1, generatedShifts: 1 }),
+      invoer('twee', { importedDays: 2, generatedShifts: 2 }),
+      invoer('nul', { importedDays: 0, generatedShifts: 0 }),
+    ]);
+    expect(rijen().map((rij) => lees(rij).tellers.slice(0, 2))).toEqual([['1 dag', '1 dienst'], ['2 dagen', '2 diensten'], ['0 dagen', '0 diensten']]);
+  });
+
+  it.each([
+    ['alles', {}, 'januari.xlsx · Test Planner · 2027-01-01 t/m 2027-01-31'],
+    ['geen bestand', { filename: null }, 'Test Planner · 2027-01-01 t/m 2027-01-31'],
+    ['geen naam', { importedBy: null }, 'januari.xlsx · 2027-01-01 t/m 2027-01-31'],
+    ['geen periode', { periodStart: null, periodEnd: null }, 'januari.xlsx · Test Planner'],
+    ['alleen een begin', { periodEnd: null }, 'januari.xlsx · Test Planner'],
+    ['alleen een einde', { periodStart: null }, 'januari.xlsx · Test Planner'],
+    ['alleen het bestand', { importedBy: null, periodStart: null, periodEnd: null }, 'januari.xlsx'],
+    ['alleen de naam', { filename: null, periodStart: null, periodEnd: null }, 'Test Planner'],
+    ['alleen de periode', { filename: null, importedBy: null }, '2027-01-01 t/m 2027-01-31'],
+    ['niets', { filename: null, importedBy: null, periodStart: null, periodEnd: null }, null],
+    ['alleen een begin, de rest leeg', { filename: null, importedBy: null, periodEnd: null }, null],
+    ['alleen een einde, de rest leeg', { filename: null, importedBy: null, periodStart: null }, null],
+    ['lege teksten', { filename: '', importedBy: '', periodStart: '', periodEnd: '' }, null],
+    ['velden die er niet zijn', { filename: undefined, importedBy: undefined, periodStart: undefined, periodEnd: undefined }, null],
+  ] as const)('de regel onder het tijdstip bij een oude import: %s', async (_naam, velden, verwacht) => {
+    await teken([invoer('januari', velden)]);
+    expect(lees(rijen()[0]).regel).toBe(verwacht);
+  });
+
+  it('het tijdstip staat in Brusselse tijd, met het jaar alleen buiten dit jaar', async () => {
+    await teken([
+      invoer('nacht-winter', { createdAt: '2026-11-04T23:30:00.000000+00:00' }),
+      invoer('nacht-zomer', { createdAt: '2026-07-06T22:15:00.5+00:00' }),
+      invoer('oudjaar', { createdAt: '2025-12-31T22:59:00Z' }),
+      invoer('nieuwjaar', { createdAt: '2025-12-31T23:01:00Z' }),
+    ]);
+    expect(rijen().map((rij) => lees(rij).moment)).toEqual(['do 5 nov, 00:30', 'di 7 jul, 00:15', 'wo 31 dec 2025, 23:59', 'do 1 jan, 00:01']);
+  });
+});
+
+describe('Beheer planning, recente matriximports: de lijst', () => {
+  it('toont de acht nieuwste in de volgorde van de server, en telt ze in de kop allemaal', async () => {
+    const twaalf = Array.from({ length: 12 }, (_, i) => invoer(`import-${i + 1}`));
+    await teken(twaalf);
+    expect(rijen().map((rij) => lees(rij).regel?.split(' · ')[0])).toEqual(twaalf.slice(0, 8).map((e) => e.filename));
+    expect(within(vak()).getByText('12 imports')).toBeTruthy();
+  });
+
+  it('zonder imports staat er één stille regel, zonder teller en zonder knop', async () => {
+    await teken([]);
+    expect(rijen()).toEqual([]);
+    expect(vak().textContent).toBe('Recente matriximportsLaatste importmomenten met hun controlecijfers.Nog geen importhistoriek. Na je eerste bevestigde matrix-import verschijnt hier automatisch een historiek.');
+  });
+
+  it('komt er een import bij, dan houdt elke rij haar eigen plek op het scherm en in het toetsenbord', async () => {
+    const { ververs } = await teken([invoer('b'), invoer('a')]);
+    const [rijB, rijA] = rijen();
+    const knopA = knopVan(rijA)!;
+    knopA.focus();
+    expect(document.activeElement).toBe(knopA);
+    await ververs([invoer('c'), invoer('b'), invoer('a')]);
+    // Dezelfde rijen, opgeschoven: wie op de knop van "a" stond, staat daar nog. (toEqual zou ook twee nieuwe rijen
+    // met dezelfde inhoud goedkeuren, daarom per rij toBe.)
+    expect(rijen()).toHaveLength(3);
+    expect(rijen()[1]).toBe(rijB);
+    expect(rijen()[2]).toBe(rijA);
+    expect(document.activeElement).toBe(knopA);
+    fireEvent.click(knopA);
+    expect(screen.getByRole('dialog').textContent).toContain('(a.xlsx)');
+  });
+
+  it('wijzigt een rij bij het verversen, dan staat de nieuwe inhoud er', async () => {
+    const { ververs } = await teken([invoer('a', { snapshotPath: null, unknownCodes: ['XQ9'] })]);
+    expect(lees(rijen()[0])).toMatchObject({ status: 'Controle nodig', knop: null });
+    await ververs([invoer('a')]);
+    expect(lees(rijen()[0])).toMatchObject({ status: 'Volledig herkend', knop: 'Zet terug' });
+  });
+});
+
+describe('Beheer planning, recente matriximports: wie de planning mag terugzetten', () => {
+  const lijst = () => [invoer('met'), invoer('leeg', { snapshotPath: '' }), invoer('null', { snapshotPath: null }), invoer('zonder', { snapshotPath: undefined })];
+
+  it('een beheerder ziet de knop alleen bij een import met een herstelpunt', async () => {
+    await teken(lijst());
+    expect(rijen().map((rij) => lees(rij).knop)).toEqual(['Zet terug', null, null, null]);
+    expect(knoppen()).toHaveLength(1);
+  });
+
+  it('een planner ziet dezelfde rijen, zonder één knop', async () => {
+    await teken(lijst());
+    const beheerder = rijen().map(lees);
+    cleanup();
+    await teken(lijst(), { beheerder: false });
+    expect(rijen().map(lees)).toEqual(beheerder.map((rij) => ({ ...rij, knop: null })));
+    expect(within(vak()).queryAllByRole('button')).toEqual([]);
+  });
+});
+
+describe('Beheer planning, recente matriximports: van de tik tot het terugzetten', () => {
+  const HERSTEL = '/api/planning-matrix/restore';
+  const herstelVerzoeken = () => verzoeken.filter((v) => v.methode !== 'GET' || v.pad === HERSTEL);
+  const venster = () => screen.queryByRole('dialog');
+  const drie = () => [invoer('maart', { createdAt: '2026-12-20T09:00:00Z' }), invoer('februari', { createdAt: '2026-12-12T23:20:00Z' }), invoer('januari', { filename: null, createdAt: '2026-12-01T08:05:00Z' })];
+  const tik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
+  /** Een antwoord dat pas komt als de test het zegt. */
+  const houd = () => {
+    let laat: (r: Response) => void = () => {};
+    herstel = () => new Promise<Response>((r) => { laat = r; });
+    return async (r: Response) => { await act(async () => { laat(r); }); };
+  };
+
+  it('een tik op Zet terug verstuurt niets en vraagt eerst een bevestiging voor precies die import', async () => {
+    await teken(drie());
+    await tik(knoppen()[1]);
+    expect(within(venster()!).getByRole('heading').textContent).toBe('Planning terugzetten?');
+    expect(venster()!.textContent).toContain('De volledige planning en matrix gaan terug naar de stand van vóór de import van zo 13 dec, 00:20 (februari.xlsx). Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.');
+    expect(herstelVerzoeken()).toEqual([]);
+    expect(meldingen).toEqual([]);
+  });
+
+  it('zonder bestandsnaam noemt de bevestiging alleen het tijdstip', async () => {
+    await teken(drie());
+    await tik(knoppen()[2]);
+    expect(venster()!.textContent).toContain('vóór de import van di 1 dec, 09:05. Alles wat je');
+  });
+
+  it.each([
+    ['Annuleren', () => fireEvent.click(within(venster()!).getByRole('button', { name: 'Annuleren' }))],
+    ['Escape', () => fireEvent.keyDown(window, { key: 'Escape' })],
+  ] as const)('%s zet het toetsenbord terug op de knop waar je vandaan kwam', async (_naam, sluit) => {
+    await teken(drie());
+    const knop = knoppen()[1];
+    knop.focus();
+    await tik(knop);
+    expect(venster()!.contains(document.activeElement)).toBe(true);
+    await act(async () => { sluit(); });
+    expect(document.activeElement).toBe(knop);
+    expect(herstelVerzoeken()).toEqual([]);
+  });
+
+  it('annuleren verstuurt niets, en daarna kan elke rij opnieuw', async () => {
+    const { onMatrixImported } = await teken(drie());
+    await tik(knoppen()[0]);
+    await tik(within(venster()!).getByRole('button', { name: 'Annuleren' }));
+    expect(herstelVerzoeken()).toEqual([]);
+    expect(onMatrixImported).not.toHaveBeenCalled();
+    expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
+    await tik(knoppen()[2]);
+    expect(venster()!.textContent).toContain('di 1 dec, 09:05');
+  });
+
+  it('bevestigen verstuurt één verzoek met die import, en zolang het loopt staan alle knoppen uit', async () => {
+    const antwoord = houd();
+    let klaar: () => void = () => {};
+    const onMatrixImported = vi.fn(() => new Promise<void>((r) => { klaar = r; }));
+    await teken(drie(), { onMatrixImported });
+    await tik(knoppen()[1]);
+    const bevestig = within(venster()!).getByRole('button', { name: 'Zet terug' });
+    await tik(bevestig);
+    // Het venster is meteen op slot: een tweede tik komt er in een browser niet meer in (jsdom kent `inert` niet).
+    expect(bevestig.closest('[inert]')).not.toBeNull();
+    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
+    expect(knoppen().map((k) => k.disabled)).toEqual([true, true, true]);
+    // Een tik op een andere rij doet nu niets.
+    await tik(knoppen()[0]);
+    expect(herstelVerzoeken()).toHaveLength(1);
+    expect(onMatrixImported).not.toHaveBeenCalled();
+    await antwoord(new Response('{"success":true}'));
+    // Teruggezet, maar de lijsten zijn nog niet vernieuwd: de knoppen blijven uit.
+    expect(meldingen).toMatchObject([{ message: 'Planning teruggezet naar de stand van vóór de import van zo 13 dec, 00:20.', tone: 'success' }]);
+    expect(onMatrixImported).toHaveBeenCalledTimes(1);
+    expect(knoppen().map((k) => k.disabled)).toEqual([true, true, true]);
+    await act(async () => { klaar(); });
+    expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
+    expect(herstelVerzoeken()).toHaveLength(1);
+  });
+
+  it.each([
+    ['de server weigert', async () => new Response('{"error":"Het herstelpunt is niet meer beschikbaar."}', { status: 404 }), /^Terugzetten is mislukt\. Het herstelpunt is niet meer beschikbaar\./],
+    ['er is geen verbinding', async () => { throw new TypeError('Failed to fetch'); }, /^Terugzetten is mislukt\./],
+  ] as const)('mislukt het terugzetten (%s), dan zegt een rode melding dat en zijn alle knoppen weer bruikbaar', async (_naam, antwoord, tekst) => {
+    herstel = antwoord;
+    const { onMatrixImported } = await teken(drie());
+    await tik(knoppen()[0]);
+    await tik(within(venster()!).getByRole('button', { name: 'Zet terug' }));
+    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'maart' } }]);
+    expect(meldingen).toHaveLength(1);
+    expect(meldingen[0].tone).toBe('error');
+    expect(meldingen[0].message).toMatch(tekst);
+    expect(onMatrixImported).not.toHaveBeenCalled();
+    expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
+  });
+});
