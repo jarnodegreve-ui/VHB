@@ -11,6 +11,7 @@ import { RuilStatusBadge } from '../components/RuilStatusBadge';
 import { Uitklap } from '../components/Uitklap';
 import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
 import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
+import { OpenRuilRij } from '../components/ruil/OpenRuilRij';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
@@ -1074,42 +1075,37 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
                 // Eigen sleutel: dezelfde ruil kan ook in de beheerlijst open staan.
                 const sleutel = `open:${swap.id}`;
                 const open = expandedSwapIds.includes(sleutel);
-                const ontvanger = swap.targetDriverId ? naamVan(swap.targetDriverId) || 'onbekend' : undefined;
-                const teWeinigRust = !!swap.rust?.some((r) => r.teKort);
                 const nogTeMelden = canRespond && !swap.verloop?.some((st) => st.soort === 'bekeken');
                 return (
-                  <RecordRij
+                  <OpenRuilRij
                     key={swap.id}
-                    titel={<>{naamVan(swap.requesterId) ?? 'Onbekend'}{ontvanger && <span className="font-medium text-slate-500"> → {ontvanger}</span>}</>}
-                    meta={info.date ? hoofdletter(fmtShort(info.date)) : undefined}
-                    status={canRespond ? <Badge tone="amber" dot>Jouw antwoord</Badge> : <RuilStatusBadge swap={swap} stil />}
-                    voorproef={teWeinigRust ? <Badge tone="amber" icon={<AlertTriangle size={12} />}>Te weinig rust</Badge> : undefined}
-                    richting="omlaag"
+                    swap={swap}
+                    info={info}
+                    naamVan={naamVan}
+                    jouwAntwoord={canRespond}
                     open={open}
-                    onClick={() => toggleSwapExpanded(sleutel)}
+                    onToggle={() => toggleSwapExpanded(sleutel)}
                   >
-                    <Uitklap open={open}>
-                      {/* Het baken staat in de uitklap: een rij is een li en
-                          daar past geen div omheen. Een staflid aan wie een ruil
-                          gericht is (zeldzaam) meldt "bekeken" dus pas zodra hij
-                          de ruil opent, en dan ziet hij ze ook echt. */}
-                      <RuilBekekenBaken swapId={swap.id} actief={nogTeMelden}>
-                        <div className="px-4 pb-4 pt-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone="slate" className="tabular-nums">Dienst {info.line}</Badge>
-                            {info.startTime && info.endTime && (
-                              <span className="text-xs font-mono font-medium text-slate-500 tabular-nums">{tijdvak(info.startTime, info.endTime)}</span>
-                            )}
-                            {isTakeoverSwap(swap) && <TakeoverBadge compact />}
-                          </div>
-                          <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="mt-3" />
-                          <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
-                          {toelichting(swap, 'mt-3')}
-                          {antwoordBlok(swap, canRespond, 'mt-4')}
+                    {/* Het baken staat in de uitklap: een rij is een li en
+                        daar past geen div omheen. Een staflid aan wie een ruil
+                        gericht is (zeldzaam) meldt "bekeken" dus pas zodra hij
+                        de ruil opent, en dan ziet hij ze ook echt. */}
+                    <RuilBekekenBaken swapId={swap.id} actief={nogTeMelden}>
+                      <div className="px-4 pb-4 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone="slate" className="tabular-nums">Dienst {info.line}</Badge>
+                          {info.startTime && info.endTime && (
+                            <span className="text-xs font-mono font-medium text-slate-500 tabular-nums">{tijdvak(info.startTime, info.endTime)}</span>
+                          )}
+                          {isTakeoverSwap(swap) && <TakeoverBadge compact />}
                         </div>
-                      </RuilBekekenBaken>
-                    </Uitklap>
-                  </RecordRij>
+                        <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="mt-3" />
+                        <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
+                        {toelichting(swap, 'mt-3')}
+                        {antwoordBlok(swap, canRespond, 'mt-4')}
+                      </div>
+                    </RuilBekekenBaken>
+                  </OpenRuilRij>
                 );
               })}
             </LijstKaart>

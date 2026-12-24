@@ -19,6 +19,7 @@ vi.mock('../app/AppDataContext', () => ({
 
 import { SwapRequestsView } from './SwapRequestsView';
 import { apiFetch } from '../lib/api';
+import { _resetRuilBekekenVoorTests } from '../lib/ruilBekeken';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
@@ -1216,4 +1217,302 @@ describe('Dienstruil: de lijst van Mijn verzoeken', () => {
     await draai();
     kijk(STAAND, 'weer staand');
   }, 20_000);
+});
+
+// Ronde 17N: de rij van een open ruil in Openstaande dienstruilen, zoals planner en
+// beheerder ze zien. Geen enkele proef klapte er een open, en in geen enkele was een
+// staflid zelf de aangezochte collega. jsdom toont ook Beheer dienstruilen, met
+// dezelfde namen: elke proef zoekt daarom in deze lijst. Wat een echte browser
+// toevoegt (wat er in beeld staat, toetsen, een link) staat in
+// e2e/deeplinks-ruil.spec.ts.
+describe('Dienstruil: de rij van een open ruil bij de staf', () => {
+  const ALEX = { id: 'c2', name: 'Alex Collega', employeeId: 'C2', role: 'chauffeur', isActive: true } as User;
+  const ADMIN = { id: 'a1', name: 'Ada Admin', employeeId: 'A1', role: 'admin', isActive: true } as User;
+  const TECHNIEKER = { id: 't1', name: 'Tine Technieker', employeeId: 'T1', role: 'technieker', isActive: true } as User;
+  const NAAMLOOS = { id: 'n1', name: '', employeeId: 'N1', role: 'chauffeur', isActive: true } as User;
+  const STAF: Array<[string, User]> = [['planner', PLANNER], ['beheerder', ADMIN]];
+  const LIJST = 'Openstaande dienstruilen';
+  const DAG = '2026-11-20';
+  const ruil = (extra: Partial<SwapRequest> = {}): SwapRequest => ({
+    id: 'r1', shiftId: 's1', requesterId: CHAUFFEUR.id, targetDriverId: ALEX.id, status: 'pending',
+    createdAt: '2026-11-04T08:00:00.000Z', shiftDate: DAG, shiftLine: '2505', returnDate: '2026-11-25', returnCode: 'vrij', ...extra,
+  });
+  const dienst = (id: string, date: string, line: string): Shift => (
+    { id, date, startTime: '06:12', endTime: '09:30', line, busNumber: '', loopnr: '', driverId: CHAUFFEUR.id }
+  );
+  const rust = (wie: 'aanvrager' | 'collega', teKort: boolean): NonNullable<SwapRequest['rust']>[number] => (
+    { wie, datum: DAG, dienst: '2505', rustVoor: teKort ? 340 : 660, rustNa: null, teKort }
+  );
+  const opstelling = async (kijker: User, swaps: SwapRequest[], shifts: Shift[] = []) => {
+    const onDecide = vi.fn().mockResolvedValue(true);
+    const onConfirmSeen = vi.fn().mockResolvedValue(true);
+    const beeld = (lijst: SwapRequest[]) => (
+      <SwapRequestsView user={kijker} swaps={lijst} shifts={shifts} users={[CHAUFFEUR, ALEX, PLANNER, ADMIN, TECHNIEKER, NAAMLOOS]} onSave={vi.fn().mockResolvedValue(true)} onDecide={onDecide} onConfirmSeen={onConfirmSeen} />
+    );
+    const { rerender } = render(beeld(swaps));
+    await act(async () => {});
+    return { onDecide, onConfirmSeen, ververs: (lijst: SwapRequest[]) => act(async () => { rerender(beeld(lijst)); }) };
+  };
+  const klik = async (knop: HTMLElement) => { await act(async () => { fireEvent.click(knop); }); };
+  const rijen = (naam = LIJST) => [...screen.getByRole('list', { name: naam }).children] as HTMLElement[];
+  /** De knop van een rij: alles wat er dicht te lezen is. */
+  const kop = (i = 0, naam = LIJST) => rijen(naam)[i].querySelector<HTMLButtonElement>(':scope > button')!;
+  const koppen = () => rijen().map((_, i) => kop(i).textContent);
+  /** De tekst onder de knop, en de knoppen die er te bereiken zijn. */
+  const inhoud = (i = 0) => rijen()[i].textContent!.replace(kop(i).textContent!, '');
+  const knoppen = (i = 0) => within(rijen()[i]).getAllByRole('button').slice(1).map((k) => k.textContent);
+  const isOpen = (i = 0, naam = LIJST) => kop(i, naam).getAttribute('aria-expanded');
+  const bevestig = async (naam: string) => {
+    await klik(within(await screen.findByRole('dialog')).getByRole('button', { name: naam }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it.each(STAF)('%s: dicht alleen de namen, de dag en de stand; wat de kijker kan doen staat pas in de uitklap', async (_rol, kijker) => {
+    const aanMij = { targetDriverId: kijker.id };
+    await opstelling(kijker, [
+      ruil({ id: 'wacht' }),
+      ruil({ id: 'akkoord', shiftDate: '2026-11-21', status: 'accepted' }),
+      ruil({ id: 'antwoord', shiftDate: '2026-11-22', ...aanMij }),
+      ruil({ id: 'bevestig', shiftDate: '2026-11-23', status: 'approved', ...aanMij }),
+      ruil({ id: 'aanvaard', shiftDate: '2026-11-24', status: 'accepted', ...aanMij }),
+    ]);
+    const DICHT = [
+      `Chauffeur A → ${kijker.name}Zo 22 novJouw antwoord`,
+      `Chauffeur A → ${kijker.name}Ma 23 novGoedgekeurd`,
+      'Chauffeur A → Alex CollegaZa 21 novWacht op planner',
+      `Chauffeur A → ${kijker.name}Di 24 novWacht op planner`,
+      'Chauffeur A → Alex CollegaVr 20 novIn behandeling',
+    ];
+    const KNOPPEN = [['Weigeren', 'Accepteren'], ['Begrepen, ik rijd deze dienst'], [], [], []];
+    expect(koppen()).toEqual(DICHT);
+    for (const i of DICHT.keys()) {
+      expect([isOpen(i), inhoud(i), knoppen(i)], DICHT[i]).toEqual(['false', '', []]);
+      await klik(kop(i));
+      expect([isOpen(i), knoppen(i)], DICHT[i]).toEqual(['true', KNOPPEN[i]]);
+      expect(inhoud(i), DICHT[i]).toMatch(/^Dienst 2505Verloop/);
+      expect(inhoud(i).includes(`${kijker.name} (jij)`), DICHT[i]).toBe(DICHT[i].includes(kijker.name));
+    }
+    expect(koppen()).toEqual(DICHT);
+    // Weer dicht: de inhoud blijft staan voor de beweging, maar is niet te bereiken.
+    await klik(kop(0));
+    expect([isOpen(0), knoppen(0), isOpen(1)]).toEqual(['false', [], 'true']);
+    expect(inhoud(0)).toContain('Weigeren');
+  }, 20_000);
+
+  it.each([['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER]])('%s: wat op zijn antwoord wacht is een kaart met de knoppen meteen erbij, nooit deze rij', async (_rol, kijker) => {
+    await opstelling(kijker, [ruil({ requesterId: ALEX.id, targetDriverId: kijker.id }), ruil({ id: 'ander', requesterId: ALEX.id, targetDriverId: PLANNER.id, shiftLine: '2606' })]);
+    expect(screen.queryByRole('list', { name: LIJST })).toBeNull();
+    const kolom = screen.getByText(LIJST).parentElement!;
+    expect(kolom.textContent).toContain('Dienst 2505Vr 20 novemberJouw antwoord');
+    expect(within(kolom).getAllByRole('button').map((k) => k.textContent)).toEqual(['Weigeren', 'Accepteren']);
+    expect(document.body.textContent).not.toContain('2606');
+  });
+
+  it.each(STAF)('%s als aangezochte collega: weigeren, accepteren en bevestigen vertrekken voor precies die ruil', async (_rol, kijker) => {
+    const aanMij = { targetDriverId: kijker.id };
+    const { onDecide, onConfirmSeen, ververs } = await opstelling(kijker, [ruil({ id: 'ander' }), ruil({ id: 'r1', ...aanMij }), ruil({ id: 'r2', shiftDate: '2026-11-21', ...aanMij })]);
+    const druk = async (i: number, naam: string) => {
+      if (isOpen(i) === 'false') await klik(kop(i));
+      await klik(within(rijen()[i]).getByRole('button', { name: naam }));
+    };
+    await druk(0, 'Weigeren');
+    await bevestig('Weigeren');
+    await druk(1, 'Accepteren');
+    await bevestig('Accepteren');
+    expect(onDecide.mock.calls).toEqual([['r1', 'rejected', 'pending'], ['r2', 'accepted', 'pending']]);
+    // De planner keurde ze goed: nu vraagt dezelfde open rij een bevestiging.
+    const BEGREPEN = 'Begrepen, ik rijd deze dienst';
+    await ververs([ruil({ id: 'r2', shiftDate: '2026-11-21', status: 'approved', ...aanMij }), ruil({ id: 'r3', shiftDate: '2026-11-22', status: 'approved', ...aanMij })]);
+    expect(isOpen(0)).toBe('true');
+    await klik(kop(1));
+    let antwoord!: (gelukt: boolean) => void;
+    onConfirmSeen.mockReturnValueOnce(new Promise<boolean>((klaar) => { antwoord = klaar; }));
+    await druk(0, BEGREPEN);
+    expect(onConfirmSeen.mock.calls).toEqual([['r2']]);
+    expect([knoppen(0), knoppen(1)], 'tot de server antwoordt').toEqual([['Bevestigen…'], [BEGREPEN]]);
+    expect(within(rijen()[0]).getByRole<HTMLButtonElement>('button', { name: 'Bevestigen…' }).disabled).toBe(true);
+    await act(async () => { antwoord(false); });
+    expect(knoppen(0), 'niet gelukt').toEqual([BEGREPEN]);
+    // Lukt het wel, dan is daarna ook de volgende te bevestigen.
+    await druk(0, BEGREPEN);
+    await druk(1, BEGREPEN);
+    expect(onConfirmSeen.mock.calls).toEqual([['r2'], ['r2'], ['r3']]);
+    expect(onDecide).toHaveBeenCalledTimes(2);
+  }, 20_000);
+
+  it('te weinig rust staat op de rij zelf, bij elke stand en één keer; genoeg of onbekende rust niet', async () => {
+    const aanMij = { targetDriverId: PLANNER.id };
+    await opstelling(PLANNER, [
+      ruil({ id: 'onbekend' }),
+      ruil({ id: 'leeg', shiftDate: '2026-11-21', rust: [] }),
+      ruil({ id: 'genoeg', shiftDate: '2026-11-22', rust: [rust('collega', false)] }),
+      ruil({ id: 'tekort', shiftDate: '2026-11-23', rust: [rust('collega', true)] }),
+      ruil({ id: 'eerste', shiftDate: '2026-11-24', rust: [rust('aanvrager', true), rust('collega', false)] }),
+      ruil({ id: 'tweede', shiftDate: '2026-11-25', rust: [rust('aanvrager', false), rust('collega', true)] }),
+      ruil({ id: 'beiden', shiftDate: '2026-11-26', rust: [rust('aanvrager', true), rust('collega', true)] }),
+      ruil({ id: 'antwoord', shiftDate: '2026-11-27', rust: [rust('collega', true)], ...aanMij }),
+      // Net goedgekeurd: de waarschuwing blijft tot de lijst ververst, want de server stuurt dan geen rust meer mee.
+      ruil({ id: 'goedgekeurd', shiftDate: '2026-11-28', status: 'approved', rust: [rust('collega', true)], ...aanMij }),
+      ruil({ id: 'akkoord', shiftDate: '2026-11-29', status: 'accepted', rust: [rust('collega', true)] }),
+    ]);
+    const TE_WEINIG = 'Te weinig rust';
+    const naDeDag = koppen().map((tekst) => tekst!.replace(/^.* nov/, ''));
+    expect(naDeDag).toEqual([
+      `Jouw antwoord${TE_WEINIG}`, `Goedgekeurd${TE_WEINIG}`, `Wacht op planner${TE_WEINIG}`,
+      'In behandeling', 'In behandeling', 'In behandeling',
+      ...Array(4).fill(`In behandeling${TE_WEINIG}`),
+    ]);
+    // Over wie het gaat staat in de uitklap.
+    await klik(kop(7));
+    expect(inhoud(7)).toMatch(/Te weinig rust: Chauffeur A, dienst 2505.*Alex Collega, dienst 2505/);
+  });
+
+  it('zonder collega, met een onbekende of lege naam, zonder dag en zonder dienst', async () => {
+    await opstelling(PLANNER, [
+      ruil({ id: 'open', targetDriverId: undefined }),
+      ruil({ id: 'wie', shiftDate: '2026-11-21', requesterId: 'weg' }),
+      ruil({ id: 'met-wie', shiftDate: '2026-11-22', targetDriverId: 'weg' }),
+      // Een oude ruil draagt zelf geen dag of dienst: de planning vult ze aan, ook in het verloop.
+      ruil({ id: 'oud', shiftId: 's3', shiftDate: undefined, shiftLine: undefined }),
+      ruil({ id: 'naamloos', shiftDate: '2026-11-24', targetDriverId: NAAMLOOS.id }),
+      ruil({ id: 'naamloze', shiftDate: '2026-11-25', requesterId: NAAMLOOS.id }),
+      ruil({ id: 'niets', shiftId: 'weg', requesterId: 'weg', targetDriverId: 'ook-weg', shiftDate: undefined, shiftLine: undefined }),
+    ], [dienst('s3', '2026-11-23', '2707')]);
+    expect(koppen()).toEqual([
+      'Chauffeur AVr 20 novIn behandeling',
+      'Onbekend → Alex CollegaZa 21 novIn behandeling',
+      'Chauffeur A → onbekendZo 22 novIn behandeling',
+      'Chauffeur A → Alex CollegaMa 23 novIn behandeling',
+      'Chauffeur A → onbekendDi 24 novIn behandeling',
+      ' → Alex CollegaWo 25 novIn behandeling',
+      'Onbekend → onbekendIn behandeling',
+    ]);
+    for (const i of rijen().keys()) await klik(kop(i));
+    expect(inhoud(3)).toMatch(/^Dienst 270706:12–09:30Verloop.*Krijgt dienst 2707 op ma 23 nov/);
+    expect(inhoud(6)).toMatch(/^Dienst --Verloop/);
+  });
+
+  it('open: dienst, uren, overname, verloop, rusttijd, toelichting en dan pas de knoppen; wat er niet is, laat niets achter', async () => {
+    await opstelling(PLANNER, [
+      ruil({ targetDriverId: PLANNER.id, swapType: 'overname', returnDate: undefined, returnCode: undefined, reason: 'Doktersbezoek', rust: [rust('collega', true)] }),
+      ruil({ id: 'r2', shiftId: 's2', shiftDate: '2026-11-21', shiftLine: '2606' }),
+      ruil({ id: 'r3', shiftId: 's3', shiftDate: '2026-11-22', shiftLine: '2707' }),
+    ], [dienst('s1', DAG, '2505'), { ...dienst('s2', '2026-11-21', '2606'), endTime: '' }, { ...dienst('s3', '2026-11-22', '2707'), startTime: '' }]);
+    for (const i of rijen().keys()) await klik(kop(i));
+    const tekst = inhoud(0);
+    const plaatsen = ['Dienst 2505', '06:12–09:30', 'Overname', 'Verloop', 'Chauffeur A', 'Pieter Planner (jij)', 'Te weinig rust: Jij, dienst 2505', 'Toelichting van de aanvrager', 'Doktersbezoek', 'Weigeren', 'Accepteren'].map((stuk) => tekst.indexOf(stuk));
+    expect(plaatsen).not.toContain(-1);
+    expect(plaatsen).toEqual([...plaatsen].sort((a, b) => a - b));
+    // Ontbreekt het begin of het einde, dan staat er geen half tijdvak.
+    expect(inhoud(1)).toMatch(/^Dienst 2606Verloop/);
+    expect(inhoud(2)).toMatch(/^Dienst 2707Verloop/);
+    expect(inhoud(1)).not.toMatch(/–|Overname|Rusttijd|Toelichting/);
+  });
+
+  it('dezelfde ruil in Beheer dienstruilen klapt apart open en dicht', async () => {
+    const BEHEER = 'Beheer dienstruilen';
+    await opstelling(PLANNER, [ruil()]);
+    const stand = () => [isOpen(), isOpen(0, BEHEER)];
+    expect(stand()).toEqual(['false', 'false']);
+    await klik(kop());
+    expect(stand()).toEqual(['true', 'false']);
+    await klik(kop(0, BEHEER));
+    expect(stand()).toEqual(['true', 'true']);
+    await klik(kop());
+    expect(stand()).toEqual(['false', 'true']);
+  });
+
+  it('een stille verversing: de open rij blijft open met de focus erop, ook als er een rij voor komt of wegvalt; valt ze zelf weg, dan blijven de andere zoals ze stonden', async () => {
+    const eerste = ruil({ id: 'r1' });
+    const tweede = ruil({ id: 'r2', shiftDate: '2026-11-21' });
+    const { ververs } = await opstelling(PLANNER, [eerste, tweede]);
+    const knop = kop(1);
+    await klik(knop);
+    act(() => knop.focus());
+    const kijk = (i: number, tekst: string) => {
+      expect(kop(i).textContent).toBe(tekst);
+      expect([kop(i), isOpen(i), document.activeElement]).toEqual([knop, 'true', knop]);
+    };
+    await ververs([{ ...tweede, rust: [rust('collega', true)] }]);
+    kijk(0, 'Chauffeur A → Alex CollegaZa 21 novIn behandelingTe weinig rust');
+    await ververs([eerste, tweede]);
+    kijk(1, 'Chauffeur A → Alex CollegaZa 21 novIn behandeling');
+    expect(isOpen(0)).toBe('false');
+    await ververs([eerste, { ...tweede, status: 'accepted' }]);
+    kijk(0, 'Chauffeur A → Alex CollegaZa 21 novWacht op planner');
+    // Iemand anders keurt goed: de ruil hoort hier niet meer.
+    await ververs([eerste, { ...tweede, status: 'approved' }]);
+    expect(koppen()).toEqual(['Chauffeur A → Alex CollegaVr 20 novIn behandeling']);
+    expect(isOpen(0)).toBe('false');
+    // Komt ze terug, dan weet het scherm nog dat ze openstond.
+    await ververs([eerste, tweede]);
+    expect([isOpen(0), isOpen(1)]).toEqual(['false', 'true']);
+  });
+
+  // De proef kiest zelf wanneer iets in beeld staat: jsdom kent geen plaatsen op het scherm.
+  describe('"bekeken" aan de server', () => {
+    const waarnemers: Array<{ el: Element; inBeeld: () => void }> = [];
+    beforeEach(() => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ now: new Date('2026-11-05T10:00:00+01:00'), toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      waarnemers.length = 0;
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(private meld: (stand: Array<{ isIntersecting: boolean }>) => void) {}
+        observe(el: Element) { waarnemers.push({ el, inBeeld: () => this.meld([{ isIntersecting: true }]) }); }
+        disconnect() {}
+      });
+      _resetRuilBekekenVoorTests();
+      vi.mocked(apiFetch).mockClear();
+    });
+    const wacht = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+    const verzoeken = () => vi.mocked(apiFetch).mock.calls;
+
+    const BEKEKEN: SwapRequest['verloop'] = [
+      { soort: 'aangevraagd', op: '2026-11-04T08:00:00.000Z', door: 'aanvrager' },
+      { soort: 'bekeken', op: '2026-11-04T09:00:00.000Z', door: 'collega' },
+    ];
+
+    it.each(STAF)('%s als aangezochte collega: dicht nooit, open pas na 0,8 seconde in beeld, en daarna niet meer', async (_rol, kijker) => {
+      const ander = ruil({ id: 'ander', shiftDate: '2026-11-21' });
+      const { ververs } = await opstelling(kijker, [ruil({ targetDriverId: kijker.id }), ander]);
+      await wacht(5000);
+      expect([waarnemers, verzoeken()]).toEqual([[], []]);
+      await klik(kop(0));
+      // Het let op precies de inhoud van de uitklap, niet op de rij erboven.
+      expect(waarnemers.map((w) => w.el.textContent)).toEqual([inhoud(0)]);
+      await wacht(5000);
+      expect(verzoeken(), 'open, maar niet in beeld').toEqual([]);
+      waarnemers[0].inBeeld();
+      await wacht(799);
+      expect(verzoeken(), 'nog geen 0,8 seconde').toEqual([]);
+      await wacht(1);
+      expect(verzoeken()).toEqual([['/api/swaps/r1/bekeken', { method: 'POST', stil: true }]]);
+      await klik(kop(0));
+      await klik(kop(0));
+      waarnemers.forEach((w) => w.inBeeld());
+      await wacht(5000);
+      expect(verzoeken()).toHaveLength(1);
+      // De server meldt het terug, en de rust komt mee: de rij blijft open, met de focus waar de kijker stond.
+      const accepteren = within(rijen()[0]).getByRole('button', { name: 'Accepteren' });
+      act(() => accepteren.focus());
+      await ververs([ruil({ targetDriverId: kijker.id, verloop: BEKEKEN, rust: [rust('collega', true)] }), ander]);
+      expect([isOpen(0), knoppen(0)]).toEqual(['true', ['Weigeren', 'Accepteren']]);
+      expect(document.activeElement).toBe(accepteren);
+    });
+
+    it.each(STAF)('%s: nooit voor een ruil die al bekeken is, die tussen twee anderen loopt of die geen antwoord meer vraagt', async (_rol, kijker) => {
+      const aanMij = { targetDriverId: kijker.id };
+      await opstelling(kijker, [
+        ruil({ id: 'bekeken', verloop: BEKEKEN, ...aanMij }),
+        ruil({ id: 'ander' }),
+        ruil({ id: 'aanvaard', status: 'accepted', ...aanMij }),
+        ruil({ id: 'goedgekeurd', status: 'approved', ...aanMij }),
+      ]);
+      expect(koppen().filter((tekst) => tekst!.endsWith('Jouw antwoord'))).toHaveLength(1);
+      for (const i of rijen().keys()) await klik(kop(i));
+      expect([...rijen().keys()].map((i) => isOpen(i))).toEqual(['true', 'true', 'true', 'true']);
+      await wacht(5000);
+      expect([waarnemers, verzoeken()]).toEqual([[], []]);
+    });
+  });
 });
