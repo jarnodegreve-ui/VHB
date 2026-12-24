@@ -182,7 +182,7 @@ describe('Beheer planning, recente matriximports: de lijst', () => {
     expect(vak().textContent).toBe('Recente matriximportsLaatste importmomenten met hun controlecijfers.Nog geen importhistoriek. Na je eerste bevestigde matrix-import verschijnt hier automatisch een historiek.');
   });
 
-  it('komt er een import bij, dan houdt elke rij haar eigen plek op het scherm en in het toetsenbord', async () => {
+  it('komt er een import bij, dan blijft elke rij van dezelfde import, ook voor het toetsenbord', async () => {
     const { ververs } = await teken([invoer('b'), invoer('a')]);
     const [rijB, rijA] = rijen();
     const knopA = knopVan(rijA)!;
@@ -204,6 +204,10 @@ describe('Beheer planning, recente matriximports: de lijst', () => {
     expect(lees(rijen()[0])).toMatchObject({ status: 'Controle nodig', knop: null });
     await ververs([invoer('a')]);
     expect(lees(rijen()[0])).toMatchObject({ status: 'Volledig herkend', knop: 'Zet terug' });
+    // Ook als er aan de knop en aan het tijdstip niets verandert.
+    await ververs([invoer('a', { filename: 'verbeterd.xlsx', importedDays: 30 })]);
+    expect(rijen()[0].textContent).toContain('verbeterd.xlsx');
+    expect(rijen()[0].textContent).toContain('30 dagen');
   });
 });
 
@@ -218,10 +222,13 @@ describe('Beheer planning, recente matriximports: wie de planning mag terugzette
 
   it('een planner ziet dezelfde rijen, zonder één knop', async () => {
     await teken(lijst());
-    const beheerder = rijen().map(lees);
+    knoppen().forEach((knop) => knop.remove());
+    // Wat er zonder de knoppen overblijft, met elke kleur en elke maat.
+    const beheerder = rijen().map((rij) => rij.outerHTML);
     cleanup();
     await teken(lijst(), { beheerder: false });
-    expect(rijen().map(lees)).toEqual(beheerder.map((rij) => ({ ...rij, knop: null })));
+    expect(rijen()).toHaveLength(5);
+    expect(rijen().map((rij) => rij.outerHTML)).toEqual(beheerder);
     expect(within(vak()).queryAllByRole('button')).toEqual([]);
   });
 
@@ -251,10 +258,11 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
 
   it('een tik op Zet terug verstuurt niets en vraagt eerst een bevestiging voor precies die import', async () => {
     await teken(drie());
+    const bijHetOpenen = verzoeken.length;
     await tik(knoppen()[1]);
     expect(within(venster()!).getByRole('heading').textContent).toBe('Planning terugzetten?');
     expect(venster()!.textContent).toContain('De volledige planning en matrix gaan terug naar de stand van vóór de import van zo 13 dec, 00:20 (februari.xlsx). Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.');
-    expect(herstelVerzoeken()).toEqual([]);
+    expect(verzoeken).toHaveLength(bijHetOpenen);
     expect(meldingen).toEqual([]);
   });
 
@@ -294,9 +302,10 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
 
   it('annuleren verstuurt niets, en daarna kan elke rij opnieuw', async () => {
     const { onMatrixImported } = await teken(drie());
+    const bijHetOpenen = verzoeken.length;
     await tik(knoppen()[0]);
     await tik(within(venster()!).getByRole('button', { name: 'Annuleren' }));
-    expect(herstelVerzoeken()).toEqual([]);
+    expect(verzoeken).toHaveLength(bijHetOpenen);
     expect(onMatrixImported).not.toHaveBeenCalled();
     expect(knoppen().map((k) => k.disabled)).toEqual([false, false, false]);
     await tik(knoppen()[2]);
@@ -327,9 +336,10 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(bevestig.closest('[inert]')).not.toBeNull();
     expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
     expect(knoppen().map((k) => k.disabled)).toEqual([true, true, true]);
-    // Een tik op een andere rij doet nu niets.
+    // Een tik op een andere rij doet nu niets: geen tweede verzoek en geen nieuwe vraag.
     await tik(knoppen()[0]);
     expect(herstelVerzoeken()).toHaveLength(1);
+    expect(venster()?.textContent ?? '').not.toContain('maart.xlsx');
     expect(onMatrixImported).not.toHaveBeenCalled();
     await antwoord(new Response('{"success":true}'));
     // Teruggezet, maar de lijsten zijn nog niet vernieuwd: de knoppen blijven uit.
@@ -344,7 +354,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
   it.each([
     ['de server weigert', async () => new Response('{"error":"Het herstelpunt is niet meer beschikbaar."}', { status: 404 }), /^Terugzetten is mislukt\. Het herstelpunt is niet meer beschikbaar\./],
     ['er is geen verbinding', async () => { throw new TypeError('Failed to fetch'); }, /^Terugzetten is mislukt\./],
-  ] as const)('mislukt het terugzetten (%s), dan zegt een rode melding dat en zijn alle knoppen weer bruikbaar', async (_naam, antwoord, tekst) => {
+  ] as const)('mislukt het terugzetten (%s), dan zegt een rode melding dat en zijn alle knoppen Zet terug weer bruikbaar', async (_naam, antwoord, tekst) => {
     herstel = antwoord;
     const { onMatrixImported } = await teken(drie());
     await tik(knoppen()[0]);
