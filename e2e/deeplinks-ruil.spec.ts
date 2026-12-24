@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, historiekOpgeruimd, seed, uitgeklapt, type Extra } from './helpers';
+import { ADMIN, CHAUFFEUR, USERS, gaIntern, historiekOpgeruimd, seed, uitgeklapt, type Extra } from './helpers';
 import { SWAPS } from '../scripts/audit-fixtures.mjs';
 import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
 
@@ -1635,5 +1635,108 @@ test.describe('Mijn verzoeken: de lijst rond de rijen', () => {
     await kijk([...STAAND].reverse());
     await page.setViewportSize({ width: 390, height: 844 });
     await kijk(STAAND);
+  });
+});
+
+// ── Ronde 17N: de rij van een open ruil in Openstaande dienstruilen, zoals
+//    planner en beheerder ze zien. Wat erop en eronder staat ligt vast in
+//    src/views/SwapRequestsView.test.tsx; hier wat een echte browser toevoegt,
+//    ook in Safari's engine: wanneer "bekeken" vertrekt, toetsen en een link. ──
+test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
+  const lijstVan = (page: Page, naam = 'Openstaande dienstruilen') => page.getByRole('list', { name: naam });
+  const vraagAan = (kijker: { id: string }, extra: Record<string, unknown> = {}) => teBeoordelen({ status: 'pending', targetDriverId: kijker.id, ...extra });
+  /** Het scherm voor `kijker`, met de planner in de namenlijst. Geeft terug wat er naar de ruilen geschreven wordt. */
+  const opstelling = async (page: Page, kijker: typeof PLANNER, ruilen: Ruil[]) => {
+    const { schrijf, extra } = ruilServer(ruilen);
+    await seed(page, { user: kijker, extra: (p, r) => (p.endsWith('/api/users') ? [...USERS, PLANNER] : extra(p, r)) });
+    await page.goto('/dienstruil');
+    return schrijf;
+  };
+  const isOpen = (rij: Locator, open: boolean) => expect(rij).toHaveAttribute('aria-expanded', String(open));
+  const EEN = [{ methode: 'POST', pad: '/api/swaps/rr1/bekeken', body: null }];
+
+  for (const kijker of [PLANNER, ADMIN]) {
+    test(`${kijker.role} als aangezochte collega: "bekeken" vertrekt pas als de rij open en lang genoeg in beeld staat, en één keer`, async ({ page }) => {
+      const schrijf = await opstelling(page, kijker, [vraagAan(kijker)]);
+      const rij = lijstVan(page).getByRole('button', { name: /Jouw antwoord/ });
+      await expect(rij).toBeInViewport();
+      await page.waitForTimeout(1200);
+      expect(schrijf, 'dicht').toEqual([]);
+      // Halverwege het beeld, zodat er onder de rij genoeg plaats is voor wat openklapt, wat er ook boven de lijst staat.
+      await rij.evaluate((el) => { el.closest('ul')!.style.marginBottom = '1500px'; el.scrollIntoView({ block: 'center' }); });
+      // Beide klikken in de pagina zelf: een trage computer rekt de tijd ertussen dan niet.
+      await rij.evaluate((el: HTMLElement) => new Promise<void>((klaar) => { el.click(); setTimeout(() => { el.click(); klaar(); }, 300); }));
+      await isOpen(rij, false);
+      await page.waitForTimeout(1200);
+      expect(schrijf, 'open en meteen weer dicht').toEqual([]);
+
+      await rij.click();
+      await expect.poll(() => schrijf).toEqual(EEN);
+      await rij.click();
+      await isOpen(rij, false);
+      await rij.click();
+      await isOpen(rij, true);
+      await page.waitForTimeout(1200);
+      expect(schrijf, 'opnieuw open').toEqual(EEN);
+    });
+  }
+
+  test('"bekeken" telt vanaf 40 % van wat er openklapt, niet van de rij erboven', async ({ page }) => {
+    const schrijf = await opstelling(page, PLANNER, [vraagAan(PLANNER)]);
+    const rij = lijstVan(page).getByRole('button', { name: /Jouw antwoord/ });
+    await expect(rij).toBeVisible();
+    /** Schuif tot `deel` van de uitklap (en `plus` px) boven de onderrand van het beeld staat, met genoeg ruimte rond de lijst. */
+    const toon = (deel: number, plus = 0) => rij.evaluate((el, [d, px]) => {
+      el.closest('ul')!.style.marginBlock = '1500px';
+      const root = el.closest('[data-scroll-root]')!;
+      const vak = el.nextElementSibling!.getBoundingClientRect();
+      root.scrollTop += vak.top + vak.height * d + px - Math.min(window.innerHeight, root.getBoundingClientRect().bottom);
+    }, [deel, plus]);
+    await toon(0);
+    await rij.evaluate((el: HTMLElement) => el.click());
+    await uitgeklapt(lijstVan(page).getByRole('button', { name: 'Accepteren' }));
+    await toon(0.4, -4);
+    await page.waitForTimeout(1200);
+    expect(schrijf, 'net te weinig in beeld').toEqual([]);
+    await toon(0.4, 4);
+    await expect.poll(() => schrijf).toEqual(EEN);
+  });
+
+  test('toetsen: Enter en spatie openen en sluiten, de knop houdt haar naam en de focus; op de telefoon blijft dezelfde ruil in Beheer dicht', async ({ page }) => {
+    const schrijf = await opstelling(page, PLANNER, [teBeoordelen({ status: 'pending', rust: TE_KORT })]);
+    const rij = lijstVan(page).getByRole('button', { name: new RegExp(`^${TEST_CHAUFFEUR} → ${ALEX} [A-Z][a-z] \\d+ [a-z]+ In behandeling Te weinig rust$`) });
+    const verloop = lijstVan(page).getByRole('region', { name: 'Verloop per persoon' });
+    await rij.focus();
+    for (const toets of ['Enter', 'Space']) {
+      await page.keyboard.press(toets);
+      await isOpen(rij, true);
+      await expect(verloop).toBeVisible();
+      if ((page.viewportSize()?.width ?? 0) < TABEL_VANAF) await isOpen(lijstVan(page, 'Beheer dienstruilen').getByRole('button'), false);
+      await page.keyboard.press(toets);
+      await isOpen(rij, false);
+      await expect(verloop).toHaveCount(0);
+      await expect(rij).toBeFocused();
+    }
+    // Nog eens open, en nu lang genoeg in beeld: een ruil tussen twee anderen meldt geen "bekeken".
+    await page.keyboard.press('Enter');
+    await isOpen(rij, true);
+    await verloop.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1200);
+    expect(schrijf, 'lang genoeg in beeld').toEqual([]);
+  });
+
+  test('een link naar de ruil opent het paneel; daarna staat elke rij zoals ze stond', async ({ page }) => {
+    await opstelling(page, ADMIN, [teBeoordelen(), teBeoordelen({ id: 'rr2', status: 'pending' })]);
+    const [open, dicht] = [/Wacht op planner/, /In behandeling/].map((naam) => lijstVan(page).getByRole('button', { name: naam }));
+    await open.click();
+    for (const id of ['rr1', 'rr2']) {
+      await gaIntern(page, `/dienstruil/${id}`);
+      await expect(paneel(page, TEST_CHAUFFEUR)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await historiekOpgeruimd(page);
+      await isOpen(open, true);
+      await isOpen(dicht, false);
+    }
   });
 });
