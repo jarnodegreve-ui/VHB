@@ -1,6 +1,6 @@
 /**
- * Planning: diensten, planningsmatrix en -codes, maandbord, beschikbaarheid,
- * dienstnotities, en het toewijzen van een open dienst.
+ * Planning: diensten, planningsmatrix en -codes, maandbord, dienstnotities, het
+ * toewijzen van een open dienst, en de beschikbaarheid (zie beschikbaarheid.ts).
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
