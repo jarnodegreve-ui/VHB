@@ -23,8 +23,9 @@ import { controleerImport } from "./importControle.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
 import { berekenVerwachtingsCheck } from "./dekkingsControle.js";
+import { wijzigingenSindsImport } from "./wijzigingenSindsImport.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
-import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNameToken, isTakeoverCode, bouwMaandoverzichtAoa, berekenMaandoverzicht, maandGrenzen, vindOngeregistreerdeZiekte, normalizeSwapType } from "./helpers.js";
+import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNameToken, isTakeoverCode, bouwMaandoverzichtAoa, berekenMaandoverzicht, maandGrenzen, vindOngeregistreerdeZiekte } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { bouwMatrixXlsx, parsePlanningMatrixXlsxMetWaarschuwingen } from "./matrixXlsx.js";
 import { leesMatrixUpload } from "./matrixUpload.js";
@@ -1139,62 +1140,7 @@ export function mountPlanningRoutes(app: express.Express) {
     }
   });
 
-  // Geeft alle in-app beslissingen (verlof, dienstruil) sinds de vorige
-  // matrix-import. Helpt de planner om Excel up-to-date te brengen voor de
-  // volgende upload, zodat goedgekeurde wijzigingen niet stilzwijgend
-  // overschreven worden.
-  app.get("/api/planning-matrix/changes-since-import", authenticate, requireRole("planner", "admin"), async (_req, res) => {
-    try {
-      const history = await getPlanningMatrixHistory();
-      const lastImport = history.length > 0 ? history[0] : null;
-      const sinceIso = lastImport?.createdAt || new Date(0).toISOString();
-
-      const [leave, swaps, users] = await Promise.all([getLeaveData(), getSwapsData(), getUsersData()]);
-      const userName = (id?: string | null) => {
-        if (!id) return null;
-        return users.find((u) => String(u.id) === String(id))?.name || `Onbekend (${id})`;
-      };
-
-      const approvedLeave = leave
-        .filter((l) => l.status === "approved" && l.decidedAt && l.decidedAt > sinceIso)
-        .map((l) => ({
-          id: l.id,
-          userId: l.userId,
-          userName: userName(l.userId),
-          startDate: l.startDate,
-          endDate: l.endDate,
-          type: l.type,
-          decidedAt: l.decidedAt,
-        }));
-
-      const approvedSwaps = swaps
-        .filter((s) => s.status === "approved" && s.decidedAt && s.decidedAt > sinceIso)
-        .map((s) => ({
-          id: s.id,
-          requesterId: s.requesterId,
-          requesterName: userName(s.requesterId),
-          targetDriverId: s.targetDriverId,
-          targetName: userName(s.targetDriverId),
-          shiftId: s.shiftId,
-          decidedAt: s.decidedAt,
-          // Bij een overname verhuist enkel de dienst van de aanvrager; er staat
-          // geen tegenprestatie tegenover die de planner ook moet inboeken.
-          swapType: normalizeSwapType(s.swapType),
-        }));
-
-      res.json({
-        lastImport: lastImport
-          ? { createdAt: lastImport.createdAt, importedDays: lastImport.importedDays }
-          : null,
-        approvedLeave,
-        approvedSwaps,
-      });
-    } catch (err: any) {
-      console.error("Changes-since-import error:", err);
-      console.error("Kon wijzigingen niet ophalen.", err);
-      res.status(500).json({ error: "Kon wijzigingen niet ophalen." });
-    }
-  });
+  app.get("/api/planning-matrix/changes-since-import", authenticate, requireRole("planner", "admin"), wijzigingenSindsImport);
 
   app.get("/api/planning-codes", authenticate, requireRole("planner", "admin"), async (_req, res) => {
     try {
