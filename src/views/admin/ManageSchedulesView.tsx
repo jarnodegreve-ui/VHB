@@ -13,6 +13,7 @@ import { Modal } from '../../components/Modal';
 import { HeropbouwPlanModal, type HeropbouwPlanStand } from '../../components/HeropbouwPlanModal';
 import { useToonMeer } from '../../components/ToonMeer';
 import { ImportCodeWijzigingen, leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
+import { ImportGeschiedenisRij } from '../../components/ImportGeschiedenisRij';
 import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
 import { GedeeldeCodediensten, ImportDienstconflicten } from '../../components/ImportDienstconflicten';
 import { ImportVerlofBijCodediensten, type VerlofBijCodedienst } from '../../components/ImportVerlofBijCodediensten';
@@ -856,49 +857,14 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         />
 
         <div className="mt-5 space-y-3">
-          {history.length > 0 ? history.slice(0, 8).map((entry) => {
-            const hasIssues = entry.unknownCodes.length > 0 || entry.unmatchedDrivers.length > 0;
-            return (
-              <Card key={entry.id} tone="muted" padding="sm">
-                <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-slate-800 tabular-nums">
-                        {formatTijdstip(entry.createdAt)}
-                      </p>
-                      <Badge tone={hasIssues ? 'amber' : 'emerald'} dot stil={!hasIssues}>
-                        {hasIssues ? 'Controle nodig' : 'Volledig herkend'}
-                      </Badge>
-                    </div>
-                    {(entry.filename || entry.importedBy || (entry.periodStart && entry.periodEnd)) && (
-                      <p className="mt-1.5 max-w-sm truncate text-xs text-slate-500">
-                        {[
-                          entry.filename,
-                          entry.importedBy,
-                          entry.periodStart && entry.periodEnd ? `${entry.periodStart} t/m ${entry.periodEnd}` : null,
-                        ].filter(Boolean).join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="slate" className="tabular-nums">{aantal(entry.importedDays, 'dag', 'dagen')}</Badge>
-                    <Badge tone="slate" className="tabular-nums">{aantal(entry.generatedShifts, 'dienst', 'diensten')}</Badge>
-                    <Badge tone={entry.unknownCodes.length > 0 ? 'red' : 'emerald'} stil={entry.unknownCodes.length === 0} className="tabular-nums">
-                      {entry.unknownCodes.length} onbekend
-                    </Badge>
-                    <Badge tone={entry.unmatchedDrivers.length > 0 ? 'amber' : 'emerald'} stil={entry.unmatchedDrivers.length === 0} className="tabular-nums">
-                      {entry.unmatchedDrivers.length} chauffeur
-                    </Badge>
-                    {canAdminOverride && entry.snapshotPath && (
-                      <Button variant="secondary" size="sm" icon={<RotateCcw size={14} />} disabled={isRestoring} onClick={() => setRestoreEntry(entry)}>
-                        Zet terug
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            );
-          }) : (
+          {history.length > 0 ? history.slice(0, 8).map((entry) => (
+            <ImportGeschiedenisRij
+              key={entry.id}
+              gegevens={entry}
+              knopUit={isRestoring}
+              onVraagTerugzetten={canAdminOverride && entry.snapshotPath ? () => setRestoreEntry(entry) : undefined}
+            />
+          )) : (
             <EmptyState
               kaal
               title="Nog geen importhistoriek"
