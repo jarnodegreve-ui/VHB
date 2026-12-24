@@ -10,6 +10,8 @@ import { Badge, Button, IconButton, MicroLabel } from '../components/primitives'
 import { RuilStatusBadge } from '../components/RuilStatusBadge';
 import { Uitklap } from '../components/Uitklap';
 import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
+import { CollegaKaart } from '../components/ruil/CollegaKaart';
+import { cnCard } from '../components/ruil/keuzekaart';
 import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
 import { OpenRuilRij } from '../components/ruil/OpenRuilRij';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
@@ -431,9 +433,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     onPreselectConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preselectShiftId]);
-  // Tikbare wizard-kaart (stap 1/2/3): geselecteerd = neutraal (gedempt vlak + sterke hairline), geen goud.
-  const cnCard = (selected: boolean) =>
-    `ios-pressable w-full flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${selected ? 'border-hairline-strong bg-surface-muted' : 'border-hairline bg-surface-white hover:bg-surface-soft-hover'}`;
   /** Ruil zonder tegenprestatie: de collega neemt de dienst gewoon over. */
   const isTakeoverSwap = (swap: SwapRequest) => swap.swapType === 'overname';
   // "krijgt: dienst 4101 (vr 10/07)" of "krijgt: vrij (vr 10/07)"
@@ -448,13 +447,14 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   const takeoverCodeFor = (driverId: string) => takeoverForDate?.[driverId];
   const isAvailableOnShiftDate = (driverId: string) =>
     !!freeForDate?.has(driverId) || !!takeoverForDate?.[driverId];
-  /** Keuzekaart van stap 2: naam + één korte contextregel + chevron. */
+  /** Keuzekaart van stap 2, met wat een tik erop beslist. */
   const collegaKnop = (u: User, context: string | null) => (
-    /* rauw: wizard-keuzekaart (naam + korte contextcode + chevron), eigen layout via cnCard */
-    <button
+    <CollegaKaart
       key={u.id}
-      type="button"
-      onClick={() => {
+      naam={u.name}
+      context={context}
+      gekozen={selectedTargetDriver === u.id}
+      onKies={() => {
         setSelectedTargetDriver(u.id);
         setReturnPick('');
         wizardFouten.wis();
@@ -463,14 +463,7 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
         if (!takeoverCodeFor(u.id)) setSwapType('ruil');
         setWizardStep(3);
       }}
-      className={cnCard(selectedTargetDriver === u.id)}
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-md font-semibold text-slate-900">{u.name}</span>
-        {context && <span className="mt-0.5 block text-xs font-medium text-slate-500">{context}</span>}
-      </span>
-      <ChevronRight size={16} className="shrink-0 text-slate-300" aria-hidden="true" />
-    </button>
+    />
   );
   // Alle collega's alfabetisch (Jarno 07-10: niet langer "vrije eerst", de
   // naam is waarop je zoekt). Alleen chauffeurs: planner/admin staan niet in
