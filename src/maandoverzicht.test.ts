@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { berekenMaandoverzicht, bouwMaandoverzichtAoa, dienstMinuten, formatMinutenAlsUren, telMaandoverzichtenOp, type Maandoverzicht, type MaandoverzichtDienst } from '../api/_lib/helpers';
+import { berekenMaandoverzicht, bouwMaandoverzichtAoa, dienstMinuten, formatMinutenAlsUren, telMaandoverzichtenOp, type Maandoverzicht, type MaandoverzichtDienst } from '../api/_lib/maandoverzicht';
 
 /** Maandoverzicht-tabblad in de xlsx-export: per-chauffeur maandtelling. */
 describe('dienstMinuten', () => {
@@ -100,7 +100,7 @@ describe('bouwMaandoverzichtAoa: de kop en de grens van de planning (26-11)', ()
 
 describe('berekenMaandoverzicht', () => {
   it('levert dezelfde telling als het xlsx-tabblad, maar als data (voor het Overzicht-venster)', async () => {
-    const { berekenMaandoverzicht } = await import('../api/_lib/helpers');
+    const { berekenMaandoverzicht } = await import('../api/_lib/maandoverzicht');
     const services = [{ serviceNumber: '2101', startTime: '06:00', endTime: '14:00' }];
     const planningCodes = [{ code: 'vrij', countsAsShift: false, isPaidAbsence: false, isDayOff: true }];
     const cells = {
@@ -120,7 +120,7 @@ describe('berekenMaandoverzicht', () => {
 
 describe('berekenMaandoverzicht met dienstregelingversies (13-10)', () => {
   it('telt de uren van een dag uit de versie die op die dag geldt', async () => {
-    const { berekenMaandoverzicht } = await import('../api/_lib/helpers');
+    const { berekenMaandoverzicht } = await import('../api/_lib/maandoverzicht');
     const oud = [{ serviceNumber: '2101', startTime: '06:00', endTime: '14:00' }];
     const nieuw = [{ serviceNumber: '2101', startTime: '06:00', endTime: '15:00' }];
     const versies = [{ id: 'v-sep', geldigVanaf: '2026-09-01', services: oud }, { id: 'v-nov', geldigVanaf: '2026-11-09', services: nieuw }];
