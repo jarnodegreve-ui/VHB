@@ -153,6 +153,19 @@ describe.each(WEGEN)('%s: een beslissing die te laat komt', (weg) => {
     expect([logboek(), mem.activity]).toEqual([[], []]);
   });
 
+  it.each<[string, Record<string, any>, string, string, Rijders, Rijders]>([
+    ['goedkeuren na een annulering', ruil(), 'approved', 'cancelled', VOOR, NA],
+    ['annuleren na een afhandeling', ruil({ status: 'approved' }), 'cancelled', 'completed', NA, VOOR],
+  ])('%s, met diensten in twee delen: van elke dienst gaan de twee delen weer terug', async (_wat, swap, naar, ander, voor, tussen) => {
+    mem.swaps = [swap];
+    zetPlanning(voor);
+    mem.planning = mem.planning.flatMap((rij) => [rij, { ...rij, id: `${rij.id}-2` }]);
+    const inTweeDelen = ([dienst12, dienst14]: Rijders) => [dienst12, dienst12, dienst14, dienst14];
+    const ogenblik = anderWasEerst(ander);
+    expect(await beslis(weg, naar)).toEqual(INTUSSEN(ander));
+    expect([ogenblik.planning, wieRijdt()]).toEqual([inTweeDelen(tussen), inTweeDelen(voor)]);
+  });
+
   it('met twee echte verzoeken: goedkeuren las de ruil al in de planning, en afwijzen draaide hem net daarna terug', async () => {
     mem.swaps = [ruil()];
     zetPlanning(NA);
@@ -307,6 +320,20 @@ describe.each(WEGEN)('%s: de planning wijst een ruil af die al in de planning st
   });
 });
 
+describe.each(WEGEN)('%s: de planning beslist, en aan de diensten verandert er niets', (weg) => {
+  it.each<[string, string, Rijders, string, string]>([
+    ['een ruil afwijzen die niet in de planning staat', 'rejected', VOOR, 'Dienstruil afgewezen', '(accepted → rejected).'],
+    // Zo werkt het vandaag: alleen wie afwijst, laat nakijken of de ruil al in de planning staat.
+    ['een ruil annuleren die nog niet goedgekeurd is, maar al in de planning staat', 'cancelled', NA, 'Dienstruil geannuleerd', '(accepted → cancelled).'],
+  ])('%s: het log zegt ook niets over de planning', async (_wat, naar, planning, actie, regel) => {
+    mem.swaps = [ruil()];
+    zetPlanning(planning);
+    expect((await beslis(weg, naar))[0]).toBe(200);
+    expect(wieRijdt()).toEqual(planning);
+    expect(mem.activity).toEqual([logregel(actie, `Chauffeur A, dienstruil ${regel}`)]);
+  });
+});
+
 describe.each(WEGEN)('%s: goedkeuren verplaatst dienst na dienst', (weg) => {
   const ALLEEN_12 = { aangeboden: true, terug: false };
   const ALLEEN_14 = { aangeboden: false, terug: true };
@@ -340,6 +367,16 @@ describe.each(WEGEN)('%s: goedkeuren verplaatst dienst na dienst', (weg) => {
     expect(mem.activity).toEqual([logregel('Dienstruil goedgekeurd', 'Chauffeur A, dienstruil (accepted → approved). Planning NIET automatisch bijgewerkt (aanvraag zonder dienst-info), pas de planning handmatig aan.')]);
   });
 
+  it('is dienst 14 een planningscode, zonder rijen in de planning, dan zegt het log dat zonder waarschuwing', async () => {
+    mem.swaps = [ruil()];
+    mem.services = mem.services.filter((d) => d.serviceNumber !== '14');
+    mem.planningCodes = [{ code: '14', category: 'service' }];
+    mem.planning = mem.planning.filter((rij) => rij.line !== '14');
+    expect((await beslis(weg, 'approved'))[0]).toBe(200);
+    expect(wieRijdt()).toEqual(['4']);
+    expect(mem.activity).toEqual([logregel('Dienstruil goedgekeurd', 'Chauffeur A, dienstruil (accepted → approved). Planning doorgevoerd: dienst 12 op 08/07/2026: 1 rij(en) doorgevoerd; terugruil 14 op 02/07/2026: code-dienst zonder rijen in de planning, op het bord doorgevoerd.')]);
+  });
+
   it('ging dienst 12 net naar een derde, dan blijft dienst 14 staan en gaat de goedkeuring niet door', async () => {
     mem.swaps = [ruil()];
     const aanroepen = await volgOpslag('applySwapToPlanning', () => zetPlanning(['5', '4']));
@@ -347,6 +384,31 @@ describe.each(WEGEN)('%s: goedkeuren verplaatst dienst na dienst', (weg) => {
     expect(stappen(aanroepen)).toEqual([['s-d', ALLEEN_12]]);
     expect(wieRijdt()).toEqual(['5', '4']);
     expect([mem.swaps, mem.activity]).toEqual([[ruil()], []]);
+  });
+});
+
+describe.each(WEGEN)('%s: valt de database weg tijdens het verplaatsen, dan is er niets beslist', (weg) => {
+  const FOUT = weg === 'PATCH' ? 'Beslissing opslaan is mislukt' : 'Dienstruil opslaan is mislukt.';
+  const DATABASE_WEG = new Error('connection failure');
+
+  it.each<[string, Record<string, any>, string, Rijders, Rijders, string, number, Rijders]>([
+    // wat er mislukt, de ruil, de beslissing, de Excel, de planning ervoor, de functie en de hoeveelste keer, en de planning erna
+    ['goedkeuren, dienst 12 verplaatsen', ruil(), 'approved', VOOR, VOOR, 'applySwapToPlanning', 1, VOOR],
+    ['goedkeuren, dienst 14 verplaatsen, en dienst 12 is dan al verhuisd', ruil(), 'approved', VOOR, VOOR, 'applySwapToPlanning', 2, ['4', '4']],
+    ['annuleren, allebei de diensten terugzetten', ruil({ status: 'approved' }), 'cancelled', VOOR, NA, 'revertSwapFromPlanning', 1, NA],
+    ['een ruil afwijzen die al in de planning staat, de tweede dag in de Excel lezen', ruil(), 'rejected', VOOR, NA, 'getPlanningMatrixRows', 2, NA],
+    ['een ruil afwijzen die al in de planning staat, allebei de diensten terugzetten', ruil(), 'rejected', VOOR, NA, 'revertSwapFromPlanning', 1, NA],
+    ['een ruil afwijzen die al in de planning staat, alleen dienst 14 terugzetten', ruil(), 'rejected', ['4', '4'], NA, 'revertSwapFromPlanning', 1, NA],
+  ])('%s', async (_wat, swap, naar, excel, voor, functie, welke, na) => {
+    mem.swaps = [swap];
+    zetExcel(excel);
+    zetPlanning(voor);
+    const logboek = volgLogboek();
+    const aanroepen: any[][] = await volgOpslag(functie, () => { if (aanroepen.length === welke) throw DATABASE_WEG; });
+    expect(await beslis(weg, naar)).toEqual([500, { error: FOUT }]);
+    expect([aanroepen.length, wieRijdt(), mem.swaps]).toEqual([welke, na, [swap]]);
+    expect(logboek()).toEqual([['error', FOUT, DATABASE_WEG]]);
+    expect([mem.activity, mem.pushesSent, mem.emailsSent]).toEqual([[], [], []]);
   });
 });
 
@@ -392,5 +454,55 @@ describe('POST: een beheerder wijzigt een open aanvraag in dezelfde beslissing',
     const ogenblik = anderWasEerst('cancelled');
     expect(await beslis('POST', 'approved', { targetDriverId: '5' }, 'tok-admin')).toEqual(INTUSSEN('cancelled'));
     expect([ogenblik.planning, wieRijdt()]).toEqual([['5', '4'], VOOR]);
+  });
+});
+
+describe('POST: twee beslissingen in dezelfde lijst', () => {
+  /** Nog een ruil: A geeft ook dienst 15 van 10 juli aan B, en daar komt niets voor terug. */
+  const tweede = (velden: Record<string, unknown> = {}) => overname({ id: 's-e', shiftId: 'sh-e', shiftDate: '2026-07-10', shiftLine: '15', ...velden });
+  const zetBeide = (velden: Record<string, unknown>, dienst15: string) => {
+    mem.swaps = [ruil(), tweede(velden)];
+    mem.planning.push({ id: 'sh-e', driverId: dienst15, date: '2026-07-10', line: '15' });
+  };
+  const beslisBeide = async (eerst: string, dan: string) => {
+    const res = await api('POST', '/api/swaps', { token: 'tok-planner', body: mem.swaps.map((s, i) => ({ ...s, status: [eerst, dan][i] })) });
+    return [res.status, res.json];
+  };
+  const standen = () => mem.swaps.map((s) => s.status);
+
+  it('komt de eerste te laat, dan gebeurt er met de tweede niets', async () => {
+    zetBeide({}, '3');
+    mem.voorSwapStatusWissel = () => { mem.swaps[0].status = 'cancelled'; };
+    expect(await beslisBeide('approved', 'approved')).toEqual(INTUSSEN('cancelled'));
+    expect([wieRijdt(), standen(), mem.activity]).toEqual([['3', '4', '3'], ['cancelled', 'accepted'], []]);
+  });
+
+  it('gaat de eerste niet door omdat dienst 12 net naar een derde ging, dan gebeurt er met de tweede niets', async () => {
+    zetBeide({}, '3');
+    await volgOpslag('applySwapToPlanning', () => { mem.planning[0].driverId = '5'; });
+    expect((await beslisBeide('approved', 'approved'))[0]).toBe(409);
+    expect([wieRijdt(), standen(), mem.activity]).toEqual([['5', '4', '3'], ['accepted', 'accepted'], []]);
+  });
+
+  it('komt alleen de tweede te laat, dan gaat er niets terug van wat de eerste verplaatste', async () => {
+    zetBeide({ status: 'approved' }, '4');
+    const logboek = volgLogboek();
+    mem.voorSwapStatusWissel = () => { mem.voorSwapStatusWissel = () => { mem.swaps[1].status = 'cancelled'; }; };
+    expect(await beslisBeide('approved', 'completed')).toEqual(INTUSSEN('cancelled'));
+    expect([wieRijdt(), standen()]).toEqual([['4', '3', '4'], ['approved', 'cancelled']]);
+    expect(mem.activity.map((a) => [a.entityId, a.action])).toEqual([['s-d', 'Dienstruil goedgekeurd']]);
+    expect(logboek()).toEqual([]);
+  });
+
+  it('het bord toont de ruilen zoals ze bewaard stonden, ook als de tweede ruil in dezelfde lijst geannuleerd wordt', async () => {
+    // Dienst 12 staat bij B door die tweede, goedgekeurde ruil. De Excel toont nog hoe het ervoor was.
+    mem.swaps = [ruil(), tweede({ status: 'approved', shiftId: 'sh-c', shiftDate: DAG, shiftLine: '12' })];
+    zetPlanning(NA);
+    expect((await beslisBeide('rejected', 'cancelled'))[0]).toBe(200);
+    expect(wieRijdt()).toEqual(VOOR);
+    expect(mem.activity.map((a) => a.message)).toEqual([
+      'Chauffeur A, dienstruil (accepted → rejected). Planning teruggedraaid: terugruil 14 op 02/07/2026: 1 rij(en) teruggedraaid. Niet teruggedraaid: dienst 12 op 08/07/2026, de maandplanning (de Excel of een andere doorgevoerde ruil) toont dat zelf al zo.',
+      'Chauffeur A, dienstruil (approved → cancelled). Planning teruggedraaid: dienst 12 op 08/07/2026: 1 rij(en) teruggedraaid.',
+    ]);
   });
 });
