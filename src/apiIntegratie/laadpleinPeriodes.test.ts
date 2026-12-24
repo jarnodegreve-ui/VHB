@@ -209,9 +209,14 @@ describe('laadplein: de gevraagde periode', () => {
 
   it('elke rol behalve de beheerder wordt geweigerd, ook langs het oude adres van het verbruik', async () => {
     mem.users.push({ id: '5', name: 'Proef', email: 'tech@vhb.be', role: 'technieker', isActive: true });
+    // Zonder goedgekeurd toestel zou de server de technieker al om het toestel weigeren.
+    mem.devices.push({ ...mem.devices[0], userId: '5' });
     for (const adres of ['verbruik', 'maandverbruik', 'maand', 'historiek', 'sessies', 'dag?dag=2026-06-01', 'export', 'dashboard']) {
       expect((await api('GET', `/api/ocpi/${adres}`)).status, adres).toBe(401);
-      for (const token of ['tok-planner', 'tok-tech', 'tok-a']) expect((await api('GET', `/api/ocpi/${adres}`, { token })).status, `${adres} ${token}`).toBe(403);
+      for (const token of ['tok-planner', 'tok-tech', 'tok-a']) {
+        const res = await api('GET', `/api/ocpi/${adres}`, { token });
+        expect({ status: res.status, json: res.json }, `${adres} ${token}`).toEqual({ status: 403, json: { error: 'Onvoldoende rechten.' } });
+      }
     }
   });
 
@@ -307,7 +312,8 @@ describe('laadplein: de periode waarmee vergeleken wordt', () => {
 describe('laadplein: de cijfers van de eigen periode en die ervoor', () => {
   // Mei: drie laadbeurten op twee dagen en één mislukte. April: één laadbeurt en
   // twee mislukte. Zo verschilt elk cijfer van de ene maand van dat van de andere.
-  // Een laadbeurt die de leverancier ongeldig verklaarde, telt nergens mee.
+  // Een laadbeurt die de leverancier ongeldig verklaarde, staat wel in de lijst van
+  // de laadbeurten, maar telt in geen enkel cijfer mee.
   beforeEach(() => {
     mem.loonRijen.ocpi_sessions = [
       mislukt('2026-04-10T10:00:00+00:00'), mislukt('2026-04-11T10:00:00+00:00'), beurt('2026-04-30T21:30:00+00:00', 7),
