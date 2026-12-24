@@ -50,7 +50,9 @@ const BEVESTIGD = 'Dienstwissel bevestigd';
 const BEKEKEN = 'Dienstruil bekeken';
 
 let spionnen: Array<{ mockRestore: () => void }> = [];
-/** Wat de aanmelding bij elk verzoek zelf leest en schrijft. */
+/** Wat de aanmelding zelf kan lezen en schrijven. `getUsersData` staat er niet bij: `userCache.ts`
+ *  houdt die functie van bij het laden vast, dus haar lezing van de accounts komt hier niet langs.
+ *  Haalt de aanmelding ze ooit rechtstreeks uit de opslag, dan staat die lezing hier als extra stap. */
 const VAN_DE_AANMELDING = ['getAppSetting', 'getDevice', 'listRevokedSessionIds', 'noteerAanwezigheid', 'koppelAuthId'];
 /** Noteert al het andere wat uit de opslag gelezen of ernaar geschreven wordt, met wat het
  *  meekreeg. `faalt` laat er één mislukken. */
@@ -153,7 +155,8 @@ describe('gezien: de nieuwe rijder bevestigt een doorgevoerde wissel', () => {
     expect(mem.swaps[0].targetSeenAt).toBe(KLOK_ISO);
   });
 
-  it('leest alle ruilen één keer, bewaart dan het tijdstip en schrijft daarna de regel', async () => {
+  it('leest alle ruilen één keer, bewaart dan het tijdstip en schrijft daarna de regel, zonder iets in het logboek van de server', async () => {
+    const logboek = volgLogboek();
     const verloop = await volgOpslag();
     expect(await doe('gezien', 'r-1')).toEqual([200, '{"success":true}']);
     expect(verloop).toEqual([
@@ -161,6 +164,7 @@ describe('gezien: de nieuwe rijder bevestigt een doorgevoerde wissel', () => {
       ['markSwapTargetSeen', 'r-1', KLOK_ISO],
       ['logActivity', 'swaps', BEVESTIGD, 'Chauffeur B bevestigde de overgenomen dienst 12 op 2026-07-01.', { type: 'swap', id: 'r-1' }],
     ]);
+    expect(logboek()).toEqual([]);
   });
 });
 
@@ -226,8 +230,9 @@ describe('bekeken: de aangezochte collega kreeg een open aanvraag in beeld', () 
     expect(mem.activity).toEqual([]);
   });
 
-  it('leest de eigen ruilen, dan het logboek van deze ruil, en schrijft daarna de regel', async () => {
+  it('leest de eigen ruilen, dan het logboek van deze ruil, en schrijft daarna de regel, zonder iets in het logboek van de server', async () => {
     mem.swaps = [ruil({ status: 'pending' })];
+    const logboek = volgLogboek();
     const verloop = await volgOpslag();
     expect(await doe('bekeken', 'r-1')).toEqual([200, '{"success":true,"nieuw":true}']);
     expect(verloop).toEqual([
@@ -235,6 +240,7 @@ describe('bekeken: de aangezochte collega kreeg een open aanvraag in beeld', () 
       ['getSwapVerloopRegels', ['r-1']],
       ['logActivity', 'swaps', BEKEKEN, 'Chauffeur B bekeek de aanvraag voor dienst 12 op 01/07/2026.', { type: 'swap', id: 'r-1' }],
     ]);
+    expect(logboek()).toEqual([]);
   });
 });
 
@@ -282,14 +288,26 @@ describe.each(['gezien', 'bekeken'] as const)('%s: wie het mag, en wat er bij ee
     expect(mem.activity).toEqual([logregel(regel, `Chauffeur B ${tekst}`)]);
   });
 
-  it('elk antwoord draagt dezelfde kopregels als een antwoord zonder geldige aanmelding', async () => {
+  it('elke soort antwoord heeft dezelfde namen in de kopregels als een antwoord zonder geldige aanmelding', async () => {
+    mem.swaps = [ruil({ status: stand }), ruil({ id: 'r-2', status: 'rejected' })];
     const kopregels = async (id: string, token: string) => {
       const res = await stuur(actie, id, token);
       await res.text();
-      return [...res.headers.keys()];
+      return [res.status, [...res.headers.keys()]];
     };
-    const gewoon = await kopregels('r-1', 'onbekend');
-    for (const [id, token] of [['r-1', 'tok-a'], ['r-9', 'tok-b'], ['r-1', 'tok-b'], ['r-1', 'tok-b']]) expect(await kopregels(id, token), `${id}, ${token}`).toEqual(gewoon);
+    const [geweigerd, gewoon] = await kopregels('r-1', 'onbekend');
+    expect(geweigerd).toBe(401);
+    for (const [id, token, status] of [['r-1', 'tok-a', 403], ['r-9', 'tok-b', actie === 'gezien' ? 404 : 403], ['r-2', 'tok-b', 409], ['r-1', 'tok-b', 200], ['r-1', 'tok-b', 200]] as const) {
+      expect(await kopregels(id, token), `${id}, ${token}`).toEqual([status, gewoon]);
+    }
+    volgLogboek();
+    await volgOpslag({ functie: 'getSwapsData', met: new Error('verbinding weg') });
+    expect(await kopregels('r-1', 'tok-b')).toEqual([500, gewoon]);
+  });
+
+  it('telt niet mee voor de limiet op nieuwe aanvragen, die vijftien per uur toelaat', async () => {
+    const antwoorden = await Promise.all(Array.from({ length: 16 }, () => doe(actie, 'r-1')));
+    expect(antwoorden.map(([status]) => status)).toEqual(Array(16).fill(200));
   });
 
   it('nummers mogen ook als getal bewaard zijn', async () => {
@@ -313,6 +331,7 @@ describe.each(['gezien', 'bekeken'] as const)('%s: wie het mag, en wat er bij ee
   it('een ruil zonder collega is van niemand', async () => {
     mem.swaps = [ruil({ status: stand, targetDriverId: undefined })];
     for (const token of ['tok-a', 'tok-b', 'tok-planner']) expect(await doe(actie, 'r-1', token), token).toEqual([403, FOUT[`${actie}403`]]);
+    expect([mem.swaps, mem.activity]).toEqual([[ruil({ status: stand, targetDriverId: undefined })], []]);
   });
 
   it('zonder geldige aanmelding: 401, en er wordt niets gelezen', async () => {
@@ -336,7 +355,7 @@ describe.each(['gezien', 'bekeken'] as const)('%s: wie het mag, en wat er bij ee
     expect(mem.activity.map((a: any) => a.entityId)).toEqual(['r-3']);
   });
 
-  it('raakt de regel niet bewaard, dan is het antwoord toch goed: de opslag geeft die fout niet door', async () => {
+  it('raakt de regel niet bewaard en geeft de opslag die fout niet door, zoals nu, dan is het antwoord toch goed', async () => {
     const laag = (await import('../../api/_lib/storage.js')) as any;
     const zwijgt = vi.spyOn(laag, 'logActivity').mockResolvedValue(undefined);
     spionnen.push(zwijgt);
