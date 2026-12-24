@@ -1741,3 +1741,112 @@ test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
     }
   });
 });
+
+// ── Ronde 17O: de kaart waarmee je in stap 2 van een ruilaanvraag een collega
+//    kiest. Wat een nieuwe keuze wist of bewaart, ligt vast in
+//    src/views/SwapRequestsView.test.tsx; hier wat een echte browser toevoegt,
+//    ook in Safari's engine: hoe een gekozen kaart eruitziet, kiezen met het
+//    toetsenbord, en wat er naar de server vertrekt. ──
+test.describe('Dienstruil aanvragen: de kaart van een collega in stap 2', () => {
+  test('terug uit stap 3 is de gekozen kaart te herkennen; na een overname is een andere collega weer een gewone ruil, en pas stap 3 verstuurt', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const collega = (id: string, name: string) => ({ id, name, role: 'chauffeur', employeeId: `VHB-0000${id}`, email: `${id}@vhb.be`, isActive: true });
+    const [ANNA, BERT, CARL] = [collega('82', 'Anna Baert'), collega('83', 'Bert Claeys'), collega('84', 'Carl Dhondt')];
+    const [dienstdag, later] = [dagInMaand(1, 10), dagInMaand(1, 17)];
+    const { extra, verstuurd } = urenServer({
+      users: [CHAUFFEUR, CARL, BERT, ANNA],
+      planning: [{ id: 'p1', date: dienstdag, startTime: '08:00', endTime: '16:00', line: '2101', busNumber: '', loopnr: '', driverId: CHAUFFEUR.id }],
+      availability: { days: [
+        {
+          date: dienstdag, working: [CHAUFFEUR.id, BERT.id], leave: [CARL.id], free: [ANNA.id],
+          lines: { [CHAUFFEUR.id]: '2101', [BERT.id]: '2303' }, takeover: { [ANNA.id]: 'bv' }, reden: { [CARL.id]: 'Verlof' },
+        },
+        // Een week later is iedereen vrij: dezelfde tegenprestatie bij elke collega.
+        { date: later, working: [], leave: [], free: [ANNA.id, BERT.id, CARL.id], lines: {} },
+      ] },
+    });
+    // Zonder overgangen staan de kleuren in het volgende beeld meteen goed.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await seed(page, { user: CHAUFFEUR, extra });
+    await page.goto('/dienstruil');
+    await page.getByRole('button', { name: 'Dienstruil aanvragen' }).click();
+    const wizard = page.getByRole('dialog');
+    const knop = (naam: string | RegExp) => wizard.getByRole('button', { name: naam, exact: true });
+    const stap = (nummer: number) => expect(wizard.getByText(`Stap ${nummer} van 3`)).toBeVisible();
+    const terug = async (naar = 2) => { await knop('Vorige stap').click(); await stap(naar); };
+    /** Vlak, rand en ronding van een keuzekaart, zoals de browser ze tekent zonder de muis erboven. */
+    const uiterlijk = async (kaart: Locator) => {
+      await page.mouse.move(0, 0);
+      return kaart.evaluate(async (el) => {
+        await new Promise((klaar) => requestAnimationFrame(() => requestAnimationFrame(klaar)));
+        const { backgroundColor, borderTopColor, borderTopLeftRadius } = getComputedStyle(el);
+        return [backgroundColor, borderTopColor, borderTopLeftRadius];
+      });
+    };
+    const eigenDienst = knop(/Dienst 2101/);
+    const [vlak, rand, ronding] = await uiterlijk(eigenDienst);
+    await eigenDienst.click();
+    await stap(2);
+
+    // De naam van de knop is precies wat er op de kaart staat.
+    const kaarten = [knop('Anna Baert BV'), knop('Bert Claeys Dienst 2303'), knop('Carl Dhondt Verlof')];
+    const [anna, bert, carl] = kaarten;
+    /** Niet gekozen ziet een collega eruit als een dienst in stap 1 die niet gekozen is; gekozen is het vlak anders én de rand. */
+    const isGekozen = (verwacht: boolean[]) => expect.poll(async () => {
+      const alle = await Promise.all(kaarten.map(uiterlijk));
+      return alle.map(([v, r, hoek]) => [v !== vlak, r !== rand, hoek === ronding]);
+    }).toEqual(verwacht.map((ja) => [ja, ja, true]));
+    await isGekozen([false, false, false]);
+
+    // Enter kiest, zoals een tik. Een gekozen dienst in stap 1 ziet eruit als een gekozen collega;
+    // kies je die dienst opnieuw, dan is er geen collega meer gekozen.
+    await anna.press('Enter');
+    await stap(3);
+    await terug();
+    await isGekozen([true, false, false]);
+    const alsGekozen = await uiterlijk(anna);
+    await terug(1);
+    await expect.poll(() => uiterlijk(eigenDienst)).toEqual(alsGekozen);
+    await eigenDienst.click();
+    await stap(2);
+    await isGekozen([false, false, false]);
+
+    const overnemen = knop(/^Zonder tegenprestatie/);
+    await anna.click();
+    await stap(3);
+    await overnemen.click();
+    await expect(knop('Vraag om over te nemen')).toBeEnabled();
+    await terug();
+    // Ook spatie kiest. Bert rijdt zelf: na de overname van Anna is het weer een gewone ruil.
+    await bert.press('Space');
+    await stap(3);
+    await expect(overnemen).toBeDisabled();
+    const versturen = knop('Ruilverzoek versturen');
+    await expect(versturen).toBeDisabled();
+    // Tot het laden begint, staat hier heel even nog de lijst van de vorige collega. Alleen in die van Bert staat zijn dienst.
+    const dienstVanBert = knop(/Dienst 2303$/);
+    await expect(dienstVanBert).toBeVisible();
+    // Ook in stap 3 ziet een gekozen kaart er zo uit.
+    await dienstVanBert.click();
+    await expect.poll(() => uiterlijk(dienstVanBert)).toEqual(alsGekozen);
+    const vrijeDag = knop(/Vrije dag van de collega$/);
+    await vrijeDag.click();
+    await expect(versturen).toBeEnabled();
+    await terug();
+    await isGekozen([false, true, false]);
+
+    await carl.click();
+    await stap(3);
+    await expect(dienstVanBert).toBeHidden();
+    await expect(vrijeDag).toBeVisible();
+    await expect(versturen).toBeDisabled();
+    expect(verstuurd, 'een collega kiezen verstuurt niets').toEqual([]);
+    await vrijeDag.click();
+    await versturen.click();
+    await expect(wizard).toBeHidden();
+    expect(verstuurd.map((lijst) => lijst.length)).toEqual([1]);
+    expect(verstuurd[0][0]).toMatchObject({ shiftId: 'p1', requesterId: CHAUFFEUR.id, targetDriverId: CARL.id, status: 'pending', swapType: 'ruil', returnDate: later, returnCode: 'vrij' });
+    expect(pageErrors, `page errors:\n${pageErrors.join('\n')}`).toEqual([]);
+  });
+});
