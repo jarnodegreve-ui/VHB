@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // De dagen, maanden en periodes van het laadplein, gemeten aan de adressen zelf:
 // op welke dag een laadbeurt telt, welke periode een vraag oplevert, met welke
-// periode vergeleken wordt, en wat er in de Excel en de bestandsnaam staat.
+// periode vergeleken wordt, welke cijfers bij elk van de twee horen, en wat er in
+// de Excel en de bestandsnaam staat.
 //
 // De nagebootste database geeft altijd alle kolommen terug. Of een adres bij de
 // echte database de juiste kolommen opvraagt, toont deze test dus niet.
@@ -13,6 +14,7 @@ const LADER = { uid: PUNT, evse_id: '12.A', physical_reference: 'mal.1.1', statu
 const beurt = (start: string | null, kwh: number) => ({
   id: `beurt ${start} ${kwh}`, evse_uid: PUNT, start_date_time: start, end_date_time: null, kwh, status: 'COMPLETED',
 });
+const mislukt = (start: string) => ({ ...beurt(start, 0), klasse: 'LOW_POWER' });
 const kwartier = (ts: string, kw: number) => ({ ts, total_power_kw: kw, charging: 1 });
 const dagpiek = (dag: string, kw: number) => ({ dag, piek_kw: kw, piek_ts: `${dag}T12:00:00+00:00`, charging: 2 });
 
@@ -31,6 +33,8 @@ const excel = async (pad: string) => {
   const blad = (naam: string) => XLSX.utils.sheet_to_json<any[]>(boek.Sheets[naam], { header: 1, raw: true });
   return { bestand: res.headers.get('content-disposition'), blad };
 };
+/** De rijen van een blad, met de koppen als naam: { Dag: '2026-05-01', kWh: 10 }. */
+const metKop = ([kop, ...rijen]: any[][]) => rijen.map((rij) => Object.fromEntries(kop.map((naam, i) => [naam, rij[i]])));
 /** Wat er bovenaan de export staat: het eigen label, de periode en het label van de vergelijking. */
 const labels = async (vraag: string) => {
   const { bestand, blad } = await excel(`export${vraag}`);
@@ -40,21 +44,24 @@ const labels = async (vraag: string) => {
 
 let spionnen: Array<{ mockRestore: () => void }> = [];
 let meldingen: unknown[][] = [];
-/** Noteert de grenzen van elke lezing. Aan het antwoord is niet te zien hoe ruim
- *  er gelezen wordt, want het adres zoekt daarna zelf uit wat op welke dag valt. */
+/** Noteert uit welke tabellen er gelezen wordt, en met welke grenzen. Aan het
+ *  antwoord is niet te zien hoe ruim er gelezen wordt, want het adres zoekt
+ *  daarna zelf uit wat op welke dag valt. */
 const volgLezingen = async () => {
   const db = (await import('../../api/_lib/db.js')).db as any;
   const gewoon = db.from;
-  const lezingen: string[] = [];
+  const tabellen: string[] = [];
+  const grenzen: string[] = [];
   spionnen.push(vi.spyOn(db, 'from').mockImplementation((tabel: any) => {
+    tabellen.push(tabel);
     const vraag = gewoon(tabel);
     for (const grens of ['gte', 'lte', 'lt']) {
       const zoek = vraag[grens];
-      vraag[grens] = (kolom: string, waarde: string) => { lezingen.push(`${tabel}.${kolom} ${grens} ${waarde}`); return zoek(kolom, waarde); };
+      vraag[grens] = (kolom: string, waarde: string) => { grenzen.push(`${tabel}.${kolom} ${grens} ${waarde}`); return zoek(kolom, waarde); };
     }
     return vraag;
   }));
-  return lezingen;
+  return { tabellen, grenzen };
 };
 
 beforeEach(() => {
@@ -66,7 +73,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const s of spionnen) s.mockRestore();
-  // Een mislukte lezing van de pieken geeft een gewoon antwoord zonder pieken, met alleen een melding in het logboek.
+  // Mislukt het lezen van de pieken, dan komt er een gewoon antwoord zonder pieken en
+  // zegt alleen het logboek het. Bij de metingen voor de historiek zwijgt ook dat.
   expect(meldingen).toEqual([]);
 });
 
@@ -96,6 +104,7 @@ describe('laadplein: op welke dag een laadbeurt telt', () => {
   it('de eerste dag met een laadbeurt is de Brusselse, niet die in UTC', async () => {
     mem.loonRijen.ocpi_sessions = [beurt(null, 1), beurt('2026-02-28T23:30:00+00:00', 1), beurt('2026-05-05T10:00:00+00:00', 1)];
     expect(await haal('verbruik')).toMatchObject({ eersteDag: '2026-03-01', eersteMaand: '2026-03' });
+    expect(await haal('maand')).toMatchObject({ eersteDag: '2026-03-01' });
   });
 
   it('een leeg of onleesbaar tijdstip telt op geen enkele dag', async () => {
@@ -178,45 +187,47 @@ describe('laadplein: de gevraagde periode', () => {
     ['een maand zonder voorloopnul', '?maand=2026-8', MAAND],
     ['een dag als maand', '?maand=2026-08-01', MAAND],
     ['tekst voor de maand', '?maand=a2026-08', MAAND],
+    ['een jaar van twee cijfers', '?maand=26-08', MAAND],
+    ['een jaar van vijf cijfers', '?maand=12026-08', MAAND],
   ])('weigert %s, zonder iets te lezen', async (_naam, vraag, error) => {
-    const lezingen = await volgLezingen();
+    const { tabellen } = await volgLezingen();
     for (const adres of ['verbruik', 'maandverbruik', 'maand', 'sessies', 'export']) {
       const res = await api('GET', `/api/ocpi/${adres}${vraag}`, { token: 'tok-admin' });
       expect({ status: res.status, json: res.json }, adres).toEqual({ status: 400, json: { error } });
     }
-    expect(lezingen).toEqual([]);
+    expect(tabellen).toEqual([]);
   });
 
   it.each(['', '?dag=', '?dag=%20', '?dag=2026-02-31', '?dag=2026-02-29', '?dag=2026-8-1', '?dag=2026-08', '?dag=vandaag', '?dag=2026-08-01&dag=2026-08-02'])(
     'weigert de dag bij "%s", zonder iets te lezen', async (vraag) => {
-      const lezingen = await volgLezingen();
+      const { tabellen } = await volgLezingen();
       const res = await api('GET', `/api/ocpi/dag${vraag}`, { token: 'tok-admin' });
       expect({ status: res.status, json: res.json }).toEqual({ status: 400, json: { error: 'Ongeldige dag (verwacht dag=YYYY-MM-DD).' } });
-      expect(lezingen).toEqual([]);
+      expect(tabellen).toEqual([]);
     },
   );
 
-  it('het verbruik is alleen voor de beheerder, ook langs het oude adres', async () => {
-    for (const adres of ['verbruik', 'maandverbruik']) {
+  it('elke rol behalve de beheerder wordt geweigerd, ook langs het oude adres van het verbruik', async () => {
+    mem.users.push({ id: '5', name: 'Proef', email: 'tech@vhb.be', role: 'technieker', isActive: true });
+    for (const adres of ['verbruik', 'maandverbruik', 'maand', 'historiek', 'sessies', 'dag?dag=2026-06-01', 'export', 'dashboard']) {
       expect((await api('GET', `/api/ocpi/${adres}`)).status, adres).toBe(401);
-      expect((await api('GET', `/api/ocpi/${adres}`, { token: 'tok-planner' })).status, adres).toBe(403);
-      expect((await api('GET', `/api/ocpi/${adres}`, { token: 'tok-a' })).status, adres).toBe(403);
+      for (const token of ['tok-planner', 'tok-tech', 'tok-a']) expect((await api('GET', `/api/ocpi/${adres}`, { token })).status, `${adres} ${token}`).toBe(403);
     }
   });
 
   it('leest een dag ruimer aan beide kanten, zodat het tijdsverschil met UTC niets laat vallen', async () => {
-    const lezingen = await volgLezingen();
+    const { grenzen } = await volgLezingen();
     const venster = (kolom: string, van: string, tot: string) => [`${kolom} gte ${van}T00:00:00.000Z`, `${kolom} lt ${tot}T00:00:00.000Z`];
     const pieken = (van: string, tot: string) => [`ocpi_dagpieken.dag gte ${van}`, `ocpi_dagpieken.dag lte ${tot}`];
     const beurten = 'ocpi_sessions.start_date_time';
     const metingen = 'ocpi_power_snapshots.ts';
 
     await haal('verbruik?van=2026-12-31&tot=2026-12-31');
-    expect(lezingen.splice(0)).toEqual(venster(beurten, '2026-12-30', '2027-01-02'));
+    expect(grenzen.splice(0)).toEqual(venster(beurten, '2026-12-30', '2027-01-02'));
     await haal('sessies?maand=2028-02');
-    expect(lezingen.splice(0)).toEqual(venster(beurten, '2028-01-31', '2028-03-02'));
+    expect(grenzen.splice(0)).toEqual(venster(beurten, '2028-01-31', '2028-03-02'));
     await haal('dag?dag=2026-03-29');
-    expect(lezingen.splice(0)).toEqual([
+    expect(grenzen.splice(0)).toEqual([
       ...venster(metingen, '2026-03-28', '2026-03-31'), ...venster(beurten, '2026-03-28', '2026-03-31'),
       ...pieken('2026-03-29', '2026-03-29'), ...venster(metingen, '2026-03-28', '2026-03-31'),
     ]);
@@ -225,9 +236,9 @@ describe('laadplein: de gevraagde periode', () => {
       ...venster(beurten, '2026-01-31', '2026-03-02'), ...pieken('2026-02-01', '2026-02-28'), ...venster(metingen, '2026-01-31', '2026-03-02'),
     ];
     await haal('maand?maand=2026-03');
-    expect(lezingen.splice(0)).toEqual(maartEnFebruari);
+    expect(grenzen.splice(0)).toEqual(maartEnFebruari);
     await excel('export?maand=2026-03');
-    expect(lezingen.splice(0)).toEqual(maartEnFebruari);
+    expect(grenzen.splice(0)).toEqual(maartEnFebruari);
   });
 });
 
@@ -293,6 +304,53 @@ describe('laadplein: de periode waarmee vergeleken wordt', () => {
   });
 });
 
+describe('laadplein: de cijfers van de eigen periode en die ervoor', () => {
+  // Mei: drie laadbeurten op twee dagen en één mislukte. April: één laadbeurt en
+  // twee mislukte. Zo verschilt elk cijfer van de ene maand van dat van de andere.
+  // Een laadbeurt die de leverancier ongeldig verklaarde, telt nergens mee.
+  beforeEach(() => {
+    mem.loonRijen.ocpi_sessions = [
+      mislukt('2026-04-10T10:00:00+00:00'), mislukt('2026-04-11T10:00:00+00:00'), beurt('2026-04-30T21:30:00+00:00', 7),
+      beurt('2026-04-30T22:30:00+00:00', 10), { ...beurt('2026-05-05T10:00:00+00:00', 500), status: 'INVALID' }, mislukt('2026-05-12T10:00:00+00:00'),
+      beurt('2026-05-31T10:00:00+00:00', 20), beurt('2026-05-31T11:00:00+00:00', 30),
+    ];
+    mem.loonRijen.ocpi_dagpieken = [dagpiek('2026-04-30', 50), dagpiek('2026-05-31', 80)];
+  });
+
+  it('in het antwoord', async () => {
+    const { eersteDag, totalen, vorige, punten, klassen } = await haal('maand?maand=2026-05');
+    expect(eersteDag).toBe('2026-04-10');
+    expect(totalen).toMatchObject({ kwh: 60, laadbeurten: 3, mislukt: 1, laaddagen: 2, gemPerLaaddag: 30, piekKw: 80 });
+    expect(vorige).toEqual({ van: '2026-04-01', tot: '2026-04-30', maand: '2026-04', kwh: 7, laadbeurten: 1, mislukt: 2, laaddagen: 1, gemPerLaaddag: 7, piekKw: 50 });
+    expect(punten).toMatchObject([{ evseId: '12.A', kwh: 60, laadbeurten: 3, mislukt: 1, kwhVorige: 7 }]);
+    expect(klassen).toEqual({ LOW_POWER: 1 });
+
+    expect(await haal('verbruik?maand=2026-05')).toMatchObject({ huidigeMaand: '2026-06', totaalKwh: 60, totaalSessies: 4 });
+    expect((await haal('sessies?maand=2026-05')).sessies.map((s: any) => [s.dag, s.kwh])).toEqual([['2026-05-31', 30], ['2026-05-31', 20], ['2026-05-12', 0], ['2026-05-05', 500], ['2026-05-01', 10]]);
+    // Op 15 juni wordt vergeleken met 1 tot en met 15 mei.
+    expect((await haal('historiek')).vergelijkLopend).toMatchObject({ tot: '2026-05-15', kwh: 10 });
+  });
+
+  it('in de Excel, op elk blad', async () => {
+    const maand = await excel('export?maand=2026-05');
+    expect(Object.fromEntries(maand.blad('Overzicht').map((rij) => [rij[0], rij[1]]))).toMatchObject({
+      Verbruik: 60, Laadsessies: 3, 'Mislukte aankoppelingen': 1, Laaddagen: 2, 'Piekvermogen (kwartier)': 80,
+      'Verbruik vorige periode': 7, 'Laadsessies vorige periode': 1, 'Piek vorige periode': 50,
+    });
+    const dagen = metKop(maand.blad('Per dag'));
+    expect(dagen).toHaveLength(32); // 31 dagen en het totaal
+    expect([dagen[0], dagen[30], dagen[31]]).toMatchObject([{ Dag: '2026-05-01', Weekdag: 'vr', kWh: 10 }, { Dag: '2026-05-31', Weekdag: 'zo', kWh: 50, 'Piek kW': 80 }, { Dag: 'Totaal', kWh: 60 }]);
+    expect(metKop(maand.blad('Per laadpunt'))[0]).toMatchObject({ Laadpunt: '12.A', kWh: 60, Laadsessies: 3, Mislukt: 1 });
+    expect(metKop(maand.blad('Sessies')).map((r) => [r.Dag, r.kWh, r.Status])).toEqual([
+      ['2026-05-01', 10, 'geladen'], ['2026-05-05', 500, 'ongeldig'], ['2026-05-12', 0, 'mislukt'], ['2026-05-31', 20, 'geladen'], ['2026-05-31', 30, 'geladen'],
+    ]);
+
+    const historiek = await excel('historiek?format=xlsx');
+    expect(metKop(historiek.blad('Per maand').slice(2)).map((r) => [r.Maand, r.kWh, r.Laadsessies, r.Mislukt])).toEqual([['2026-04', 7, 1, 2], ['2026-05', 60, 3, 1], ['2026-06', 0, 0, 0], ['Totaal', 67, 4, 3]]);
+    expect(metKop(historiek.blad('Laadpunt per maand'))[0]).toMatchObject({ Laadpunt: '12.A', '2026-04': 7, '2026-05': 60, '2026-06': 0, 'Totaal kWh': 67 });
+  });
+});
+
 describe('laadplein: vandaag, op de klok van Brussel', () => {
   it.each([
     ['een seconde voor middernacht in de zomer', '2026-08-31T21:59:59Z', '2026-08-31', '2026-08-31'],
@@ -321,7 +379,7 @@ describe('laadplein: vandaag, op de klok van Brussel', () => {
 
   // De server draait in UTC, een ontwikkelcomputer in Brussel. De middag op de
   // klok van de server bewijst telkens dat de omschakeling echt gebeurd is.
-  describe('in elke tijdzone van de server', () => {
+  describe('in vier tijdzones voor de server', () => {
     const tz = process.env.TZ;
     afterEach(() => { process.env.TZ = tz; });
 

@@ -299,7 +299,11 @@ function loonFrom(tabel: string) {
     gte(col: string, val: any) { q._filters.push((r: any) => r[col] >= val); return q; },
     lte(col: string, val: any) { q._filters.push((r: any) => r[col] <= val); return q; },
     lt(col: string, val: any) { q._filters.push((r: any) => r[col] < val); return q; },
-    not(col: string, _op: 'is', _val: null) { q._filters.push((r: any) => r[col] !== null && r[col] !== undefined); return q; },
+    not(col: string, op: string, val: unknown) {
+      if (op !== 'is' || val !== null) throw new Error(`mock-db: not(${op}) is niet nagebootst`);
+      q._filters.push((r: any) => r[col] !== null && r[col] !== undefined);
+      return q;
+    },
     order(col: string, opts?: { ascending?: boolean }) { q._orders.push({ col, asc: opts?.ascending !== false }); return q; },
     range(van: number, tot: number) { q._range = [van, tot]; return q; },
     limit(n: number) { q._limit = n; return q; },
