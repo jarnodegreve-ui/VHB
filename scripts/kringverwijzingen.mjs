@@ -3,20 +3,10 @@ import ts from 'typescript';
 // Alleen deze gerichte verbindingen zijn al onderdeel van een kring.
 // Verwijder een uitzondering zodra de import of de weg terug verdwijnt.
 const BESTAAND = [
-  'api/_lib/dienstStorage.ts -> api/_lib/storage.ts',
-  'api/_lib/opslag/backups.ts -> api/_lib/opslag/diensten.ts',
   'api/_lib/opslag/backups.ts -> api/_lib/opslag/planning.ts',
   'api/_lib/opslag/backups.ts -> api/_lib/opslag/ruilen.ts',
-  'api/_lib/opslag/diensten.ts -> api/_lib/dienstStorage.ts',
   'api/_lib/opslag/planning.ts -> api/_lib/opslag/backups.ts',
-  'api/_lib/opslag/planningOpbouw.ts -> api/_lib/opslag/diensten.ts',
-  'api/_lib/opslag/planningOpbouw.ts -> api/_lib/opslag/planning.ts',
   'api/_lib/opslag/ruilen.ts -> api/_lib/opslag/planning.ts',
-  'api/_lib/storage.ts -> api/_lib/opslag/backups.ts',
-  'api/_lib/storage.ts -> api/_lib/opslag/diensten.ts',
-  'api/_lib/storage.ts -> api/_lib/opslag/planning.ts',
-  'api/_lib/storage.ts -> api/_lib/opslag/planningOpbouw.ts',
-  'api/_lib/storage.ts -> api/_lib/opslag/ruilen.ts',
 ];
 
 // Alleen statische imports en heruitvoer laden een module direct.
