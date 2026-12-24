@@ -9,7 +9,8 @@ import {
   toDatabasePlanningCode,
 } from '../api/_lib/helpers';
 import { toDatabaseDefect, toDatabaseDefectPatch, toDatabaseVehicle, toDatabaseVehicleExpiry, toDatabaseWerkprestatie } from '../api/_lib/techniekStorage';
-import { toDatabaseDagtypeCodePatch, toDatabaseSegment, toDatabaseSegmentImport } from '../api/_lib/dienstStorage';
+import { toDatabaseSegment, toDatabaseSegmentImport } from '../api/_lib/dienstStorage';
+import { toDatabaseDagtypeCodePatch } from '../api/_lib/storage';
 import { toDatabaseDagAfsluiting, toDatabaseDagPrestatieNieuw, toDatabaseDagPrestatiePatch, toDatabaseLoonCode, toDatabaseLoonMedewerker } from '../api/_lib/loonStorage';
 
 /**
