@@ -4,8 +4,9 @@ import type { Bevinding, Segment } from "../../shared/dienst.js";
 import type { ImportETWaarschuwing } from "../../shared/dienst/importET.js";
 
 /**
- * Opslag van de dienstopbouw (fase C): service_segment_imports,
- * service_segments en dagtype_codes. API-only via de service role.
+ * Opslag van de dienstopbouw (fase C): service_segment_imports en
+ * service_segments. API-only via de service role. De dagtypecodes staan in
+ * opslag/dagtypeCodes.ts.
  */
 const requireDb = () => {
   if (!db) throw new Error("Supabase is niet geconfigureerd. Stel SUPABASE_URL en SUPABASE_SERVICE_ROLE_KEY in als env vars.");
@@ -171,28 +172,4 @@ export const getSegments = async (importId: string, filter: { serviceNumber?: st
     return q.order("dagtype_code").order("service_number").order("volgorde").order("id").range(from, to);
   });
   return data.map(toSegment);
-};
-
-export type DagtypeCode = { code: string; omschrijving: string; periode: string | null; aantalPerJaar: number | null; portaalDagtype: string | null };
-
-export const toDagtypeCode = (r: any): DagtypeCode => ({
-  code: str(r.code),
-  omschrijving: str(r.omschrijving),
-  periode: strOfNull(r.periode),
-  aantalPerJaar: numOfNull(r.aantal_per_jaar),
-  portaalDagtype: strOfNull(r.portaal_dagtype),
-});
-
-export const toDatabaseDagtypeCodePatch = (b: { portaalDagtype: string | null }) => ({ portaal_dagtype: b.portaalDagtype, updated_at: new Date().toISOString() });
-
-export const getDagtypeCodes = async (): Promise<DagtypeCode[]> => {
-  const { data, error } = await requireDb().from("dagtype_codes").select("*").order("code");
-  if (error) throw error;
-  return (data ?? []).map(toDagtypeCode);
-};
-
-export const patchDagtypeCode = async (code: string, b: { portaalDagtype: string | null }): Promise<DagtypeCode | null> => {
-  const { data, error } = await requireDb().from("dagtype_codes").update(toDatabaseDagtypeCodePatch(b)).eq("code", code).select("*").maybeSingle();
-  if (error) throw error;
-  return data ? toDagtypeCode(data) : null;
 };

@@ -1,7 +1,7 @@
 import type express from "express";
 import { authenticate, requireRole } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
-import { logActivity } from "./storage.js";
+import { getDagtypeCodes, logActivity, patchDagtypeCode } from "./storage.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { laadXlsx } from "./matrixXlsx.js";
 import { dagtypeCodeBodySchema, segmentImportBodySchema } from "../../shared/schemas/dienst.js";
@@ -14,7 +14,7 @@ import type { Segment } from "../../shared/dienst.js";
 import { loonCodeSleutel } from "../../shared/loon.js";
 import { valideerRecord } from "./valideer.js";
 import {
-  DIENST_MIGRATIE, activeerImport, createImport, deleteImport, getActieveImport, getDagtypeCodes, getImport, getImports, getSegments, patchDagtypeCode,
+  DIENST_MIGRATIE, activeerImport, createImport, deleteImport, getActieveImport, getImport, getImports, getSegments,
 } from "./dienstStorage.js";
 import { getLoonCodes, upsertLoonCode } from "./loonStorage.js";
 

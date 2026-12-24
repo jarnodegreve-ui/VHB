@@ -144,6 +144,11 @@ export {
   type DagtypeKalenderRij,
 } from "./opslag/dagtypeKalender.js";
 export {
+  toDatabaseDagtypeCodePatch,
+  getDagtypeCodes,
+  patchDagtypeCode,
+} from "./opslag/dagtypeCodes.js";
+export {
   storeBackup,
   type RestorableCollections,
   checkBackupIntegrity,

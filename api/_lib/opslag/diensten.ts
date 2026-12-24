@@ -5,7 +5,7 @@ import { hoortBijVersie, oudsteVersie, versieVoorDatum } from "../../../shared/d
 import { kalenderUitDekking, variantenSchoon, type DagtypeKalender } from "../../../shared/dagtype.js";
 import { perDagVan } from "../../../shared/dagtypeKalender.js";
 import { getDagtypeKalender } from "./dagtypeKalender.js";
-import { getDagtypeCodes } from "../dienstStorage.js";
+import { getDagtypeCodes } from "./dagtypeCodes.js";
 import { verwijderInStukken } from "./activiteit.js";
 import { paginatedFetch, requireDb } from "./basis.js";
 import { isMissingColumnError } from "./fouten.js";
