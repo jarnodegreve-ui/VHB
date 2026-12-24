@@ -9,6 +9,8 @@ import { Badge, Button, Chip, IconButton, StatusBadge } from '../../components/p
 import { Card, CardHeader } from '../../components/Card';
 import { InfoTip } from '../../components/InfoTip';
 import { ActieMenu } from '../../components/ActieMenu';
+import { FoutDetail } from '../../components/systeemstatus/FoutDetail';
+import type { FoutGroep, FoutStatus } from '../../components/systeemstatus/foutGroep';
 import { BUILD_INFO, RELEASE, getServiceWorkerVersion } from '../../lib/appVersion';
 import { isoDate } from '../../lib/availability';
 import { formatDateTimeHuman, formatDatumDMJ, formatMomentDMJ, formatRelatief } from '../../lib/format';
@@ -59,24 +61,6 @@ const leesSchemaStatus = async (): Promise<SchemaStatus> => {
 
 // --- Fouten: gegroepeerd per oorzaak (GET /api/client-errors?groepeer=1) ---
 
-type FoutStatus = 'open' | 'opgelost' | 'genegeerd';
-type Breadcrumb = { t: string; soort: string; tekst: string };
-type FoutGroep = {
-  fingerprint: string;
-  /** Korte code die de gebruiker op het foutscherm ziet ("Referentie A7F3C1"). */
-  referentie?: string;
-  message: string;
-  source: string;
-  topFrame: string | null;
-  aantal: number;
-  eerste: string;
-  laatste: string;
-  releases: string[];
-  gebruikers: number;
-  status: FoutStatus;
-  regressie: boolean;
-  laatsteVoorval: { createdAt: string; stack?: string; breadcrumbs?: Breadcrumb[]; url?: string; view?: string; role?: string; release?: string; userAgent?: string; online?: boolean; userId?: string };
-};
 type FoutenAntwoord = { groepen: FoutGroep[]; statusBeschikbaar: boolean };
 type PlatteFout = { id: string | number; createdAt: string; message: string; source?: string; url?: string; userId?: string };
 
@@ -93,46 +77,6 @@ const BRON_LABEL: Record<string, string> = {
  *  wint van de opgeslagen status en blijft een gekleurde chip. */
 function FoutgroepBadge({ groep }: { groep: FoutGroep }) {
   return <StatusBadge status={groep.regressie ? 'regressie' : groep.status} map={FOUTGROEP_STATUS} stil />;
-}
-
-/** Uitklapvak onder een groep: stack + broodkruimels + context van het laatste voorval. */
-function FoutDetail({ groep }: { groep: FoutGroep }) {
-  const v = groep.laatsteVoorval;
-  const meta = [
-    v.view && `scherm ${v.view}`,
-    v.role && `rol ${v.role}`,
-    v.release && `release ${v.release}`,
-    typeof v.online === 'boolean' && (v.online ? 'online' : 'offline'),
-    v.url && v.url,
-    v.userId && `gebruiker ${v.userId}`,
-  ].filter(Boolean).join(' · ');
-  const kruimels = Array.isArray(v.breadcrumbs) ? v.breadcrumbs : [];
-  return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div className="min-w-0">
-        <p className="text-micro mb-1.5">Laatste voorval · {formatDateTimeHuman(v.createdAt)}</p>
-        {meta && <p className="mb-2 break-words font-mono text-xs text-slate-500">{meta}</p>}
-        {v.userAgent && <p className="mb-2 break-words font-mono text-xs text-slate-500">{v.userAgent}</p>}
-        <pre className="max-h-48 overflow-auto rounded-xl bg-ink p-3 font-mono text-xs leading-5 text-white/75">{v.stack || 'Geen stack meegestuurd.'}</pre>
-      </div>
-      <div className="min-w-0">
-        <p className="text-micro mb-1.5">Broodkruimels (laatste 10)</p>
-        {kruimels.length === 0 ? (
-          <p className="text-sm text-slate-500">Geen broodkruimels bij dit voorval.</p>
-        ) : (
-          <ol className="divide-y divide-hairline rounded-xl ring-1 ring-hairline">
-            {kruimels.map((k, i) => (
-              <li key={`${k.t}-${i}`} className="flex items-baseline gap-2.5 px-3 py-1.5 text-xs">
-                <span className="shrink-0 font-mono text-xs tabular-nums text-slate-500">{k.t?.slice(11, 19)}</span>
-                <Chip tone={k.soort === 'fout-toast' ? 'red' : 'slate'} mono={false}>{k.soort}</Chip>
-                <span className="min-w-0 flex-1 break-words text-slate-700">{k.tekst}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
-    </div>
-  );
 }
 
 // --- Laadtijd bij gebruikers (ronde 3, 19-09) ---
