@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AANDRIJVINGEN, DEFECT_OMSCHRIJVING_MAX, DEFECT_STATUSSEN, DEFECT_STATUS_LABEL, VOERTUIG_CATEGORIEEN, VOERTUIG_STATUSSEN, VOERTUIG_STATUS_LABEL,
-  VOERTUIG_TYPES, VOERTUIG_VERVAL_SOORTEN, WERKCODES, WERKTYPES, WERK_OMSCHRIJVING_MAX, voertuigNaam,
+  AANDRIJVINGEN, AANDRIJVING_LABEL, DEFECT_OMSCHRIJVING_MAX, DEFECT_STATUSSEN, DEFECT_STATUS_LABEL, VOERTUIG_CATEGORIEEN, VOERTUIG_CATEGORIE_LABEL,
+  VOERTUIG_CATEGORIE_MEERVOUD, VOERTUIG_STATUSSEN, VOERTUIG_STATUS_LABEL, VOERTUIG_TYPES, VOERTUIG_TYPE_LABEL, VOERTUIG_VERVAL_LABEL, VOERTUIG_VERVAL_SOORTEN,
+  WERKCODES, WERKCODE_LABEL, WERKTYPES, WERKTYPE_LABEL, WERK_OMSCHRIJVING_MAX, voertuigNaam,
 } from './techniek';
 import { valideer } from './schemas/basis';
 import { defectMeldingBodySchema, defectPatchSchema, vehicleBodySchema, vehicleExpiryBodySchema, werkprestatieBodySchema } from './schemas/techniek';
@@ -40,6 +41,14 @@ describe('een voertuig', () => {
     expect(waarde(vehicleBodySchema, { ...BUS, busnr: ' 900 001 ' })).toEqual({ busnr: '900 001', type: 'lijnbus', categorie: 'bus', status: 'actief' });
   });
 
+  it('spaties rondom een tekst vallen weg', () => {
+    const tekst = { nummerplaat: '9-TST-001', chassisnr: 'TEST0001', merk: 'Merk T', opmerking: 'Reserve' };
+    const metSpaties = Object.fromEntries(Object.entries(tekst).map(([veld, w]) => [veld, ` ${w} `]));
+    expect(waarde(vehicleBodySchema, { ...BUS, ...metSpaties })).toMatchObject(tekst);
+    expect(waarde(defectPatchSchema, { uitgevoerdWerk: ' Lamp vervangen ', opmerking: ' Stuk besteld ' })).toEqual({ uitgevoerdWerk: 'Lamp vervangen', opmerking: 'Stuk besteld' });
+    expect(waarde(vehicleExpiryBodySchema, { soort: 'keuring', opmerking: ' Nog plannen ' })).toEqual({ soort: 'keuring', opmerking: 'Nog plannen' });
+  });
+
   it('een leeg veld maakt de tekst en de datum leeg, en laat een getal weg', () => {
     expect(waarde(vehicleBodySchema, { ...BUS, kortNr: null, nummerplaat: '', chassisnr: '', merk: '', aandrijving: '', inDienst: '', uitDienst: null, zitplaatsen: null, opmerking: '' })).toEqual({
       ...BUS, categorie: 'bus', status: 'actief', kortNr: undefined, nummerplaat: null, chassisnr: null, merk: null, aandrijving: undefined, inDienst: null, uitDienst: null, zitplaatsen: undefined, opmerking: null,
@@ -52,7 +61,7 @@ describe('een voertuig', () => {
     [{ kortNr: '26' }, { kortNr: 'Vul een getal in' }], [{ kortNr: 2.5 }, { kortNr: 'Geheel getal' }], [{ zitplaatsen: 40.5 }, { zitplaatsen: 'Geheel getal' }],
     [{ nummerplaat: lang(21) }, { nummerplaat: 'Hooguit 20 tekens' }], [{ chassisnr: lang(41) }, { chassisnr: 'Hooguit 40 tekens' }], [{ merk: lang(61) }, { merk: 'Hooguit 60 tekens' }], [{ opmerking: lang(301) }, { opmerking: 'Hooguit 300 tekens' }],
     [{ inDienst: '2026-02-30' }, { inDienst: 'Ongeldige datum' }], [{ uitDienst: '1/2/2026' }, { uitDienst: 'Ongeldige datum' }],
-  ])('%j', (anders, verwacht) => {
+  ])('%j geeft %j', (anders, verwacht) => {
     expect(fouten(vehicleBodySchema, { ...BUS, ...anders })).toEqual(verwacht);
   });
 
@@ -88,13 +97,15 @@ describe('een melding in het gele boek', () => {
   it('bij een wijziging is een leeg veld iets anders dan een veld dat er niet is', () => {
     expect(waarde(defectPatchSchema, {})).toEqual({});
     expect(waarde(defectPatchSchema, { uitgevoerdOp: '', uitgevoerdWerk: '', opmerking: '', manuren: 0 })).toEqual({ uitgevoerdOp: null, uitgevoerdWerk: null, opmerking: null, manuren: 0 });
+    // Vandaag niet voor een getal: een leeg veld voor de manuren telt als niet meegestuurd.
+    expect((waarde(defectPatchSchema, { manuren: null }) as { manuren?: unknown }).manuren).toBeUndefined();
   });
 
   it.each([
     [{ status: 'klaar' }, { status: 'Kies een status' }], [{ werktype: 'X' }, { werktype: 'Kies een soort' }],
     [{ uitgevoerdWerk: lang(1001) }, { uitgevoerdWerk: 'Hooguit 1000 tekens' }], [{ opmerking: lang(301) }, { opmerking: 'Hooguit 300 tekens' }],
     [{ manuren: 1000 }, { manuren: 'Hooguit 999' }], [{ manuren: '2' }, { manuren: 'Vul een getal in' }],
-  ])('een wijziging met %j', (invoer, verwacht) => {
+  ])('een wijziging met %j geeft %j', (invoer, verwacht) => {
     expect(fouten(defectPatchSchema, invoer)).toEqual(verwacht);
   });
 
@@ -122,7 +133,7 @@ describe('een werk van de garage', () => {
     [{ datum: undefined }, { datum: 'Vul een datum in' }], [{ datum: '2026-13-01' }, { datum: 'Ongeldige datum' }], [{ werkcode: 'h' }, { werkcode: 'Kies een werkcode' }], [{ omschrijving: undefined }, { omschrijving: 'Beschrijf het werk' }],
     [{ beginTijd: '24:00' }, { beginTijd: 'Ongeldige tijd, verwacht uu:mm' }], [{ eindeTijd: '8:00' }, { eindeTijd: 'Ongeldige tijd, verwacht uu:mm' }], [{ kmstand: 1.5 }, { kmstand: 'Geheel getal' }],
     [{ werkuren: undefined }, { werkuren: 'Vul de uren in' }], [{ werkuren: '1' }, { werkuren: 'Vul de uren in' }], [{ werkuren: -0.25 }, { werkuren: 'Niet negatief' }], [{ werkuren: 24.25 }, { werkuren: 'Hooguit 24 uur per dag' }],
-  ])('%j', (anders, verwacht) => {
+  ])('%j geeft %j', (anders, verwacht) => {
     expect(fouten(werkprestatieBodySchema, { ...WERK, ...anders })).toEqual(verwacht);
   });
 
@@ -140,7 +151,7 @@ describe('een vervaldatum', () => {
 
   it.each([
     [{ soort: 'banden' }, { soort: 'Onbekende soort vervaldatum' }], [{ validUntil: '2027-02-29' }, { validUntil: 'Ongeldige datum' }], [{ opmerking: lang(121) }, { opmerking: 'Hooguit 120 tekens' }], [{ opmerking: lang(120) }, {}],
-  ])('%j', (anders, verwacht) => {
+  ])('%j geeft %j', (anders, verwacht) => {
     expect(fouten(vehicleExpiryBodySchema, { soort: 'keuring', validUntil: '2027-01-31', ...anders })).toEqual(verwacht);
   });
 });
@@ -153,5 +164,15 @@ describe('de keuzes, zoals ze in de database staan', () => {
     ]);
     expect(VOERTUIG_STATUS_LABEL).toEqual({ actief: 'Actief', reserve: 'Reserve', uit_dienst: 'Uit dienst' });
     expect(DEFECT_STATUS_LABEL).toEqual({ open: 'Open', uitgevoerd: 'Uitgevoerd', geannuleerd: 'Geannuleerd' });
+    expect(VOERTUIG_TYPE_LABEL).toEqual({ lijnbus: 'Lijnbus', schoolbus: 'Schoolbus', sprinter: 'Sprinter', privevoertuig: 'Privévoertuig', ander: 'Ander' });
+    expect(VOERTUIG_CATEGORIE_LABEL).toEqual({ bus: 'Bus', bedrijfswagen: 'Bedrijfswagen', privewagen: 'Privéwagen' });
+    expect(VOERTUIG_CATEGORIE_MEERVOUD).toEqual({ bus: 'Bussen', bedrijfswagen: 'Bedrijfswagens', privewagen: 'Privéwagens' });
+    expect(AANDRIJVING_LABEL).toEqual({ elektrisch: 'Elektrisch', diesel: 'Diesel', hybride: 'Hybride', ander: 'Ander' });
+    expect(WERKTYPE_LABEL).toEqual({ T: 'Techniek', I: 'Interieur', C: 'Carrosserie', L: 'Lijn' });
+    expect(WERKCODE_LABEL).toEqual({
+      H: 'Herstelling', O: 'Onderhoud', G: 'Garantieherstelling', Kb: 'Keuring, bezoek SBAT', Kv: 'Keuring, voorbereiding',
+      D: 'Depannage', E: 'Externe herstelling', L: 'Stukken leveren of afhalen', A: 'Administratie',
+    });
+    expect(VOERTUIG_VERVAL_LABEL).toEqual({ keuring: 'Keuring SBAT', brandblussers: 'Brandblussers', tachograaf: 'Tachograaf en snelheidsbegrenzer' });
   });
 });

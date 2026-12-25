@@ -53,7 +53,8 @@ const geweigerd = (tabel: Tabel, rij: Rij, zelf?: Rij) => {
     const bestaat = (kolom: string) => !leeg(rij[kolom]) && techniek.rijen.vehicles.some((v) => v !== zelf && v[kolom] === rij[kolom]);
     return bestaat('busnr') || bestaat('kort_nr') ? fout('23505', 'duplicate key value violates unique constraint') : null;
   }
-  return !leeg(rij.vehicle_id) && !techniek.rijen.vehicles.some((v) => v.id === rij.vehicle_id) ? fout('23503', 'violates foreign key constraint') : null;
+  const bestaatNiet = (kolom: string, doel: Tabel) => !leeg(rij[kolom]) && !techniek.rijen[doel].some((r) => r.id === rij[kolom]);
+  return bestaatNiet('vehicle_id', 'vehicles') || bestaatNiet('defect_id', 'vehicle_defects') ? fout('23503', 'violates foreign key constraint') : null;
 };
 
 export function techniekTabel(tabel: Tabel) {
@@ -62,6 +63,7 @@ export function techniekTabel(tabel: Tabel) {
   let teSchrijven: Rij = {};
   let telling = false;
   let alleenTellen = false;
+  let gevraagd = false;
   let bereik: [number, number] | null = null;
   let een: '' | 'hoogstens één' | 'precies één' = '';
   const filters: Array<{ tekst: string; past: (r: Rij) => boolean }> = [];
@@ -74,16 +76,19 @@ export function techniekTabel(tabel: Tabel) {
   const schrijf = (wat: Soort) => (rij: Rij) => { soort = wat; teSchrijven = rij; return vraag; };
   const metVoertuig = (r: Rij): Rij => {
     if (kolommen !== '*' && !kolommen.startsWith('*,')) return Object.fromEntries(kolommen.split(',').map((k) => [k.trim(), r[k.trim()]]));
-    const gevraagd = /vehicles(?:!inner)?\(([^)]*)\)/.exec(kolommen);
-    if (!gevraagd) return { ...r };
+    const kolommenVanBus = /vehicles(?:!inner)?\(([^)]*)\)/.exec(kolommen);
+    if (!kolommenVanBus) return { ...r };
     const v = techniek.rijen.vehicles.find((x) => x.id === r.vehicle_id);
-    return { ...r, vehicles: v ? Object.fromEntries(gevraagd[1].split(',').map((k) => [k.trim(), v[k.trim()]])) : null };
+    return { ...r, vehicles: v ? Object.fromEntries(kolommenVanBus[1].split(',').map((k) => [k.trim(), v[k.trim()]])) : null };
   };
 
   const voerUit = async () => {
     techniek.vragen.push([soort, tabel, ...filters.map((f) => f.tekst), ...(bereik ? [`rij ${bereik[0]} tot ${bereik[1]}`] : [])]);
     if (soort === 'voeg toe' || soort === 'wijzig' || soort === 'bewaar') techniek.geschreven.push({ ...teSchrijven });
     const stuk = techniek.faalt?.(soort, tabel);
+    // Een vraag die alleen telt, gaat als HEAD en krijgt geen tekst terug. Ontbreekt de tabel (404 zonder
+    // tekst), dan maakt supabase-js daar geen fout van: geen fout en geen telling.
+    if (stuk && alleenTellen && (stuk as { code?: string }).code === '42P01') return { data: null, error: null, count: null };
     if (stuk) return { data: null, error: stuk, count: null };
 
     const alle = techniek.rijen[tabel];
@@ -111,6 +116,8 @@ export function techniekTabel(tabel: Tabel) {
       techniek.rijen[tabel] = alle.filter((r) => !raak.includes(r));
       return { data: null, error: null, count: telling ? raak.length : null };
     }
+    // Na het schrijven komt een rij alleen terug als er om gevraagd is, met select().
+    if (soort !== 'lees' && !gevraagd) return { data: null, error: null, count: null };
     if (kolommen.includes('vehicles!inner')) raak = raak.filter((r) => techniek.rijen.vehicles.some((v) => v.id === r.vehicle_id));
     const count = telling ? raak.length : null;
     if (alleenTellen) return { data: null, error: null, count };
@@ -132,10 +139,11 @@ export function techniekTabel(tabel: Tabel) {
   };
 
   const vraag: any = {
-    select(k = '*', opties: { count?: string; head?: boolean } = {}) { kolommen = k; telling = Boolean(opties.count); alleenTellen = Boolean(opties.head); return vraag; },
+    select(k = '*', opties: { count?: string; head?: boolean } = {}) { kolommen = k; gevraagd = true; telling = Boolean(opties.count); alleenTellen = Boolean(opties.head); return vraag; },
     insert: schrijf('voeg toe'),
     update: schrijf('wijzig'),
-    upsert: schrijf('bewaar'),
+    // De sleutel is die van de tabel. Een andere sleutel of keuze kent deze nabootsing niet: dan liever luid mislukken.
+    upsert(rij: Rij, opties?: object) { if (opties) throw new Error('techniekDatabase kent geen keuzes bij upsert'); return schrijf('bewaar')(rij); },
     delete(opties: { count?: string } = {}) { soort = 'verwijder'; telling = Boolean(opties.count); return vraag; },
     eq: filter('=', (a, b) => String(a) === String(b)),
     gte: filter('>=', (a, b) => a >= b),

@@ -56,16 +56,16 @@ describe('uren tussen twee tijden', () => {
 
 describe('vandaag en de dagen tot een datum', () => {
   it.each([
-    ['net na middernacht', new Date(2026, 0, 5, 0, 1), '2026-01-05'],
-    ['net voor middernacht', new Date(2026, 11, 31, 23, 59), '2026-12-31'],
-    ['een maand en een dag met één cijfer', new Date(2027, 2, 9, 12, 0), '2027-03-09'],
-  ])('vandaag is de dag op de klok van het toestel: %s', (_wat, nu, dag) => {
+    ['net na middernacht', new Date(2026, 0, 5, 0, 1), '2026-01-05', 429],
+    ['net voor middernacht', new Date(2026, 11, 31, 23, 59), '2026-12-31', 69],
+    ['een maand en een dag met één cijfer', new Date(2027, 2, 9, 12, 0), '2027-03-09', 1],
+  ])('vandaag is de dag op de klok van het toestel: %s', (_wat, nu, dag, dagen) => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(nu);
     expect(vandaagIso()).toBe(dag);
     // Zonder een tweede dag wordt er vanaf vandaag geteld.
     expect(dagenTot(dag)).toBe(0);
-    expect(dagenTot('2027-03-10')).toBe(dagenTot('2027-03-10', dag));
+    expect(dagenTot('2027-03-10')).toBe(dagen);
   });
 
   it.each([
