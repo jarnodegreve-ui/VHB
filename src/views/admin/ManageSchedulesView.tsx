@@ -17,6 +17,7 @@ import { ImportGeschiedenisRij } from '../../components/ImportGeschiedenisRij';
 import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
 import { GedeeldeCodediensten, ImportDienstconflicten } from '../../components/ImportDienstconflicten';
 import { ImportVerlofBijCodediensten, type VerlofBijCodedienst } from '../../components/ImportVerlofBijCodediensten';
+import { ImportChauffeursVeranderd } from '../../components/ImportChauffeursVeranderd';
 import { ImportPlanChauffeurs, type ImportPlan } from '../../components/ImportPlanChauffeurs';
 import type { GedeeldeCodedienst, ImportDienstconflict } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
@@ -1140,29 +1141,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
                     tone="amber"
                     defaultOpen
                   >
-                    <p className="text-xs font-medium text-amber-900/80">
-                      Klopt dit met de realiteit (vertrokken of nieuwe collega), dan is er niets aan de hand, staat hier iemand die nog gewoon rijdt, controleer dan zijn kolom in de Excel.
-                    </p>
-                    <div className="mt-3 space-y-2 text-xs text-amber-900">
-                      {matrixPreview.chauffeursVerdwenen.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold">Niet meer in dit bestand:</span>
-                          {/* Datum ín de badge: een title-tooltip bestaat niet op
-                              touch, en juist "t/m wanneer?" stuurt de beoordeling. */}
-                          {matrixPreview.chauffeursVerdwenen.map((c) => (
-                            <Badge key={c.naam} tone="amber" className="tabular-nums">{c.naam} · t/m {formatDatumDMJ(c.laatste)}</Badge>
-                          ))}
-                        </div>
-                      )}
-                      {matrixPreview.chauffeursNieuw.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold">Nieuw in dit bestand:</span>
-                          {matrixPreview.chauffeursNieuw.map((naam) => (
-                            <Badge key={naam} tone="emerald" stil>{naam}</Badge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <ImportChauffeursVeranderd verdwenen={matrixPreview.chauffeursVerdwenen} nieuw={matrixPreview.chauffeursNieuw} />
                   </InklapSectie>
                 )}
 
