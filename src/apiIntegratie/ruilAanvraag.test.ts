@@ -410,3 +410,36 @@ describe('wat er gelezen wordt voor er iets bewaard is', () => {
     expect(await lezingen('tok-planner', ...maak())).toEqual([status, verwacht]);
   });
 });
+
+describe('een dienst in twee delen, een andere maand, een nummer dat op een ander lijkt, en iets dat tegelijk gewist wordt', () => {
+  it.each(ROLLEN)('%s: een dienst van de collega in twee delen mag in ruil', async (_wie, token) => {
+    dienstVanB(TERUGDAG, '14');
+    expect(await vraagAan(token, ruil())).toEqual([200, { success: true }]);
+    expect(bewaard()).toEqual([['s-n', 'ruil', DAG, '12']]);
+  });
+
+  it.each(ROLLEN)('%s: een dienst van de collega in een andere maand dan de eigen dienst mag in ruil', async (_wie, token) => {
+    mem.planning.push({ id: 'sh-aug', driverId: '4', date: '2026-08-03', line: '16' });
+    expect(await vraagAan(token, ruil({ returnDate: '2026-08-03', returnCode: '16' }))).toEqual([200, { success: true }]);
+    expect(bewaard()).toEqual([['s-n', 'ruil', DAG, '12']]);
+  });
+
+  it.each<[string, () => Record<string, any>, number, string]>([
+    ['een dienst die niet van de collega is', () => ruil({ returnCode: '99' }), 400, GEWIJZIGD('99', '02/07/2026')],
+    ['de code op het bord', () => { zetMatrix(DAG, '15'); return overname(); }, 409, RIJDT('15')],
+    ['toch een dienst in de planning', () => { dienstVanB(DAG); return overname(); }, 409, TOCH()],
+  ])('begint het nummer van een ander met dat van de collega, dan noemt het antwoord toch de juiste naam: %s', async (_wat, maak, status, error) => {
+    // Vooraan in de lijst: anders vindt ook een te ruime zoekopdracht toevallig eerst de juiste.
+    mem.users.unshift({ id: '44', name: 'Chauffeur D', email: 'd@vhb.be', role: 'chauffeur', isActive: true });
+    invalidateUsersCache();
+    const nieuw = maak();
+    for (const [, token] of ROLLEN) expect(await vraagAan(token, nieuw)).toEqual([status, { error }]);
+  });
+
+  it.each(ROLLEN)('%s: wordt er in dezelfde lijst ook iets gewist, dan wordt de nieuwe aanvraag toch nagekeken', async (_wie, token) => {
+    mem.swaps = [ruil({ id: 's-oud', shiftId: 'sh-13', shiftDate: DAG2, shiftLine: '13' })];
+    const ervoor = stand();
+    expect(await vraagAan(token, ruil({ returnCode: '99' }))).toEqual([400, { error: GEWIJZIGD('99', '02/07/2026') }]);
+    expect(stand()).toEqual(ervoor);
+  });
+});

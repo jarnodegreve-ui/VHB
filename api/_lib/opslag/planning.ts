@@ -8,7 +8,7 @@ import type {
 import { toDatabasePlanningCode, maandGrenzen, toPublicPlanningCode } from "../helpers.js";
 import { supabaseAdmin } from "../db.js";
 import { verwijderInStukken } from "./activiteit.js";
-import { BACKUPS_BUCKET } from "./backups.js";
+import { BACKUPS_BUCKET } from "./backupBucket.js";
 import { isEchteIsoDag, isMissingDbFunction, paginatedFetch, requireDb } from "./basis.js";
 import { bepaalPlanningGrens, dienstCodeTokens, horizonUitGrens, type PlanningGrens, type StaartRij } from "../planningGrens.js";
 
