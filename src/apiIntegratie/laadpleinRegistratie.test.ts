@@ -65,7 +65,7 @@ const inBackup = async () => {
   const nu = await api('GET', '/api/backup', ADMIN);
   const nacht = await vraag('GET', '/api/cron/backup', CRON);
   expect([nu.status, nacht.status, nacht.json.success, nacht.json.integrity]).toEqual([200, 200, true, { ok: true, issues: [] }]);
-  const bewaard = JSON.parse(mem.laatsteBackup!.body);
+  const bewaard = JSON.parse(String(mem.laatsteBackup!.body));
   for (const inhoud of [nu.json, bewaard]) expect(inhoud).toHaveProperty('ocpiRegistration');
   expect(bewaard.ocpiRegistration).toEqual(nu.json.ocpiRegistration);
   return nu.json.ocpiRegistration;
@@ -167,6 +167,9 @@ describe('registratie van het laadplein: de rij staat er', () => {
     await volgTabel((q) => ({ ...q, select: (gevraagd: unknown) => { kolommen.push(gevraagd); return q; } }));
     expect(await inBackup()).toEqual(RIJ);
     expect(kolommen).toEqual(['*', '*']);
+    // Het nakijken van de back-up en een herstel zonder schrijven lezen de rij ook, maar geven ze niet terug.
+    expect(await vraag('GET', '/api/cron/restore-proef', CRON)).toMatchObject({ status: 200, json: { success: true } });
+    expect((await vraag('POST', '/api/restore?droog=1', { ...ADMIN, body: JSON.parse(String(mem.laatsteBackup!.body)) })).json).toMatchObject({ droog: true });
   });
 
   it('de stand voor beheerders toont wie en wat, zonder adres en zonder sleutel', async () => {
@@ -205,17 +208,22 @@ describe('registratie van het laadplein: de rij staat er', () => {
     const verwacht = [{ adres: `${PALEN}/locations?limit=100`, sleutel }, { adres: `${PALEN}/sessions?date_from=${vanaf}&limit=100`, sleutel }];
     expect((await vraag('POST', '/api/ocpi/sync', ADMIN)).json).toEqual(gelukt);
     expect(buiten).toEqual(verwacht);
+    // Het adres met de juiste rol telt, waar het ook staat en hoe de rol ook geschreven is.
+    zetRijen({ ...RIJ, cpo_endpoints: [...RIJ.cpo_endpoints, RIJ.cpo_endpoints[1]].map((e) => ({ ...e, role: e.role?.toLowerCase() })) });
     expect((await vraag('GET', '/api/cron/ocpi-sync', CRON)).json).toEqual(gelukt);
     expect(buiten).toEqual([...verwacht, ...verwacht]);
     expect(mem.hartslagen).toEqual([{ naam: 'ocpi-sync', details: 'Sync ok (all).' }]);
   });
 
-  it('een adres in de rij dat niet toegestaan is, krijgt nooit een vraag', async () => {
-    zetRijen({ ...RIJ, cpo_endpoints: RIJ.cpo_endpoints.map((e) => (e.identifier === 'locations' ? { ...e, url: 'https://elders.example.com/locations' } : e)) });
-    expect((await vraag('POST', '/api/ocpi/sync', ADMIN)).json).toMatchObject({
-      success: false, errors: ["locations: OCPI: sender-endpoint 'locations' wijst naar een niet-toegestane host (elders.example.com)."],
-    });
-    expect(buiten.map((b) => new URL(b.adres).pathname)).toEqual(['/ocpi/2.2.1/sessions']);
+  it('een adres in de rij dat niet toegestaan is, krijgt geen vraag, en het andere wel', async () => {
+    for (const [deel, ander] of [['locations', 'sessions'], ['sessions', 'locations']]) {
+      zetRijen({ ...RIJ, cpo_endpoints: RIJ.cpo_endpoints.map((e) => (e.identifier === deel ? { ...e, url: `https://elders.example.com/${deel}` } : e)) });
+      buiten = [];
+      expect((await vraag('POST', '/api/ocpi/sync', ADMIN)).json).toMatchObject({
+        success: false, errors: [`${deel}: OCPI: sender-endpoint '${deel}' wijst naar een niet-toegestane host (elders.example.com).`],
+      });
+      expect(buiten.map((b) => new URL(b.adres).pathname)).toEqual([`/ocpi/2.2.1/${ander}`]);
+    }
   });
 
   it('verdwijnt de sleutel of de hele rij tijdens het ophalen, dan zegt elk deel het zelf', async () => {
@@ -266,7 +274,9 @@ describe('registratie van het laadplein: de andere kant meldt zich aan', () => {
     zetRijen(RIJ);
     const mislukt = { data: null, error: { message: 'canceling statement due to statement timeout' } };
     await volgTabel((q) => { const echt = q._run; return Object.assign(q, { _run: async () => (q._op === 'upsert' ? mislukt : echt()) }); });
-    expect(await aanmelding(EIGEN, { token: NIEUWE })).toMatchObject({ status: 500, json: { status_code: 3000, status_message: 'Credentials verwerken mislukt.' } });
+    const res = await aanmelding(EIGEN, { token: NIEUWE });
+    expect(res.status).toBe(500);
+    expect(res.json).toEqual({ status_code: 3000, status_message: 'Credentials verwerken mislukt.', timestamp: KLOK_ISO });
     expect(mem.loonRijen.ocpi_registration).toEqual([RIJ]);
     expect(logboek).toEqual(['error: [ocpi] credentials verwerken mislukt: OCPI-registratie opslaan mislukt: ' + mislukt.error.message]);
   });
