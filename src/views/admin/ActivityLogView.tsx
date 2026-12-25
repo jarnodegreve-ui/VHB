@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Download } from 'lucide-react';
 import type { ActivityLogEntry, DashboardVoorkeuren, User } from '../../types';
 import type { WerkVoorkeurenBij } from '../../app/useSessie';
@@ -10,7 +10,9 @@ import { tijdstipBrussel } from '../../../shared/uurwissel';
 import { formatDayLong, formatRelatief, formatShortDay, formatTijdstip, formatUur, hoofdletter, WEEKDAY_SHORT_SUN } from '../../lib/format';
 import { EmptyState, PageShell, PageHeader } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
-import { Badge, Button, FilterChip, Segmented, Switch } from '../../components/primitives';
+import { Button, FilterChip, Segmented, Switch } from '../../components/primitives';
+import { Activiteitsregel } from '../../components/activiteit/Activiteitsregel';
+import { CATEGORY_LABELS, type Bundel, type Categorie } from '../../components/activiteit/activiteit';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
 import { Checkbox, Paginering, TableToolbar } from '../../components/Table';
 import { Popover, PopoverKop } from '../../components/Popover';
@@ -53,35 +55,6 @@ import { useMinWidth } from '../../lib/useMinWidth';
  *     minuten vouwen samen tot één regel met een teller, en een regel klapt
  *     open voor de volledige details. Filters: periode, categorie, wie.
  */
-
-type Categorie = ActivityLogEntry['category'];
-
-const CATEGORY_TONES: Record<Categorie, ComponentProps<typeof Badge>['tone']> = {
-  // Een categorie is informatie, geen status of "nu": geen goud (tranche 3B, 23-09).
-  users: 'slate',
-  planning: 'blue',
-  planning_codes: 'blue',
-  services: 'emerald',
-  diversions: 'amber',
-  updates: 'slate',
-  auth: 'slate',
-  leave: 'amber',
-  swaps: 'blue',
-  system: 'red',
-};
-
-const CATEGORY_LABELS: Record<Categorie, string> = {
-  users: 'Gebruikers',
-  planning: 'Planning',
-  planning_codes: 'Planningscodes',
-  services: 'Diensten',
-  diversions: 'Omleidingen',
-  updates: 'Updates',
-  auth: 'Aanmelden',
-  leave: 'Verlof',
-  swaps: 'Dienstruil',
-  system: 'Systeem',
-};
 
 const PER_PAGINA = 50;
 /** Zoveel regels geeft GET /api/activity hoogstens per venster. */
@@ -149,13 +122,6 @@ const BALKEN_INGEKLAPT = 8;
 const uurMin = (min: number): string => {
   const m = Math.max(0, Math.min(24 * 60, Math.round(min)));
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-};
-
-type Bundel = {
-  key: string;
-  eerste: ActivityLogEntry;
-  items: ActivityLogEntry[];
-  dag: string;
 };
 
 /** Gesorteerd (nieuwste eerst) → bundels: zelfde actor, categorie en actie,
@@ -915,42 +881,9 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
                       const e = b.eerste;
                       const n = b.items.length;
                       const isOpen = open.has(b.key);
-                      const laatste = b.items[n - 1];
-                      const detailsUniek = [...new Set(b.items.map((x) => x.details).filter(Boolean))];
                       return (
                         <li key={b.key}>
-                          {/* rauw: hele regel is de knop die de details open- en dichtklapt (eigen layout) */}
-                          <button
-                            type="button"
-                            onClick={() => toggleOpen(b.key)}
-                            aria-expanded={isOpen}
-                            className="ios-pressable grid w-full grid-cols-[3.25rem_minmax(0,1fr)_1rem] items-center gap-x-3 px-4 py-3 text-left transition-colors hover:bg-surface-soft-hover sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)_11rem_1rem]"
-                          >
-                            <span className="whitespace-nowrap text-xs font-medium text-slate-500">
-                              {n > 1
-                                ? <><time dateTime={laatste.createdAt}>{uur(laatste.createdAt)}</time>–<time dateTime={e.createdAt}>{uur(e.createdAt)}</time></>
-                                : <time dateTime={e.createdAt}>{uur(e.createdAt)}</time>}
-                            </span>
-                            <Badge tone={CATEGORY_TONES[e.category]} dot stil className="hidden w-full justify-center sm:inline-flex">{CATEGORY_LABELS[e.category]}</Badge>
-                            <span className="min-w-0">
-                              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                <span className="text-md font-semibold text-slate-800">{e.action}</span>
-                                {/* Teller van een bundel: neutraal, goud is geen telkleur voor een lijst (tranche 3B). */}
-                                {n > 1 && <Badge tone="slate" stil>{n}×</Badge>}
-                                <Badge tone={CATEGORY_TONES[e.category]} dot stil className="sm:hidden">{CATEGORY_LABELS[e.category]}</Badge>
-                              </span>
-                              {!isOpen && (
-                                <span className="mt-0.5 block truncate text-body-sm font-normal text-slate-500">
-                                  {n > 1 && detailsUniek.length > 1 ? `${detailsUniek[0]} en ${detailsUniek.length - 1} andere` : e.details}
-                                </span>
-                              )}
-                            </span>
-                            <span className="hidden min-w-0 items-center gap-2 sm:flex">
-                              <Avatar naam={e.actorName} size="sm" />
-                              <span className="min-w-0 truncate text-xs font-medium text-slate-600" title={e.actorName}>{e.actorName}</span>
-                            </span>
-                            <ChevronDown size={16} className={uitklapChevron(isOpen, 180, 'justify-self-end text-slate-400')} aria-hidden="true" />
-                          </button>
+                          <Activiteitsregel bundel={b} isOpen={isOpen} toggleOpen={toggleOpen} />
                           <Uitklap open={isOpen}>
                             <div className="bg-surface-muted/40 px-4 pb-4 pt-1 sm:pl-[calc(4.5rem+8rem+2.5rem)]">
                               <p className="text-xs font-medium text-slate-500 sm:hidden">{e.actorName} · {e.actorRole}</p>
