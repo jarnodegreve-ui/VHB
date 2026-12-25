@@ -40,8 +40,8 @@ const refreshCoverageGaps = vi.fn(async () => undefined);
 const reportSick = vi.fn(async (_melding: unknown) => true);
 /** Elke aanvraag die het scherm doet, met wat erin ging. */
 let verzoeken: { url: string; body: unknown }[] = [];
-/** De cellen van het maandbord, en het voorstel van de server. */
-let bord: Record<string, Record<string, unknown>> = {};
+/** De cellen van het maandbord (null = de server antwoordt met een fout), en het voorstel van de server. */
+let bord: Record<string, Record<string, unknown>> | null = {};
 let voorstel: unknown[] = [];
 
 beforeEach(() => {
@@ -54,6 +54,7 @@ beforeEach(() => {
   voorstel = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     verzoeken.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.startsWith('/api/month-planning?') && !bord) return new Response('{}', { status: 404 });
     if (url.startsWith('/api/month-planning?')) return new Response(JSON.stringify({ drivers: IEDEREEN.map(({ id, name }) => ({ id, name })), cells: bord }));
     return new Response(JSON.stringify(url === '/api/coverage-advisor/batch' ? { items: voorstel } : {}));
   }));
@@ -114,6 +115,7 @@ describe('Dashboard van de staf, ziek melden', () => {
     expect(titel()).toBe('Wie neemt de dienst over?');
     expect(venster().textContent).toContain('Anna Voorbeeld is afgemeld, maar deze dienst staat nog op naam. Zet ze meteen over.');
     expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+    expect(venster().textContent).toContain('Dienst 2101vandaag (ma 21 dec)Maandplanning');
     // Wie vrij is staat bovenaan, de zieke zelf staat er niet bij.
     const lijst = keuzes(dagUitleg('21/12/2026')).join(' | ');
     expect(lijst).toMatch(/^Kies een chauffeur… \| Bert Voorbeeld.* \| Dirk Voorbeeld.* \| Els Voorbeeld.* \| Celia Voorbeeld/);
@@ -172,6 +174,18 @@ describe('Dashboard van de staf, ziek melden', () => {
     await meldAnnaZiek();
     expect(keuzes(dagUitleg('21/12/2026'))).toEqual(['Kandidaten laden…']);
     expect(within(venster()).getByRole<HTMLButtonElement>('button', { name: 'Stel kandidaten voor' }).disabled).toBe(true);
+  });
+
+  it('antwoordt het maandbord niet, dan telt de Excel, en de lijst zegt wat iemand die week al reed', async () => {
+    bord = null;
+    await teken({
+      shifts: [dienst('s1', ANNA, '2101'), dienst('s2', DIRK, '2102', MORGEN), dienst('s3', DIRK, '2102', '2026-12-23')],
+      planningMatrixRows: [{ source_date: VANDAAG, assignments: { 'Bert Voorbeeld': 'opl' } }],
+    });
+    await meldAnnaZiek();
+    expect(keuzes(dagUitleg('21/12/2026'))).toEqual([
+      'Kies een chauffeur…', 'Celia Voorbeeld · vrij', 'Els Voorbeeld · vrij', 'Dirk Voorbeeld · vrij · 2 dagen deze week', 'Bert Voorbeeld',
+    ]);
   });
 
   it('een planner ziet welke diensten open staan, zonder lijst, en kan een admin vragen', async () => {
