@@ -148,6 +148,7 @@ export {
   getDagtypeCodes,
   patchDagtypeCode,
 } from "./opslag/dagtypeCodes.js";
+export { type OcpiRegistration, getOcpiRegistration } from "./opslag/ocpiRegistratie.js";
 export {
   storeBackup,
   type RestorableCollections,

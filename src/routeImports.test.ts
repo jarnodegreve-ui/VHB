@@ -45,7 +45,7 @@ describe('imports uit HTTP-routes', () => {
   });
 
   it('herkent ook een geregistreerde routemodule met een afwijkende naam', () => {
-    const [fout] = controle("import { getOcpiRegistration } from\n  '../ocpi.js';");
+    const [fout] = controle("import { ocpiTokenGeldig } from\n  '../ocpi.js';");
     expect(fout).toContain(bron + ':2');
     expect(fout).toContain('api/_lib/ocpi.ts');
   });
@@ -81,5 +81,17 @@ describe('imports uit HTTP-routes', () => {
     expect(fout).toContain(verbinding);
     expect(controle('')).toEqual([]);
     expect(controle("import '../planningRoutes';")).toHaveLength(1);
+  });
+
+  // Zonder tweede argument geldt de lijst van het project zelf.
+  it('kent zelf geen uitzonderingen meer, ook niet voor de automatische taken', () => {
+    expect(controleerRouteImports(new Map([[ingang, opbouw]]))).toEqual([]);
+    const fouten = controleerRouteImports(new Map([
+      [ingang, opbouw],
+      ['api/_lib/cronRoutes.ts', "import { ocpiTokenGeldig } from './ocpi.js';"],
+    ]));
+    expect(fouten).toHaveLength(1);
+    expect(fouten[0]).toContain('api/_lib/cronRoutes.ts:1');
+    expect(fouten[0]).toContain('api/_lib/ocpi.ts');
   });
 });
