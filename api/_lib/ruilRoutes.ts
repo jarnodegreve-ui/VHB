@@ -7,6 +7,10 @@
  * ruilDoorvoer.ts, en wat de collega laat weten (gezien, bekeken) in
  * ruilOntvangst.ts.
  *
+ * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
+ * volgorde dat gaat. Deze stappen staan apart:
+ *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
+ *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
  * verplaatst, niet herschreven; api/index.ts bouwt de app op en mount de
@@ -16,15 +20,14 @@
 import express from "express";
 import { handmatigeDienstwissel } from "./handmatigeDienstwissel.js";
 import { sendPushToUsers } from "./push.js";
-import { sendEmail } from "./email.js";
-import { bouwRuilaanvraagMail } from "./mailTeksten.js";
-import { mailRuilBeslissing, ruilMailFeiten } from "./ruilBeslisMail.js";
+import { mailRuilBeslissing } from "./ruilBeslisMail.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
 import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { ruilAanvraagFout } from "./ruilAanvraag.js";
+import { logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
@@ -34,7 +37,7 @@ import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
-import { meldingenPerTekst, naamVoorMelding, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
+import { meldingenPerTekst, naamVoorMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
@@ -745,68 +748,8 @@ export function mountRuilRoutes(app: express.Express) {
       // (chauffeur-pad): de rij gaat alleen weg als ze nog 'pending' is.
       await saveSwapsData([], swapIdsToDelete, { alleenPending: !staf });
 
-      // Verwijderde ruilen laten anders geen enkel spoor na: een intrekking door
-      // de aanvrager is legitiem, maar een staflid dat een geaccepteerde aanvraag
-      // stil weggooit hoort zichtbaar te zijn (verlof logt dit al wél).
-      for (const id of swapIdsToDelete) {
-        const weg = previousById.get(String(id));
-        if (!weg) continue;
-        await logActivity(
-          req,
-          "swaps",
-          "Dienstruil verwijderd",
-          `${userName(String(weg.requesterId))}, dienstruil verwijderd (status ${weg.status}).`,
-          { type: "swap", id: String(id) },
-        );
-      }
-      for (const next of nieuweRecords) {
-        const isTakeover = normalizeSwapType(next.swapType) === "overname";
-        await logActivity(
-          req,
-          "swaps",
-          "Dienstruil aangevraagd",
-          isTakeover
-            ? `${userName(next.requesterId)} bood een dienst aan ter overname (zonder tegenprestatie).`
-            : `${userName(next.requesterId)} bood een dienst aan voor ruil.`,
-          { type: "swap", id: next.id },
-        );
-        // De aangezochte collega krijgt direct een seintje, met wat hij krijgt
-        // en wat de aanvrager ervoor neemt (meldingTeksten.ts).
-        if (next.targetDriverId) {
-          const aanvraag = ruilAanvraagMelding(next, { aanvrager: naamVoorMelding(usersForLog, next.requesterId), collega: naamVoorMelding(usersForLog, next.targetDriverId) });
-          await sendPushToUsers([String(next.targetDriverId)], {
-            title: aanvraag.titel,
-            soort: "ruil",
-            body: aanvraag.body,
-            url: recordUrl("ruil-verzoeken", next.id),
-          });
-        }
-        // De admins krijgen per aanvraag een mail (13-10, vraag Jarno), elk
-        // apart; uit te zetten in Beheer › Mails (soort ruilaanvraag). Best-
-        // effort: de aanvraag staat al, een mailfout mag geen 500 worden.
-        try {
-          const admins = usersForLog.filter((u) => u.role === "admin" && u.isActive !== false && u.email).map((u) => u.email as string);
-          if (admins.length > 0) {
-            // Dienst en tegenprestatie: dezelfde bron als de mail bij de
-            // beslissing (ruilMailFeiten in api/_lib/ruilBeslisMail.ts).
-            const feiten = await ruilMailFeiten(next);
-            const { onderwerp, html, text } = bouwRuilaanvraagMail({
-              aanvrager: userName(next.requesterId),
-              collega: next.targetDriverId ? userName(String(next.targetDriverId)) : null,
-              dienst: feiten.dienst,
-              tegenprestatie: feiten.tegenprestatie,
-              reden: String(next.reason ?? "").trim(),
-              overname: feiten.overname,
-              doelPad: recordUrl("ruil-verzoeken", next.id),
-            });
-            for (const adres of admins) {
-              await sendEmail({ to: [adres], context: `swap:${next.id}`, soort: "ruilaanvraag", door: userName(next.requesterId), subject: onderwerp, text, html });
-            }
-          }
-        } catch (mailErr) {
-          console.error("Mail over de nieuwe dienstruil versturen mislukt.", mailErr);
-        }
-      }
+      await logVerwijderdeRuilen({ req, swapIdsToDelete, previousById, userName });
+      await meldNieuweAanvragen({ req, nieuweRecords, usersForLog, userName });
 
       // Verse revisie zodat een direct volgende save van dezelfde sessie geen
       // vals 409 krijgt ("gewijzigd door iemand anders" = je eigen save).
