@@ -440,17 +440,19 @@ describe('dienstoverzicht bewaren: de planning', () => {
   });
 
   // Dezelfde wijziging, een keer langs het dienstoverzicht en een keer met de knop: elke rij is dezelfde.
-  const GEVALLEN: Array<[string, any[], string, any[]]> = [
-    ['een gewone dag', metTijden(NU, 'd-12', { startTime: '08:30', loopnr: '4700' }), '', ['2026-06-16-3-12-1', '2026-06-19-4-12-1'].reduce((p, id) => vervang(p, id, { startTime: '08:30', loopnr: '4700' }), PLANNING)],
+  const planningMet12 = (velden: Record<string, unknown>) => ['2026-06-16-3-12-1', '2026-06-19-4-12-1'].reduce((planning, id) => vervang(planning, id, velden), PLANNING);
+  const GEVALLEN: Array<[string, any[], string, any[], Verzoek?]> = [
+    ['een gewone dag', metTijden(NU, 'd-12', { startTime: '08:30', loopnr: '4700' }), '', planningMet12({ startTime: '08:30', loopnr: '4700' })],
     ['een dagtype met andere uren', metTijden(NU, 'd-16', { varianten: [{ dagtypes: ['23'], startTime: '09:10', endTime: '12:40', loopnr: '9' }] }), '', vervang(PLANNING, '2026-06-17-3-16-1', { startTime: '09:10', endTime: '12:40', loopnr: '9' })],
     ['een doorgevoerde ruil: de dienst blijft bij de collega', metTijden(NU, 'd-16', { endTime: '17:30' }), '', vervang(PLANNING, '2026-06-18-3-16-1', { endTime: '17:30' })],
     ['een gesplitste dienst', metTijden(NU, 'd-14', { endTime2: '18:45' }), '', vervang(PLANNING, '2026-06-16-4-14-2', { endTime: '18:45' })],
     ['een dienst die een deel verliest', metTijden(NU, 'd-15', { startTime3: undefined, endTime3: undefined }), '', PLANNING.filter((r) => r.id !== '2026-06-17-4-15-3')],
     ['een andere dienstregeling: alleen de dagen vanaf haar datum', metTijden(STRAKS, 'j-12', { endTime: '16:40' }), '?versie=dr-jul', vervang(PLANNING, '2026-07-07-3-12-1', { endTime: '16:40' })],
+    ['een volledige import, met andere ids', ANDERS.map((d) => ({ ...d, id: `e-${d.id}` })), '', planningMet12({ startTime: '08:30' }), { token: 'tok-admin', teken: '1' }],
   ];
-  it.each(GEVALLEN)('dezelfde planning als met de knop, rij voor rij: %s', async (_wat, lijst, zoek, verwacht) => {
+  it.each(GEVALLEN)('dezelfde planning als met de knop, rij voor rij: %s', async (_wat, lijst, zoek, verwacht, wie) => {
     const begin = structuredClone({ services: mem.services, planning: mem.planning, swaps: mem.swaps, leave: mem.leave });
-    const { json } = await gelukt({ zoek, lijst });
+    const { json } = await gelukt({ zoek, lijst, ...wie });
     expect(json.planning.status).toBe('bijgewerkt');
     const [bewaard, langsHetOverzicht] = [mem.services, mem.planning];
     Object.assign(mem, structuredClone(begin), { services: bewaard });
