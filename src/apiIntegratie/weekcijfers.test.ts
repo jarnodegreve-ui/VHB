@@ -64,10 +64,14 @@ const laatMislukken = async (lezer: (typeof LEZERS)[number], fout: unknown) => {
   }));
 };
 const weekmeldingen = () => meldingen.filter(([begin]) => String(begin).includes('weekcijfers'));
+/** Zet de klok, en maakt van die dag de dag van het weekoverzicht. */
+const zetKlok = (moment: string) => {
+  vi.setSystemTime(new Date(moment));
+  process.env.ERROR_DIGEST_WEEKDAG = String(new Date().getDay());
+};
 
 beforeEach(() => {
-  // De dag van vandaag is de dag van het weekoverzicht.
-  process.env.ERROR_DIGEST_WEEKDAG = String(new Date().getDay());
+  zetKlok(NU);
   mem.leave = [];
   mem.swaps = [];
   mem.presence = [];
@@ -206,7 +210,7 @@ describe('de weekcijfers in het weekoverzicht', () => {
       ['zomeruur', '2026-03-30T08:00:00.000Z', '2026-03-23T08:00:00.000Z', '2026-03-23T07:59:59.999Z'],
       ['winteruur', '2026-10-26T10:00:00.000Z', '2026-10-19T10:00:00.000Z', '2026-10-19T09:59:59.999Z'],
     ])('is zeven keer 24 uur, ook in de week van het %s', async (_naam, klok, juist, teOud) => {
-      vi.setSystemTime(new Date(klok));
+      zetKlok(klok);
       mem.leave = [verlof({ createdAt: juist }), verlof({ createdAt: teOud })];
       expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
     });
@@ -214,7 +218,7 @@ describe('de weekcijfers in het weekoverzicht', () => {
     it('schuift mee met elke keer dat de taak draait', async () => {
       mem.leave = [verlof({ createdAt: DEZE_WEEK })];
       expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
-      vi.setSystemTime(new Date('2026-06-22T10:00:00.000Z'));
+      zetKlok('2026-06-22T10:00:00.000Z');
       expect(await regelVan('Verlof')).toBe('Verlof: 0 nieuw, 0 beslist, 0 open');
     });
   });
@@ -243,11 +247,11 @@ describe('de weekcijfers in het weekoverzicht', () => {
     });
 
     it.each([
-      ['in het dagoverzicht', 'ERROR_DIGEST_WEEKDAG', 'elke', 1],
-      ['op een andere weekdag', 'ERROR_DIGEST_WEEKDAG', '2', 0],
-      ['als de tijd op is', 'ERROR_DIGEST_BUDGET_MS', '0.001', 1],
+      ['in het dagoverzicht', 'ERROR_DIGEST_WEEKDAG', () => 'elke', 1],
+      ['op een andere weekdag', 'ERROR_DIGEST_WEEKDAG', () => String((new Date().getDay() + 1) % 7), 0],
+      ['als de tijd op is', 'ERROR_DIGEST_BUDGET_MS', () => '0.001', 1],
     ])('niets %s, en dan staan er geen cijfers', async (_naam, instelling, waarde, aantalMails) => {
-      process.env[instelling] = waarde;
+      process.env[instelling] = waarde();
       mem.presence = [sessie('3', DEZE_WEEK)];
       const laag = await opslag();
       // De twee lijsten die alleen de weekcijfers lezen.
