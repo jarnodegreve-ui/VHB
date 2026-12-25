@@ -24,8 +24,8 @@ if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => 
 
 const mens = (id: string, name: string, role: User['role'] = 'chauffeur') => ({ id, name, employeeId: id, role, isActive: true }) as User;
 const ANNA = mens('c1', 'Anna Voorbeeld');
-/** Dit account staat op pauze. De naam blijft gewoon staan. */
-const BERT = { ...mens('c2', 'Bert Voorbeeld'), isActive: false };
+/** Een technieker, en dit account staat op pauze. De naam blijft gewoon staan. */
+const BERT = { ...mens('c2', 'Bert Voorbeeld', 'technieker'), isActive: false };
 const CELIA = mens('c3', 'Celia Voorbeeld');
 /** Staat niet in de lijst met gebruikers. */
 const WEG = mens('c9', 'Niet In De Lijst');
@@ -107,8 +107,8 @@ const rijVan = (id: string) => {
 };
 /** De gewone soorten onderdelen waar iemand op kan tikken of met Tab op uitkomt. */
 const TE_BEDIENEN = 'a, button, input, label, [role=button], [tabindex]';
-/** Wat een vinger of een muis nog doorgeeft naast een gewone tik. */
-const ANDERE_GEBAREN = ['mouseDown', 'mouseUp', 'touchStart', 'touchEnd', 'doubleClick', 'contextMenu'] as const;
+/** Wat een vinger, een muis of een toets nog doorgeeft naast een gewone tik. Van Enter maakt de browser zelf een tik. */
+const ANDERE_GEBAREN = ['pointerDown', 'pointerUp', 'mouseDown', 'mouseUp', 'mouseEnter', 'touchStart', 'touchEnd', 'keyDown', 'keyUp', 'doubleClick', 'contextMenu'] as const;
 /** Klassen die iets verbergen of doffer maken, ook als dat alleen op een telefoon of op een computer is. */
 const VERBERGT = /(^|:)(hidden|invisible|sr-only|opacity-.+)$/;
 const vakjeVan = (id: string) => within(rijVan(id).voorop as HTMLElement).getByRole<HTMLInputElement>('checkbox');
@@ -118,7 +118,8 @@ const lees = (id: string) => {
   const { beslist, rij, knop, initialen, naam, driehoek, onder, achteraan } = rijVan(id);
   // Alles wat er te lezen valt, staat in die delen, en op elk formaat. Als tekst staat er dus geen opmerking of reden bij.
   expect(rij.textContent).toBe([initialen, naam, onder, achteraan].map((deel) => deel.textContent).join(''));
-  expect([vakVan(id), rij, ...initialen.parentElement!.querySelectorAll('*')].flatMap((deel) => klassen(deel, VERBERGT))).toEqual([]);
+  // Ook het keuzevakje en de knop zelf. Binnen het keuzevakje is het echte vinkveld bewust alleen voor een schermlezer.
+  expect([vakVan(id), rij, ...rij.children, ...initialen.parentElement!.querySelectorAll('*')].flatMap((deel) => klassen(deel, VERBERGT))).toEqual([]);
   expect(initialen.getAttribute('aria-hidden')).toBe('true');
   if (driehoek) {
     expect([driehoek.getAttribute('aria-label'), driehoek.getAttribute('aria-hidden')]).toEqual([driehoek.getAttribute('title'), null]);
@@ -157,10 +158,18 @@ describe('Verlof, "Wachtend op goedkeuring": de gewone rij', () => {
     const { rij } = rijVan('w1');
     await ververs({ mensen: [{ ...ANNA, name: 'Bea Voorbeeld' }] });
     expect(lees('w1')).toEqual({ keuze: 'Selecteer Bea Voorbeeld', initialen: 'BV', naam: 'Bea Voorbeeld', diensten: null, regel: '07/12/2026 t/m 11/12/2026 · Betaald verlof' });
-    await ververs({ diensten: [dienst(ANNA, '2026-12-08'), dienst(ANNA, '2026-12-09')] });
+    await ververs({ diensten: [dienst(ANNA, '2026-12-08'), dienst(ANNA, '2026-12-10')] });
     expect(lees('w1').diensten).toBe('2 ingeplande dienst(en) in deze periode');
-    await ververs({ lijst: [aanvraag('w1', ANNA, '2026-12-09', '2026-12-09', { type: 'klein_verlet' })] });
-    expect(lees('w1')).toMatchObject({ diensten: '1 ingeplande dienst(en) in deze periode', regel: '09/12/2026 · Klein verlet' });
+    // De periode en de soort van de aanvraag, eerst samen en dan telkens één ding. Daarbij blijft het bij één dienst.
+    for (const [van, tot, type, regel] of [
+      ['2026-12-10', '2026-12-10', 'klein_verlet', '10/12/2026 · Klein verlet'],
+      ['2026-12-10', '2026-12-10', 'betaald_verlof', '10/12/2026 · Betaald verlof'],
+      ['2026-12-10', '2026-12-11', 'betaald_verlof', '10/12/2026 t/m 11/12/2026 · Betaald verlof'],
+      ['2026-12-09', '2026-12-11', 'betaald_verlof', '09/12/2026 t/m 11/12/2026 · Betaald verlof'],
+    ] as const) {
+      await ververs({ lijst: [aanvraag('w1', ANNA, van, tot, { type })] });
+      expect(lees('w1')).toMatchObject({ diensten: '1 ingeplande dienst(en) in deze periode', regel });
+    }
     expect(rijVan('w1').rij).toBe(rij);
   });
 
@@ -231,15 +240,18 @@ describe('Verlof, "Wachtend op goedkeuring": de gewone rij', () => {
     await teken([...DRIE(), aanvraag('w4', ANNA, '2026-12-28')]);
     const { rij, voorop, knop, initialen } = rijVan('w2');
     expect(knop!.matches('button[type=button]')).toBe(true);
-    // De knop ligt ook niet onzichtbaar over de rij, en alleen het keuzevakje en de knop zijn te bedienen, ook met Tab.
-    expect(klassen(knop!, /^(absolute|fixed|-?inset-|before:|after:)/)).toEqual([]);
+    // De knop vult de rij naast het keuzevakje en niet meer dan dat. Ze heeft geen eigen marge of rand, ligt niet
+    // onzichtbaar over de rij, en de lijn die de focus toont staat aan.
+    expect(klassen(knop!, /./)).toEqual(['flex', 'flex-1', 'gap-3', 'items-center', 'min-w-0', 'text-left']);
+    // Alleen het keuzevakje en de knop zijn te bedienen, ook met Tab. Vanzelf krijgt geen van beide de focus.
     expect([...vakVan('w2').querySelectorAll(TE_BEDIENEN)]).toEqual([voorop, vakjeVan('w2'), knop]);
     expect([vakjeVan('w2').tabIndex, knop!.tabIndex]).toEqual([0, 0]);
+    expect(document.activeElement).toBe(document.body);
     await tik(rij);
     expect([screen.queryByRole('dialog'), gekozen()]).toEqual([null, []]);
     await tik(voorop.querySelector('span')!);
     expect([screen.queryByRole('dialog'), gekozen()]).toEqual([null, ['w2']]);
-    // Wat er bij aanraken, een dubbele klik of een rechtse klik nog bijkomt, doet zelf niets: alleen een tik telt.
+    // Wat er bij aanraken, erover gaan, een toets, een dubbele klik of een rechtse klik nog bijkomt, doet zelf niets: alleen een tik telt.
     for (const deel of [rij, voorop, knop!, initialen]) for (const gebaar of ANDERE_GEBAREN) await act(async () => { fireEvent[gebaar](deel); });
     expect([screen.queryByRole('dialog'), gekozen()]).toEqual([null, ['w2']]);
     await tik(initialen);
