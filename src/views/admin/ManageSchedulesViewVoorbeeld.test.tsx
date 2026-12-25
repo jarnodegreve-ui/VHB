@@ -4,7 +4,7 @@ import type { Shift, User } from '../../types';
 
 /**
  * Het venster na het kiezen van een Excel in Beheer planning, via het echte scherm: komt elk getal, elke lijst, elke datum en
- * elke knop op zijn eigen plaats terecht? Elk getal en elke naam komt hier maar één keer voor, zodat een verwisseling opvalt.
+ * elke knop op zijn eigen plaats terecht? De cijfers en de namen verschillen van elkaar, zodat een verwisseling opvalt.
  * Wat er in het vak met de veranderde chauffeurs staat, zegt ManageSchedulesViewVeranderd.test.tsx. De inpakking en het venster
  * in een echte browser staan in e2e/planning-upload.spec.ts. Alles is verzonnen.
  */
@@ -187,6 +187,11 @@ describe('Voorbeeld van een import: wat er staat', () => {
     expect(vervang()).toBe(rechts);
   });
 
+  it.each(['controleMelding', 'servicesWithoutSegments', 'gedeeldeCodediensten', 'ruilenNietToepasbaar', 'verlofBijCodediensten', 'ziekteDiensten'])('alleen %s is al genoeg om eerst na te kijken', async (wat) => {
+    await open({ ...RUSTIG, [wat]: VOL[wat] });
+    expect(teksten(inhoud())[0]).toBe('Controle nodig vóór import');
+  });
+
   it('wat de import tegenhoudt, staat er met naam, dag en reden', async () => {
     await open({ ...RUSTIG, ...FOUTEN });
     expect(vak('Codes en chauffeurs')).toEqual({ open: true, tekst: ['5', 'Onbekende codes', '3', 'XX1', 'XX2', 'XX3', 'Niet-gematchte chauffeurs', '2', 'Leo Onbekend', 'Mia Onbekend'] });
@@ -233,16 +238,22 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
 
   it('elk datumveld heeft zijn eigen grenzen: het bestand, en de andere datum', async () => {
     await open(RUSTIG);
-    const vraagt = async (welk: 'van' | 'tot', dag: string) => { const voor = vragen.length; await typ(welk, dag); return vragen.slice(voor).map((v) => v.inhoud.periode); };
-    expect(await vraagt('van', '31/12/2026')).toEqual([]);
-    expect(await vraagt('tot', '01/04/2027')).toEqual([]);
-    expect(await vraagt('tot', '20/02/2027')).toEqual([]);
+    /** De reden onder het veld, en welke periode er vertrekt. */
+    const vraagt = async (welk: 'van' | 'tot', dag: string) => {
+      const voor = vragen.length;
+      await typ(welk, dag);
+      return [venster()!.querySelector('[role="alert"]')?.textContent ?? 'goed', ...vragen.slice(voor).map((v) => v.inhoud.periode)];
+    };
+    expect(await vraagt('van', '31/12/2026')).toEqual(['Vroegst 01/01/2027.']);
+    expect(await vraagt('van', '')).toEqual(['goed']);
+    expect(await vraagt('tot', '01/04/2027')).toEqual(['Uiterlijk 31/03/2027.']);
+    expect(await vraagt('tot', '20/02/2027')).toEqual(['goed']);
     // Van mag niet na Tot en met.
-    expect(await vraagt('van', '21/02/2027')).toEqual([]);
-    expect(await vraagt('van', '10/02/2027')).toEqual([{ van: '2027-02-10', tot: '2027-02-20' }]);
+    expect(await vraagt('van', '21/02/2027')).toEqual(['Uiterlijk 20/02/2027.']);
+    expect(await vraagt('van', '10/02/2027')).toEqual(['goed', { van: '2027-02-10', tot: '2027-02-20' }]);
     // En Tot en met niet voor Van.
-    expect(await vraagt('tot', '09/02/2027')).toEqual([]);
-    expect(await vraagt('tot', '28/02/2027')).toEqual([{ van: '2027-02-10', tot: '2027-02-28' }]);
+    expect(await vraagt('tot', '09/02/2027')).toEqual(['Vroegst 10/02/2027.']);
+    expect(await vraagt('tot', '28/02/2027')).toEqual(['goed', { van: '2027-02-10', tot: '2027-02-28' }]);
   });
 
   it('lukt de berekening niet, dan vraagt Opnieuw berekenen precies dezelfde periode', async () => {
@@ -250,7 +261,8 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
     await kiesPeriode('01/01/2027', '31/01/2027', { error: 'Even niet.' });
     await typ('tot', '15/01/2027');
     await vragen.at(-1)!.geef({ error: 'Even niet.' }, 500);
-    expect(staat()).toContain('Het voorbeeld voor deze periode is niet berekend. Tot dan wordt er niets geïmporteerd.');
+    // Er staat dan geen verschil per chauffeur of per code: dat zou nog dat van een andere periode zijn.
+    expect(staat()).toEqual(['Het voorbeeld voor deze periode is niet berekend. Tot dan wordt er niets geïmporteerd.', 'Het verschil per chauffeur kon niet berekend worden.']);
     expect(vervang()).toBe('Vervang deze periode (uit)');
     await klik(knop('Opnieuw berekenen'));
     expect(vragen.at(-1)!.inhoud.periode).toEqual({ van: '2027-01-01', tot: '2027-01-15' });
@@ -276,6 +288,7 @@ describe('Voorbeeld van een import: de knoppen', () => {
   it('ziekte registreren: alleen de gekozen rij is bezig, de andere wacht, en alleen de geregistreerde krijgt haar vinkje', async () => {
     await open(VOL);
     const rijen = () => [...venster()!.querySelectorAll('li')].filter((rij) => /Hanne Ziek|Ivo Ziek/.test(rij.textContent!)).map((rij) => { const k = rij.querySelector('button'); return k ? `${k.textContent}${k.disabled ? ' (uit)' : ''}` : rij.lastElementChild!.textContent; });
+    expect(vak('Ziekte nog niet geregistreerd')).toMatchObject({ open: true, tekst: expect.arrayContaining(['2']) });
     expect(rijen()).toEqual(['Registreer ziekte', 'Registreer ziekte']);
     await klik([...venster()!.querySelectorAll('button')].filter((een) => een.textContent === 'Registreer ziekte')[1]);
     expect(rijen()).toEqual(['Registreer ziekte (uit)', 'Bezig… (uit)']);
