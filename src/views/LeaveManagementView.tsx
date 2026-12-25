@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { AlertTriangle, CalendarOff, Check, ChevronRight as ChevronRightSmall, ClipboardCheck, Plus, Printer, SlidersHorizontal, Users, X } from 'lucide-react';
+import { AlertTriangle, CalendarOff, ChevronRight as ChevronRightSmall, ClipboardCheck, Plus, Printer, SlidersHorizontal, Users, X } from 'lucide-react';
 import { isRijdend, teltInVerlofbezetting } from '../types';
 import type { LeaveRequest, Shift, User } from '../types';
 import { cn, notify, openPdfInNewTab } from '../lib/ui';
@@ -8,9 +8,8 @@ import { Modal, SluitKnop } from '../components/Modal';
 import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { ConfirmationModal, ModalHeader, PageHeader, PageShell } from '../components/ui';
-import { Button, IconButton, MicroLabel, microLabelClass, Pressable, Badge } from '../components/primitives';
+import { Button, IconButton, MicroLabel, microLabelClass, Badge } from '../components/primitives';
 import { RecordOnbekend } from '../components/RecordOnbekend';
-import { useRecordLink } from '../app/useRecordLink';
 import { Card } from '../components/Card';
 import { Avatar } from '../components/Avatar';
 import { ActieMenu } from '../components/ActieMenu';
@@ -24,16 +23,16 @@ import { VerlofFeestdagenModal } from '../components/VerlofFeestdagenModal';
 import { VerlofSaldoModal } from '../components/VerlofSaldoModal';
 import { MyLeaveSection } from '../components/verlof/MyLeaveSection';
 import { TeamHistoriek } from '../components/verlof/TeamHistoriek';
-import { WachtendeAanvraagRij } from '../components/verlof/WachtendeAanvraagRij';
+import { useVerlofBeslissen } from '../components/verlof/useVerlofBeslissen';
+import { VerlofBeoordelingPaneel } from '../components/verlof/VerlofBeoordelingPaneel';
+import { VerlofWachtrij } from '../components/verlof/VerlofWachtrij';
 import type { ExtraFeestdag } from '../../shared/feestdagen';
 import { LeaveBalanceCard } from '../components/LeaveBalanceCard';
-import { shiftsConflictingWithLeave } from '../lib/conflicts';
 import { isoDate } from '../lib/availability';
-import { aantal, formatDateHuman, formatMaand, formatPeriodeDMJ, formatShortDay } from '../lib/format';
+import { formatDateHuman, formatMaand, formatPeriodeDMJ, formatShortDay } from '../lib/format';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
 import { formatLeaveType, WEEKDAY_SHORT_MON } from '../lib/format';
 import { apiJson } from '../lib/api';
-import { bulkUitvoeren, meldBulkResultaat } from '../lib/bulk';
 import { metOngedaan } from '../lib/ongedaan';
 import { haalWeg, voegToe, type VerlofOpdracht } from '../lib/verlofOpdracht';
 import { VerlofLimietenModal } from '../components/VerlofLimietenModal';
@@ -44,9 +43,7 @@ import { bezettingVanDag } from '../lib/verlofBezetting';
 import { bezettingCelTekst, verlofDagStand } from '../lib/verlofDagStand';
 import { verlofVoorbeeld } from '../lib/verlofVoorbeeld';
 import { useMinWidth } from '../lib/useMinWidth';
-import { aanvragerNaam, BESLISREDEN_MAX, bevatVrijeDag, VerlofBeoordeling } from '../components/VerlofBeoordeling';
-import { ookAangevraagd, volgendeWachtende } from '../lib/verlofWachtrij';
-import { LijstAnimatie, LijstRij, useBeslisteRijen } from '../components/LijstRij';
+import { BESLISREDEN_MAX, bevatVrijeDag } from '../components/VerlofBeoordeling';
 
 
 // Ziek melden zit BEWUST niet meer in deze view maar in de kop van het
@@ -109,19 +106,6 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   const openAanvraag = () => { startVoorgevuld.current = false; setModus('aanvraag'); fouten.wis(); setShowRequestModal(true); };
   const openRegistratie = () => { setModus('registratie'); fouten.wis(); setFormData({ startDate: '', endDate: '', type: 'betaald_verlof', comment: '' }); setShowRequestModal(true); };
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // Bevestigingen via ConfirmationModal i.p.v. kale window.confirm
-  // (browser-popup met "vhb-five.vercel.app meldt…" schrikt chauffeurs af).
-  const [confirmAction, setConfirmAction] = useState<{
-    title: string;
-    message: string;
-    confirmText: string;
-    variant: 'danger' | 'warning';
-    /** Tekstvak voor de weigerreden tonen (bulk-weigeren, wens Jarno 22-09). */
-    redenVeld?: boolean;
-    run: (reden?: string) => void;
-  } | null>(null);
-  // Reden bij bulk-weigeren: één tekst voor alle geselecteerde aanvragen.
-  const [bulkReden, setBulkReden] = useState('');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   // Historiek standaard gecapt op 5 — de volledige lijst groeide onbegrensd.
   const [formData, setFormData] = useState({ startDate: '', endDate: '', type: 'betaald_verlof' as LeaveRequest['type'], comment: '' });
@@ -427,168 +411,11 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   const isDraftBoundary = (dateStr: string) =>
     showRequestModal && (dateStr === formData.startDate || dateStr === formData.endDate);
 
-  /** De bevestiging noemt wie en wat (ronde 6): nu het paneel na een
-   *  beslissing doorschakelt naar de volgende aanvraag, moet de toast zeggen
-   *  over welke aanvraag net beslist is. */
-  const decisionToast = (status: LeaveRequest['status'], aanvraag?: LeaveRequest) => {
-    const wat = status === 'approved' ? 'Verlof goedgekeurd' : status === 'rejected' ? 'Verlof afgewezen' : 'Verlof geannuleerd';
-    return aanvraag ? `${wat}: ${aanvragerNaam(users, aanvraag)}, ${formatPeriodeDMJ(aanvraag.startDate, aanvraag.endDate)}.` : `${wat}.`;
-  };
-
-  const handleStatusUpdate = (requestId: string, newStatus: LeaveRequest['status'], seenStatus?: string, reden?: string) => {
-    // Delta-pad (PATCH per record): conflictveilig bij twee gelijktijdige
-    // beoordelaars — de tweede krijgt een melding i.p.v. een stille overschrijf.
-    // seenStatus = de status die de beslisser op het scherm zag; zonder die
-    // referentie vergeleek de server met de (al ververste) live status en
-    // was de conflictcheck feitelijk uitgeschakeld.
-    if (onDecide) {
-      // Succes-toast bij bevestiging: een beslissing zonder enige feedback
-      // voelde als "is er iets gebeurd?" (controleronde 30/07).
-      const aanvraag = leaveRequests.find((r) => r.id === requestId);
-      return onDecide(requestId, newStatus, seenStatus, reden).then((ok) => {
-        if (ok) notify(decisionToast(newStatus, aanvraag), 'success');
-        return ok;
-      });
-    }
-    const decidedAt = new Date().toISOString();
-    onSave(leaveRequests.map((r) => (r.id === requestId ? { ...r, status: newStatus, decidedAt, ...(newStatus === 'rejected' && reden ? { beslisReden: reden } : {}) } : r)));
-  };
-
-  // Bulk-selectie voor planner-goedkeuring van meerdere pending aanvragen.
-  const [selectedPendingIds, setSelectedPendingIds] = useState<Set<string>>(new Set());
-  const [historyLeave, setHistoryLeave] = useState<LeaveRequest | null>(null);
-  // Eén aanvraag staat in de URL (`/verlof/<id>`, tranche 3C): de link uit
-  // een melding, het dashboard of Vandaag, en ook een klik in de lijst hier.
-  // Staf krijgt het beoordelingspaneel, een chauffeur zijn eigen rij open en
-  // in beeld; wat niet in zijn gegevens staat (weg, of van een collega) geeft
-  // één nette melding. Het paneel leest het record altijd vers uit de lijst.
-  const link = useRecordLink('verlof', leaveRequests);
-  const reviewLeave = isPlanner && link.staat === 'gevonden' ? link.record : null;
-  const setReviewLeave = (req: LeaveRequest | null) => (req ? link.open(req.id) : link.sluit());
-  const eigenDoelId = !isPlanner && link.staat === 'gevonden' ? link.id : null;
-  // De lijst "Wachtend op goedkeuring" van planner en admin. Sinds ronde 6
-  // ook de volgorde waarin het paneel na een beslissing doorschakelt en de
-  // bron van "Ook aangevraagd voor deze periode" in het paneel, vandaar hier
-  // en niet meer in de lijst zelf.
-  const plannerPending = useMemo(() => (isPlanner ? verlofRequests.filter((r) => {
-    if (r.status !== 'pending') return false;
-    const requester = users.find((u) => u.id === r.userId);
-    const isBeheerder = requester?.name.toLowerCase() === 'beheerder';
-    const isMe = r.userId === user.id;
-    if (isBeheerder && !isMe) return false;
-    return true;
-  }) : []), [isPlanner, verlofRequests, users, user.id]);
-  // Wat de lijst tekent (ronde 6, punt 1): `plannerPending`, met een net
-  // beslist record nog even op zijn plaats met zijn nieuwe status
-  // (`houdVast` na een geslaagde beslissing, in het paneel en per aanvraag in
-  // de bulk). Alleen de lijst zelf leest dit; het doorschakelen, "Ook
-  // aangevraagd", "Selecteer alles" en de tellers blijven op plannerPending.
-  const beslist = useBeslisteRijen(plannerPending, { sleutel: (r) => r.id, zoek: (id) => verlofRequests.find((r) => r.id === id) });
-  // De verse stand voor ná het antwoord van de server: wat er dan nog wacht
-  // en welke aanvraag het paneel dan toont (de render van de klik is dan oud).
-  const wachtendRef = useRef(plannerPending);
-  wachtendRef.current = plannerPending;
-  const getoondRef = useRef<string | null>(null);
-  getoondRef.current = reviewLeave?.id ?? null;
-  // Staat dit scherm er nog? Wie tijdens een lopende beslissing naar een ander
-  // scherm ging (en misschien al terug is), krijgt daarna geen paneel dat
-  // vanzelf op een volgende aanvraag opengaat.
-  const hierRef = useRef(false);
-  useEffect(() => { hierRef.current = true; return () => { hierRef.current = false; }; }, []);
-  const togglePendingSelection = (id: string) => {
-    setSelectedPendingIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  };
-  const bulkDecide = (status: 'approved' | 'rejected', reden?: string) => {
-    const ids = leaveRequests
-      .filter((r) => selectedPendingIds.has(r.id) && r.status === 'pending')
-      .map((r) => r.id);
-    // Een reden hoort alleen bij weigeren; de server negeert hem toch bij
-    // goedkeuren, maar zo staat het hier ook zwart op wit.
-    const weigerReden = status === 'rejected' ? reden : undefined;
-    if (onDecide) {
-      // Sequentieel per record: elk met eigen conflictdetectie — een aanvraag
-      // die intussen al behandeld is, geeft een melding en slaat over. Eén
-      // samenvattende toast na afloop i.p.v. n stiltes.
-      void (async () => {
-        // Elke aanvraag krijgt de vasthoudstand op het moment dat haar eigen
-        // PATCH slaagt; een mislukte blijft gewoon in de lijst staan.
-        const resultaat = await bulkUitvoeren(ids, (id) => onDecide(id, status, 'pending', weigerReden).then((ok) => {
-          if (ok === true) beslist.houdVast(id);
-          return ok;
-        }));
-        meldBulkResultaat(notify, resultaat, {
-          item: ['aanvraag', 'aanvragen'],
-          gedaan: status === 'approved' ? 'goedgekeurd' : 'afgewezen',
-          rest: () => ', de rest was intussen al behandeld',
-          misluktToon: 'info',
-        });
-      })();
-      return;
-    }
-    const decidedAt = new Date().toISOString();
-    onSave(leaveRequests.map((r) => (ids.includes(r.id) ? { ...r, status, decidedAt, ...(weigerReden ? { beslisReden: weigerReden } : {}) } : r)));
-  };
-
-  const handleBulkApprove = () => {
-    if (selectedPendingIds.size === 0) return;
-    // Zelfde bevestigingspatroon als bulk-weigeren — goedkeuren was de enige
-    // bulk-actie zónder bevestiging, terwijl juist dáár planningsconflicten
-    // kunnen zitten. De telling maakt dat expliciet vóór de klik.
-    const selected = leaveRequests.filter((r) => selectedPendingIds.has(r.id) && r.status === 'pending');
-    const withConflicts = selected.filter((r) =>
-      shiftsConflictingWithLeave(shifts, r).length > 0,
-    ).length;
-    setConfirmAction({
-      title: 'Aanvragen goedkeuren',
-      message: withConflicts > 0
-        ? `${aantal(selected.length, 'aanvraag', 'aanvragen')} goedkeuren? Let op: ${withConflicts} ervan ${withConflicts === 1 ? 'heeft' : 'hebben'} al ingeplande diensten in die periode.`
-        : `${aantal(selected.length, 'aanvraag', 'aanvragen')} goedkeuren?`,
-      confirmText: 'Goedkeuren',
-      variant: 'warning',
-      run: () => { bulkDecide('approved'); setSelectedPendingIds(new Set()); },
-    });
-  };
-
-  const handleBulkReject = () => {
-    if (selectedPendingIds.size === 0) return;
-    const n = selectedPendingIds.size;
-    setBulkReden('');
-    setConfirmAction({
-      title: n === 1 ? 'Aanvraag afwijzen' : 'Aanvragen afwijzen',
-      message: `${n === 1 ? 'Deze aanvraag' : `${n} aanvragen`} afwijzen? Dit kan niet ongedaan gemaakt worden.`,
-      confirmText: 'Afwijzen',
-      variant: 'danger',
-      redenVeld: true,
-      run: (reden) => { bulkDecide('rejected', reden); setSelectedPendingIds(new Set()); },
-    });
-  };
-
-  const handleCancel = (requestId: string) => {
-    const target = leaveRequests.find((r) => r.id === requestId);
-    if (!target) return;
-    const cancelledByOther = target.userId !== user.id;
-    setConfirmAction({
-      title: 'Verlof annuleren',
-      message: cancelledByOther
-        ? 'Deze goedgekeurde verlofaanvraag annuleren? De aanvrager ziet dit terug onder zijn historiek.'
-        : 'Eigen verlofaanvraag annuleren?',
-      confirmText: 'Annuleren',
-      variant: 'danger',
-      run: () => {
-        if (onDecide) {
-          void onDecide(requestId, 'cancelled');
-          return;
-        }
-        const update: Partial<LeaveRequest> = { status: 'cancelled' };
-        if (cancelledByOther) update.decidedAt = new Date().toISOString();
-        void onSave(leaveRequests.map((r) => (r.id === requestId ? { ...r, ...update } : r)));
-      },
-    });
-  };
+  const beslissen = useVerlofBeslissen({ user, users, leaveRequests, verlofRequests, shifts, onSave, onDecide, isPlanner });
+  const {
+    link, setReviewLeave, eigenDoelId, handleCancel, confirmAction, setConfirmAction, bulkReden, setBulkReden,
+    historyLeave, setHistoryLeave,
+  } = beslissen;
 
   // Eigen nog-niet-besliste aanvraag intrekken (vergissing rechtzetten).
   // Mag alleen voor 'pending' — de aanvraag wordt volledig verwijderd, niet
@@ -756,94 +583,8 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   for (let i = 0; i < startOffset; i++) calendarDays.push(null);
   for (let i = 1; i <= daysInMonth; i++) calendarDays.push(i);
 
-  /** Beoordeling in het gedeelde DetailPaneel (src/components/VerlofBeoordeling.tsx):
-   *  volledige context (saldo, dekking, conflicten, toelichting) + beslissing
-   *  zonder paginawissel. Op desktop bovenaan de linkerkolom, op mobiel een
-   *  SlideOver. De verlofkalender toont sinds punt 16 dezelfde beoordeling. */
-  function renderBeoordelingPaneel() {
-    // Wie voor dezelfde periode nog op een antwoord wacht (ronde 6): wie hier
-    // goedkeurt, beslist mee over hen. Uit dezelfde lijst als "Wachtend op
-    // goedkeuring", de oudste aanvraag eerst. Elke regel wisselt het paneel
-    // via de recordnavigatie (replace, geen extra stap in de historiek); de
-    // beslisknoppen zijn daarna even inert (VerlofBeoordelingKnoppen).
-    const ook = reviewLeave ? ookAangevraagd(plannerPending, reviewLeave) : [];
-    return (
-      <VerlofBeoordeling
-        aanvraag={reviewLeave}
-        users={users}
-        shifts={shifts}
-        leaveRequests={leaveRequests}
-        limieten={limieten}
-        today={today}
-        isPlanner={isPlanner}
-        wachtrij={ook.length > 0 && (
-          <div>
-            <MicroLabel className="text-slate-600">Ook aangevraagd voor deze periode</MicroLabel>
-            <ul className="mt-2 space-y-1.5">
-              {ook.map((r) => {
-                const naam = aanvragerNaam(users, r);
-                return (
-                  <li key={r.id}>
-                    {/* Zelfde rij als in "Wachtend op goedkeuring": het is dezelfde aanvraag. */}
-                    <Pressable
-                      onClick={() => link.open(r.id)}
-                      className="group flex w-full items-center gap-3 rounded-xl bg-surface-row ring-1 ring-hairline px-3.5 py-2.5 hover:bg-surface-row-hover hover:ring-hairline-strong"
-                    >
-                      <Avatar naam={naam} size="md" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-md font-semibold text-slate-800">{naam}</span>
-                        <span className="mt-px block truncate text-xs font-normal text-slate-500 tabular-nums">{formatPeriodeDMJ(r.startDate, r.endDate)}</span>
-                      </span>
-                      <ChevronRightSmall size={14} className="shrink-0 text-slate-300 transition-colors group-hover:text-slate-600" />
-                    </Pressable>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-        onClose={() => setReviewLeave(null)}
-        // Het paneel beweegt pas ná het antwoord (fase 2): de knop toont
-        // intussen `bezig`. Geslaagd = door naar de volgende wachtende in de
-        // volgorde van de lijst zoals ze bij de klik stond (ronde 6); was dit
-        // de laatste, mislukte de beslissing (fout, 409), koos de beslisser
-        // intussen zelf een andere aanvraag of verliet hij het scherm, dan
-        // sluit het paneel zoals altijd.
-        //
-        // En alleen waar de bevestiging ("Verlof goedgekeurd: …") de kop van
-        // het paneel vrijlaat, anders ligt ze 4,2 s over de naam van de
-        // VOLGENDE aanvraag terwijl Goedkeuren alweer werkt. Gemeten op 11-11
-        // (Chromium en WebKit, zelfde cijfers): onder 768 px staat de toast
-        // onderaan, ver van de kop; van 768 tot 1023 px ligt hij over naam,
-        // datum en sluitknop van de SlideOver; van 1024 tot 1194 px overlapt
-        // hij de kaart nog horizontaal (toast vanaf venster − 400, kaart tot
-        // 695 + 7/12 × (venster − 1024)) en raakt hij de kop op een gescrolde
-        // pagina; vanaf 1195 px staat hij ernaast, waar de pagina ook staat
-        // en hoeveel toasts er ook zijn. Tussen 768 en 1194 px sluit het
-        // paneel dus na elke beslissing, zoals vroeger. Gelezen ná het
-        // antwoord, niet bij het laden: een venster kan versleept zijn. Wijzigt
-        // de zijbalk, het raster of de toast, meet dan opnieuw
-        // (e2e/deeplinks-verlof-beslissen.spec.ts faalt eerst).
-        onDecide={async (id, status, seenStatus, reden) => {
-          const volgorde = plannerPending.map((r) => r.id);
-          const ok = await handleStatusUpdate(id, status, seenStatus, reden);
-          // Dezelfde tik als de nieuwe collectie: de rij staat nog even met
-          // haar nieuwe status in de lijst. De klik viel in het paneel, dus
-          // alleen de tijd telt.
-          if (ok === true) beslist.houdVast(id);
-          const breed = (px: number) => window.matchMedia(`(min-width: ${px}px)`).matches;
-          const kopVrij = !breed(768) || breed(1195);
-          const volgende = ok === true && hierRef.current && getoondRef.current === id && kopVrij
-            ? volgendeWachtende(volgorde, id, wachtendRef.current.map((r) => r.id))
-            : null;
-          if (volgende) link.open(volgende);
-          else setReviewLeave(null);
-        }}
-        onCancel={handleCancel}
-        onHistoriek={setHistoryLeave}
-      />
-    );
-  }
+  /** Wat de onderdelen van dit scherm lezen, naast wat de hooks geven. */
+  const gegevens = { users, leaveRequests, shifts, limieten, isPlanner, today };
 
   return (
     <PageShell className="pb-20">
@@ -922,7 +663,7 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
               een aanvraag open staat — een lege-staat-kaart boven de
               kalender zou ruis zijn. */}
           {!eigenEerst && onbekendeLink}
-          {renderBeoordelingPaneel()}
+          <VerlofBeoordelingPaneel {...beslissen} {...gegevens} />
           <Card padding="lg">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
               <MaandNavigatie label={monthName} labelClassName="min-w-36" veeg={veeg}>
@@ -1052,67 +793,7 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
         <div className="min-w-0 lg:col-span-5 space-y-8">
           {!eigenEerst && saldoBlok}
 
-          {isPlanner && (() => {
-            const allSelected = plannerPending.length > 0 && plannerPending.every((r) => selectedPendingIds.has(r.id));
-            return (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between px-1">
-                  <MicroLabel className="text-slate-600">Wachtend op goedkeuring</MicroLabel>
-                  {plannerPending.length > 1 && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setSelectedPendingIds(allSelected ? new Set() : new Set(plannerPending.map((r) => r.id)))}
-                    >
-                      {allSelected ? 'Deselecteer alles' : 'Selecteer alles'}
-                    </Button>
-                  )}
-                </div>
-                {selectedPendingIds.size > 0 && (
-                  <Card tone="muted" padding="none" className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                    <span className="text-xs font-semibold text-slate-700">
-                      {selectedPendingIds.size} {selectedPendingIds.size === 1 ? 'aanvraag' : 'aanvragen'} geselecteerd
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button variant="danger" size="sm" onClick={handleBulkReject}>Afwijzen ({selectedPendingIds.size})</Button>
-                      <Button variant="success" size="sm" icon={<Check size={14} />} onClick={handleBulkApprove}>Goedkeuren ({selectedPendingIds.size})</Button>
-                    </div>
-                  </Card>
-                )}
-                {/* Na een beslissing blijft de rij een halve tel staan met haar
-                    nieuwe status (inert, zonder keuzevakje en zonder knop) en
-                    klapt dan dicht (LijstRij); de lijst zelf krijgt de focus
-                    als die in de rij stond. "Alles beoordeeld" pas als ook de
-                    laatste vastgehouden rij de lijst verliet. */}
-                <div ref={beslist.lijstRef} tabIndex={-1} className="space-y-1.5 focus-stil">
-                  <LijstAnimatie aantal={beslist.getoond.length}>
-                  {beslist.getoond.map(({ record: req, vast }) => (
-                    <LijstRij as="div" key={req.id} {...beslist.vak(req.id, vast)}>
-                      <WachtendeAanvraagRij
-                        aanvrager={users.find((u) => u.id === req.userId)?.name}
-                        van={req.startDate}
-                        tot={req.endDate}
-                        soort={req.type}
-                        status={req.status}
-                        diensten={shiftsConflictingWithLeave(shifts, req).length}
-                        vast={vast}
-                        gekozen={selectedPendingIds.has(req.id)}
-                        onKies={() => togglePendingSelection(req.id)}
-                        onOpen={() => setReviewLeave(req)}
-                      />
-                    </LijstRij>
-                  ))}
-                  </LijstAnimatie>
-                  {beslist.getoond.length === 0 && (
-                    <Card tone="success" padding="none" className="px-4 py-3.5">
-                      <p className="text-md font-semibold text-slate-800">Alles beoordeeld</p>
-                      <p className="text-xs font-normal text-slate-500">Geen openstaande verlofaanvragen.</p>
-                    </Card>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
+          {isPlanner && <VerlofWachtrij {...beslissen} {...gegevens} />}
 
           {isPlanner && <TeamHistoriek aanvragen={verlofRequests} users={users} today={today} onOpen={setReviewLeave} />}
 
