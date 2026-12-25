@@ -3,11 +3,12 @@ import { api, mem } from './harnas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * Toestellen beheren (28C): de schakelaar voor goedkeuring, hernoemen,
- * goedkeuren, blokkeren en schrappen, en wat er in het logboek komt. Hoe een
- * toestel zich aanmeldt en wat een geblokkeerd toestel nog mag, staat in
- * toegang.test.ts. Het harnas houdt de toestellen in het geheugen; de vragen
- * aan de database zelf staan in src/toestellenOpslag.test.ts.
+ * Toestellen beheren (28C): de schakelaar voor goedkeuring, hernoemen, een
+ * toestel dat zich aanmeldt, goedkeuren, blokkeren en schrappen, en wat er in
+ * het logboek komt. De grens per uur, het hoogste aantal toestellen en wat een
+ * geblokkeerd toestel nog mag, staan in systeem.test.ts en toegang.test.ts.
+ * Het harnas houdt de toestellen in het geheugen; de vragen aan de database
+ * zelf staan in src/toestellenOpslag.test.ts.
  */
 const toestel = (userId: string, deviceToken: string, extra: Record<string, unknown> = {}) => ({
   userId, deviceToken, name: 'iPhone · app', status: 'approved', createdAt: '2026-06-01T00:00:00Z', lastSeenAt: '2026-06-02T00:00:00Z',
@@ -110,7 +111,7 @@ describe('de schakelaar voor goedkeuring', () => {
 
 describe('een toestel hernoemen', () => {
   it('alleen dat ene toestel, ook als een collega met hetzelfde kenmerk in de lijst staat', async () => {
-    const res = await beheer('rename', { userId: '3', deviceToken: 'dev-ok', name: '  Telefoon\n van\tde   garage ' });
+    const res = await beheer('rename', { userId: '3', deviceToken: 'dev-ok', name: '  Telefoon\n van\tde \u0000  garage ' });
     expect([res.status, res.json]).toEqual([200, { success: true }]);
     expect(mem.devices.map((d: any) => [d.userId, d.deviceToken, d.name])).toEqual([
       ['1', 'dev-admin', 'Mac · browser'], ['3', 'dev-ok', 'Telefoon van de garage'], ['3', 'dev-oud', 'Mac · browser'], ['4', 'dev-ok', 'Android · app'],
@@ -137,6 +138,65 @@ describe('een toestel hernoemen', () => {
     const res = await beheer('rename', body);
     expect([res.status, res.json]).toEqual([400, { error: 'userId, deviceToken en name zijn verplicht.' }]);
     expect(hernoem).not.toHaveBeenCalled();
+  });
+});
+
+describe('een toestel meldt zich aan', () => {
+  const meldAan = async (token: string, device: string | null = 'dev-nieuw') => {
+    const res = await api('POST', '/api/devices/register', { token, device, body: { name: 'iPad · app' } });
+    return [res.status, res.json];
+  };
+
+  it.each([
+    ['het eerste toestel van een chauffeur', 'tok-b', '4', 0, true, 'approved'],
+    ['het tweede toestel van een chauffeur', 'tok-b', '4', 1, true, 'pending'],
+    ['het tweede toestel van een technieker', 'tok-tech', '5', 1, true, 'pending'],
+    ['het tweede toestel van een planner', 'tok-planner', '2', 1, true, 'approved'],
+    ['het tweede toestel van een chauffeur, met de schakelaar uit', 'tok-b', '4', 1, false, 'approved'],
+  ] as const)('%s', async (_wat, token, id, aantal, aan, status) => {
+    mem.appSettings.device_gate = { enabled: aan };
+    mem.devices = [...mem.devices.filter((d: any) => d.userId !== id), ...(aantal ? [toestel(id, 'dev-eerder')] : [])];
+    expect(await meldAan(token)).toEqual([200, { status }]);
+    expect(van(id, 'dev-nieuw')).toMatchObject({ name: 'iPad · app', status, approvedBy: status === 'approved' ? 'auto' : null });
+  });
+
+  it('mag een nieuw toestel meteen, dan krijgt niemand een melding, en moet het wachten, dan alleen een beheerder in dienst', async () => {
+    mem.users.push({ id: '6', name: 'Beheerder uit dienst', email: 'zes@vhb.be', role: 'admin', isActive: false });
+    expect([await meldAan('tok-planner'), mem.pushesSent]).toEqual([[200, { status: 'approved' }], []]);
+    expect(await meldAan('tok-a')).toEqual([200, { status: 'pending' }]);
+    // Opent dezelfde persoon de app nog eens, dan komt er niets bij.
+    expect(await meldAan('tok-a')).toEqual([200, { status: 'pending' }]);
+    expect(mem.pushesSent).toEqual([{ userIds: ['1'], payload: { title: 'Nieuw toestel wacht op goedkeuring', body: 'Chauffeur A, iPad · app', url: '/' } }]);
+    expect(logboek()).toEqual([
+      ['system', 'Toestel geregistreerd', 'Pieter Planner: iPad · app (approved).'],
+      ['system', 'Toestel wacht op goedkeuring', 'Chauffeur A: iPad · app (pending).'],
+    ]);
+  });
+
+  it.each([
+    ['goedgekeurd', 'approved', true, []],
+    ['wachtend', 'pending', true, []],
+    ['geblokkeerd', 'revoked', true, ['nieuwe-aanmelding']],
+    ['geblokkeerd, met de schakelaar uit', 'revoked', false, ['nieuwe-aanmelding']],
+  ] as const)('een bekend toestel houdt zijn stand, en alleen op een geblokkeerd toestel stopt de aanmelding: %s', async (_wat, status, aan, gestopt) => {
+    const metNummer = `x.${Buffer.from(JSON.stringify({ sub: 'auth-tok-a', email: 'a@vhb.be', session_id: 'nieuwe-aanmelding' })).toString('base64')}.y`;
+    mem.appSettings.device_gate = { enabled: aan };
+    van('3', 'dev-oud').status = status;
+    expect(await meldAan(metNummer, 'dev-oud')).toEqual([200, { status }]);
+    expect([van('3', 'dev-oud').status, mem.beeindigdeSessies]).toEqual([status, gestopt]);
+    expect([logboek(), mem.pushesSent]).toEqual([[], []]);
+  });
+
+  it.each([['zonder kenmerk', null], ['met een kenmerk van meer dan honderd tekens', 'x'.repeat(101)]])('%s komt het er niet bij', async (_wat, device) => {
+    expect(await meldAan('tok-a', device)).toEqual([400, { error: 'Geen geldig toestel-token meegestuurd.' }]);
+    expect(mem.devices).toHaveLength(4);
+  });
+
+  it('lukt het bewaren niet, dan zegt het antwoord alleen dat', async () => {
+    vi.spyOn(await opslag(), 'registerDevice').mockRejectedValueOnce(new Error('de database antwoordt niet'));
+    expect(await meldAan('tok-a')).toEqual([500, { error: 'Toestel-registratie is mislukt.' }]);
+    expect([logboek(), mem.pushesSent]).toEqual([[], []]);
+    expect(stil).toHaveBeenCalledWith('Toestel-registratie is mislukt.', expect.objectContaining({ message: 'de database antwoordt niet' }));
   });
 });
 
