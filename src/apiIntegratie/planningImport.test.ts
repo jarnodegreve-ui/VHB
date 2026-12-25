@@ -360,6 +360,7 @@ describe('wat een import tegenhoudt', () => {
     verlof: verlof(CAS, DI, WO), tekst: '2 verlof-conflict(en) in de Excel',
     lijst: [conflict(CAS, 'Cas Evens', DI, '15', DI, WO), conflict(CAS, 'Cas Evens', WO, '15', DI, WO)],
   };
+  const EEN_IN_EXCEL = [conflict(CAS, 'Cas Evens', DI, '15', DI, DI)];
   /** Bo geeft woensdag dienst 14 aan An, en An heeft die dag verlof. In het bestand staat An dan vrij. */
   const DOOR_RUIL = {
     verlof: verlof(AN, WO, WO), ruil: ruil({ id: 's-4', shiftDate: WO, shiftLine: '14', requesterId: BO, targetDriverId: AN }),
@@ -382,6 +383,7 @@ describe('wat een import tegenhoudt', () => {
     ['een onbekende code', { vraag: { rijen: MET_ZZZ9 } }, ONBEKEND, { unknownCodes: ['ZZZ9'] }],
     ['een onbekende chauffeur', { vraag: MET_EMMA }, ONBEKEND, { unmatchedDrivers: ['Emma Onbekend'] }],
     ['verlof op een dienst in de Excel', { verlof: [IN_EXCEL.verlof] }, IN_EXCEL.tekst, { verlofConflicts: IN_EXCEL.lijst, matrixVerlofConflicts: IN_EXCEL.lijst }],
+    ['verlof op één dienst in de Excel', { verlof: [verlof(CAS, DI, DI)] }, '1 verlof-conflict(en) in de Excel', { verlofConflicts: EEN_IN_EXCEL, matrixVerlofConflicts: EEN_IN_EXCEL }],
     ['verlof op een dienst uit een ruil', { verlof: [DOOR_RUIL.verlof], ruilen: [DOOR_RUIL.ruil] }, DOOR_RUIL.tekst, { verlofConflicts: DOOR_RUIL.lijst, ruilVerlofConflicts: DOOR_RUIL.lijst }],
     ['alles samen', {
       vraag: { ...MET_EMMA, rijen: MET_ZZZ9.map((rij, i): Rij => [...rij, i ? '' : 'vrij']) }, verlof: [IN_EXCEL.verlof, DOOR_RUIL.verlof], ruilen: [DUBBEL.ruilen[0], DOOR_RUIL.ruil],
@@ -483,6 +485,16 @@ describe('als een stap niet lukt', () => {
     expect(await lukt({ achteraan }, zonder('historiek'))).toEqual({ ...ANTWOORD, parserWaarschuwingen: [...eerder, NIET_VASTGELEGD] });
     expect(logboek()).toEqual([['Pieter Planner', 'planning', 'Herstelpunt niet vastgelegd', NIET_VASTGELEGD], ['Pieter Planner', 'planning', LOG_KOP, LOGREGEL()]]);
     expect(seintjes()).toEqual(SEINTJES);
+  });
+
+  it('de historiek is niet bewaard: ook dan wacht elke stap op de vorige, en de melding komt eerst in het logboek', async () => {
+    mem.historiekFaalt = true;
+    const stappen = await volg();
+    await lukt({}, zonder('historiek'));
+    expect(stappen.slice(NAKIJKEN.length + 5)).toEqual([
+      ['logActivity', 'Pieter Planner', 'planning', 'Herstelpunt niet vastgelegd', NIET_VASTGELEGD], ['logActivity', 'Pieter Planner', 'planning', LOG_KOP, LOGREGEL()],
+      ...SEINTJES.map(([wie, wat], i) => [i ? '+ sendPushToUsers' : 'sendPushToUsers', wie, wat]),
+    ]);
   });
 
   // De laatste drie vangen een storing in het echt bijna altijd zelf op, en dan gaat de import door.
