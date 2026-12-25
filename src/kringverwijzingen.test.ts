@@ -98,4 +98,15 @@ describe('kringverwijzingen in productiecode', () => {
     expect(controle(open)).toEqual([]);
     expect(controle(kring)).toHaveLength(1);
   });
+
+  // Zonder tweede argument geldt de lijst van het project zelf.
+  it('kent zelf geen uitzonderingen meer, ook niet voor de back-ups', () => {
+    expect(controleerKringen(new Map())).toEqual([]);
+    const fouten = controleerKringen(new Map([
+      ['api/_lib/opslag/backups.ts', "import { savePlanningData } from './planning.js';"],
+      ['api/_lib/opslag/planning.ts', "import { BACKUPS_BUCKET } from './backups.js';"],
+    ]));
+    expect(fouten).toHaveLength(1);
+    expect(fouten[0]).toContain('api/_lib/opslag/backups.ts -> api/_lib/opslag/planning.ts -> api/_lib/opslag/backups.ts');
+  });
 });
