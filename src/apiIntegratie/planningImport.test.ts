@@ -21,7 +21,7 @@ const RIJEN: Rij[] = [[MA, '12', '14', 'vrij', 'ziek'], [DI, '12', 'EEK6', '15',
 // Lange nummers, zoals in het echt.
 const [AN, BO, CAS, DIRK, TOON] = ['1772800000007', '1772800000006', '1772800000005', '1772800000004', '1772800000001'];
 const account = (id: string, name: string, velden: Record<string, unknown> = {}) => ({ id, name, email: `${id}@voorbeeld.test`, role: 'chauffeur', isActive: true, ...velden });
-const matrixrij = (dag: string, assignments: unknown) => ({ id: `m-${dag}`, source_date: dag, day_type: '', assignments, raw_row: '' });
+const matrixrij = (dag: string, assignments: unknown, day_type = '') => ({ id: `m-${dag}`, source_date: dag, day_type, assignments, raw_row: '' });
 const UREN: Record<string, [string, string]> = { 12: ['08:00', '16:00'], 14: ['10:00', '18:00'], 15: ['11:00', '19:00'] };
 const dienst = (date: string, driverId: string, line: string) => ({ id: `${date}-${driverId}-${line}-1`, date, startTime: UREN[line][0], endTime: UREN[line][1], line, busNumber: '', loopnr: '', driverId });
 const verlof = (userId: string, startDate: string, endDate: string, type = 'betaald_verlof') => ({ id: `l-${userId}-${startDate}`, userId, startDate, endDate, type, status: 'approved', comment: '', createdAt: '2026-10-01T08:00:00Z' });
@@ -31,13 +31,13 @@ const ruil = (velden: Record<string, unknown> = {}) => ({
   swapType: 'overname', shiftDate: MA, shiftLine: '12', ...velden,
 });
 
-/** Wat er voor de import staat. De matrix hoeft niet per dag gesorteerd te zijn. */
+/** Wat er voor de import staat. De matrix hoeft niet per dag gesorteerd te zijn. Vrijdag staat er een dagtype bij, en bij de dienst van Bo een loopnummer. */
 const MATRIX = [
   matrixrij(DI, { 'An Evens': 'vrij', 'Cas Evens': '12', 'Dirk Evens': '14' }),
   matrixrij(LATER, { 'An Evens': '12', 'Bo Evens': 'vrij' }),
-  matrixrij(VROEGER, { 'An Evens': 'vrij', 'Bo Evens': '14', 'Dirk Evens': '12' }),
+  matrixrij(VROEGER, { 'An Evens': 'vrij', 'Bo Evens': '14', 'Dirk Evens': '12' }, '25'),
 ];
-const PLANNING = [dienst(VROEGER, BO, '14'), dienst(VROEGER, DIRK, '12'), dienst(DI, DIRK, '14'), dienst(DI, CAS, '12'), dienst(LATER, AN, '12')];
+const PLANNING = [{ ...dienst(VROEGER, BO, '14'), loopnr: '3' }, dienst(VROEGER, DIRK, '12'), dienst(DI, DIRK, '14'), dienst(DI, CAS, '12'), dienst(LATER, AN, '12')];
 /** Wat het bestand geeft: de rijen zoals ze gelezen worden, en de diensten met uren die eruit komen. */
 const GELEZEN = RIJEN.map(([dag, ...codes], i) => ({
   id: `${dag}-${i + 1}`, source_date: dag, day_type: '', raw_row: `xlsx:praktijk:r${i + 1}`,
@@ -74,12 +74,12 @@ const ANTWOORD = {
   startDate: MA, endDate: WO, fileStartDate: MA, fileEndDate: WO,
 };
 
-/** De Excel van de planner: een tabblad "praktijk", met een rij per dag en een kolom per chauffeur. */
-const excel = async (rijen: Rij[], namen: string[], achteraan: string[]) => {
+/** De Excel van de planner: een tabblad "praktijk", met een rij per dag en een kolom per chauffeur. In kolom B staat het dagtype. */
+const excel = async (rijen: Rij[], namen: string[], achteraan: string[], dagtypes: Record<string, string>) => {
   const XLSX = await import('xlsx');
   const serial = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse('1899-12-30T00:00:00Z')) / 86400000);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['datum', 'dagtype', ...namen, 'aantal', ...achteraan], ...rijen.map(([dag, ...codes]) => [serial(dag), '', ...codes])]), 'praktijk');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['datum', 'dagtype', ...namen, 'aantal', ...achteraan], ...rijen.map(([dag, ...codes]) => [serial(dag), dagtypes[dag] ?? '', ...codes])]), 'praktijk');
   return (XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer).toString('base64');
 };
 /** Alles wat een import kan raken, en wat ze met rust moet laten. */
@@ -106,14 +106,14 @@ const geschreven = () => logs.flatMap((log, i) => log.mock.calls.map((regel: unk
 const logboek = () => mem.activity.map(({ actorName, domain, action, message }: any) => [actorName, domain, action, message]);
 const seintjes = () => mem.pushesSent.map(({ userIds, payload }: any) => [userIds, payload]);
 
-type Vraag = { rijen?: Rij[]; namen?: string[]; achteraan?: string[]; periode?: unknown; bestand?: unknown; token?: string | null; server?: unknown[][] };
+type Vraag = { rijen?: Rij[]; namen?: string[]; achteraan?: string[]; dagtypes?: Record<string, string>; periode?: unknown; bestand?: unknown; token?: string | null; server?: unknown[][] };
 /** Leest een Excel in. Geeft het antwoord zoals het over de lijn gaat, en welke delen van de stand
  *  veranderd zijn. In het logboek van de server staan precies de regels die de test verwacht
  *  (`server`): verwacht ze er geen, dan mag er ook geen staan. */
 const leesIn = async (vraag: Vraag = {}) => {
-  const { rijen = RIJEN, namen = NAMEN, achteraan = [], periode, token = 'tok-planner', server = [] } = vraag;
+  const { rijen = RIJEN, namen = NAMEN, achteraan = [], dagtypes = {}, periode, token = 'tok-planner', server = [] } = vraag;
   const filename = 'bestand' in vraag ? vraag.bestand : 'november.xlsx';
-  const body = JSON.stringify({ xlsxBase64: await excel(rijen, namen, achteraan), periode, filename });
+  const body = JSON.stringify({ xlsxBase64: await excel(rijen, namen, achteraan, dagtypes), periode, filename });
   const voor = stand();
   for (const log of logs) log.mockClear();
   const res = await fetch(`${baseUrl}${IMPORT}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-ok', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body });
@@ -225,6 +225,16 @@ describe('een import die doorgaat', () => {
     expect(seintjes()).toEqual(SEINTJES);
   });
 
+  it('de allereerste import, als er nog geen planning en geen matrix staat: alles zoals anders, en wie rijdt hoort dat de planning klaarstaat', async () => {
+    Object.assign(mem, { planning: [], planningMatrix: [] });
+    expect(await lukt()).toEqual(ANTWOORD);
+    expect([mem.planningMatrix, mem.planning]).toEqual([GELEZEN, DIENSTEN]);
+    expect(mem.snapshots).toEqual({ 'snapshots/snap-1.json': { ...HERSTELPUNT, matrixRows: [], planning: [] } });
+    expect(mem.importHistory).toEqual([HISTORIEK]);
+    expect(logboek()).toEqual([['Pieter Planner', 'planning', LOG_KOP, LOGREGEL()]]);
+    expect(seintjes()).toEqual([[[AN, BO, CAS], KLAAR]]);
+  });
+
   it.each<[string, unknown, string[], string, string, number, number]>([
     // de gekozen dagen, de periode in het logboek, wat er over de keuze bij staat, de diensten met uren, en de ingevulde kolommen op de eerste dag
     ['alleen een begin', { van: DI }, [DI, WO], '03/11/2026 t/m 04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
@@ -241,6 +251,29 @@ describe('een import die doorgaat', () => {
     const erin = ({ date }: { date: string }) => date >= begin && date <= einde;
     expect(mem.planning).toEqual([...PLANNING.filter((d) => !erin(d)), ...DIENSTEN.filter(erin)]);
     expect(seintjes().at(-1)?.[1].body).toContain(`Je planning van ${begin.split('-').reverse().join('/')} t/m ${einde.split('-').reverse().join('/')} staat klaar.`);
+  });
+
+  /** Dienst 12 rijdt dinsdag op andere uren, met een loopnummer. Dagtype 32 is een dinsdag in de schoolvakantie. */
+  const ANDERS = { startTime: '09:00', endTime: '15:00', loopnr: '7' };
+  const inDeVakantie = () => { mem.services = mem.services.map((d: any) => (d.serviceNumber === '12' ? { ...d, varianten: [{ dagtypes: ['32'], ...ANDERS }] } : d)); };
+  it.each<[string, string, () => void]>([
+    // waardoor de uren anders zijn, wat er dinsdag in kolom B staat, en wat er verder klaarstaat
+    ['het dagtype in kolom B', '32', inDeVakantie],
+    ['de dagtypekalender, met kolom B leeg', '', () => { inDeVakantie(); mem.dagtypeKalender = [{ datum: DI, typedag: '32', maxVerlof: 1, bron: 'csv' }]; }],
+    ['een dienstregeling die halverwege het bestand begint', '', () => {
+      mem.dienstregelingen = [...mem.dienstregelingen, { id: 'dr-nov', naam: 'november', geldigVanaf: DI, opmerking: null, createdAt: '2026-10-01T08:00:00Z', createdBy: null }];
+      mem.services = [...mem.services, ...mem.services.map((d: any) => ({ ...d, id: `${d.id}-nov`, dienstregelingId: 'dr-nov', ...(d.serviceNumber === '12' ? ANDERS : {}) }))];
+    }],
+  ])('andere uren door %s: ze staan in het voorbeeld en daarna in de planning, en de matrix bewaart kolom B zoals in het bestand', async (_waardoor, kolomB, zet) => {
+    zet();
+    const dagtypes = { [DI]: kolomB };
+    const res = await fetch(`${baseUrl}/api/planning-matrix/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-planner' }, body: JSON.stringify({ xlsxBase64: await excel(RIJEN, NAMEN, [], dagtypes) }) });
+    const { plan } = JSON.parse(await res.text());
+    expect(plan.chauffeurs.find(({ id }: any) => id === AN).dagen).toEqual([[MA, 'dienst 12, 08:00 tot 16:00'], [DI, 'dienst 12, 09:00 tot 15:00 (loop 7)']].map(([dag, wordt]) => ({ dag, was: [], wordt: [wordt], soort: 'erbij' })));
+
+    await lukt({ dagtypes });
+    expect(mem.planning).toEqual([PLANNING[0], PLANNING[1], PLANNING[4], ...DIENSTEN.map((d) => (d.date === DI && d.line === '12' ? { ...d, ...ANDERS } : d))]);
+    expect(mem.planningMatrix).toEqual([MATRIX[1], MATRIX[2], ...GELEZEN.map((rij) => (rij.source_date === DI ? { ...rij, day_type: kolomB } : rij))]);
   });
 
   it.each<[string, unknown, string | null]>([
@@ -261,6 +294,13 @@ describe('een import die doorgaat', () => {
     expect(logboek()).toEqual([['Pieter Planner', 'planning', LOG_KOP, LOGREGEL({
       ruilen: '1 goedgekeurde ruil(en) opnieuw doorgevoerd (1 niet toepasbaar). Let op, ruilen die de planning nu tegenspreekt: Bo Evens naar Cas Evens, dienst 12 op 04/11/2026: komt bij niemand te staan, niet bij Cas Evens',
     })]]);
+  });
+
+  it('het logboek telt apart welke ruilen al in het bestand staan en welke over een codedienst gaan', async () => {
+    // Dirk krijgt maandag dienst 12 van An. Dienst 14 staat die dag al bij Bo. Woensdag neemt Dirk de bureaudag van An over.
+    mem.swaps = [ruil({ targetDriverId: DIRK }), ruil({ id: 's-2', shiftLine: '14' }), ruil({ id: 's-3', shiftDate: WO, shiftLine: 'BUR', targetDriverId: DIRK })];
+    await lukt({ rijen: [RIJEN[0], RIJEN[1], [WO, 'BUR', '14', '15', '']] });
+    expect(logboek()).toEqual([['Pieter Planner', 'planning', LOG_KOP, LOGREGEL({ ruilen: '1 goedgekeurde ruil(en) opnieuw doorgevoerd, 1 al in de Excel verwerkt, 1 van een code-dienst op het bord' })]]);
   });
 
   it('gaf iemand met verlof zijn dienst al door, dan houdt dat verlof de import niet tegen', async () => {
@@ -325,6 +365,12 @@ describe('wat een import tegenhoudt', () => {
     ['een dubbele dienst', { ruilen: DUBBEL.ruilen.slice(0, 1) }, DUBBEL.tekst, { dienstConflicten: DUBBEL.lijst.slice(0, 1) }],
     ['twee dubbele diensten', { ruilen: DUBBEL.ruilen.slice(0, 2) }, `${DUBBEL.tekst} en er zijn nog 1 andere gevallen`, { dienstConflicten: DUBBEL.lijst.slice(0, 2) }],
     ['drie dubbele diensten', { ruilen: DUBBEL.ruilen }, `${DUBBEL.tekst} en er zijn nog 2 andere gevallen`, { dienstConflicten: DUBBEL.lijst }],
+    ['twee keer dezelfde dienst op dezelfde uren', { vraag: { rijen: [[MA, '12', '12', 'vrij', 'ziek'], RIJEN[1], RIJEN[2]] }, ruilen: [ruil()] }, 'Bo Evens krijgt op 02/11/2026 dienst 12 (08:00–16:00) dubbel', {
+      dienstConflicten: [{ ...dubbel(BO, 'Bo Evens', MA, ['12'], DUBBEL.lijst[0].ruilen), dubbeleTijdvakken: [{ dienst: '12', startTime: '08:00', endTime: '16:00' }] }],
+    }],
+    ['twee keer dezelfde schoolrit', { vraag: { rijen: [[MA, 'EEK6', 'EEK6', 'vrij', 'ziek'], RIJEN[1], RIJEN[2]] }, ruilen: [ruil({ shiftLine: 'EEK6' })] }, 'Bo Evens krijgt op 02/11/2026 schoolrit EEK6 dubbel (in Excel bij An Evens, Bo Evens)', {
+      dienstConflicten: [{ ...dubbel(BO, 'Bo Evens', MA, ['EEK6'], [{ id: 's-1', dienst: 'EEK6', van: 'An Evens', naar: 'Bo Evens' }]), dubbeleSchoolritten: [{ dienst: 'EEK6', kolommen: ['An Evens', 'Bo Evens'] }] }],
+    }],
     ['een onbekende code', { vraag: { rijen: MET_ZZZ9 } }, ONBEKEND, { unknownCodes: ['ZZZ9'] }],
     ['een onbekende chauffeur', { vraag: MET_EMMA }, ONBEKEND, { unmatchedDrivers: ['Emma Onbekend'] }],
     ['verlof op een dienst in de Excel', { verlof: [IN_EXCEL.verlof] }, IN_EXCEL.tekst, { verlofConflicts: IN_EXCEL.lijst, matrixVerlofConflicts: IN_EXCEL.lijst }],
@@ -363,6 +409,17 @@ describe('wie een seintje krijgt', () => {
     ]);
   });
 
+  it.each([['voor', MA], ['na', WO]])('een keuze uit het bestand: een dienst op de dag %s de gekozen dag blijft staan, en daar hoort niemand iets over', async (_plaats, dag) => {
+    // Dirk rijdt op die dag, die wel in het bestand staat maar niet gekozen is. Cas krijgt op de gekozen dag een andere dienst en An is nieuw.
+    mem.planning = [dienst(dag, DIRK, '15'), dienst(DI, CAS, '12')];
+    await lukt({ periode: { van: DI, tot: DI } });
+    expect(mem.planning).toEqual([dienst(dag, DIRK, '15'), dienst(DI, AN, '12'), dienst(DI, CAS, '15')]);
+    expect(seintjes()).toEqual([
+      [[CAS], SEINTJE('Je rooster is gewijzigd op di 03/11: dienst 15, 11:00–19:00.')],
+      [[AN], SEINTJE('Je planning van 03/11/2026 t/m 03/11/2026 staat klaar. Bekijk je rooster.')],
+    ]);
+  });
+
   it('een dag die het bestand overslaat wordt mee vervangen, en wie er een dienst had hoort dat', async () => {
     mem.planning = [dienst(DI, DIRK, '14')];
     await lukt({ rijen: [RIJEN[0], RIJEN[2]] });
@@ -378,8 +435,11 @@ describe('wie een seintje krijgt', () => {
   });
 
   it('dezelfde Excel nog eens verandert niets en niemand hoort iets, en met het herstelpunt van de eerste keer komt de planning van ervoor terug', async () => {
+    // Ook niet bij een dienst met een loopnummer, want dat telt mee.
+    mem.services = mem.services.map((d: any) => (d.serviceNumber === '14' ? { ...d, loopnr: '3' } : d));
     await lukt();
     const eerst = stand();
+    expect(eerst.planning.filter((d: any) => d.loopnr)).toEqual([PLANNING[0], ...DIENSTEN.filter((d) => d.line === '14').map((d) => ({ ...d, loopnr: '3' }))]);
     tik();
     expect(await lukt({}, ['logboek', 'historiek', 'herstelpunten'])).toEqual(ANTWOORD);
     const createdAt = '2026-06-15T10:00:01.000Z';

@@ -13,7 +13,7 @@ import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 // eerst lezen, opbouwen en controleren, dan weigeren als er iets blokkeert (nog voor er iets
 // voor het herstelpunt gelezen wordt), dan de stand van nu als herstelpunt bewaren, dan matrix
 // en planning samen vervangen, en pas daarna historiek, logboek, seintjes en antwoord.
-// Lukt het herstelpunt of de historiek niet, dan gaat de import door.
+// Lukt het herstelpunt niet, of meldt de historiek dat ze niet bewaard is, dan gaat de import door.
 export const planningImport: RequestHandler = async (req: AuthenticatedRequest, res) => {
   try {
     let rows, fileStartDate, fileEndDate, parserWaarschuwingen;
