@@ -13,8 +13,8 @@ type ReturnOption = { date: string; code: string; isFree: boolean };
  * de collega's van die dag zegt, en het versturen. Verplaatst uit
  * SwapRequestsView.tsx (ronde 29C) met dezelfde toestand en dezelfde effecten.
  * Het scherm roept deze hook aan en geeft het resultaat in één keer aan
- * RuilAanvraagVenster: zo blijft een halve aanvraag staan zolang het scherm
- * openstaat, ook als het venster dichtgaat of het versturen mislukt.
+ * RuilAanvraagVenster. Het venster houdt zelf niets bij, en mislukt het
+ * versturen, dan staat de aanvraag er nog.
  */
 export function useRuilAanvraag({ user, swaps, shifts, users, onSave, preselectShiftId, onPreselectConsumed }: {
   user: User;

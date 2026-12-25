@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
-  it('sluiten vraagt met invoer eerst een bevestiging; de knop in de kop opent daarna altijd een lege aanvraag', async () => {
+  it.each([['Bert Claeys', /Dienst 2606/], ['Anna Baert', /^Zonder tegenprestatie/]])('sluiten vraagt met invoer eerst een bevestiging; de knop in de kop opent daarna altijd een lege aanvraag (met %s)', async (naam, keuze) => {
     render(scherm({ shifts: Array.from({ length: 10 }, (_, i) => dienst(`s${i}`, `2026-11-${20 + i}`, `21${10 + i}`)) }));
     await aanvragen();
     // Zonder invoer sluit het venster meteen. Het dooft uit en springt niet weg.
@@ -74,10 +74,10 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     await klik(knop(/Dienst 2110/));
     fireEvent.change(venster().getByRole('searchbox'), { target: { value: 'niemand' } });
     expect(venster().getByText('Geen collega gevonden met die naam.')).toBeTruthy();
-    fireEvent.change(venster().getByRole('searchbox'), { target: { value: 'bert' } });
-    await kiesCollega(/Bert Claeys/);
-    expect(venster().getByText(/^Jij geeft/).textContent).toContain('dienst 2110 (vr 20 nov) aan Bert Claeys.');
-    await klik(knop(/Dienst 2606/));
+    fireEvent.change(venster().getByRole('searchbox'), { target: { value: naam.slice(0, 4).toLowerCase() } });
+    await kiesCollega(new RegExp(naam));
+    expect(venster().getByText(/^Jij geeft/).textContent).toContain(`dienst 2110 (vr 20 nov) aan ${naam}.`);
+    await klik(knop(keuze));
     fireEvent.change(uitleg(), { target: { value: 'Een verzonnen uitleg' } });
     await klik(knop('Sluiten'));
     await klik(within(screen.getByRole('dialog', { name: 'Wijzigingen niet bewaren?' })).getByRole('button', { name: 'Niet bewaren' }));
@@ -89,11 +89,11 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     expect(knop(/Dienst 2110/).className).not.toContain('bg-surface-muted');
     await klik(knop(/Dienst 2110/));
     expect(venster().getByRole<HTMLInputElement>('searchbox').value).toBe('');
-    await kiesCollega(/Bert Claeys/);
+    await kiesCollega(new RegExp(naam));
     expect([uitleg().value, knop('Ruilverzoek versturen').disabled]).toEqual(['', true]);
   });
 
-  it('vanuit het rooster: meteen stap 2 met die dienst, één seintje terug, en de uitleg van een halve aanvraag staat er nog', async () => {
+  it('vanuit het rooster: meteen stap 2 met die dienst, zonder de keuzes van ervoor, en één seintje terug', async () => {
     const onPreselectConsumed = vi.fn();
     // De tweede rij van een gesplitste dienst: de kaart draagt het id van de eerste.
     const shifts = [dienst('g1', '2026-11-20', '2101', { endTime: '10:00' }), dienst('g2', '2026-11-20', '2101', { startTime: '15:00' }), DIENSTEN[1]];
@@ -101,8 +101,9 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     expect(onPreselectConsumed).not.toHaveBeenCalled();
     await aanvragen();
     await klik(knop(/Dienst 2202/));
-    await kiesCollega(/Bert Claeys/);
-    fireEvent.change(uitleg(), { target: { value: 'Een verzonnen uitleg' } });
+    fireEvent.change(venster().getByRole('searchbox'), { target: { value: 'anna' } });
+    await kiesCollega(/Anna Baert/);
+    await klik(knop(/^Zonder tegenprestatie/));
     await klik(knop('Sluiten'));
     await klik(screen.getByRole('button', { name: 'Niet bewaren' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -112,8 +113,10 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     expect(onPreselectConsumed).toHaveBeenCalledTimes(1);
     expect(venster().getByText('Stap 2 van 3').parentElement!.textContent).toContain('Met welke collega?');
     expect(venster().getByText('Dienst 2101')).toBeTruthy();
+    expect([venster().getByRole<HTMLInputElement>('searchbox').value, knop(/Anna Baert/).className.includes('bg-surface-muted')]).toEqual(['', false]);
     await kiesCollega(/Anna Baert/);
-    expect(uitleg().value).toBe('Een verzonnen uitleg');
+    expect(knop('Ruilverzoek versturen').disabled).toBe(true);
+    fireEvent.change(uitleg(), { target: { value: 'Een verzonnen uitleg' } });
     await klik(knop(/^Zonder tegenprestatie/));
     await klik(knop('Vraag om over te nemen'));
     expect(onSave.mock.calls[0][0]).toEqual([expect.objectContaining({ shiftId: 'g1', requesterId: KIJKER.id, targetDriverId: ANNA.id, swapType: 'overname', reason: 'Een verzonnen uitleg' })]);
@@ -152,6 +155,7 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     await waitFor(() => expect(dagen()).toEqual(['Dienst 2606 · 06:45–10:00 · 15:45–19:35', 'Vrije dag van de collega']));
     await klik(knop('Meer tonen'));
     expect(dagen().slice(2)).toEqual(['Dienst 2404, jij rijdt al dienst 2202', 'Dienst 2505, jij hebt die dag verlof']);
+    expect(['Dienst 2606', 'Dienst 2404', 'Dienst 2505'].map((dag) => venster().queryAllByRole('button', { name: new RegExp(dag) }).length)).toEqual([1, 0, 0]);
   });
 
   it('versturen: de knop is bezig tot het antwoord er is, de andere ruilen gaan mee, en pas als het lukt sluit het venster', async () => {
