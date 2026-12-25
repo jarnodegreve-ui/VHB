@@ -42,8 +42,9 @@ import { uitersteVerlofdag, verlofGrensMelding } from '../../shared/verlofGrens'
 import { vandaagBrussel } from '../lib/brussel';
 import { bezettingVanDag } from '../lib/verlofBezetting';
 import { bezettingCelTekst, verlofDagStand } from '../lib/verlofDagStand';
+import { verlofVoorbeeld } from '../lib/verlofVoorbeeld';
 import { useMinWidth } from '../lib/useMinWidth';
-import { aanvragerNaam, BESLISREDEN_MAX, bevatVrijeDag, dagenBovenVerlofLimiet, dagenVan, VerlofBeoordeling } from '../components/VerlofBeoordeling';
+import { aanvragerNaam, BESLISREDEN_MAX, bevatVrijeDag, VerlofBeoordeling } from '../components/VerlofBeoordeling';
 import { ookAangevraagd, volgendeWachtende } from '../lib/verlofWachtrij';
 import { LijstAnimatie, LijstRij, useBeslisteRijen } from '../components/LijstRij';
 
@@ -322,31 +323,6 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   // verleden-dagen grijs tot je de keuzelijst aanraakt, wat als kapot oogt.
   const magVerleden = namensIemandAnders || registratie;
 
-  /** Telt het eigen goedgekeurde verlof van deze gebruiker op die dag mee in
-   *  de servertelling? Dan niet dubbel rekenen bij "erbij deze aanvraag". */
-  const eigenVerlofTeltOp = (dag: string) =>
-    teltInVerlofbezetting(user) &&
-    verlofRequests.some((r) => r.status === 'approved' && String(r.userId) === String(user.id) && r.startDate <= dag && r.endDate >= dag);
-
-  /** Dagen van een periode waarop deze chauffeur erbij de verloflimiet
-   *  overschrijdt (gedeeld met de beoordeling, src/components/VerlofBeoordeling.tsx).
-   *  Een chauffeur heeft de verlofrijen van anderen niet (privacy) en rekent
-   *  daarom op de aantallen van GET /api/leave/bezetting. */
-  const dagenBovenLimiet = (van: string, tot: string, exclUserId: string) => {
-    if (isPlanner) return dagenBovenVerlofLimiet({ verlofRequests, users, limieten }, van, tot, exclUserId);
-    // Niet-staf vraagt altijd voor zichzelf aan (exclUserId = user.id). Telt
-    // hij zelf niet in de bezetting (technieker, flexi), dan geen waarschuwing,
-    // zelfde regel als dagenBovenVerlofLimiet.
-    if (!teltInVerlofbezetting(user)) return [];
-    return dagenVan(van, tot)
-      .map((dag) => ({
-        dag,
-        afwezig: Math.max(0, (bezettingServer[dag] ?? 0) - (eigenVerlofTeltOp(dag) ? 1 : 0)) + 1,
-        limiet: limietVoorDag(limieten, dag),
-      }))
-      .filter((d) => d.afwezig > d.limiet);
-  };
-
   const handleRequestLeave = async () => {
     if (isSubmitting) return;
     if (registratie && !voorWie) {
@@ -410,43 +386,10 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
   // - Gaat hij over budget?
   // - Heeft hij al diensten ingepland in die periode? (conflict)
   const requestPreview = useMemo(() => {
-    if (!formData.startDate || !formData.endDate) return null;
-    const requestedYear = parseInt(formData.startDate.slice(0, 4), 10);
-    // DST-veilig tellen via UTC (zie leaveBalance.daysBetween) — lokale
-    // middernacht + floor telde 1 dag te weinig over de lente-DST-zondag.
-    // Zondagen tellen niet als verlofdag (regel Jarno 09-09).
-    const requestedDays = verlofDagen(formData.startDate, formData.endDate);
-    if (requestedDays <= 0) return null;
-
-    // Saldo en conflicten van dégene voor wie je aanvraagt — anders keek een
-    // planner naar zijn eigen saldo terwijl hij verlof van een chauffeur
-    // invoert.
-    const doelUser = users.find((u) => String(u.id) === aanvraagVoorId) ?? user;
-    const currentBalance = verlofBalans(leaveRequests, aanvraagVoorId, requestedYear, doelUser);
-    const wouldExceed =
-      formData.type === 'betaald_verlof' &&
-      currentBalance.betaaldGebruikt + requestedDays > currentBalance.betaaldBudget;
-    const remainingAfter = currentBalance.betaaldBudget - currentBalance.betaaldGebruikt - requestedDays;
-
-    const conflictingShifts = shiftsConflictingWithLeave(shifts, {
-      id: '__draft__',
-      userId: aanvraagVoorId,
-      startDate: formData.startDate,
-      endDate: formData.endDate,
-      type: formData.type,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
+    return verlofVoorbeeld({
+      startDate: formData.startDate, endDate: formData.endDate, type: formData.type,
+      isPlanner, user, users, aanvraagVoorId, leaveRequests, verlofRequests, shifts, limieten, bezettingServer,
     });
-
-    return {
-      requestedDays,
-      wouldExceed,
-      remainingAfter,
-      budget: currentBalance.betaaldBudget,
-      gebruikt: currentBalance.betaaldGebruikt,
-      conflictingShifts,
-      bovenLimiet: dagenBovenLimiet(formData.startDate, formData.endDate, aanvraagVoorId),
-    };
     // bezettingServer erbij (ronde 6): de aantallen van een periode buiten de
     // getoonde maand komen pas ná de keuze binnen; zonder deze afhankelijkheid
     // bleef de limietwaarschuwing dan weg tot er iets anders wijzigde.
