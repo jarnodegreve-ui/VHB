@@ -43,7 +43,7 @@ const per = (regels: VerloopRegel[]) => Object.fromEntries(regels.map((r) => [r.
 
 describe('verloopUitLog', () => {
   it('kent elke log-actie die de server voor een ruil schrijft', () => {
-    const bron = ['../api/_lib/ruilRoutes.ts', '../api/_lib/ruilBeslissing.ts', '../api/_lib/ruilDoorvoer.ts', '../api/_lib/ruilOntvangst.ts', '../api/_lib/ruilRegels.ts', '../api/_lib/handmatigeDienstwissel.ts']
+    const bron = ['../api/_lib/ruilRoutes.ts', '../api/_lib/ruilAanvraag.ts', '../api/_lib/ruilBeslissing.ts', '../api/_lib/ruilDoorvoer.ts', '../api/_lib/ruilOntvangst.ts', '../api/_lib/ruilRegels.ts', '../api/_lib/handmatigeDienstwissel.ts']
       .map((pad) => readFileSync(path.resolve(__dirname, pad), 'utf8'))
       .join('\n');
     for (const actie of Object.keys(RUIL_LOG_ACTIES)) {
