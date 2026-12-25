@@ -61,6 +61,19 @@ describe('dagtypekalender', () => {
     expect((await api('PUT', '/api/dagtypekalender', { token: 'tok-admin', body: { dagen: [] } })).status).toBe(400);
   });
 
+  it.each(['2027-02-31', '2027-02-29', '2027-13-01', '31/12/2027', '2027-1-5', ''])('weigert de dag %j en bewaart dan ook de andere dagen niet', async (datum) => {
+    const res = await api('PUT', '/api/dagtypekalender', { token: 'tok-admin', body: { dagen: [...dagen, { datum, typedag: '22', maxVerlof: 2 }] } });
+    expect([res.status, res.json.veldfouten]).toEqual([400, { 'dagen.3.datum': 'Ongeldige datum' }]);
+    expect(mem.dagtypeKalender).toEqual([]);
+  });
+
+  it('een dag die niet bestaat in de vraag naar dagtypes telt als geen dag: dan geldt vandaag, en zeven dagen verder', async () => {
+    for (const vraag of ['?van=2026-02-31', '?van=2026-02-31&tot=2026-06-31', '?tot=2026-13-01']) {
+      const { status, json } = await api('GET', `/api/dagtypes${vraag}`, { token: 'tok-a' });
+      expect([status, json.van, json.tot], vraag).toEqual([200, '2026-06-15', '2026-06-22']);
+    }
+  });
+
   it('het maandbord neemt het dagtype uit de kalender voor een dag zonder matrixcode, en de matrixcode waar die er is', async () => {
     await api('PUT', '/api/dagtypekalender', { token: 'tok-admin', body: { dagen } });
     const bord = await api('GET', '/api/month-planning?month=2026-10', { token: 'tok-planner' });
