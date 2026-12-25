@@ -234,6 +234,35 @@ describe('Activiteitenlogboek · open en dicht', () => {
     expect(within(eerste).getByText(kort)).toBeTruthy();
   });
 
+  it('houdt de tekst en de onderste regel bij de juiste actie als twee regels tegelijk openstaan', () => {
+    const [dienst, verlof] = toon(
+      regel('verlof', '07:41:12', {
+        actorName: 'Bo van de Proefomgeving', actorRole: 'admin', category: 'leave',
+        action: 'Proefverlof aangepast', details: 'Alleen de namiddag', entityType: 'leave', entityId: 'V-8',
+      }),
+      regel('dienst', '08:16:54', { entityType: 'service', entityId: 'D-3' }),
+    );
+    expect(within(dienst).getByText(actie)).toBeTruthy();
+    expect(within(verlof).getByText('Proefverlof aangepast')).toBeTruthy();
+    fireEvent.click(dienst);
+    fireEvent.click(verlof);
+
+    function inhoud(knop: HTMLElement) {
+      uitklap(knop, true);
+      const detail = knop.nextElementSibling as HTMLElement;
+      return within(detail).getAllByRole('paragraph').map(p => p.textContent);
+    }
+
+    expect(inhoud(dienst)).toEqual([
+      naam + ' · planner', tekst,
+      'za 11 jul, 10:16 · ' + naam + ' (planner) · service D-3',
+    ]);
+    expect(inhoud(verlof)).toEqual([
+      'Bo van de Proefomgeving · admin', 'Alleen de namiddag',
+      'za 11 jul, 09:41 · Bo van de Proefomgeving (admin) · leave V-8',
+    ]);
+  });
+
   it('sluit bij een filter ook de open regel die zichtbaar blijft', () => {
     const rijen = toon(regel('a', '09:01:00'), regel('b', '09:00:00', { category: 'leave' }));
     for (const knop of rijen) {
