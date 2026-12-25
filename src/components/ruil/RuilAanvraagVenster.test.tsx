@@ -65,14 +65,18 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
   it('sluiten vraagt met invoer eerst een bevestiging; de knop in de kop opent daarna altijd een lege aanvraag', async () => {
     render(scherm({ shifts: Array.from({ length: 10 }, (_, i) => dienst(`s${i}`, `2026-11-${20 + i}`, `21${10 + i}`)) }));
     await aanvragen();
-    // Zonder invoer sluit het venster meteen.
+    // Zonder invoer sluit het venster meteen. Het dooft uit en springt niet weg.
     await klik(knop('Sluiten'));
+    expect(screen.queryByRole('dialog')).not.toBeNull();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await aanvragen();
     await klik(knop('Meer tonen (2 extra)'));
     await klik(knop(/Dienst 2110/));
+    fireEvent.change(venster().getByRole('searchbox'), { target: { value: 'niemand' } });
+    expect(venster().getByText('Geen collega gevonden met die naam.')).toBeTruthy();
     fireEvent.change(venster().getByRole('searchbox'), { target: { value: 'bert' } });
     await kiesCollega(/Bert Claeys/);
+    expect(venster().getByText(/^Jij geeft/).textContent).toContain('dienst 2110 (vr 20 nov) aan Bert Claeys.');
     await klik(knop(/Dienst 2606/));
     fireEvent.change(uitleg(), { target: { value: 'Een verzonnen uitleg' } });
     await klik(knop('Sluiten'));
