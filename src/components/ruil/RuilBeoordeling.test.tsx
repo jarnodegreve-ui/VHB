@@ -13,30 +13,36 @@ import { SwapRequestsView } from '../../views/SwapRequestsView';
 /**
  * Ronde 29C, stuk 3: het paneel om een ruil te beoordelen kreeg een eigen
  * bestand (RuilBeoordeling). Deze proeven gaan over het doorgeven tussen het
- * scherm en het paneel, per stand van de ruil. De grendels tegen een dubbele
- * klik liggen vast in SwapRequestsView.test.tsx.
+ * scherm en het paneel, per stand van de ruil. De plaatsgrendel tegen een
+ * tweede klik ligt vast in SwapRequestsView.test.tsx.
  */
 const persoon = (id: string, name: string, role = 'chauffeur') => ({ id, name, employeeId: id, role, isActive: true }) as User;
-const [ANNA, BERT, PLANNER, ADMIN] = [persoon('k1', 'Anna Baert'), persoon('k2', 'Bert Claeys'), persoon('p1', 'Pieter Planner', 'planner'), persoon('a1', 'Ada Admin', 'admin')];
+const [ANNA, BERT, CARL, PLANNER, ADMIN] = [persoon('k1', 'Anna Baert'), persoon('k2', 'Bert Claeys'), persoon('k3', 'Carl Voorbeeld'), persoon('p1', 'Pieter Planner', 'planner'), persoon('a1', 'Ada Admin', 'admin')];
 const ruil = (id: string, extra: Partial<SwapRequest> = {}): SwapRequest => ({
   id, shiftId: `s-${id}`, requesterId: ANNA.id, targetDriverId: BERT.id, status: 'accepted', reason: '',
   createdAt: '2026-11-04T08:00:00.000Z', shiftDate: '2026-11-20', shiftLine: '2505', returnDate: '2026-11-25', returnCode: 'vrij', ...extra,
 });
-/** Twee ruilen in dezelfde stand; het paneel gaat telkens over de tweede. */
-const TWEE = (status: SwapRequest['status'], extra: Partial<SwapRequest> = {}) => [ruil('r1', { status }), ruil('r2', { status, shiftLine: '2606', shiftDate: '2026-11-21', ...extra })];
+/** Twee ruilen in dezelfde stand, van een andere aanvrager; het paneel gaat telkens over de tweede. */
+const TWEE = (status: SwapRequest['status'], extra: Partial<SwapRequest> = {}) => [
+  ruil('r1', { status, requesterId: CARL.id, createdAt: '2026-11-02T08:00:00.000Z' }),
+  ruil('r2', { status, shiftLine: '2606', shiftDate: '2026-11-21', ...extra }),
+];
 
 const klik = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el); }); };
 const tekst = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
 const paneel = () => screen.findByRole('dialog', { name: 'Anna Baert' });
+/** De voet van het paneel: het blok rond de knop met deze naam. */
+const voet = (el: HTMLElement, knop: string) => within(el).getByRole('button', { name: knop }).parentElement!;
 const knoppen = (el: HTMLElement) => within(el).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? tekst(b)).filter((naam) => !/^Sluiten/.test(naam));
 const toon = (swaps: SwapRequest[], user: User = PLANNER) => {
   const onDecide = vi.fn().mockResolvedValue(true);
-  render(<SwapRequestsView user={user} swaps={swaps} shifts={[] as Shift[]} users={[ANNA, BERT, PLANNER, ADMIN]} onSave={vi.fn().mockResolvedValue(true)} onDecide={onDecide} />);
+  render(<SwapRequestsView user={user} swaps={swaps} shifts={[] as Shift[]} users={[ANNA, BERT, CARL, PLANNER, ADMIN]} onSave={vi.fn().mockResolvedValue(true)} onDecide={onDecide} />);
   return onDecide;
 };
+const tweedeRij = () => within(within(screen.getByRole('table', { name: 'Dienstruilen' })).getByRole('row', { name: /Dienst 2606/ }));
 /** Opent het paneel van de tweede ruil langs de naam in de tabel. */
 const open = async () => {
-  await klik(within(within(screen.getByRole('table', { name: 'Dienstruilen' })).getByRole('row', { name: /Dienst 2606/ })).getByRole('button', { name: /^Anna Baert/ }));
+  await klik(tweedeRij().getByRole('button', { name: /^Anna Baert/ }));
   return paneel();
 };
 const isDicht = () => waitFor(() => { expect(screen.queryByRole('dialog', { name: 'Anna Baert' })).toBeNull(); expect(window.location.pathname).toBe('/dienstruil'); });
@@ -66,26 +72,39 @@ describe('Dienstruil: het paneel om te beoordelen', () => {
     toon(TWEE('accepted'));
     const el = await paneel();
     expect(tekst(el)).toContain('Dienst 2606');
-    await klik(within(el).getByRole('button', { name: /^Sluiten/ }));
-    // Het blijft in de pagina tot het dicht geschoven is.
-    expect(el.isConnected).toBe(true);
+    // Zonder wachten: het schuiven duurt maar 0,3 s. Tot dan staat het paneel er nog, maar het reageert niet meer.
+    act(() => { fireEvent.click(within(el).getByRole('button', { name: /^Sluiten/ })); });
+    expect([el.isConnected, el.hasAttribute('inert')]).toEqual([true, true]);
     await isDicht();
   });
 
-  it.each([['Goedkeuren', 'approved'], ['Afwijzen', 'rejected']])('de collega ging akkoord: %s beslist in één klik, met de status die de planner zag, en sluit het paneel', async (naam, status) => {
+  it.each([['Goedkeuren', 'approved'], ['Afwijzen', 'rejected']])('de collega ging akkoord: %s beslist in één klik en sluit dan het paneel', async (naam, status) => {
     const onDecide = toon(TWEE('accepted'));
+    const adres: string[] = [];
+    onDecide.mockImplementation(async () => { adres.push(window.location.pathname); return true; });
     const el = await open();
     expect(knoppen(el)).toEqual(['Wijzigingsgeschiedenis', 'Afwijzen', 'Goedkeuren']);
     await klik(within(el).getByRole('button', { name: naam }));
     expect(onDecide.mock.calls).toEqual([['r2', status, 'accepted']]);
+    expect(adres).toEqual(['/dienstruil/r2']);
     await isDicht();
+  });
+
+  it('ging het open langs Goedkeuren in de rij, dan staat de voet even op slot en daarna niet meer', async () => {
+    toon(TWEE('accepted', { rust: [{ wie: 'collega', datum: '2026-11-21', dienst: '2606', rustVoor: 340, rustNa: null, teKort: true }] }));
+    // Zonder wachten: het slot duurt maar 0,7 s.
+    act(() => { fireEvent.click(tweedeRij().getByRole('button', { name: 'Goedkeuren, bekijk eerst de rusttijd' })); });
+    const klassen = () => voet(screen.getByRole('dialog', { name: 'Anna Baert' }), 'Goedkeuren').className;
+    expect(klassen()).toContain('pointer-events-none');
+    await waitFor(() => expect(klassen()).not.toContain('pointer-events-none'), { timeout: 5000 });
   });
 
   it('wacht op de collega: de planner kan alleen afwijzen', async () => {
     const onDecide = toon(TWEE('pending'));
     const el = await open();
-    expect(tekst(el)).toContain('Wacht op collega');
     expect(knoppen(el)).toEqual(['Wijzigingsgeschiedenis', 'Afwijzen']);
+    // De tekst staat ook in de inhoud, dus kijk in de voet zelf.
+    expect(tekst(voet(el, 'Afwijzen'))).toBe('Wacht op collegaAfwijzen');
     await klik(within(el).getByRole('button', { name: 'Afwijzen' }));
     expect(onDecide.mock.calls).toEqual([['r2', 'rejected', 'pending']]);
     await isDicht();
@@ -122,9 +141,9 @@ describe('Dienstruil: het paneel om te beoordelen', () => {
     expect(window.location.pathname).toBe('/dienstruil/r2');
   });
 
-  it('is er niets meer te beslissen, dan blijft alleen de wijzigingsgeschiedenis', async () => {
+  it.each(['rejected', 'cancelled', 'completed'] as const)('is er niets meer te beslissen (%s), dan blijft alleen de wijzigingsgeschiedenis', async (status) => {
     window.history.replaceState(null, '', '/dienstruil/r2');
-    toon(TWEE('rejected'));
+    toon(TWEE(status));
     expect(knoppen(await paneel())).toEqual(['Wijzigingsgeschiedenis']);
   });
 });
