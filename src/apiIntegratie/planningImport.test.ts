@@ -235,6 +235,14 @@ describe('een import die doorgaat', () => {
     expect(seintjes()).toEqual([[[AN, BO, CAS], KLAAR]]);
   });
 
+  it('dagen waarop niemand rijdt: de oude diensten gaan weg, en de dagen staan wel in de matrix', async () => {
+    const rijen = RIJEN.map(([dag]): Rij => [dag, 'vrij', 'vrij', 'vrij', 'ziek']);
+    expect(await lukt({ rijen })).toMatchObject({ importedDays: 3, generatedShifts: 0 });
+    expect(mem.planningMatrix.map((rij: any) => rij.source_date)).toEqual([LATER, VROEGER, MA, DI, WO]);
+    expect(mem.planning).toEqual([PLANNING[0], PLANNING[1], PLANNING[4]]);
+    expect(seintjes()).toEqual([[[DIRK, CAS], SEINTJE('Je rooster is gewijzigd op di 03/11: je hebt die dag geen dienst meer in de planning. Bekijk je rooster.')]]);
+  });
+
   it.each<[string, unknown, string[], string, string, number, number]>([
     // de gekozen dagen, de periode in het logboek, wat er over de keuze bij staat, de diensten met uren, en de ingevulde kolommen op de eerste dag
     ['alleen een begin', { van: DI }, [DI, WO], '03/11/2026 t/m 04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
@@ -389,6 +397,11 @@ describe('wat een import tegenhoudt', () => {
     expect(stappen).toEqual(NAKIJKEN);
   });
 
+  it.each(REDENEN)('%s: net zo goed bij een beheerder die een periode koos, zoals het scherm het stuurt', async (_reden, { vraag, verlof: afwezig = [], ruilen = [] }, tekst, lijsten) => {
+    Object.assign(mem, { leave: afwezig, swaps: ruilen });
+    expect(await weigert({ ...vraag, token: 'tok-admin', periode: { van: MA, tot: WO } })).toEqual([400, { ...NIETS, ...lijsten, error: `Import geblokkeerd: ${tekst}.` }]);
+  });
+
   it.each<[string, unknown, number]>([['een bestand dat niet te lezen is', undefined, 400], ['een te groot bestand', 413, 413], ['een fout met een ander nummer', 404, 400]])('%s: de planner leest waarom, en er is nog niets gelezen', async (_wat, nummer, status) => {
     vang(await import('../../api/_lib/matrixXlsx.js'), 'parsePlanningMatrixXlsxMetWaarschuwingen', async () => { throw Object.assign(new Error('Dit bestand gaat niet.'), { status: nummer }); });
     const stappen = await volg();
@@ -472,6 +485,8 @@ describe('als een stap niet lukt', () => {
     expect(seintjes()).toEqual(SEINTJES);
   });
 
+  // De laatste drie vangen een storing in het echt bijna altijd zelf op, en dan gaat de import door.
+  // Hier staat wat er gebeurt als er toch een fout doorkomt.
   it.each<[string, Deel[]]>([
     // wat er op dat moment al staat
     ['laadOpbouwBron', []], ['getLeaveData', []], ['getSwapsData', []], ['getPlanningData', []],
