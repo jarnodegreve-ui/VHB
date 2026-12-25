@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { Check, ListChecks } from 'lucide-react';
 import type { DayGap } from '../../lib/coverage';
-import { formatShortDay as dayLabel, hoofdletter, MONTH_NAMES } from '../../lib/format';
+import { formatShortDay as dayLabel, hoofdletter, MONTH_NAMES } from '../../lib/format'; // dayLabel: gedeelde compacte dag-vorm (datum-consolidatie)
 import { cn } from '../../lib/ui';
 import { isUitDienstReden, normalizeCode } from '../../../shared/coverageGaps';
 import { Badge, Button } from '../primitives';
