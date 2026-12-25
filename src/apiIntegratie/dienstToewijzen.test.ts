@@ -159,6 +159,12 @@ describe('een open dienst toewijzen: wat er bewaard wordt', () => {
     expect(delen('16')).toEqual(uren);
   });
 
+  it('een dienst met drie delen geeft drie rijen, elk met de eigen uren en het eigen loopnummer', async () => {
+    mem.services.push({ id: 'n6', dienstregelingId: 'dr-nieuw', serviceNumber: '18', startTime: '05:00', endTime: '07:00', loopnr: '1', startTime2: '12:00', endTime2: '14:00', loopnr2: '2', startTime3: '18:00', endTime3: '20:00', loopnr3: '3' });
+    expect(await wijsToe({ serviceNumber: '18' })).toEqual(GELUKT(3));
+    expect(delen('18')).toEqual(['05:00-07:00 (1)', '12:00-14:00 (2)', '18:00-20:00 (3)']);
+  });
+
   it('een deel zonder geldige uren wordt geen rij, en de andere delen houden hun eigen nummer', async () => {
     mem.services.push({ id: 'n5', dienstregelingId: 'dr-nieuw', serviceNumber: '17', startTime: '', endTime: '10:00', loopnr: '1', startTime2: '12:00', endTime2: '14:00', startTime3: '25:15', endTime3: '26:00', loopnr3: '3' });
     expect(await wijsToe({ serviceNumber: '17' })).toEqual(GELUKT(2));
@@ -214,6 +220,17 @@ describe('de cel in de matrix', () => {
     zetDag({ assignments: { 'Zoe Evens': 'tk', 'Evens Zoë': 'opl' } });
     expect(await wijsToe({ driverId: ZOE })).toEqual(GELUKT(2));
     expect(cellen()).toEqual({ 'Zoe Evens': 'L-14b', 'Evens Zoë': 'opl' });
+  });
+
+  it('staat de naam er anders geschreven, dan noemen de weigeringen en het logboek toch de naam uit Gebruikers', async () => {
+    zetCel('EVENS, ZOE', 'opl');
+    await geweigerd({ driverId: ZOE }, 409, "Zoë Evens staat op 2026-11-04 al op 'opl' in de planning, die cel kan niet stil overschreven worden.");
+    zetCel('EVENS, ZOE', 'vrij');
+    mem.swaps = [ruil({ targetDriverId: ZOE })];
+    await geweigerd({ driverId: ZOE }, 409, 'Zoë Evens rijdt op 04/11/2026 al dienst EEK6, dubbele inplanning kan niet.');
+    mem.swaps = [];
+    expect(await wijsToe({ driverId: ZOE })).toEqual(GELUKT(2));
+    expect(mem.activity.map((regel) => regel.message)).toEqual(['Dienst L-14b op 04/11/2026 toegewezen aan Zoë Evens (was onbemand). 2 rij(en) toegevoegd; matrix bijgewerkt.']);
   });
 
   it.each(['', '  ', null, 'vrij', 'VRIJ', ' Vrij. ', 'bv', 'tk', 'TA'])('staat er %j, dan mag de dienst erin', async (code) => {
@@ -274,7 +291,13 @@ describe('wat geweigerd wordt, met de letterlijke tekst', () => {
     // Rijden er twee, dan noemt de tekst de eerste.
     mem.planning.push({ id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' }, { id: 'p-dirk', driverId: DIRK, date: DAG, line: 'L-14b', startTime: '15:45', endTime: '19:35' });
     await geweigerd({ serviceNumber: 'l.14b' }, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
+    // Ook op naam van iemand die niet meer in dienst is, telt de dienst als ingevuld.
+    mem.users = mem.users.map((u) => (u.id === CAS ? { ...u, isActive: false } : u));
+    await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
     mem.users = mem.users.filter((u) => u.id !== CAS);
+    await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
+    // Ook een rij zonder chauffeur telt als ingevuld.
+    mem.planning = [{ id: 'p-zonder', driverId: null, date: DAG, line: 'L-14b', startTime: '06:45', endTime: '10:00' }];
     await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
   });
 
