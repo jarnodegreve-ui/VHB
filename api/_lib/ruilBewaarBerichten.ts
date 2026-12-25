@@ -7,15 +7,92 @@
  * Ze lijken erop en zijn bewust niet samengelegd: daar beschrijft de tekst de
  * opgeslagen ruil, hier de ruil zoals ze net geschreven is.
  */
+import { ruilLogStappen } from "../../shared/ruilOvergangen.js";
 import { sendEmail } from "./email.js";
-import { normalizeSwapType } from "./helpers.js";
+import { isActieveStaf, normalizeSwapType } from "./helpers.js";
 import { bouwRuilaanvraagMail } from "./mailTeksten.js";
 import { recordUrl } from "./meldingen.js";
-import { naamVoorMelding, ruilAanvraagMelding } from "./meldingTeksten.js";
+import { meldingenPerTekst, naamVoorMelding, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { sendPushToUsers } from "./push.js";
-import { ruilMailFeiten } from "./ruilBeslisMail.js";
+import { mailRuilBeslissing, ruilMailFeiten } from "./ruilBeslisMail.js";
 import { logActivity } from "./storage.js";
 import type { AppUserIntern, AuthenticatedRequest, SwapRecord } from "./types.js";
+
+const ACTIE_PER_STATUS: Record<string, string> = {
+  accepted: "Dienstruil geaccepteerd",
+  approved: "Dienstruil goedgekeurd",
+  rejected: "Dienstruil afgewezen",
+  cancelled: "Dienstruil geannuleerd",
+  completed: "Dienstruil voltooid",
+};
+
+/** Log en meldingen van één geschreven statuswissel. Rechtstreeks
+ *  afhandelen zet twee stappen (goedkeuring, daarna afhandeling), zie
+ *  ruilLogStappen; de doorvoer hoort bij de eerste. `planning`: wat de
+ *  wissel aantoonbaar in de planning zette, alleen voor de tekst van de
+ *  melding (planningVoorMelding). */
+export const logStatusWissel = async ({ req, prev, next, carry, planning, staf, actorId, usersForLog, userName }: {
+  req: AuthenticatedRequest;
+  prev: any;
+  next: any;
+  carry: string | undefined;
+  planning: RuilPlanningStand | null;
+  staf: boolean;
+  actorId: string;
+  usersForLog: AppUserIntern[];
+  userName: (id: string) => string;
+}): Promise<void> => {
+  if (next.status === "pending") return;
+  // De tekst beschrijft het record zoals het geschreven en doorgevoerd
+  // is (`next`); de ontvangers komen zoals altijd uit `prev`. Wie in
+  // `next` aanvrager noch collega is, krijgt de neutrale zin.
+  const meldingNamen = { aanvrager: naamVoorMelding(usersForLog, next.requesterId), collega: naamVoorMelding(usersForLog, next.targetDriverId) };
+  for (const [i, stap] of ruilLogStappen(String(prev.status), String(next.status)).entries()) {
+    // Alleen een gekende status krijgt een logregel (eigen sleutels: de
+    // status komt uit de payload).
+    if (!Object.hasOwn(ACTIE_PER_STATUS, stap.naar)) continue;
+    const action = ACTIE_PER_STATUS[stap.naar];
+    await logActivity(req, "swaps", action, `${userName(next.requesterId)}, dienstruil (${stap.van} → ${stap.naar}).${carry && i === 0 ? ` ${carry}` : ""}`, { type: "swap", id: next.id });
+    // Push naar de betrokkenen, behalve degene die de actie deed. Een
+    // afhandeling ('completed') is boekhouding van de planning en gaat
+    // stil, zie de delta-route.
+    const betrokkenen = stap.naar === "completed" ? [] : [String(prev.requesterId), String(prev.targetDriverId ?? "")]
+      .filter((id) => id && id !== actorId);
+    // Dezelfde ontvangers, elk met zijn eigen tekst (meldingTeksten.ts);
+    // twee teksten vertrekken samen, niet na elkaar (zie de delta-route).
+    const perTekst = meldingenPerTekst(betrokkenen, (uid) => ruilBeslisMelding(
+      { ruil: next, namen: meldingNamen, van: stap.van, naar: stap.naar, doorStaf: staf, planning: i === 0 ? planning : null },
+      uid,
+    ));
+    await Promise.all(perTekst.map((melding) => sendPushToUsers(melding.userIds, {
+      title: melding.titel,
+      soort: "ruil",
+      body: melding.body,
+      url: recordUrl("ruil-verzoeken", next.id),
+    })));
+    // De mail bij een beslissing van de planning, zoals in de delta-route
+    // (api/_lib/ruilBeslisMail.ts): zelfde record, namen en stand als de push.
+    await mailRuilBeslissing({
+      ruil: next, namen: meldingNamen, van: stap.van, naar: stap.naar, doorStaf: staf,
+      planning: i === 0 ? planning : null, actorId, door: userName(actorId), users: usersForLog,
+    });
+    // Geaccepteerd = er wacht een validatie op de planner, die kreeg
+    // hier tot nu toe geen seintje van. Beslissers pushen (behalve de
+    // actor zelf, als die toevallig planner/admin is).
+    if (stap.naar === "accepted") {
+      const beslissers = usersForLog
+        .filter((u) => isActieveStaf(u) && String(u.id) !== actorId)
+        .map((u) => String(u.id));
+      const validatie = ruilValidatieMelding(next, meldingNamen);
+      await sendPushToUsers(beslissers, {
+        title: validatie.titel,
+        soort: "ruil",
+        body: validatie.body,
+        url: recordUrl("ruil-verzoeken", next.id),
+      });
+    }
+  }
+};
 
 /** Een regel in het logboek voor elke ruil die uit de lijst verdween. */
 export const logVerwijderdeRuilen = async ({ req, swapIdsToDelete, previousById, userName }: {
