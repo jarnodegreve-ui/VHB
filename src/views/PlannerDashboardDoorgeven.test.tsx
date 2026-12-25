@@ -234,6 +234,31 @@ describe('Dashboard van de staf, ziek melden', () => {
     expect([veld(/^Chauffeur/).value, veld('Van').value]).toEqual(['', '21/12/2026']);
   });
 
+  it('zolang de melding onderweg is, staat de knop op bezig en vertrekt er geen tweede', async () => {
+    let antwoord!: (gelukt: boolean) => void;
+    reportSick.mockImplementationOnce(() => new Promise<boolean>((klaar) => { antwoord = klaar; }));
+    await teken({ shifts: [dienst('s1', ANNA, '2101')] });
+    await meldAnnaZiek();
+    const knop = () => within(venster()).getByRole<HTMLButtonElement>('button', { name: 'Ziekmelding registreren' });
+    expect([knop().getAttribute('aria-busy'), knop().disabled]).toEqual(['true', true]);
+    await act(async () => { fireEvent.submit(knop().closest('form')!); });
+    expect(reportSick).toHaveBeenCalledTimes(1);
+    await act(async () => { antwoord(true); });
+    expect(titel()).toBe('Wie neemt de dienst over?');
+  });
+
+  it('een foutmelding bij een veld is weg als het venster opnieuw opengaat', async () => {
+    await teken();
+    await tik('Ziek melden');
+    await tik('Ziekmelding registreren', venster());
+    expect(venster().textContent).toContain('Kies de chauffeur die ziek is.');
+    await tik('Sluiten', venster());
+    expect(vensters()).toEqual([]);
+    await tik('Ziek melden');
+    expect(titel()).toBe('Ziekmelding registreren');
+    expect(venster().textContent).not.toContain('Kies de chauffeur die ziek is.');
+  });
+
   it('ziek melden blijft op vandaag staan, ook als het dashboard morgen toont', async () => {
     await teken({ shifts: [dienst('s1', ANNA, '2101'), dienst('s2', ANNA, '2101', MORGEN)] });
     await tik('Morgen');
