@@ -3,8 +3,8 @@
  * Wat het beheer van toestellen aan de database vraagt (28C), met de echte
  * opslag op een tabel in het geheugen: welke rij verandert, welke niet, en wat
  * er met een fout gebeurt. Wie wat mag, staat in
- * apiIntegratie/toestellenBeheer.test.ts. Hoe een nieuw toestel zich aanmeldt
- * en de sessies van geblokkeerde toestellen staan in storageFilters.test.ts.
+ * apiIntegratie/toestellenBeheer.test.ts. Hoeveel vragen een aanmelding kost, en
+ * de sessies van geblokkeerde toestellen, staan in storageFilters.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leegToegang, toegang } from './apiIntegratie/toegangDatabase';
@@ -107,6 +107,34 @@ describe('een toestel goedkeuren, blokkeren, hernoemen of schrappen', () => {
       await renameDevice('5', 'gedeeld', 'Nieuw');
       await deleteDevice('5', 'gedeeld');
       expect(await revokeAllDevices('5')).toBe(0);
+    })).toEqual([]);
+    expect(tabel()).toHaveLength(4);
+  });
+});
+
+describe('een nieuw toestel', () => {
+  it.each([
+    ['moet het wachten', false, { status: 'pending', approved_at: null, approved_by: null }],
+    ['mag het meteen', true, { status: 'approved', approved_at: NU, approved_by: 'auto' }],
+  ] as const)('%s, dan komt er één rij bij met die stand, en het telt als nieuw', async (_wat, vanzelf, stand) => {
+    let uit: unknown;
+    expect(await gewijzigd(async () => { uit = await registerDevice('5', 'gedeeld', 'iPad · app', vanzelf, undefined, 's-1'); })).toEqual([]);
+    expect(tabel()).toHaveLength(5);
+    expect(van('5', 'gedeeld')).toEqual({ user_id: '5', device_token: 'gedeeld', name: 'iPad · app', session_id: 's-1', created_at: NU, last_seen_at: NU, ...stand });
+    expect(uit).toEqual({
+      created: true,
+      device: { userId: '5', deviceToken: 'gedeeld', name: 'iPad · app', status: stand.status, createdAt: NU, lastSeenAt: NU, approvedAt: stand.approved_at, approvedBy: stand.approved_by, sessionId: 's-1' },
+    });
+  });
+
+  it('zonder naam krijgt het de vaste', async () => {
+    expect(await registerDevice('5', 'gedeeld', '', true)).toMatchObject({ created: true, device: { name: 'Onbekend toestel', sessionId: null } });
+  });
+
+  it('meldt het zich twee keer tegelijk aan, dan krijgt de tweede keer de rij die er al is', async () => {
+    // De server las net dat het toestel er nog niet was. Intussen kwam het erbij.
+    expect(await gewijzigd(async () => {
+      expect(await registerDevice('3', 'laptop', 'iPad · app', true, null)).toMatchObject({ created: false, device: { userId: '3', name: 'iPhone · app', status: 'pending' } });
     })).toEqual([]);
     expect(tabel()).toHaveLength(4);
   });

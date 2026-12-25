@@ -4,19 +4,20 @@
  * aanwezigheid en het logboek zelf te laten draaien. Met wat de echte database
  * erbij doet: hoogstens 1000 rijen per antwoord, een lege waarde past op geen
  * enkel filter, twee tijdstippen vergelijken als moment en niet als tekst, en
- * een dubbele sleutel overslaan of overschrijven. Zonder gevraagde volgorde
- * komen de rijen de ene keer van voor naar achter en de andere keer omgekeerd:
- * de echte database belooft dan ook niets.
+ * een dubbele sleutel weigeren, overslaan of overschrijven. Zonder gevraagde
+ * volgorde komen de rijen de ene keer van voor naar achter en de andere keer
+ * omgekeerd: de echte database belooft dan ook niets.
  *
- * Een kolom die niet bestaat, weigert ze alleen voor een tabel waarvan de test
- * de kolommen opgeeft. Verwijzingen tussen tabellen kent ze niet: hier kan een
- * leesbevestiging blijven staan van een update die weg is.
+ * Een kolom die niet bestaat, weigert ze voor de tabellen in KOLOMMEN en voor
+ * een tabel waarvan de test de kolommen opgeeft. Verwijzingen tussen tabellen
+ * kent ze niet: hier kan een leesbevestiging blijven staan van een update die
+ * weg is.
  *
  * Gebruik: `db` van de nagebootste api/_lib/db.js op `toegangDb` zetten, en
  * voor elke test `leegToegang()`. Een vraag die hier niet staat mislukt luid.
  */
 type Rij = Record<string, any>;
-type Soort = 'lees' | 'wijzig' | 'bewaar' | 'bewaar wat nieuw is' | 'verwijder' | 'functie';
+type Soort = 'lees' | 'nieuw' | 'wijzig' | 'bewaar' | 'bewaar wat nieuw is' | 'verwijder' | 'functie';
 
 /** De grens van PostgREST: meer rijen krijg je alleen per pagina. */
 const PER_ANTWOORD = 1000;
@@ -28,10 +29,21 @@ const SLEUTEL: Record<string, string[]> = {
 };
 const sleutelVan = (tabel: string) => SLEUTEL[tabel] ?? ['id'];
 
+/** De kolommen zoals supabase/ ze beschrijft. De eerste twee tabellen hebben geen kolom id. */
+const KOLOMMEN: Record<string, string[]> = {
+  user_devices: ['user_id', 'device_token', 'name', 'status', 'created_at', 'last_seen_at', 'approved_at', 'approved_by', 'session_id'],
+  update_reads: ['update_id', 'user_id', 'read_at'],
+  user_presence: ['id', 'user_id', 'role', 'started_at', 'last_seen_at', 'land', 'regio', 'stad'],
+  activity_log: ['id', 'created_at', 'actor_name', 'actor_role', 'category', 'action', 'details', 'entity_type', 'entity_id'],
+};
+
+/** Waar de database bij een nieuwe rij zelf het ogenblik invult. */
+const VANZELF: Record<string, string[]> = { user_devices: ['created_at', 'last_seen_at'] };
+
 export const toegang = {
   rijen: {} as Record<string, Rij[]>,
   /** Kent de tabel alleen deze kolommen? Zonder regel is elke kolom goed. */
-  kolommen: {} as Record<string, string[]>,
+  kolommen: { ...KOLOMMEN },
   /** Elke vraag in volgorde, bijvoorbeeld ['wijzig', 'user_devices']. */
   vragen: [] as Array<[Soort, string]>,
   /** Geeft deze functie iets terug, dan antwoordt de database met die fout. */
@@ -45,7 +57,7 @@ let zonderVolgorde = 0;
 
 export const leegToegang = () => {
   toegang.rijen = {};
-  toegang.kolommen = {};
+  toegang.kolommen = { ...KOLOMMEN };
   toegang.vragen = [];
   toegang.faalt = null;
   toegang.functie = null;
@@ -60,7 +72,7 @@ const vergelijk = (a: any, b: any): number => {
   const [x, y] = isMoment(a) && isMoment(b) ? [Date.parse(a), Date.parse(b)] : [a, b];
   return x < y ? -1 : x > y ? 1 : 0;
 };
-/** Wat er over de draad gaat: een veld zonder waarde reist niet mee. */
+/** Wat er van één rij over de draad gaat: een veld zonder waarde reist niet mee. In een lijst wordt het leeg, zie upsert(). */
 const verstuurd = (rij: Rij): Rij => Object.fromEntries(Object.entries(rij).filter(([, waarde]) => waarde !== undefined));
 
 const vraagAan = (tabel: string) => {
@@ -93,6 +105,13 @@ const vraagAan = (tabel: string) => {
 
     const alle = (toegang.rijen[tabel] ??= []);
     let raak = alle.filter((r) => filters.every((f) => f(r)));
+    if (soort === 'nieuw') {
+      const [rij] = teSchrijven;
+      if (alle.some((r) => sleutelVan(tabel).every((k) => String(r[k]) === String(rij[k])))) return { data: null, error: { code: '23505', message: `duplicate key value violates unique constraint "${tabel}_pkey"` }, count: null };
+      const nu = new Date().toISOString();
+      raak = [{ ...Object.fromEntries((VANZELF[tabel] ?? []).map((k) => [k, nu])), ...rij }];
+      alle.push(raak[0]);
+    }
     if (soort === 'wijzig') for (const r of raak) Object.assign(r, teSchrijven[0]);
     if (soort === 'verwijder') toegang.rijen[tabel] = alle.filter((r) => !raak.includes(r));
     if (soort === 'bewaar' || soort === 'bewaar wat nieuw is') {
@@ -117,13 +136,13 @@ const vraagAan = (tabel: string) => {
 
   const vraag = {
     select(k = '*', opties: { count?: string } = {}) { kolommen = k; gevraagd = true; telling = Boolean(opties.count); return vraag; },
+    insert(rij: Rij) { soort = 'nieuw'; teSchrijven = [verstuurd(rij)]; return vraag; },
     update(velden: Rij) { soort = 'wijzig'; teSchrijven = [verstuurd(velden)]; return vraag; },
     upsert(rijen: Rij | Rij[], opties: { onConflict?: string; ignoreDuplicates?: boolean } = {}) {
       soort = opties.ignoreDuplicates ? 'bewaar wat nieuw is' : 'bewaar';
-      teSchrijven = (Array.isArray(rijen) ? rijen : [rijen]).map(verstuurd);
-      // In één lijst krijgt elke rij de kolommen van alle rijen samen: wat ze niet heeft, wordt leeg.
-      const samen = Object.fromEntries(teSchrijven.flatMap((r) => Object.keys(r)).map((k) => [k, null]));
-      if (Array.isArray(rijen)) teSchrijven = teSchrijven.map((r) => ({ ...samen, ...r }));
+      // In één lijst krijgt elke rij de kolommen van alle rijen samen, ook een kolom die nergens een waarde heeft: wat een rij niet heeft, wordt leeg.
+      const samen = Array.isArray(rijen) ? Object.fromEntries(rijen.flatMap((r) => Object.keys(r)).map((k) => [k, null])) : {};
+      teSchrijven = (Array.isArray(rijen) ? rijen : [rijen]).map((r) => ({ ...samen, ...verstuurd(r) }));
       // Een andere sleutel dan die van de tabel weigert de echte database ook, de volgorde maakt niet uit.
       const gevraagdeSleutel = opties.onConflict?.split(',').map((k) => k.trim()).sort().join();
       if (gevraagdeSleutel && gevraagdeSleutel !== [...sleutelVan(tabel)].sort().join()) throw new Error(`Geen sleutel ${opties.onConflict} op ${tabel}`);

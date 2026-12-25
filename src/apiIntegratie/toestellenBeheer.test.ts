@@ -53,6 +53,8 @@ describe('de schakelaar voor goedkeuring', () => {
   it('uitzetten en weer aanzetten geldt meteen, en een geblokkeerd toestel blijft in de twee standen buiten', async () => {
     van('3', 'dev-oud').status = 'revoked';
     const geblokkeerd = () => api('GET', '/api/updates', { token: 'tok-a', device: 'dev-oud' });
+    /** Wat de eigen lijst in Instellingen erover zegt. */
+    const inInstellingen = async () => (await api('GET', '/api/me/toestellen', { token: 'tok-a' })).json.gateActief;
     expect((await metOnbekend()).json.code).toBe('device_unknown');
 
     const uit = await beheer('gate', { enabled: false });
@@ -61,6 +63,7 @@ describe('de schakelaar voor goedkeuring', () => {
     expect((await stand()).json).toEqual({ enabled: false });
     expect((await metOnbekend()).status).toBe(200);
     expect((await geblokkeerd()).json.code).toBe('device_revoked');
+    expect(await inInstellingen()).toBe(false);
 
     const aan = await beheer('gate', { enabled: true });
     expect([aan.status, aan.json]).toEqual([200, { enabled: true }]);
@@ -68,6 +71,7 @@ describe('de schakelaar voor goedkeuring', () => {
     expect((await stand()).json).toEqual({ enabled: true });
     expect((await metOnbekend()).json.code).toBe('device_unknown');
     expect((await geblokkeerd()).json.code).toBe('device_revoked');
+    expect(await inInstellingen()).toBe(true);
 
     expect(logboek()).toEqual([
       ['system', 'Toestel-goedkeuring uitgezet', 'Elk toestel wordt bij aanmelden automatisch goedgekeurd; geblokkeerde toestellen blijven geblokkeerd.'],
@@ -232,8 +236,11 @@ describe('wat er aan een toestel wijzigt, geldt bij het eerstvolgende verzoek', 
   const OUD = { userId: '3', deviceToken: 'dev-oud' };
   const mag = async () => { const res = await api('GET', '/api/updates', { token: 'tok-a', device: 'dev-oud' }); return res.json?.code ?? res.status; };
   const zelf = (pad: string) => api('POST', `/api/me/toestellen/${pad}`, { token: 'tok-a' });
+  /** Bij het schrijven voor dit toestel valt de verbinding weg. */
+  let valtWeg = '';
 
   beforeEach(async () => {
+    valtWeg = '';
     // De server onthoudt een toestel een halve minuut. De database geeft bij
     // elke lezing een nieuwe rij. Zonder deze kopie wijzigt het harnas ook de
     // rij die de server nog onthoudt, en dan valt een vergeten opfrisbeurt
@@ -241,6 +248,16 @@ describe('wat er aan een toestel wijzigt, geldt bij het eerstvolgende verzoek', 
     const s = await opslag();
     const lees = s.getDevice;
     vi.spyOn(s, 'getDevice').mockImplementation(async (...wie: unknown[]) => { const rij = await lees(...wie); return rij && { ...rij }; });
+    // Net voor het schrijven doet het toestel nog een verzoek. Vergeet de
+    // server te vroeg, dan onthoudt hij daar opnieuw de oude stand.
+    for (const functie of ['setDeviceStatus', 'deleteDevice']) {
+      const schrijf = s[functie];
+      vi.spyOn(s, functie).mockImplementation(async (userId: unknown, deviceToken: unknown, ...rest: unknown[]) => {
+        if (deviceToken === valtWeg) throw new Error('verbinding weg');
+        await mag();
+        return schrijf(userId, deviceToken, ...rest);
+      });
+    }
     // Bij de eerste aanmelding koppelt de server het account, en dan vergeet hij
     // alles wat hij onthield. Dat gebeurt hier vooraf voor de twee, anders
     // verbergt het een vergeten opfrisbeurt.
@@ -265,17 +282,43 @@ describe('wat er aan een toestel wijzigt, geldt bij het eerstvolgende verzoek', 
 
   it('loopt uitloggen op alle andere toestellen halverwege vast, dan geldt het toch voor wat al weg is', async () => {
     mem.devices.push(toestel('3', 'dev-laatste'));
-    const s = await opslag();
-    const schrap = s.deleteDevice;
-    vi.spyOn(s, 'deleteDevice').mockImplementation(async (userId: unknown, deviceToken: unknown) => {
-      if (deviceToken === 'dev-laatste') throw new Error('verbinding weg');
-      return schrap(userId, deviceToken);
-    });
+    valtWeg = 'dev-laatste';
     expect(await mag()).toBe(200);
     const res = await zelf('uitloggen-anderen');
     expect([res.status, res.json]).toEqual([500, { error: 'Uitloggen op andere toestellen is mislukt.' }]);
     expect([await mag(), van('3', 'dev-oud'), van('3', 'dev-laatste')?.status]).toEqual(['device_unknown', undefined, 'approved']);
     expect(logboek()).toEqual([]);
+  });
+
+  const meldAan = async () => (await api('POST', '/api/devices/register', { token: 'tok-a', device: 'dev-oud', body: { name: 'Mac · browser' } })).json;
+
+  it('meldt een wachtend toestel zich aan terwijl de schakelaar uit staat, dan is het goedgekeurd', async () => {
+    const eigenStand = async () => (await api('GET', '/api/me', { token: 'tok-a', device: 'dev-oud' })).json.toestel;
+    await beheer('gate', { enabled: false });
+    van('3', 'dev-oud').status = 'pending';
+    expect(await eigenStand()).toEqual({ status: 'pending', gateActief: false });
+    expect(await meldAan()).toEqual({ status: 'approved' });
+    expect(await eigenStand()).toEqual({ status: 'approved', gateActief: false });
+    // Staat de schakelaar aan, dan blijft een wachtend toestel wachten.
+    await beheer('gate', { enabled: true });
+    van('3', 'dev-oud').status = 'pending';
+    expect(await meldAan()).toEqual({ status: 'pending' });
+  });
+
+  it('ziet een eerste toestel bij het nakijken dat er tegelijk een ander bijkwam, dan moet het wachten, ook als het net even binnen was', async () => {
+    mem.devices = mem.devices.filter((d: any) => d.userId !== '3');
+    const s = await opslag();
+    const lees = s.listDevicesForUser;
+    let keer = 0;
+    vi.spyOn(s, 'listDevicesForUser').mockImplementation(async (...wie: unknown[]) => {
+      keer += 1;
+      // Tussen het bewaren en het nakijken komt het andere toestel erbij, en doet dit toestel al een eerste verzoek.
+      if (keer === 2) { mem.devices.push(toestel('3', 'dev-ander')); expect(await mag()).toBe(200); }
+      return lees(...wie);
+    });
+    expect(await meldAan()).toEqual({ status: 'pending' });
+    expect([keer, await mag(), van('3', 'dev-ander').status]).toEqual([2, 'device_pending', 'approved']);
+    expect(logboek()).toEqual([['system', 'Toestel wacht op goedkeuring', 'Chauffeur A: Mac · browser (pending).']]);
   });
 });
 
