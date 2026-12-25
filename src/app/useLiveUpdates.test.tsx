@@ -218,3 +218,83 @@ describe('useLiveUpdates', () => {
     expect(meldLive).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * De hele ronde per rol (28C): precies wat er opgehaald wordt en met welke
+ * vraag. Een bron te veel laat iemand opvragen wat niet voor die rol is, een
+ * bron te weinig laat een scherm achterlopen zonder dat iemand het ziet.
+ */
+describe('wat elke rol na een onderbreking of een wijziging ophaalt', () => {
+  const STIL = { silent: true };
+  type Vraag = unknown[];
+  const alles: Vraag = ['fetchPlanning', undefined, undefined, STIL];
+  const alleen = (driverId: string): Vraag => ['fetchPlanning', undefined, { driverId }, STIL];
+  const VOLLEDIG: Vraag[] = [['fetchMyNotes'], ['fetchMeldingen'], ['fetchLeave'], ['fetchSwaps'], ['fetchDiversions', undefined, STIL], ['fetchUpdates']];
+  const LICHT: Vraag[] = [['fetchMeldingen'], ['fetchLeave'], ['fetchSwaps']];
+  const MATRIX: Vraag[] = [['fetchPlanningMatrix'], ['fetchPlanningMatrixHistory']];
+  const DEKKING: Vraag = ['refreshCoverageGaps'];
+
+  const opNaam = (vragen: Vraag[]) => [...vragen].sort(([a], [b]) => String(a).localeCompare(String(b)));
+  const opgehaald = (wie: User, doe: (r: Refetchers) => unknown) => {
+    const vragen: Vraag[] = [];
+    const b = maakBronnen();
+    for (const [naam, bron] of Object.entries(b)) if (naam !== 'boekSync') (bron as Fn).mockImplementation(async (...velden: unknown[]) => { vragen.push([naam, ...velden]); });
+    renderHook(() => useLiveUpdates(true, wie, b));
+    doe(laatste().refetchers);
+    return opNaam(vragen);
+  };
+  const EIGEN: Array<[string, User]> = [['een chauffeur', chauffeur], ['een chauffeur die ook technieker is', { ...chauffeur, id: '6', ookTechnieker: true } as User], ['een technieker', { id: '5', name: 'Technieker T', role: 'technieker' } as User]];
+  const STAF: Array<[string, User]> = [['een planner', planner], ['een beheerder', { id: '1', name: 'Annelies Admin', role: 'admin' } as User]];
+  const RONDES: Array<[string, (r: Refetchers) => unknown, (eigenId: string) => Vraag[], Vraag[]]> = [
+    ['de volledige ronde', (r) => r.refetchAll(), (id) => [...VOLLEDIG, alleen(id)], [...VOLLEDIG, alles, DEKKING, ...MATRIX, ['fetchUsers']]],
+    ['de lichte ronde', (r) => r.refetchLicht({ planning: false }), () => LICHT, LICHT],
+    ['de lichte ronde met een nieuwe planning', (r) => r.refetchLicht({ planning: true }), (id) => [...LICHT, alleen(id)], [...LICHT, alles, DEKKING, ...MATRIX]],
+    ['een wijziging van de planning', (r) => r.refetchPlanning(), (id) => [alleen(id)], [alles, DEKKING]],
+    ['een wijziging van het planningsoverzicht', (r) => r.refetchMatrix(), () => [], MATRIX],
+    ['een wijziging van verlof', (r) => r.refetchLeave('verlof'), () => [['fetchLeave']], [DEKKING, ['fetchLeave']]],
+    ['een wijziging van ziekte', (r) => r.refetchLeave('ziekte'), () => [['fetchLeave']], [DEKKING, ['fetchLeave']]],
+  ];
+
+  describe.each(RONDES)('%s', (_naam, doe, voorEigen, voorStaf) => {
+    it.each(EIGEN)('%s', (_wie, wie) => {
+      expect(opgehaald(wie, doe)).toEqual(opNaam(voorEigen(wie.id)));
+    });
+    it.each(STAF)('%s', (_wie, wie) => {
+      expect(opgehaald(wie, doe)).toEqual(opNaam(voorStaf));
+    });
+  });
+
+  // Ziekte is geen verlof: alleen planning en beheer lezen dat er iets aan een ziekmelding wijzigde.
+  const berichten = (wie: User) => {
+    renderHook(() => useLiveUpdates(true, wie, maakBronnen()));
+    laatste().refetchers.refetchLeave('ziekte');
+    return meldLive.mock.calls.map(([soort]) => soort);
+  };
+  it.each(EIGEN)('een gewijzigde ziekmelding: %s krijgt daar geen bericht van', (_wie, wie) => { expect(berichten(wie)).toEqual([]); });
+  it.each(STAF)('een gewijzigde ziekmelding: %s krijgt er een bericht van', (_wie, wie) => { expect(berichten(wie)).toEqual(['ziekte']); });
+
+  it('een bron die mislukt houdt de andere niet tegen, en de ronde eindigt gewoon', async () => {
+    const b = maakBronnen();
+    for (const bron of [b.fetchMyNotes, b.fetchLeave, b.fetchUsers]) bron.mockRejectedValue(new Error('weg'));
+    const { result } = renderHook(() => useLiveUpdates(true, planner, b));
+    await expect(result.current.catchUp()).resolves.toBeUndefined();
+    for (const naam of ['fetchSwaps', 'fetchUpdates', 'fetchPlanning', 'refreshCoverageGaps', 'fetchPlanningMatrixHistory'] as const) expect(b[naam], naam).toHaveBeenCalledTimes(1);
+  });
+
+  it('twee aanleidingen zijn één ronde tot net voor de dertig seconden om zijn', () => {
+    vi.useFakeTimers();
+    try {
+      const b = maakBronnen();
+      const { result } = renderHook(() => useLiveUpdates(true, chauffeur, b));
+      const eerste = result.current.catchUp();
+      vi.advanceTimersByTime(30_000 - 1);
+      expect(result.current.catchUp()).toBe(eerste);
+      expect(b.fetchSwaps).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(result.current.catchUp()).not.toBe(eerste);
+      expect(b.fetchSwaps).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
