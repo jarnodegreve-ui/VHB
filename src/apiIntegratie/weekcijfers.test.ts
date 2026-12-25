@@ -8,9 +8,10 @@ import { sendEmail } from '../../api/_lib/email.js';
 // Gemeten aan de mail die de taak opstelt. De mail en de opslag zijn nagebootst, er
 // vertrekt niets.
 //
-// De rest van het overzicht heeft eigen tests: de foutmeldingen, de weekdag en het
-// tijdsbudget in communicatie.test.ts, de openstaande diensten in dekking.test.ts en
-// de regel over de twee-stapsverificatie in tweedeStap.test.ts.
+// De rest van het overzicht heeft eigen tests: de foutmeldingen, de weekdag, het
+// tijdsbudget en de openstaande diensten in communicatie.test.ts, de attesten die
+// vervallen in dekking.test.ts en de regel over de twee-stapsverificatie in
+// tweedeStap.test.ts.
 const CRON = { headers: { Authorization: 'Bearer test-cron-secret' } };
 // De klok van het harnas staat op maandag 15 juni 2026 om 12.00 uur.
 const GRENS = '2026-06-08T10:00:00.000Z';
@@ -238,8 +239,10 @@ describe('de weekcijfers in het weekoverzicht', () => {
 
     it('vergelijkt de datum van verlof en ruilen als tekst, zoals ze bewaard is', async () => {
       // Allebei zijn ze van een half uur vóór de grens, anders geschreven dan het portaal zelf doet.
-      mem.leave = ['2026-06-08T11:30:00.000+02:00', '2026-06-08 09:30:00+00'].map((createdAt) => verlof({ createdAt }));
-      expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
+      const momenten = ['2026-06-08T11:30:00.000+02:00', '2026-06-08 09:30:00+00'];
+      mem.leave = momenten.map((moment) => verlof({ createdAt: moment, decidedAt: moment }));
+      mem.swaps = momenten.map((createdAt) => ruil({ createdAt }));
+      expect(await blok()).toEqual(['Actieve gebruikers: 0', 'Verlof: 1 nieuw, 1 beslist, 0 open', 'Dienstruil: 1 nieuw, 0 uitgevoerd, 0 open', TWEEDE_STAP]);
     });
 
     it('schuift mee met elke keer dat de taak draait', async () => {
