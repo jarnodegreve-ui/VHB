@@ -1,0 +1,631 @@
+// @vitest-environment node
+import { api, invalidateUsersCache, mem } from './harnas';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { leegTechniek, melding, techniek, techniekTabel, voertuig, werk } from './techniekDatabase';
+
+/**
+ * Techniek langs de echte adressen, met de echte aanmelding, de echte rechten
+ * en de echte opslag op vier tabellen in het geheugen: voertuigen, gele boek,
+ * werkprestaties, vervaldata en het jaarrapport. Wat er al vastlag, staat in
+ * src/techniekToegangRoutes.test.ts ("Ook technieker", de rem op meldingen) en
+ * src/defectAnnulerenGelijktijdig.test.ts (annuleren tijdens een afhandeling).
+ *
+ * De klok staat op 15 juni 2026, 12 uur in Brussel. Alles is verzonnen.
+ */
+const ADMIN = 'tok-admin'; const PLANNER = 'tok-planner'; const CHAUFFEUR = 'tok-a'; const OOK_TECHNIEKER = 'tok-b'; const TECHNIEKER = 'tok-tech';
+const GEEN_RECHT = { error: 'Onvoldoende rechten.' };
+const EIGEN_MELDING = { error: 'Je kunt alleen je eigen open melding annuleren.' };
+const GEEN_VOERTUIG = { error: 'Voertuig niet gevonden.' };
+const GEEN_WERK = { error: 'Werkprestatie niet gevonden.' };
+
+let spionnen: Array<{ mockRestore: () => void }> = [];
+beforeEach(async () => {
+  mem.users.push({ id: '5', name: 'Tom Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
+  mem.users.push({ id: '6', name: 'Tina Technieker', email: 'tina@vhb.be', role: 'technieker', isActive: true });
+  mem.users.push({ id: '7', name: 'Theo Vertrokken', email: 'theo@vhb.be', role: 'technieker', isActive: false });
+  mem.users.find((u) => u.id === '4').ookTechnieker = true;
+  mem.devices.push({ userId: '5', deviceToken: 'dev-ok', name: 'Tablet garage', status: 'approved', createdAt: '', lastSeenAt: '', approvedAt: '', approvedBy: 'auto' });
+  invalidateUsersCache();
+
+  leegTechniek();
+  techniek.rijen.vehicles = [
+    voertuig('v1', { busnr: '900 001', kort_nr: 61, nummerplaat: '9-TST-001', aandrijving: 'elektrisch', zitplaatsen: 40 }),
+    voertuig('v2', { busnr: 'Schoolbus T', type: 'schoolbus', status: 'reserve' }),
+    voertuig('v3', { busnr: '900 003', kort_nr: 63, status: 'uit_dienst' }),
+    voertuig('v4', { busnr: 'Bestelwagen T', kort_nr: 64, type: 'ander', categorie: 'bedrijfswagen' }),
+    voertuig('v5', { busnr: 'Wagen T', kort_nr: 65, nummerplaat: '9-TST-005', type: 'privevoertuig', categorie: 'privewagen' }),
+  ];
+  const { db } = await import('../../api/_lib/db.js') as any;
+  const gewoon = db.from;
+  spionnen.push(vi.spyOn(db, 'from').mockImplementation((tabel: any) => (tabel in techniek.rijen ? techniekTabel(tabel) : gewoon(tabel))));
+});
+afterEach(() => { spionnen.forEach((s) => s.mockRestore()); spionnen = []; });
+
+const vraag = async (methode: string, pad: string, token: string | undefined, body?: unknown) => {
+  const { status, json, headers } = await api(methode, pad, { token, body });
+  return { status, json, cache: headers.get('cache-control') };
+};
+/** Een lijst of een record dat er moet zijn: nooit uit een cache. */
+const lees = async (pad: string, token: string) => {
+  const { status, json, cache } = await vraag('GET', pad, token);
+  expect([status, cache], pad).toEqual([200, 'no-store']);
+  return json;
+};
+/** De regels van het logboek, met wie ze schreef. */
+const logboek = () => mem.activity.map((a) => [a.domain, a.action, a.message, a.actorName]);
+/** De meldingen naar toestellen, met de ontvangers op volgorde. */
+const meldingen = () => mem.pushesSent.map(({ userIds, payload }) => ({ aan: [...userIds].sort(), ...payload }));
+const ids = (rijen: Array<{ id: string }>) => rijen.map((r) => r.id);
+const zetKlok = (moment: string) => vi.setSystemTime(new Date(moment));
+/** Laat één functie van een module van het harnas mislukken, tot het einde van de test. */
+const spioneer = async (module: Promise<any>, functie: string, doe: (...args: any[]) => unknown) => { spionnen.push(vi.spyOn(await module, functie).mockImplementation(doe as any)); };
+
+const BUS = { busnr: '900 009', type: 'lijnbus', categorie: 'bus', status: 'actief' };
+const WERK = { datum: '2026-06-15', vehicleId: 'v1', werkcode: 'H', omschrijving: 'Lamp vervangen', werkuren: 1.5 };
+
+describe('wie mag waar', () => {
+  // Alles behalve de voertuigen en het gele boek is voor techniekers, planners en beheerders. Een voertuig aanpassen doet alleen de staf.
+  const ALLEEN_STAF = [['POST', '/api/vehicles', BUS], ['PUT', '/api/vehicles/v1', BUS], ['DELETE', '/api/vehicles/v1']] as const;
+  const TECHNIEK = [
+    ['GET', '/api/vehicles/v1/werken'], ['GET', '/api/vehicle-expiries'], ['PUT', '/api/vehicles/v1/vervaldata', { soort: 'keuring', validUntil: '2027-01-01' }],
+    ['GET', '/api/defecten/aantal-open'], ['GET', '/api/werkprestaties'], ['GET', '/api/werkprestaties/rapport'], ['POST', '/api/werkprestaties', WERK],
+    ['PUT', '/api/werkprestaties/w1', WERK], ['DELETE', '/api/werkprestaties/w1'],
+  ] as const;
+  const IEDEREEN = [['GET', '/api/vehicles'], ['GET', '/api/defecten'], ['POST', '/api/defecten', { vehicleId: 'v1', werktype: 'T', omschrijving: 'Lamp stuk' }], ['PATCH', '/api/defecten/d1', { status: 'open' }]] as const;
+
+  it.each([...ALLEEN_STAF, ...TECHNIEK, ...IEDEREEN])('%s %s: niet zonder aanmelding', async (methode, pad, body?: unknown) => {
+    expect((await vraag(methode, pad, undefined, body)).status).toBe(401);
+    expect(techniek.vragen).toEqual([]);
+  });
+
+  it.each([...ALLEEN_STAF, ...TECHNIEK])('%s %s: niet voor een chauffeur', async (methode, pad, body?: unknown) => {
+    expect(await vraag(methode, pad, CHAUFFEUR, body)).toMatchObject({ status: 403, json: GEEN_RECHT });
+    expect(techniek.vragen).toEqual([]);
+  });
+
+  it.each(ALLEEN_STAF)('%s %s: ook niet voor een technieker, ook niet voor een chauffeur die technieker is', async (methode, pad, body?: unknown) => {
+    for (const token of [TECHNIEKER, OOK_TECHNIEKER]) expect(await vraag(methode, pad, token, body), token).toMatchObject({ status: 403, json: GEEN_RECHT });
+    expect(techniek.vragen).toEqual([]);
+  });
+});
+
+describe('de voertuigen lezen', () => {
+  it('een technieker en de staf zien elk voertuig met elk veld, op kort nummer', async () => {
+    for (const token of [TECHNIEKER, OOK_TECHNIEKER, PLANNER, ADMIN]) {
+      const lijst = await lees('/api/vehicles', token);
+      expect(ids(lijst), token).toEqual(['v1', 'v3', 'v4', 'v5', 'v2']);
+      expect(lijst[0], token).toEqual({
+        id: 'v1', busnr: '900 001', kortNr: 61, nummerplaat: '9-TST-001', chassisnr: null, merk: null, type: 'lijnbus', categorie: 'bus', aandrijving: 'elektrisch',
+        status: 'actief', inDienst: null, uitDienst: null, zitplaatsen: 40, opmerking: null,
+      });
+    }
+  });
+
+  it('wie kiest uit de voertuigen, krijgt er geen dat uit dienst is; een reserve wel', async () => {
+    for (const token of [TECHNIEKER, ADMIN]) expect(ids(await lees('/api/vehicles?actief=1', token)), token).toEqual(['v1', 'v4', 'v5', 'v2']);
+    // Alleen de 1 telt.
+    for (const anders of ['0', 'ja', '']) expect(await lees(`/api/vehicles?actief=${anders}`, PLANNER), anders).toHaveLength(5);
+  });
+
+  it('een chauffeur krijgt alleen wat nodig is om een bus te kiezen: geen nummerplaat, geen privéwagen en niets dat uit dienst is', async () => {
+    const lijst = [
+      { id: 'v1', busnr: '900 001', kortNr: 61, type: 'lijnbus', categorie: 'bus', status: 'actief' },
+      { id: 'v4', busnr: 'Bestelwagen T', kortNr: 64, type: 'ander', categorie: 'bedrijfswagen', status: 'actief' },
+      { id: 'v2', busnr: 'Schoolbus T', kortNr: null, type: 'schoolbus', categorie: 'bus', status: 'reserve' },
+    ];
+    expect(await lees('/api/vehicles', CHAUFFEUR)).toEqual(lijst);
+    expect(await lees('/api/vehicles?actief=1', CHAUFFEUR)).toEqual(lijst);
+  });
+});
+
+describe('een voertuig toevoegen, wijzigen en verwijderen', () => {
+  it.each([
+    ['met kort nummer en nummerplaat', { kortNr: 69, nummerplaat: '9-TST-009' }, 'Bus 69 (900 009, 9-TST-009).'],
+    ['zonder nummerplaat', { kortNr: 0, nummerplaat: '' }, 'Bus 0 (900 009).'],
+    ['zonder kort nummer', { nummerplaat: '9-TST-009' }, '900 009 (900 009, 9-TST-009).'],
+  ])('toevoegen, %s', async (_wat, velden, regel) => {
+    const { status, json } = await vraag('POST', '/api/vehicles', PLANNER, { ...BUS, ...velden });
+    expect(status).toBe(201);
+    expect(json).toMatchObject({ ...BUS, id: expect.any(String) });
+    expect(ids(await lees('/api/vehicles', PLANNER))).toContain(json.id);
+    expect(logboek()).toEqual([['system', 'Voertuig toegevoegd', regel, 'Pieter Planner']]);
+  });
+
+  it('wijzigen: alles wat er in het venster staat, en het logboek noemt de status', async () => {
+    const { status, json } = await vraag('PUT', '/api/vehicles/v1', ADMIN, { ...BUS, kortNr: 61, status: 'uit_dienst', uitDienst: '2026-06-30' });
+    expect(status).toBe(200);
+    // De nummerplaat en de zitplaatsen zijn niet meegestuurd, en gaan dus weg.
+    expect(json).toEqual({
+      id: 'v1', busnr: '900 009', kortNr: 61, nummerplaat: null, chassisnr: null, merk: null, type: 'lijnbus', categorie: 'bus', aandrijving: null,
+      status: 'uit_dienst', inDienst: null, uitDienst: '2026-06-30', zitplaatsen: null, opmerking: null,
+    });
+    expect(techniek.rijen.vehicles[0]).toMatchObject({ id: 'v1', busnr: '900 009', status: 'uit_dienst', uit_dienst: '2026-06-30', nummerplaat: null });
+    expect(logboek()).toEqual([['system', 'Voertuig bijgewerkt', 'Bus 61: status uit_dienst.', 'Annelies Admin']]);
+    expect(await vraag('PUT', '/api/vehicles/v9', ADMIN, BUS)).toMatchObject({ status: 404, json: GEEN_VOERTUIG });
+    expect(mem.activity).toHaveLength(1);
+  });
+
+  it('een busnummer of een kort nummer dat al bestaat, wordt geweigerd', async () => {
+    const dubbel = { status: 409, json: { error: 'Dat busnummer of kort nummer bestaat al.', veldfouten: { busnr: 'Bestaat al' } } };
+    expect(await vraag('POST', '/api/vehicles', PLANNER, { ...BUS, busnr: '900 001' })).toMatchObject(dubbel);
+    expect(await vraag('POST', '/api/vehicles', PLANNER, { ...BUS, kortNr: 63 })).toMatchObject(dubbel);
+    expect(await vraag('PUT', '/api/vehicles/v1', PLANNER, { ...BUS, kortNr: 63 })).toMatchObject(dubbel);
+    // Een voertuig botst niet met zichzelf.
+    expect((await vraag('PUT', '/api/vehicles/v1', PLANNER, { ...BUS, busnr: '900 001', kortNr: 61 })).status).toBe(200);
+    expect(techniek.rijen.vehicles).toHaveLength(5);
+    expect(logboek().map(([, actie]) => actie)).toEqual(['Voertuig bijgewerkt']);
+  });
+
+  it('een veld dat niet klopt: de fout staat bij het veld en er wordt niets bewaard', async () => {
+    for (const [methode, pad] of [['POST', '/api/vehicles'], ['PUT', '/api/vehicles/v1']]) {
+      expect(await vraag(methode, pad, PLANNER, { ...BUS, busnr: ' ', type: 'boot' })).toMatchObject({
+        status: 400, json: { error: 'Ongeldige invoer', details: 'busnummer: Vul het busnummer in', veldfouten: { busnr: 'Vul het busnummer in', type: 'Kies een type' } },
+      });
+    }
+    expect(techniek.vragen).toEqual([]);
+  });
+
+  it('verwijderen kan zolang er niets aan het voertuig hangt', async () => {
+    expect(await vraag('DELETE', '/api/vehicles/v1', PLANNER)).toMatchObject({ status: 200, json: { success: true } });
+    expect(ids(techniek.rijen.vehicles as any)).toEqual(['v2', 'v3', 'v4', 'v5']);
+    expect(logboek()).toEqual([['system', 'Voertuig verwijderd', 'Bus 61 (900 001).', 'Pieter Planner']]);
+    expect(await vraag('DELETE', '/api/vehicles/v1', PLANNER)).toMatchObject({ status: 404, json: GEEN_VOERTUIG });
+    expect(mem.activity).toHaveLength(1);
+  });
+
+  it.each([['een melding', 'vehicle_defects', melding('d1', { vehicle_id: 'v1' })], ['een werk', 'vehicle_work', werk('w1', { vehicle_id: 'v1' })]] as const)('met %s eraan blijft het voertuig staan', async (_wat, tabel, rij) => {
+    techniek.rijen[tabel] = [rij];
+    expect(await vraag('DELETE', '/api/vehicles/v1', ADMIN)).toMatchObject({
+      status: 409, json: { error: 'Dit voertuig heeft meldingen of werkprestaties. Zet het op “Uit dienst” in plaats van het te verwijderen.' },
+    });
+    expect(techniek.rijen.vehicles).toHaveLength(5);
+    expect(mem.activity).toEqual([]);
+  });
+});
+
+describe('de vervaldata van de voertuigen', () => {
+  const zet = (body: unknown, token = TECHNIEKER, id = 'v1') => vraag('PUT', `/api/vehicles/${id}/vervaldata`, token, body);
+
+  it('zetten, verzetten en weghalen, met de datum en de soort in het logboek', async () => {
+    expect(await zet({ soort: 'keuring', validUntil: '2027-01-31', opmerking: 'Halle' })).toMatchObject({ status: 200, json: { success: true } });
+    expect(await zet({ soort: 'tachograaf', validUntil: '2027-02-28' }, PLANNER)).toMatchObject({ status: 200, json: { success: true } });
+    expect(techniek.rijen.vehicle_expiries).toEqual([
+      { vehicle_id: 'v1', soort: 'keuring', valid_until: '2027-01-31', opmerking: 'Halle', updated_by: '5', updated_at: '2026-06-15T10:00:00.000Z' },
+      { vehicle_id: 'v1', soort: 'tachograaf', valid_until: '2027-02-28', opmerking: null, updated_by: '2', updated_at: '2026-06-15T10:00:00.000Z' },
+    ]);
+    expect((await zet({ soort: 'keuring', validUntil: '2028-01-31' }, OOK_TECHNIEKER)).status).toBe(200);
+    const beide = [{ vehicleId: 'v1', soort: 'keuring', validUntil: '2028-01-31', opmerking: null }, { vehicleId: 'v1', soort: 'tachograaf', validUntil: '2027-02-28', opmerking: null }];
+    for (const token of [TECHNIEKER, OOK_TECHNIEKER, PLANNER, ADMIN]) expect(await lees('/api/vehicle-expiries', token), token).toEqual(beide);
+
+    // Een lege datum haalt die ene soort weg.
+    expect(await zet({ soort: 'keuring', validUntil: '' }, ADMIN)).toMatchObject({ status: 200, json: { success: true } });
+    expect(await lees('/api/vehicle-expiries', ADMIN)).toEqual([beide[1]]);
+    expect(logboek()).toEqual([
+      ['system', 'Vervaldatum voertuig bijgewerkt', 'Bus 61: Keuring SBAT geldig tot 31/01/2027.', 'Tom Technieker'],
+      ['system', 'Vervaldatum voertuig bijgewerkt', 'Bus 61: Tachograaf en snelheidsbegrenzer geldig tot 28/02/2027.', 'Pieter Planner'],
+      ['system', 'Vervaldatum voertuig bijgewerkt', 'Bus 61: Keuring SBAT geldig tot 31/01/2028.', 'Chauffeur B'],
+      ['system', 'Vervaldatum voertuig verwijderd', 'Bus 61: Keuring SBAT, datum verwijderd.', 'Annelies Admin'],
+    ]);
+  });
+
+  it('een soort of een datum die niet bestaat, of een onbekend voertuig: er wijzigt niets', async () => {
+    expect(await zet({ soort: 'banden', validUntil: '2027-02-30' })).toMatchObject({
+      status: 400, json: { error: 'Ongeldige invoer', veldfouten: { soort: 'Onbekende soort vervaldatum', validUntil: 'Ongeldige datum' } },
+    });
+    expect(await zet({ soort: 'keuring', validUntil: '2027-01-31' }, TECHNIEKER, 'v9')).toMatchObject({ status: 404, json: GEEN_VOERTUIG });
+    expect(techniek.rijen.vehicle_expiries).toEqual([]);
+    expect(mem.activity).toEqual([]);
+  });
+});
+
+describe('het gele boek lezen', () => {
+  beforeEach(() => {
+    techniek.rijen.vehicle_defects = [
+      melding('a', { gemeld_op: '2026-06-01T08:00:00+00:00' }),
+      melding('b', { gemeld_op: '2026-06-02T08:00:00+00:00', status: 'uitgevoerd', uitgevoerd_door: '5', uitgevoerd_op: '2026-06-03', vehicle_id: 'v4' }),
+      melding('c', { gemeld_op: '2026-06-03T08:00:00+00:00', gemeld_door: '5' }),
+      melding('d', { gemeld_op: '2026-06-04T08:00:00+00:00', gemeld_door: '5', status: 'geannuleerd' }),
+      melding('e', { gemeld_op: '2026-06-05T08:00:00+00:00', gemeld_door: '99' }),
+    ];
+  });
+
+  it.each([
+    ['', ['e', 'c', 'a']], ['?status=open', ['e', 'c', 'a']], ['?status=alles', ['e', 'd', 'c', 'b', 'a']], ['?status=uitgevoerd', ['b']], ['?status=geannuleerd', ['d']],
+    ['?status=iets', ['e', 'c', 'a']], ['?status=alles&vehicleId=v4', ['b']], ['?status=alles&vehicleId=%20', ['e', 'd', 'c', 'b', 'a']], ['?status=alles&sinds=2026-06-03', ['e', 'd', 'c']],
+    ['?status=alles&sinds=3%20juni', ['e', 'd', 'c', 'b', 'a']], ['?status=alles&limit=2', ['e', 'd']], ['?status=alles&limit=veel', ['e', 'd', 'c', 'b', 'a']],
+    // Eigen meldingen: standaard in elke stand.
+    ['?mijn=1', ['d', 'c']], ['?mijn=1&status=open', ['c']], ['?mijn=ja', ['e', 'c', 'a']],
+  ])('een technieker vraagt %j', async (deel, verwacht) => {
+    expect(ids(await lees(`/api/defecten${deel}`, TECHNIEKER))).toEqual(verwacht);
+  });
+
+  it('een chauffeur krijgt altijd alleen de eigen meldingen, in elke stand', async () => {
+    expect(ids(await lees('/api/defecten', CHAUFFEUR))).toEqual(['b', 'a']);
+    expect(ids(await lees('/api/defecten?mijn=0&status=alles&limit=10', CHAUFFEUR))).toEqual(['b', 'a']);
+    expect(ids(await lees('/api/defecten?status=open', CHAUFFEUR))).toEqual(['a']);
+  });
+
+  it('elke melding draagt de namen van wie ze meldde en wie ze afhandelde', async () => {
+    const lijst = await lees('/api/defecten?status=alles', ADMIN);
+    expect(await lees('/api/defecten?status=alles', OOK_TECHNIEKER)).toEqual(lijst);
+    expect(lijst.map((d: any) => [d.id, d.gemeldDoorNaam, d.uitgevoerdDoorNaam])).toEqual([
+      ['e', undefined, undefined], ['d', 'Tom Technieker', undefined], ['c', 'Tom Technieker', undefined], ['b', 'Chauffeur A', 'Tom Technieker'], ['a', 'Chauffeur A', undefined],
+    ]);
+    expect(lijst[3]).toEqual({
+      id: 'b', vehicleId: 'v4', busnr: 'Bestelwagen T', kortNr: 64, gemeldOp: '2026-06-02T08:00:00+00:00', gemeldDoor: '3', gemeldDoorNaam: 'Chauffeur A', werktype: 'T', omschrijving: 'Melding b',
+      status: 'uitgevoerd', uitgevoerdOp: '2026-06-03', uitgevoerdDoor: '5', uitgevoerdDoorNaam: 'Tom Technieker', uitgevoerdWerk: null, manuren: null, opmerking: null, updatedAt: '2026-06-10T08:00:00+00:00',
+    });
+  });
+
+  it('het aantal open meldingen', async () => {
+    for (const token of [TECHNIEKER, OOK_TECHNIEKER, PLANNER, ADMIN]) expect(await lees('/api/defecten/aantal-open', token), token).toEqual({ open: 3 });
+  });
+});
+
+describe('een defect melden', () => {
+  const meld = (velden: Record<string, unknown> = {}, token = CHAUFFEUR) => vraag('POST', '/api/defecten', token, { vehicleId: 'v1', werktype: 'T', omschrijving: 'Lamp stuk', ...velden });
+
+  it('de melding staat open op naam van de melder, en komt in het logboek', async () => {
+    const { status, json } = await meld({ omschrijving: '  Lamp stuk  ', gemeldDoor: '4', status: 'uitgevoerd' });
+    expect(status).toBe(201);
+    expect(json).toEqual({
+      id: expect.any(String), vehicleId: 'v1', busnr: '900 001', kortNr: 61, gemeldOp: '2026-06-15T10:00:00.000Z', gemeldDoor: '3', gemeldDoorNaam: 'Chauffeur A', werktype: 'T', omschrijving: 'Lamp stuk',
+      status: 'open', uitgevoerdOp: null, uitgevoerdDoor: null, uitgevoerdWerk: null, manuren: null, opmerking: null, updatedAt: '2026-06-15T10:00:00.000Z',
+    });
+    expect(techniek.geschreven).toEqual([{ vehicle_id: 'v1', gemeld_door: '3', werktype: 'T', omschrijving: 'Lamp stuk', status: 'open' }]);
+    expect(logboek()).toEqual([['system', 'Defect gemeld', 'Bus 61: Techniek, Lamp stuk', 'Chauffeur A']]);
+  });
+
+  it.each([['T', 'Techniek'], ['I', 'Interieur'], ['C', 'Carrosserie']])('soort %s gaat naar elke technieker die nog werkt, ook naar een chauffeur die technieker is', async (werktype, soort) => {
+    await meld({ werktype });
+    expect(meldingen()).toEqual([{
+      aan: ['4', '5', '6'], title: 'Bus 61: nieuwe melding in het gele boek', body: `${soort}, gemeld door Chauffeur A: Lamp stuk`, url: '/?view=defecten', soort: 'techniek',
+    }]);
+  });
+
+  it('een melding voor De Lijn gaat ook naar de planner en de beheerder', async () => {
+    await meld({ werktype: 'L', vehicleId: 'v2' });
+    expect(meldingen()).toEqual([{
+      aan: ['1', '2', '4', '5', '6'], title: 'Schoolbus T: nieuwe melding in het gele boek', body: 'Lijn, gemeld door Chauffeur A: Lamp stuk', url: '/?view=defecten', soort: 'techniek',
+    }]);
+  });
+
+  it('wie meldt, krijgt zelf geen bericht', async () => {
+    await meld({}, TECHNIEKER);
+    await meld({ werktype: 'L' }, PLANNER);
+    expect(meldingen().map((m) => m.aan)).toEqual([['4', '6'], ['1', '4', '5', '6']]);
+  });
+
+  it('een lange omschrijving wordt helemaal bewaard, en ingekort in het logboek en in het bericht', async () => {
+    const lang = 'abcdefghij'.repeat(50);
+    expect((await meld({ omschrijving: lang })).json.omschrijving).toBe(lang);
+    expect(logboek()[0][2]).toBe(`Bus 61: Techniek, ${lang.slice(0, 120)}`);
+    expect(meldingen()[0].body).toBe(`Techniek, gemeld door Chauffeur A: ${lang.slice(0, 140)}`);
+    expect(await meld({ omschrijving: `${lang}k` })).toMatchObject({ status: 400, json: { veldfouten: { omschrijving: 'Hooguit 500 tekens' } } });
+  });
+
+  it.each([['een bus die niet bestaat', 'v9'], ['een bus uit dienst', 'v3']])('%s wordt geweigerd, voor iedereen', async (_wat, vehicleId) => {
+    for (const token of [CHAUFFEUR, TECHNIEKER, ADMIN]) {
+      expect(await meld({ vehicleId }, token), token).toMatchObject({
+        status: 400, json: { error: 'Ongeldige invoer', details: 'Kies een bestaande bus.', veldfouten: { vehicleId: 'Kies een bestaande bus' } },
+      });
+    }
+    expect([techniek.geschreven, mem.activity, mem.pushesSent]).toEqual([[], [], []]);
+  });
+
+  it('een privéwagen kan niet voor een chauffeur, wel voor de garage en de staf', async () => {
+    expect(await meld({ vehicleId: 'v5' })).toMatchObject({
+      status: 400, json: { error: 'Ongeldige invoer', details: 'Op een privéwagen kan je geen defect melden.', veldfouten: { vehicleId: 'Kies een bus of bedrijfswagen' } },
+    });
+    expect([techniek.geschreven, mem.activity, mem.pushesSent]).toEqual([[], [], []]);
+    for (const token of [OOK_TECHNIEKER, TECHNIEKER, PLANNER]) expect((await meld({ vehicleId: 'v5' }, token)).status, token).toBe(201);
+    // Een bedrijfswagen en een reserve kunnen wel.
+    for (const vehicleId of ['v4', 'v2']) expect((await meld({ vehicleId })).status, vehicleId).toBe(201);
+  });
+
+  it('lukt het bericht niet, dan staat de melding er toch', async () => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await spioneer(import('../../api/_lib/push.js'), 'sendPushToUsers', async () => { throw new Error('geen verbinding'); });
+    expect((await meld()).status).toBe(201);
+    expect(stil.mock.calls).toEqual([['[techniek] push nieuwe melding mislukt:', 'geen verbinding']]);
+    expect(techniek.rijen.vehicle_defects).toHaveLength(1);
+    stil.mockRestore();
+  });
+});
+
+describe('een melding afhandelen', () => {
+  beforeEach(() => { techniek.rijen.vehicle_defects = [melding('d1', { omschrijving: 'Lamp stuk' })]; });
+  const wijzig = (body: unknown, token = TECHNIEKER, id = 'd1') => vraag('PATCH', `/api/defecten/${id}`, token, body);
+  const rij = () => { const { status, uitgevoerd_door: door, uitgevoerd_op: op } = techniek.rijen.vehicle_defects[0]; return [status, door, op]; };
+
+  it('uitgevoerd: wie en wanneer komen erbij, met het antwoord, de logregel en het bericht aan de melder', async () => {
+    const { status, json } = await wijzig({ status: 'uitgevoerd', uitgevoerdWerk: 'Lamp vervangen', manuren: 0.5, opmerking: 'Let op de andere' });
+    expect(status).toBe(200);
+    expect(json).toMatchObject({
+      id: 'd1', busnr: '900 001', status: 'uitgevoerd', uitgevoerdDoor: '5', uitgevoerdDoorNaam: 'Tom Technieker', gemeldDoorNaam: 'Chauffeur A', uitgevoerdOp: '2026-06-15',
+      uitgevoerdWerk: 'Lamp vervangen', manuren: 0.5, opmerking: 'Let op de andere',
+    });
+    expect(rij()).toEqual(['uitgevoerd', '5', '2026-06-15']);
+    expect(logboek()).toEqual([['system', 'Melding uitgevoerd', 'Bus 61: Lamp stuk → Lamp vervangen', 'Tom Technieker']]);
+    expect(meldingen()).toEqual([{ aan: ['3'], title: 'Bus 61: je melding is afgehandeld', body: 'Lamp vervangen', url: '/?view=mijn-dag', soort: 'techniek' }]);
+  });
+
+  it.each([
+    ['net na middernacht in de zomer', '2026-06-15T22:15:00Z', '2026-06-16'],
+    ['net na middernacht in de winter', '2026-12-14T23:15:00Z', '2026-12-15'],
+    ['net voor middernacht in de winter', '2026-12-14T22:45:00Z', '2026-12-14'],
+  ])('zonder datum is het de dag in Brussel: %s', async (_wat, moment, dag) => {
+    zetKlok(moment);
+    await wijzig({ status: 'uitgevoerd' });
+    expect(rij()).toEqual(['uitgevoerd', '5', dag]);
+  });
+
+  it('een datum die de technieker invult blijft, een lege wordt vandaag', async () => {
+    await wijzig({ status: 'uitgevoerd', uitgevoerdOp: '2026-06-12' });
+    expect(rij()).toEqual(['uitgevoerd', '5', '2026-06-12']);
+    await wijzig({ status: 'uitgevoerd', uitgevoerdOp: '' }, PLANNER);
+    expect(rij()).toEqual(['uitgevoerd', '2', '2026-06-15']);
+  });
+
+  it('opnieuw open: wie en wanneer gaan weg, en de melder krijgt geen bericht', async () => {
+    techniek.rijen.vehicle_defects = [melding('d1', { omschrijving: 'Lamp stuk', status: 'uitgevoerd', uitgevoerd_door: '6', uitgevoerd_op: '2026-06-12', uitgevoerd_werk: 'Lamp vervangen' })];
+    // Ook als het scherm nog een datum meestuurt.
+    expect((await wijzig({ status: 'open', uitgevoerdOp: '2026-06-12' }, OOK_TECHNIEKER)).json).toMatchObject({ status: 'open', uitgevoerdDoor: null, uitgevoerdOp: null, uitgevoerdWerk: 'Lamp vervangen' });
+    expect(rij()).toEqual(['open', null, null]);
+    expect(logboek()).toEqual([['system', 'Melding open', 'Bus 61: Lamp stuk', 'Chauffeur B']]);
+    expect(mem.pushesSent).toEqual([]);
+  });
+
+  it('wat er verder aan de melding wijzigt, geeft geen logregel en geen bericht, ook niet als ze al uitgevoerd was', async () => {
+    expect((await wijzig({ omschrijving: 'Lamp links stuk', werktype: 'L', opmerking: '', manuren: 0 })).json).toMatchObject({ omschrijving: 'Lamp links stuk', werktype: 'L', opmerking: null, manuren: 0, status: 'open' });
+    expect(rij()).toEqual(['open', null, null]);
+    techniek.rijen.vehicle_defects[0].status = 'uitgevoerd';
+    expect((await wijzig({ status: 'uitgevoerd', uitgevoerdWerk: 'Lamp vervangen' })).status).toBe(200);
+    expect([mem.activity, mem.pushesSent]).toEqual([[], []]);
+  });
+
+  it('zonder uitleg noemt het bericht de soort en de melding, en lange teksten worden ingekort', async () => {
+    const lang = 'abcdefghij'.repeat(50);
+    techniek.rijen.vehicle_defects = [melding('d1', { omschrijving: lang, werktype: 'C' }), melding('d2', { omschrijving: lang })];
+    await wijzig({ status: 'uitgevoerd' });
+    await wijzig({ status: 'uitgevoerd', uitgevoerdWerk: lang }, TECHNIEKER, 'd2');
+    expect(meldingen().map((m) => m.body)).toEqual([`Carrosserie: ${lang.slice(0, 120)}`, lang.slice(0, 140)]);
+    expect(logboek().map((r) => r[2])).toEqual([`Bus 61: ${lang.slice(0, 100)}`, `Bus 61: ${lang.slice(0, 100)} → ${lang.slice(0, 100)}`]);
+  });
+
+  it('wie de eigen melding afhandelt, krijgt geen bericht; annuleren geeft er ook geen', async () => {
+    techniek.rijen.vehicle_defects = [melding('d1', { gemeld_door: '5' }), melding('d2')];
+    await wijzig({ status: 'uitgevoerd' });
+    await wijzig({ status: 'geannuleerd' }, PLANNER, 'd2');
+    expect(mem.pushesSent).toEqual([]);
+    expect(logboek().map((r) => r[1])).toEqual(['Melding uitgevoerd', 'Melding geannuleerd']);
+  });
+
+  it.each([['5', '/?view=defecten'], ['4', '/?view=defecten'], ['2', '/?view=defecten'], ['3', '/?view=mijn-dag'], ['99', '/?view=mijn-dag']])('het bericht aan melder %s opent %s', async (melder, url) => {
+    techniek.rijen.vehicle_defects = [melding('d1', { gemeld_door: melder })];
+    await wijzig({ status: 'uitgevoerd' }, ADMIN);
+    expect(meldingen()).toMatchObject([{ aan: [melder], url }]);
+  });
+
+  it('een chauffeur mag alleen de eigen open melding annuleren, zonder er iets anders bij te doen', async () => {
+    techniek.rijen.vehicle_defects = [melding('d1'), melding('d2', { gemeld_door: '4' }), melding('d3', { status: 'uitgevoerd' })];
+    for (const [id, body] of [
+      ['d2', { status: 'geannuleerd' }], ['d3', { status: 'geannuleerd' }], ['d1', { status: 'uitgevoerd' }], ['d1', { status: 'open' }], ['d1', {}],
+      ['d1', { omschrijving: 'Iets anders' }], ['d1', { status: 'geannuleerd', opmerking: 'Al in orde' }],
+    ] as const) expect(await wijzig(body, CHAUFFEUR, id), JSON.stringify([id, body])).toMatchObject({ status: 403, json: EIGEN_MELDING });
+    expect(techniek.geschreven).toEqual([]);
+
+    expect((await wijzig({ status: 'geannuleerd' }, CHAUFFEUR)).json).toMatchObject({ id: 'd1', status: 'geannuleerd' });
+    expect(logboek()).toEqual([['system', 'Melding geannuleerd', 'Bus 61: Melding d1', 'Chauffeur A']]);
+    expect(mem.pushesSent).toEqual([]);
+  });
+
+  it('een melding die niet bestaat, of een waarde die niet klopt', async () => {
+    for (const token of [CHAUFFEUR, TECHNIEKER]) expect(await wijzig({ status: 'geannuleerd' }, token, 'd9'), token).toMatchObject({ status: 404, json: { error: 'Melding niet gevonden.' } });
+    expect(await wijzig({ status: 'klaar', manuren: -1 })).toMatchObject({ status: 400, json: { error: 'Ongeldige invoer', veldfouten: { status: 'Kies een status', manuren: 'Niet negatief' } } });
+    expect(techniek.geschreven).toEqual([]);
+  });
+
+  it('verdwijnt de melding terwijl de technieker ze bewaart, dan zegt het antwoord dat', async () => {
+    techniek.faalt = (soort) => { if (soort === 'wijzig') techniek.rijen.vehicle_defects = []; return null; };
+    expect(await wijzig({ status: 'uitgevoerd' })).toMatchObject({ status: 404, json: { error: 'Melding niet gevonden.' } });
+    expect([mem.activity, mem.pushesSent]).toEqual([[], []]);
+  });
+
+  it('lukt het bericht aan de melder niet, dan blijft de afhandeling staan', async () => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await spioneer(import('../../api/_lib/push.js'), 'sendPushToUsers', async () => { throw new Error('geen verbinding'); });
+    expect((await wijzig({ status: 'uitgevoerd' })).status).toBe(200);
+    expect(stil.mock.calls).toEqual([['[techniek] push afgehandeld mislukt:', 'geen verbinding']]);
+    expect(rij()).toEqual(['uitgevoerd', '5', '2026-06-15']);
+    stil.mockRestore();
+  });
+});
+
+describe('de werkprestaties', () => {
+  beforeEach(() => {
+    techniek.rijen.vehicle_work = [
+      werk('a', { datum: '2026-06-01', vehicle_id: 'v1' }),
+      werk('b', { datum: '2026-06-02', vehicle_id: 'v1', mecanicien_id: '6' }),
+      werk('c', { datum: '2026-06-03', mecanicien_id: '99' }),
+      werk('d', { datum: '2026-06-04', vehicle_id: 'v4', mecanicien_id: '4' }),
+    ];
+  });
+
+  it.each([
+    ['', ['d', 'c', 'b', 'a']], ['?mecanicienId=6', ['b']], ['?mecanicienId=%20', ['d', 'c', 'b', 'a']], ['?van=2026-06-02&tot=2026-06-03', ['c', 'b']], ['?van=gisteren&tot=2026-6-3', ['d', 'c', 'b', 'a']],
+    ['?vehicleId=v1', ['b', 'a']], ['?vehicleId=%20', ['d', 'c', 'b', 'a']], ['?limit=1', ['d']], ['?limit=veel', ['d', 'c', 'b', 'a']],
+  ])('de staf vraagt %j', async (deel, verwacht) => {
+    for (const token of [PLANNER, ADMIN]) expect(ids(await lees(`/api/werkprestaties${deel}`, token)), token).toEqual(verwacht);
+  });
+
+  it('een technieker krijgt alleen het eigen werk, wat er ook gevraagd wordt', async () => {
+    for (const deel of ['', '?mecanicienId=6', '?mecanicienId=']) expect(ids(await lees(`/api/werkprestaties${deel}`, TECHNIEKER)), deel).toEqual(['a']);
+    expect(ids(await lees('/api/werkprestaties', OOK_TECHNIEKER))).toEqual(['d']);
+  });
+
+  it('elk werk draagt de naam van de technieker en de bus', async () => {
+    const lijst = await lees('/api/werkprestaties', ADMIN);
+    expect(lijst.map((w: any) => [w.id, w.mecanicienNaam, w.busnr, w.kortNr])).toEqual([['d', 'Chauffeur B', 'Bestelwagen T', 64], ['c', undefined, null, null], ['b', 'Tina Technieker', '900 001', 61], ['a', 'Tom Technieker', '900 001', 61]]);
+  });
+
+  it('de werken aan één bus zijn er voor elke technieker allemaal, van wie ook', async () => {
+    for (const token of [TECHNIEKER, OOK_TECHNIEKER, PLANNER, ADMIN]) {
+      expect((await lees('/api/vehicles/v1/werken', token)).map((w: any) => [w.id, w.mecanicienNaam]), token).toEqual([['b', 'Tina Technieker'], ['a', 'Tom Technieker']]);
+    }
+    for (const [deel, verwacht] of [['?van=2026-06-02', ['b']], ['?tot=2026-06-01', ['a']], ['?van=gisteren&tot=2026-6-1', ['b', 'a']], ['?limit=1', ['b']], ['?limit=veel', ['b', 'a']]] as const) {
+      expect(ids(await lees(`/api/vehicles/v1/werken${deel}`, TECHNIEKER)), deel).toEqual(verwacht);
+    }
+    expect(await vraag('GET', '/api/vehicles/v9/werken', TECHNIEKER)).toMatchObject({ status: 404, json: GEEN_VOERTUIG });
+  });
+
+  it('een werk registreren: een technieker altijd op eigen naam, de staf ook voor een ander', async () => {
+    expect((await vraag('POST', '/api/werkprestaties', TECHNIEKER, { ...WERK, mecanicienId: '6' })).json).toMatchObject({ mecanicienId: '5', mecanicienNaam: 'Tom Technieker' });
+    expect((await vraag('POST', '/api/werkprestaties', PLANNER, { ...WERK, vehicleId: '', mecanicienId: '6', werkcode: 'A', werkuren: 0.25 })).json).toMatchObject({ mecanicienId: '6', mecanicienNaam: 'Tina Technieker', vehicleId: null });
+    const { status, json } = await vraag('POST', '/api/werkprestaties', ADMIN, { ...WERK, vehicleId: 'v2', beginTijd: '08:00', eindeTijd: '09:30', kmstand: 1000, defectId: 'd1' });
+    expect(status).toBe(201);
+    expect(json).toEqual({
+      id: expect.any(String), datum: '2026-06-15', mecanicienId: '1', mecanicienNaam: 'Annelies Admin', vehicleId: 'v2', busnr: 'Schoolbus T', kortNr: null, werkcode: 'H', omschrijving: 'Lamp vervangen',
+      beginTijd: '08:00', eindeTijd: '09:30', werkuren: 1.5, kmstand: 1000, defectId: 'd1', createdAt: '2026-06-15T10:00:00.000Z',
+    });
+    expect(techniek.rijen.vehicle_work.slice(4).map((w) => [w.mecanicien_id, w.vehicle_id])).toEqual([['5', 'v1'], ['6', null], ['1', 'v2']]);
+    expect(logboek()).toEqual([
+      ['system', 'Werkprestatie geregistreerd', '15/06/2026: Bus 61, H, 1.5 u.', 'Tom Technieker'],
+      ['system', 'Werkprestatie geregistreerd', '15/06/2026: garage, A, 0.25 u.', 'Pieter Planner'],
+      ['system', 'Werkprestatie geregistreerd', '15/06/2026: Schoolbus T, H, 1.5 u.', 'Annelies Admin'],
+    ]);
+    expect(mem.pushesSent).toEqual([]);
+  });
+
+  it('een werk wijzigen: een technieker alleen het eigen, en het blijft op dezelfde naam', async () => {
+    expect((await vraag('PUT', '/api/werkprestaties/a', TECHNIEKER, { ...WERK, mecanicienId: '6' })).json).toMatchObject({ id: 'a', omschrijving: 'Lamp vervangen', werkuren: 1.5, mecanicienId: '5', mecanicienNaam: 'Tom Technieker' });
+    expect(await vraag('PUT', '/api/werkprestaties/b', TECHNIEKER, WERK)).toMatchObject({ status: 403, json: { error: 'Je kunt alleen je eigen werkprestaties bewerken.' } });
+    // De staf mag elk werk wijzigen. Zonder naam blijft het van wie het was, met een naam gaat het over.
+    expect((await vraag('PUT', '/api/werkprestaties/b', PLANNER, WERK)).json).toMatchObject({ id: 'b', mecanicienId: '6' });
+    expect((await vraag('PUT', '/api/werkprestaties/c', ADMIN, { ...WERK, mecanicienId: '6' })).json).toMatchObject({ id: 'c', mecanicienId: '6', mecanicienNaam: 'Tina Technieker' });
+    expect(await vraag('PUT', '/api/werkprestaties/w9', ADMIN, WERK)).toMatchObject({ status: 404, json: GEEN_WERK });
+    expect(techniek.rijen.vehicle_work.map((w) => [w.id, w.mecanicien_id, w.omschrijving])).toEqual([['a', '5', 'Lamp vervangen'], ['b', '6', 'Lamp vervangen'], ['c', '6', 'Lamp vervangen'], ['d', '4', 'Werk d']]);
+    // Een wijziging staat vandaag niet in het logboek.
+    expect(mem.activity).toEqual([]);
+  });
+
+  it('een werk verwijderen: een technieker alleen het eigen, met een regel in het logboek', async () => {
+    expect(await vraag('DELETE', '/api/werkprestaties/b', TECHNIEKER)).toMatchObject({ status: 403, json: { error: 'Je kunt alleen je eigen werkprestaties verwijderen.' } });
+    expect(await vraag('DELETE', '/api/werkprestaties/w9', TECHNIEKER)).toMatchObject({ status: 404, json: GEEN_WERK });
+    expect(techniek.rijen.vehicle_work).toHaveLength(4);
+    expect(await vraag('DELETE', '/api/werkprestaties/a', TECHNIEKER)).toMatchObject({ status: 200, json: { success: true } });
+    expect(await vraag('DELETE', '/api/werkprestaties/b', PLANNER)).toMatchObject({ status: 200, json: { success: true } });
+    expect(ids(techniek.rijen.vehicle_work as any)).toEqual(['c', 'd']);
+    expect(logboek()).toEqual([
+      ['system', 'Werkprestatie verwijderd', '01/06/2026: H, 1 u.', 'Tom Technieker'],
+      ['system', 'Werkprestatie verwijderd', '02/06/2026: H, 1 u.', 'Pieter Planner'],
+    ]);
+  });
+
+  it('een bus die niet bestaat of een veld dat niet klopt: er wordt niets bewaard', async () => {
+    const geenBus = { status: 400, json: { error: 'Ongeldige invoer', details: 'Kies een bestaande bus.', veldfouten: { vehicleId: 'Kies een bestaande bus' } } };
+    for (const [methode, pad] of [['POST', '/api/werkprestaties'], ['PUT', '/api/werkprestaties/a']]) {
+      expect(await vraag(methode, pad, TECHNIEKER, { ...WERK, vehicleId: 'v9' }), methode).toMatchObject(geenBus);
+      expect(await vraag(methode, pad, TECHNIEKER, { ...WERK, werkcode: 'Z', werkuren: 25 }), methode).toMatchObject({ status: 400, json: { veldfouten: { werkcode: 'Kies een werkcode', werkuren: 'Hooguit 24 uur per dag' } } });
+    }
+    expect(techniek.rijen.vehicle_work.map((w) => w.omschrijving)).toEqual(['Werk a', 'Werk b', 'Werk c', 'Werk d']);
+    expect(mem.activity).toEqual([]);
+  });
+
+  it('verdwijnt een werk terwijl iemand het wijzigt, dan zegt het antwoord dat', async () => {
+    techniek.faalt = (soort) => { if (soort === 'wijzig') techniek.rijen.vehicle_work = []; return null; };
+    expect(await vraag('PUT', '/api/werkprestaties/a', TECHNIEKER, WERK)).toMatchObject({ status: 404, json: GEEN_WERK });
+  });
+});
+
+describe('het jaarrapport van de werkprestaties', () => {
+  const rapport = (deel = '', token = ADMIN) => lees(`/api/werkprestaties/rapport${deel}`, token);
+
+  it('telt de uren per bus, per technieker en per soort werk, elk per kwartaal, de meeste uren eerst', async () => {
+    techniek.rijen.vehicle_work = [
+      // De eerste en de laatste dag van elk kwartaal.
+      werk('a', { datum: '2026-01-01', vehicle_id: 'v1', werkuren: 1 }), werk('b', { datum: '2026-03-31', vehicle_id: 'v1', werkuren: 2 }),
+      werk('c', { datum: '2026-04-01', vehicle_id: 'v1', werkuren: 4 }), werk('d', { datum: '2026-06-30', vehicle_id: 'v2', werkuren: 8, mecanicien_id: '6', werkcode: 'O' }),
+      werk('e', { datum: '2026-07-01', vehicle_id: 'v2', werkuren: 16, mecanicien_id: '6', werkcode: 'O' }), werk('f', { datum: '2026-09-30', werkuren: 0.5, mecanicien_id: '99', werkcode: 'A' }),
+      werk('g', { datum: '2026-10-01', werkuren: 0.25, mecanicien_id: '99', werkcode: 'A' }), werk('h', { datum: '2026-12-31', vehicle_id: 'v1', werkuren: 3 }),
+      // Een ander jaar telt niet mee.
+      werk('i', { datum: '2025-12-31', werkuren: 100 }), werk('j', { datum: '2027-01-01', werkuren: 100 }),
+    ];
+    const verwacht = {
+      jaar: 2026, totaalUren: 34.75, aantal: 8,
+      perBus: [
+        { label: 'Schoolbus T', uren: 24, aantal: 2, perKwartaal: [0, 8, 16, 0] },
+        { label: 'Bus 61', uren: 10, aantal: 4, perKwartaal: [3, 4, 0, 3] },
+        { label: 'Garage / algemeen', uren: 0.75, aantal: 2, perKwartaal: [0, 0, 0.5, 0.25] },
+      ],
+      perMecanicien: [
+        { label: 'Tina Technieker', uren: 24, aantal: 2, perKwartaal: [0, 8, 16, 0] },
+        { label: 'Tom Technieker', uren: 10, aantal: 4, perKwartaal: [3, 4, 0, 3] },
+        // Wie niet meer in de lijst staat, staat er met het nummer.
+        { label: '99', uren: 0.75, aantal: 2, perKwartaal: [0, 0, 0.5, 0.25] },
+      ],
+      perWerkcode: [{ werkcode: 'O', uren: 24, aantal: 2 }, { werkcode: 'H', uren: 10, aantal: 4 }, { werkcode: 'A', uren: 0.75, aantal: 2 }],
+    };
+    for (const token of [PLANNER, ADMIN]) expect(await rapport('?jaar=2026', token), token).toEqual(verwacht);
+  });
+
+  it('rondt af op twee cijfers, zonder resten van het optellen', async () => {
+    techniek.rijen.vehicle_work = [0.1, 0.2, 0.335, 1.1].map((werkuren, i) => werk(`w${i}`, { vehicle_id: 'v1', werkuren }));
+    const uit = await rapport();
+    expect(uit.totaalUren).toBe(1.74);
+    expect(uit.perBus).toEqual([{ label: 'Bus 61', uren: 1.74, aantal: 4, perKwartaal: [0, 1.74, 0, 0] }]);
+    expect(uit.perMecanicien).toEqual([{ label: 'Tom Technieker', uren: 1.74, aantal: 4, perKwartaal: [0, 1.74, 0, 0] }]);
+    expect(uit.perWerkcode).toEqual([{ werkcode: 'H', uren: 1.74, aantal: 4 }]);
+  });
+
+  it('een technieker krijgt alleen het eigen werk', async () => {
+    techniek.rijen.vehicle_work = [werk('a', { werkuren: 2 }), werk('b', { mecanicien_id: '6', werkuren: 3 }), werk('c', { mecanicien_id: '4', werkuren: 4 })];
+    expect(await rapport('', TECHNIEKER)).toMatchObject({ totaalUren: 2, aantal: 1, perMecanicien: [{ label: 'Tom Technieker' }] });
+    expect(await rapport('', OOK_TECHNIEKER)).toMatchObject({ totaalUren: 4, aantal: 1, perMecanicien: [{ label: 'Chauffeur B' }] });
+    expect(await rapport('', PLANNER)).toMatchObject({ totaalUren: 9, aantal: 3 });
+  });
+
+  it('zonder jaar, of met een jaar dat geen getal is, telt dit jaar', async () => {
+    techniek.rijen.vehicle_work = [werk('a', { datum: '2026-05-01' }), werk('b', { datum: '2025-05-01', werkuren: 7 })];
+    for (const deel of ['', '?jaar=', '?jaar=0', '?jaar=vorig']) expect(await rapport(deel), deel).toMatchObject({ jaar: 2026, totaalUren: 1, aantal: 1 });
+    expect(await rapport('?jaar=2025')).toMatchObject({ jaar: 2025, totaalUren: 7, aantal: 1 });
+    expect(await rapport('?jaar=2024')).toEqual({ jaar: 2024, totaalUren: 0, aantal: 0, perBus: [], perMecanicien: [], perWerkcode: [] });
+  });
+
+  it('leest tot 5000 werken, ook boven de 1000 per antwoord van de database', async () => {
+    techniek.rijen.vehicle_work = Array.from({ length: 1200 }, (_, i) => werk(`w${i}`));
+    expect(await rapport()).toMatchObject({ aantal: 1200, totaalUren: 1200 });
+    expect(techniek.vragen.map((v) => v[v.length - 1])).toEqual(['rij 0 tot 999', 'rij 1000 tot 1999']);
+  });
+});
+
+describe('de database geeft een fout', () => {
+  const ADRESSEN = [
+    ['GET', '/api/vehicles', undefined, 'Kon de voertuigen niet lezen.'], ['POST', '/api/vehicles', BUS, 'Kon het voertuig niet bewaren.'],
+    ['PUT', '/api/vehicles/v1', BUS, 'Kon het voertuig niet bewaren.'], ['DELETE', '/api/vehicles/v1', undefined, 'Kon het voertuig niet verwijderen.'],
+    ['GET', '/api/vehicles/v1/werken', undefined, 'Kon de werken van dit voertuig niet lezen.'], ['GET', '/api/vehicle-expiries', undefined, 'Kon de vervaldata niet lezen.'],
+    ['PUT', '/api/vehicles/v1/vervaldata', { soort: 'keuring', validUntil: '2027-01-01' }, 'Kon de vervaldatum niet opslaan.'], ['GET', '/api/defecten', undefined, 'Kon het gele boek niet lezen.'],
+    ['GET', '/api/defecten/aantal-open', undefined, 'Kon het aantal open meldingen niet lezen.'], ['POST', '/api/defecten', { vehicleId: 'v1', werktype: 'T', omschrijving: 'Lamp stuk' }, 'Kon de melding niet bewaren.'],
+    ['PATCH', '/api/defecten/d1', { status: 'uitgevoerd' }, 'Kon de melding niet bijwerken.'], ['GET', '/api/werkprestaties', undefined, 'Kon de werkprestaties niet lezen.'],
+    ['GET', '/api/werkprestaties/rapport', undefined, 'Kon het rapport niet maken.'], ['POST', '/api/werkprestaties', WERK, 'Kon de werkprestatie niet bewaren.'],
+    ['PUT', '/api/werkprestaties/w1', WERK, 'Kon de werkprestatie niet bewaren.'], ['DELETE', '/api/werkprestaties/w1', undefined, 'Kon de werkprestatie niet verwijderen.'],
+  ] as const;
+
+  it.each(ADRESSEN)('%s %s', async (methode, pad, body, zin) => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
+    techniek.faalt = () => stuk;
+    // Wat de database zegt, komt in het logboek van de server en niet in het antwoord.
+    expect(await vraag(methode, pad, ADMIN, body)).toMatchObject({ status: 500, json: { error: zin } });
+    expect(stil.mock.calls).toEqual([[zin, stuk]]);
+
+    // Bestaan de tabellen nog niet, dan zegt het antwoord welk bestand er moet lopen.
+    techniek.faalt = () => ({ code: '42P01', message: 'relation "public.vehicles" does not exist' });
+    expect(await vraag(methode, pad, ADMIN, body)).toMatchObject({
+      status: 503, json: { error: 'De techniek-tabellen bestaan nog niet: draai supabase/2026-09-13_techniek_voertuigen.sql in de SQL Editor.' },
+    });
+    expect(stil.mock.calls).toHaveLength(1);
+    expect([mem.activity, mem.pushesSent]).toEqual([[], []]);
+    stil.mockRestore();
+  });
+});
