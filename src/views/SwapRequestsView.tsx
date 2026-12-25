@@ -1,22 +1,22 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from 'react';
-import { AlertTriangle, Archive, Plus, ChevronRight, Handshake, History, Printer, X, Check } from 'lucide-react';
+import { Archive, Plus, History, X, Check } from 'lucide-react';
 import { isStaf } from '../types';
 import type { LeaveRequest, Shift, SwapRequest, User } from '../types';
 import { ConfirmationModal, EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
-import { Badge, Button, IconButton, MicroLabel } from '../components/primitives';
+import { Badge, Button, MicroLabel } from '../components/primitives';
 import { RuilStatusBadge } from '../components/RuilStatusBadge';
-import { Uitklap } from '../components/Uitklap';
 import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
 import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
 import { OpenRuilRij } from '../components/ruil/OpenRuilRij';
 import { RuilAanvraagVenster } from '../components/ruil/RuilAanvraagVenster';
+import { RuilBeheer } from '../components/ruil/RuilBeheer';
+import { isTakeoverSwap, returnLabel, TakeoverBadge, toelichting } from '../components/ruil/ruilWeergave';
 import { useRuilAanvraag } from '../components/ruil/useRuilAanvraag';
-import { LijstKaart, RecordRij } from '../components/RecordRij';
+import { LijstKaart } from '../components/RecordRij';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
 import { Card } from '../components/Card';
 import { Avatar } from '../components/Avatar';
-import { DateInput } from '../components/Field';
 import { AfgehandeldeRuilen } from '../components/ruil/AfgehandeldeRuilen';
 import { SlideOver } from '../components/SlideOver';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
@@ -28,7 +28,7 @@ import { RuilBekekenBaken } from '../components/RuilBekekenBaken';
 import { isoDate } from '../lib/availability';
 import { addDagen } from '../lib/datum';
 import { ruilOverzichtQuery, ruilPeriodeFout, standaardRuilPeriode, type RuilPeriode } from '../lib/ruilOverzicht';
-import { formatDateHuman, formatDatumDMJ, formatPeriodeDMJ, formatShortDay, hoofdletter, tijdvak } from '../lib/format';
+import { formatDateHuman, formatDatumDMJ, hoofdletter, tijdvak } from '../lib/format';
 import { dienstUrenOpBord, dienstUrenUitPlanning, type BordPerMaand } from '../lib/bordUren';
 import type { MonthPlanning } from '../lib/monthPlanning';
 import { normalizePlanningToken } from '../lib/planning';
@@ -39,7 +39,6 @@ import { cn, notify, openPdfInNewTab } from '../lib/ui';
 import { verminderdeBeweging } from '../lib/motion';
 import { AllesGedaan } from '../components/illustraties';
 import { MijnRuilen } from '../components/ruil/MijnRuilen';
-import { TableShell, Td, Th } from '../components/TabelBasis';
 import { RecordOnbekend } from '../components/RecordOnbekend';
 import { useRecordLink } from '../app/useRecordLink';
 import { useCollectieStaat } from '../app/collectieStaat';
@@ -70,15 +69,6 @@ const isWeg = (e: { clientX: number; clientY: number }, plek: Plek | null) => {
     && e.clientY >= vak.top - PLAATSSLOT_MARGE && e.clientY <= vak.bottom + PLAATSSLOT_MARGE;
   return !inVak && Math.hypot(e.clientX - plek.x, e.clientY - plek.y) >= PLAATSSLOT_STRAAL;
 };
-
-/** Vaste visuele identiteit van de overname (ruil zonder tegenprestatie) —
- *  overal dezelfde badge i.p.v. losse blauwe tekstregels per lijst. Stil:
- *  het is een soort, geen signaal (afwerking 04-09, nr. 6). */
-const TakeoverBadge = ({ compact = false }: { compact?: boolean }) => (
-  <Badge tone="blue" stil icon={<Handshake size={12} />}>
-    {compact ? 'Overname' : 'Overname, geen tegenprestatie'}
-  </Badge>
-);
 
 export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [], onSave, onDecide, preselectShiftId = null, onPreselectConsumed, onConfirmSeen }: { user: User, swaps: SwapRequest[], shifts: Shift[], users: User[], leaveRequests?: LeaveRequest[], onSave: (s: SwapRequest[] | ((vers: SwapRequest[]) => SwapRequest[])) => void | boolean | Promise<void | boolean>, onDecide?: (id: string, status: SwapRequest['status'], seenStatus?: string) => Promise<boolean>, preselectShiftId?: string | null, onPreselectConsumed?: () => void, onConfirmSeen?: (id: string) => Promise<boolean> }) {
   // Bevestigingen via de nette ConfirmationModal i.p.v. kale window.confirm
@@ -272,19 +262,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   const urenStukken = (uren: string[] | null, na = false) => uren?.map((u, i) => (
     <Fragment key={i}>{(na || i > 0) && <span className="font-sans leading-none">{'\u00a0· '}</span>}<span className="whitespace-nowrap">{u}</span></Fragment>
   ));
-  // Gedeelde compacte dag-vorm ('vr 18 jul') — gelijk aan Dekking, i.p.v. de
-  // eigen 'vr 18/07'-variant (datum-consolidatie).
-  const fmtShort = formatShortDay;
-
-  /** Ruil zonder tegenprestatie: de collega neemt de dienst gewoon over. */
-  const isTakeoverSwap = (swap: SwapRequest) => swap.swapType === 'overname';
-  // "krijgt: dienst 4101 (vr 10/07)" of "krijgt: vrij (vr 10/07)"
-  const returnLabel = (swap: SwapRequest) => {
-    if (isTakeoverSwap(swap)) return null;
-    if (!swap.returnCode || !swap.returnDate) return null;
-    const what = swap.returnCode.toLowerCase() === 'vrij' ? 'vrij' : `dienst ${swap.returnCode}`;
-    return `${what} (${fmtShort(swap.returnDate)})`;
-  };
   // Elke lijst in de volgorde van lib/ruilVolgorde (Jarno 28-09): wat nog
   // actie vraagt bovenaan, per groep de vroegste dienst eerst. De server geeft
   // de ruilen op id, dus zonder sortering stonden ze willekeurig.
@@ -619,17 +596,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     });
   };
 
-  /** De reden die de aanvrager meegaf: in het beoordelingspaneel en in de
-   *  uitklap van de beheerlijst op de telefoon. */
-  const toelichting = (swap: SwapRequest, className?: string) => swap.reason ? (
-    <div className={className}>
-      <MicroLabel>Toelichting van de aanvrager</MicroLabel>
-      <p className="mt-2 whitespace-pre-wrap rounded-xl bg-surface-soft border border-hairline-subtle px-4 py-3 text-body font-normal text-slate-700">
-        {swap.reason}
-      </p>
-    </div>
-  ) : null;
-
   /** Wat de kijker zelf nog met een aan hem gerichte ruil doet: antwoorden,
    *  wachten op de planner, of de doorgevoerde wissel bevestigen. Niets als
    *  er voor hem niets te doen is. */
@@ -911,263 +877,34 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
         variant={confirmAction?.variant ?? 'warning'}
       />
 
-      {isPlanner && (() => {
-        const beheerKop = (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <MicroLabel className="ml-1">Beheer dienstruilen</MicroLabel>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-body-sm text-slate-500">Vanaf</span>
-              <DateInput size="sm" value={printPeriode.van} onChange={zetPrintVan} wisbaar={false} aria-label="Ruiloverzicht, diensten vanaf" />
-              <span className="text-body-sm text-slate-500">tot</span>
-              <DateInput size="sm" value={printPeriode.tot} min={printPeriode.van} onChange={(tot) => setPrintPeriode((p) => ({ ...p, tot }))} wisbaar={false} aria-label="Ruiloverzicht, diensten tot en met" />
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Printer size={14} />}
-                onClick={drukRuiloverzichtAf}
-                disabled={!!printPeriodeFout}
-                title={printPeriodeFout ?? `Doorgevoerde wissels van de diensten van ${formatPeriodeDMJ(printPeriode.van, printPeriode.tot)}`}
-              >
-                Ruiloverzicht
-              </Button>
-              {/* De knop staat dan uit; de reden staat erbij, een title ziet niemand op de iPhone. */}
-              {printPeriodeFout && <span className="basis-full text-right text-body-sm text-red-700" role="status">{printPeriodeFout}</span>}
-            </div>
-          </div>
-        );
-        // Wat op een beslissing wacht bovenaan (Jarno 28-09): collega akkoord,
-        // dan wacht op collega, dan goedgekeurd; zonder kijker, want hier telt
-        // alleen de stand van de ruil (lib/ruilVolgorde).
-        const actionableSwaps = sorteerRuilen(swaps.filter(s => {
-          if (s.status !== 'pending' && s.status !== 'accepted' && s.status !== 'approved') return false;
-          const requester = users.find(u => u.id === s.requesterId);
-          const isBeheerder = requester?.name.toLowerCase() === 'beheerder';
-          const isMe = s.requesterId === user.id;
-          if (isBeheerder && !isMe) return false;
-          return true;
-        }), { dienstDatum: dienstDatumVan });
-
-        // Eén gedeelde lege staat i.p.v. drie verschillende leegtes op één
-        // pagina: de desktoptabel liet enkel een kaal kopje achter en de
-        // mobiele kaart een cursief grijs zinnetje, terwijl de twee lijsten
-        // hierboven wél het EmptyState-patroon gebruiken.
-        if (actionableSwaps.length === 0) {
-          return (
-            <div className="space-y-4 pt-8">
-              {beheerKop}
-              <EmptyState
-                variant="klaar"
-                illustratie={<AllesGedaan />}
-                title="Geen dienstruilen om te beoordelen"
-                message="Zodra een chauffeur een ruil aanvraagt en de collega akkoord gaat, verschijnt die hier. Afgehandelde wissels staan onderaan."
-              />
-            </div>
-          );
-        }
-
-        return (
-          <div className="space-y-4 pt-8">
-            {beheerKop}
-            <TableShell>
-              {/* Desktop table */}
-              <div className="hidden md:block">
-                <table aria-label="Dienstruilen" className="w-full text-left">
-                  <thead className="bg-surface-soft border-b border-hairline-subtle">
-                    <tr>
-                      <Th>Chauffeur</Th>
-                      <Th>Dienst</Th>
-                      <Th>Status</Th>
-                      <Th>Acties</Th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline-subtle">
-                    {actionableSwaps.map(swap => {
-                      const info = shiftInfoFor(swap);
-                      const requester = users.find(u => u.id === swap.requesterId);
-                      // Te weinig rust (ronde 6, punt 16): zichtbaar in de rij, en
-                      // Goedkeuren opent dan eerst het paneel met de rustregels;
-                      // het blijft een waarschuwing, geen blokkade. Alleen voor een
-                      // ruil die nog beslist moet worden: na een goedkeuring draagt
-                      // de lokale kopie het oude `rust`-veld nog tot de lijst ververst.
-                      const teWeinigRust = (swap.status === 'pending' || swap.status === 'accepted') && !!swap.rust?.some((r) => r.teKort);
-                      return (
-                        <tr key={swap.id} className="hover:bg-surface-soft-hover transition-colors">
-                          <Td>
-                            {/* rauw: tabelrij-knop met naam + doelcollega + chevron (opent het beoordelingspaneel) */}
-                            <button
-                              type="button"
-                              onClick={() => setReviewSwap(swap)}
-                              title="Details bekijken"
-                              className="group inline-flex items-center gap-1.5 text-left"
-                            >
-                              <Avatar naam={requester?.name ?? 'Onbekend'} size="md" className="mr-1" />
-                              <span className="min-w-0">
-                                <span className="block font-semibold text-slate-800">{requester?.name}</span>
-                                {swap.targetDriverId && (
-                                  <span className="block text-xs font-medium text-slate-500">→ {users.find(u => u.id === swap.targetDriverId)?.name || 'onbekend'}</span>
-                                )}
-                              </span>
-                              <ChevronRight size={14} className="shrink-0 text-slate-300 transition-colors group-hover:text-slate-600" />
-                            </button>
-                          </Td>
-                          <Td>
-                            <span className="font-semibold text-slate-800 tabular-nums">Dienst {info.line}</span>
-                            <span className="text-slate-500 tabular-nums">, {formatDateHuman(info.date)}{info.startTime && info.endTime ? ` (${tijdvak(info.startTime, info.endTime)})` : ''}</span>
-                            {isTakeoverSwap(swap) ? (
-                              <span className="mt-1 block"><TakeoverBadge compact /></span>
-                            ) : returnLabel(swap) && (
-                              <span className="block text-xs font-medium text-blue-700 mt-0.5">↔ in ruil: {returnLabel(swap)}</span>
-                            )}
-                          </Td>
-                          <Td>
-                            <span className="inline-flex flex-wrap items-center gap-1.5">
-                              <RuilStatusBadge swap={swap} stil />
-                              {/* Weet de nieuwe rijder het al? Bij approved is
-                                  dát de vraag die telt (push bereikt weinigen). */}
-                              {swap.status === 'approved' && swap.targetDriverId && (
-                                swap.targetSeenAt
-                                  ? <Badge tone="emerald" stil icon={<Check size={12} />} title={`Bevestigd op ${formatDateHuman(swap.targetSeenAt)}`}>Gezien</Badge>
-                                  : <Badge tone="slate" title="De chauffeur bevestigde de wissel nog niet in de app">Niet bevestigd</Badge>
-                              )}
-                              {teWeinigRust && <Badge tone="amber" icon={<AlertTriangle size={12} />}>Te weinig rust</Badge>}
-                            </span>
-                            <RuilVerloop compact swap={voorVerloop(swap)} naamVan={naamVan} className="mt-1.5 space-y-0.5" />
-                          </Td>
-                          <Td>
-                            <div className="flex items-center gap-1.5">
-                              <Button variant="ghost" size="sm" icon={<History size={16} />} aria-label="Wijzigingsgeschiedenis" title="Wijzigingsgeschiedenis" onClick={() => setHistorySwap(swap)} />
-                              {swap.status === 'accepted' && (
-                                <>
-                                  <Button bezig={beslisBezig === swap.id} variant="ghost" size="sm" icon={<Check size={16} />} className="text-emerald-700 hover:text-emerald-700 hover:bg-emerald-50" aria-label={teWeinigRust ? 'Goedkeuren, bekijk eerst de rusttijd' : 'Goedkeuren'} title={teWeinigRust ? 'Bekijk eerst de rusttijd' : 'Goedkeuren (rij-/rusttijden ok)'} onClick={(e) => (teWeinigRust ? bekijkEerstRust(swap, e) : handleStatusUpdate(swap.id, 'approved'))} />
-                                  <Button bezig={beslisBezig === swap.id} variant="ghost" size="sm" icon={<X size={16} />} className="text-red-700 hover:text-red-700 hover:bg-red-50" aria-label="Afwijzen" title="Afwijzen" onClick={(e) => vraagAfwijzenInRij(swap, e)} />
-                                </>
-                              )}
-                              {swap.status === 'pending' && (isAdmin ? (
-                                <>
-                                  <Button variant="ghost" size="sm" icon={<Check size={16} />} className="text-emerald-700 hover:text-emerald-700 hover:bg-emerald-50" aria-label={teWeinigRust ? 'Direct goedkeuren, bekijk eerst de rusttijd' : 'Direct goedkeuren'} title={teWeinigRust ? 'Bekijk eerst de rusttijd, collega heeft nog niet bevestigd' : 'Direct goedkeuren, collega heeft nog niet bevestigd'} onClick={(e) => (teWeinigRust ? bekijkEerstRust(swap, e) : handleAdminForceApprove(swap.id))} />
-                                  <Button bezig={beslisBezig === swap.id} variant="ghost" size="sm" icon={<X size={16} />} className="text-red-700 hover:text-red-700 hover:bg-red-50" aria-label="Afwijzen" title="Afwijzen" onClick={(e) => vraagAfwijzenInRij(swap, e)} />
-                                </>
-                              ) : (
-                                <>
-                                  <Badge tone="amber" stil className="whitespace-nowrap">Wacht op collega</Badge>
-                                  <Button bezig={beslisBezig === swap.id} variant="ghost" size="sm" icon={<X size={16} />} className="text-red-700 hover:text-red-700 hover:bg-red-50" aria-label="Afwijzen" title="Afwijzen" onClick={(e) => vraagAfwijzenInRij(swap, e)} />
-                                </>
-                              ))}
-                              {swap.status === 'approved' && (
-                                <>
-                                  <Button variant="secondary" size="sm" icon={<Archive size={14} />} title="Naar Afgehandeld, de wissel blijft doorgevoerd" onClick={() => handleAfhandelen(swap.id)}>Afhandelen</Button>
-                                  <Button variant="danger" size="sm" onClick={() => handleCancel(swap.id)}>Annuleren</Button>
-                                </>
-                              )}
-                            </div>
-                          </Td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Telefoon (Jarno 28-09): het rijrecept in hetzelfde kader, elke
-                  ruil dicht. Dicht staat wat je nodig hebt om te kiezen (wie,
-                  welke dienst, de stand) en een rustwaarschuwing, die klapt
-                  nooit weg; verloop, rusttijd, toelichting en de knoppen staan
-                  in de uitklap, dus je beslist met de rust in beeld. Met elke
-                  kaart volledig open was dit op een telefoon een lange lijst,
-                  waarin de ruil die op jou wachtte wegviel. */}
-              <ul className="md:hidden divide-y divide-hairline-subtle" aria-label="Beheer dienstruilen">
-                {actionableSwaps.map(swap => {
-                  const info = shiftInfoFor(swap);
-                  // Eigen sleutel: dezelfde ruil kan ook onder Mijn verzoeken open staan.
-                  const sleutel = `beheer:${swap.id}`;
-                  const open = expandedSwapIds.includes(sleutel);
-                  const ontvanger = swap.targetDriverId ? naamVan(swap.targetDriverId) || 'onbekend' : undefined;
-                  const teWeinigRust = !!swap.rust?.some((r) => r.teKort);
-                  const bevestiging = swap.status === 'approved' && swap.targetDriverId
-                    ? (swap.targetSeenAt
-                      ? <Badge tone="emerald" stil icon={<Check size={12} />}>Gezien</Badge>
-                      : <Badge tone="slate">Niet bevestigd</Badge>)
-                    : null;
-                  return (
-                    <RecordRij
-                      key={swap.id}
-                      titel={<>{naamVan(swap.requesterId) ?? 'Onbekend'}{ontvanger && <span className="font-medium text-slate-500"> → {ontvanger}</span>}</>}
-                      meta={`Dienst ${info.line}${info.date ? ` · ${fmtShort(info.date)}` : ''}`}
-                      status={<RuilStatusBadge swap={swap} stil />}
-                      voorproef={teWeinigRust ? <Badge tone="amber" icon={<AlertTriangle size={12} />}>Te weinig rust</Badge> : undefined}
-                      richting="omlaag"
-                      open={open}
-                      onClick={() => toggleSwapExpanded(sleutel)}
-                    >
-                      <Uitklap open={open}>
-                        <div className="px-4 pb-4 pt-0.5">
-                          {(info.startTime && info.endTime) || isTakeoverSwap(swap) || bevestiging ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              {info.startTime && info.endTime && (
-                                <span className="text-xs font-mono font-medium text-slate-500 tabular-nums">{tijdvak(info.startTime, info.endTime)}</span>
-                              )}
-                              {isTakeoverSwap(swap) && <TakeoverBadge compact />}
-                              {bevestiging}
-                            </div>
-                          ) : null}
-                          <RuilVerloop swap={voorVerloop(swap)} naamVan={naamVan} kijkerId={user.id} className="mt-3" />
-                          <RuilRust regels={swap.rust} naamVan={naamVan} kijkerId={user.id} requesterId={swap.requesterId} targetDriverId={swap.targetDriverId} className="mt-3" />
-                          {toelichting(swap, 'mt-3')}
-                          {/* De geschiedenis zat vroeger achter de naam (het paneel); die
-                              tik klapt nu open. Afwijzen links, goedkeuren rechts, zoals
-                              het paneel en de verlofbeoordeling (C, 24-09). */}
-                          <div className="mt-4 flex items-center gap-2">
-                            <IconButton label="Wijzigingsgeschiedenis" variant="ghost" size="md" onClick={() => setHistorySwap(swap)}>
-                              <History size={16} />
-                            </IconButton>
-                            {swap.status === 'accepted' && (
-                              <>
-                                <Button bezig={beslisBezig === swap.id} variant="danger" className="flex-1" icon={<X size={16} />} onClick={() => handleStatusUpdate(swap.id, 'rejected')}>
-                                  Afwijzen
-                                </Button>
-                                <Button bezig={beslisBezig === swap.id} variant="success" className="flex-1" icon={<Check size={16} />} onClick={() => handleStatusUpdate(swap.id, 'approved')}>
-                                  Goedkeuren
-                                </Button>
-                              </>
-                            )}
-                            {swap.status === 'pending' && (isAdmin ? (
-                              <>
-                                <Button bezig={beslisBezig === swap.id} variant="danger" className="flex-1" icon={<X size={16} />} onClick={() => handleStatusUpdate(swap.id, 'rejected')}>
-                                  Afwijzen
-                                </Button>
-                                <Button variant="success" className="flex-1" icon={<Check size={16} />} onClick={() => handleAdminForceApprove(swap.id)}>
-                                  Goedkeuren
-                                </Button>
-                              </>
-                            ) : (
-                              <div className="flex-1 flex items-center justify-between gap-2">
-                                <Badge tone="amber" stil>Wacht op collega</Badge>
-                                <Button bezig={beslisBezig === swap.id} variant="danger" size="sm" onClick={() => handleStatusUpdate(swap.id, 'rejected')}>
-                                  Afwijzen
-                                </Button>
-                              </div>
-                            ))}
-                            {swap.status === 'approved' && (
-                              <>
-                                <Button variant="secondary" className="flex-1" icon={<Archive size={16} />} onClick={() => handleAfhandelen(swap.id)}>
-                                  Afhandelen
-                                </Button>
-                                <Button variant="danger" className="flex-1" onClick={() => handleCancel(swap.id)}>
-                                  Annuleren
-                                </Button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </Uitklap>
-                    </RecordRij>
-                  );
-                })}
-              </ul>
-            </TableShell>
-          </div>
-        );
-      })()}
+      {isPlanner && (
+        <RuilBeheer
+          user={user}
+          users={users}
+          swaps={swaps}
+          isAdmin={isAdmin}
+          dienstDatumVan={dienstDatumVan}
+          shiftInfoFor={shiftInfoFor}
+          voorVerloop={voorVerloop}
+          naamVan={naamVan}
+          printPeriode={printPeriode}
+          setPrintPeriode={setPrintPeriode}
+          printPeriodeFout={printPeriodeFout}
+          zetPrintVan={zetPrintVan}
+          drukRuiloverzichtAf={drukRuiloverzichtAf}
+          expandedSwapIds={expandedSwapIds}
+          toggleSwapExpanded={toggleSwapExpanded}
+          beslisBezig={beslisBezig}
+          setReviewSwap={setReviewSwap}
+          setHistorySwap={setHistorySwap}
+          bekijkEerstRust={bekijkEerstRust}
+          vraagAfwijzenInRij={vraagAfwijzenInRij}
+          handleStatusUpdate={handleStatusUpdate}
+          handleAdminForceApprove={handleAdminForceApprove}
+          handleAfhandelen={handleAfhandelen}
+          handleCancel={handleCancel}
+        />
+      )}
 
       {/* Afgehandeld (alleen staf): afgewezen en ingetrokken wissels van
           iedereen, met een wisknop om testwissels op te ruimen (Jarno 09-09),
