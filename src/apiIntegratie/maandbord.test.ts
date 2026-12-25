@@ -19,6 +19,8 @@ const LEZERS = ['getPlanningMatrixRows', 'getUsersData', 'getServicesPerVersie',
 const GEEN_MAAND = '{"error":"Geef een geldige maand (YYYY-MM)."}';
 const GEEN_RECHT = '{"error":"Onvoldoende rechten."}';
 const FOUT = '{"error":"Kon maandplanning niet berekenen."}';
+/** Een antwoord dat de browser niet mag bewaren: anders ziet iemand een bord dat achterloopt. */
+const KOP = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 
 // Lange nummers, zoals in het echt. Korte zet JavaScript zelf op volgorde, en dan
 // valt een andere volgorde niet op.
@@ -160,10 +162,10 @@ describe('maandbord: het antwoord', () => {
     + `"geimporteerd":{"eerste":"2026-10-31","laatste":"2026-11-04"}}`;
 
   it('het bord staat letter voor letter vast. Wie geen staf is, krijgt er de eerste zichtbare dag bij', async () => {
-    for (const token of ['tok-admin', 'tok-planner']) expect(await vraag(`?month=${MAAND}`, token)).toMatchObject({ status: 200, tekst: BORD });
+    for (const token of ['tok-admin', 'tok-planner']) expect(await vraag(`?month=${MAAND}`, token)).toMatchObject({ status: 200, tekst: BORD, kop: KOP });
     // Een chauffeur, een chauffeur die ook technieker is, en een technieker.
     for (const token of ['tok-a', 'tok-b', 'tok-tech']) {
-      expect(await vraag(`?month=${MAAND}`, token)).toMatchObject({ status: 200, tekst: BORD.replace(/}$/, ',"zichtbaarVanaf":"2026-06-15"}') });
+      expect(await vraag(`?month=${MAAND}`, token)).toMatchObject({ status: 200, kop: KOP, tekst: BORD.replace(/}$/, ',"zichtbaarVanaf":"2026-06-15"}') });
     }
   });
 
@@ -176,6 +178,15 @@ describe('maandbord: het antwoord', () => {
     // Alleen een dag die niet bestaat heeft er geen: elke echte dag valt minstens terug op de weekdag.
     mem.planningMatrix = [dag('2026-11-30', '', {}), dag('2026-11-31', '', { 'An Evens': '12' })];
     expect((await vraag(`?month=${MAAND}`, 'tok-planner')).tekst).toContain('"dagtypes":{"2026-11-30":{"code":"21","label":"Maandag schooldag","periode":"schooldag"},"2026-11-31":null}');
+  });
+
+  it('een ruil die al uitgevoerd is telt mee, en wie intussen uit dienst is staat er zo bij', async () => {
+    const els = '1772800000001';
+    mem.users = [...mem.users, chauffeur(els, 'Els Evens', { isActive: false })];
+    mem.swaps = [{ ...mem.swaps[0], targetDriverId: els, status: 'completed' }];
+    const bord = JSON.parse((await vraag(`?month=${MAAND}`, 'tok-planner')).tekst);
+    expect(bord.drivers).toHaveLength(4);
+    expect(bord.cells[AN]['2026-11-04']).toMatchObject({ code: 'vrij', swapId: 's1', swapDone: true, swapAway: true, swapTo: 'Els Evens (uit dienst)', swapToBuitenBord: true });
   });
 
   it('zonder één dienstregeling telt de gewone lijst van diensten, in elke vorm', async () => {
@@ -196,14 +207,14 @@ describe('maandbord: het antwoord', () => {
       + `${rij(AN, 'An Evens', '"diensten":1,"minuten":480,"anderWerk":0,"ziek":1,"betaald":0,"vrij":2,"overig":[],"dagen":4')},`
       + `${rij(BO, 'Bo Evens', '"diensten":1,"minuten":450,"anderWerk":2,"ziek":0,"betaald":0,"vrij":0,"overig":[],"dagen":3')}],`
       + `"totaal":{"diensten":4,"minuten":1575,"anderWerk":2,"ziek":1,"betaald":0,"vrij":2,"overig":1,"dagen":10}}`;
-    for (const token of ['tok-admin', 'tok-planner']) expect(await vraag(`?month=${MAAND}&format=summary`, token)).toMatchObject({ status: 200, tekst });
+    for (const token of ['tok-admin', 'tok-planner']) expect(await vraag(`?month=${MAAND}&format=summary`, token)).toMatchObject({ status: 200, tekst, kop: KOP });
     // Een lijst van één telt als die ene vorm.
     expect((await vraag(`?month=${MAAND}&format[]=summary`, 'tok-planner')).tekst).toBe(tekst);
   });
 
-  it('de Excel heeft de hele maand in het eerste blad en de telling in het tweede, en de browser bewaart ze', async () => {
+  it('de Excel heeft de hele maand in het eerste blad en de telling in het tweede, en komt binnen als bestand', async () => {
     const { kop, bladen } = await excel(`?month=${MAAND}&format=xlsx`);
-    expect(kop).toMatchObject({ 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': 'attachment; filename="planning-2026-11.xlsx"' });
+    expect(kop).toMatchObject({ 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'content-disposition': 'attachment; filename="planning-2026-11.xlsx"', 'cache-control': 'no-store', etag: expect.stringMatching(/^W\//) });
     expect(bladen).toEqual([
       // Het soort dag staat er zoals het in de planning zit, niet zoals het bord het afleidt: dit blad wordt opnieuw geïmporteerd.
       ['praktijk', [
@@ -227,6 +238,8 @@ describe('maandbord: het antwoord', () => {
         ['totaal', 4, '26:15', 2, 1, 0, 2, 1, 10],
       ]],
     ]);
+    // Een lijst van één telt ook hier als die ene vorm.
+    expect((await excel(`?month=${MAAND}&format[]=xlsx`)).bladen).toEqual(bladen);
   });
 });
 
@@ -268,7 +281,7 @@ describe('maandbord: wie het mag vragen', () => {
     }
     // Rekende de server toch door, dan botste hij op een antwoord dat al weg is, en stond dat in het logboek.
     // Een planner die daarna hetzelfde vraagt, komt pas na dat werk aan de beurt.
-    expect((await vraag(`?month=${MAAND}&format=${vorm}`, 'tok-planner')).status).toBe(200);
+    for (const token of ['tok-planner', 'tok-admin']) expect((await vraag(`?month=${MAAND}&format=${vorm}`, token)).status).toBe(200);
     expect(log).not.toHaveBeenCalled();
   });
 
@@ -278,7 +291,8 @@ describe('maandbord: wie het mag vragen', () => {
 });
 
 describe('maandbord: als er iets mislukt', () => {
-  it.each(LEZERS)('%s: een 500 met een gewone zin zonder de oorzaak, en één regel in het logboek, voor elke vorm en elke rol', async (functie) => {
+  // De kalender vangt haar leesfouten zelf op, dan komt het bord er gewoon. Hier staat wat er gebeurt als ze ooit toch een fout doorgeeft.
+  it.each(LEZERS)('%s: in elke vorm een 500 met een gewone zin zonder de oorzaak, en één regel in het logboek', async (functie) => {
     for (const token of ['tok-planner', 'tok-a']) await vraag(`?month=${MAAND}`, token);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     spionnen.push(log);
@@ -291,6 +305,21 @@ describe('maandbord: als er iets mislukt', () => {
         const res = await vraag(`?month=${MAAND}${vorm}`, token);
         expect([res.status, res.tekst]).toEqual([500, FOUT]);
         expect(log.mock.calls).toEqual([['Error computing month planning:', met]]);
+      }
+    }
+  });
+
+  it('een fout in de berekening zelf geeft dezelfde 500. Ook wie de vorm niet mag zien krijgt die: de weigering komt pas na het rekenen', async () => {
+    // Zonder naam kan de server de chauffeurs niet op volgorde zetten.
+    mem.users = [...mem.users, chauffeur('1772800000008', null as any), chauffeur('1772800000009', null as any)];
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    spionnen.push(log);
+    for (const token of ['tok-planner', 'tok-a']) {
+      for (const [, vorm] of VORMEN) {
+        log.mockClear();
+        const res = await vraag(`?month=${MAAND}${vorm}`, token);
+        expect([res.status, res.tekst]).toEqual([500, FOUT]);
+        expect(log.mock.calls).toEqual([['Error computing month planning:', expect.any(TypeError)]]);
       }
     }
   });
