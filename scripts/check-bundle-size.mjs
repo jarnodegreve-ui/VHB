@@ -263,7 +263,17 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // blijven op 82, 88 en 161, en de Lighthouse-score van het inlogscherm blijft
 // de harde grens. Dezelfde regel als hierboven: haalt een bewaker het nieuwe
 // plafond, dan kiest Jarno opnieuw.
-const BUDGET_KB = 775;
+// 25-12 (keuze Jarno, "Ja naar 785"): 775 → 785. De opsplitsing verdeelt de
+// laatste grote schermen in hooks en vensters. Niemand ziet daar iets van,
+// maar het weegt wel: een naam die van een hook naar een venster gaat, wordt
+// bij het bouwen niet ingekort, ±15 bytes per naam. Main ab63c776 mat 774,07
+// en met Gebruikers en het eerste stuk van Openstaande diensten 775,19. De
+// andere grote schermen samen wegen naar schatting nog ±6 kB. Alleen het
+// totaal gaat omhoog: index (83), chauffeur (88) en staf (161), wat bij het
+// openen en vooraf laadt, blijven gelijk, net als de Lighthouse-score van het
+// inlogscherm. Zelfde regel als hierboven: haalt een bewaker het nieuwe
+// plafond, dan kiest Jarno opnieuw.
+const BUDGET_KB = 785;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {

@@ -41,9 +41,9 @@ describe('het oude adres van een hernoemd scherm', () => {
   });
 });
 
-/** De schermen waar een item een eigen adres heeft (/updates/<id>), gelezen uit de schermen zelf. */
+/** De schermen waar een item een eigen adres heeft (/updates/<id>), gelezen uit de schermen zelf en uit hun onderdelen. */
 const SCHERMEN = [...new Set(
-  Object.entries(import.meta.glob<string>('../views/**/*.tsx', { query: '?raw', import: 'default', eager: true }))
+  Object.entries(import.meta.glob<string>(['../views/**/*.tsx', '../components/**/*.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }))
     .filter(([bestand]) => !bestand.includes('.test.'))
     .flatMap(([, bron]) => [...bron.matchAll(/useRecordLink\('([a-z-]+)'|useRecordParam\(0, \{ view: '([a-z-]+)' \}/g)].map((m) => (m[1] ?? m[2]) as View)),
 )].sort();

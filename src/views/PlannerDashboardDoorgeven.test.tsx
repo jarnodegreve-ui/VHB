@@ -1,0 +1,372 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { AppDataProvider } from '../app/AppDataContext';
+import type { AppData } from '../app/useAppData';
+import type { LeaveRequest, Shift, SwapRequest, User } from '../types';
+import { PlannerDashboardWidgets } from './PlannerDashboardWidgets';
+
+/**
+ * Het dashboard van de staf is sinds ronde 29E opgedeeld in onderdelen (src/components/dashboard).
+ * Deze proeven gaan door het echte scherm en leggen vast dat elke knop nog altijd bij het juiste
+ * uitkomt, met de juiste gegevens: de ziekmelding en haar tweede stap, de tegels met hun vensters,
+ * de rijen van Open taken en de strook van Deze week. Vaste klok (maandag 21 december 2026, 11 uur)
+ * en verzonnen gegevens. Wat er in de vensters Ingepland en Chauffeurs actief staat, bewaakt
+ * PlannerDashboardWidgets.test.tsx.
+ */
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const VANDAAG = '2026-12-21';
+const MORGEN = '2026-12-22';
+const chauffeur = (id: string, name: string, phone?: string): User => ({ id, name, phone, role: 'chauffeur', employeeId: id, isActive: true });
+const ANNA = chauffeur('c1', 'Anna Voorbeeld', '0472123456');
+const BERT = chauffeur('c2', 'Bert Voorbeeld');
+const CELIA = chauffeur('c3', 'Celia Voorbeeld', '0470112233');
+const DIRK = chauffeur('c4', 'Dirk Voorbeeld');
+const ELS = chauffeur('c5', 'Els Voorbeeld');
+const BAAS: User = { id: 'a1', name: 'Test Beheerder', role: 'admin', employeeId: 'a1', isActive: true, email: 'beheerder@voorbeeld.test' };
+const IEDEREEN = [ANNA, BERT, CELIA, DIRK, ELS, BAAS];
+
+const dienst = (id: string, wie: User, line: string, date = VANDAAG, startTime = '08:00', endTime = '16:30'): Shift =>
+  ({ id, driverId: wie.id, line, startTime, endTime, date, busNumber: '', loopnr: '' });
+const verlof = (id: string, wie: User, over: Partial<LeaveRequest>): LeaveRequest =>
+  ({ id, userId: wie.id, type: 'betaald_verlof', startDate: VANDAAG, endDate: VANDAAG, status: 'approved', createdAt: '2026-12-21T07:00:00.000Z', ...over });
+const ruil = (id: string, over: Partial<SwapRequest>): SwapRequest =>
+  ({ id, shiftId: 's', requesterId: ANNA.id, targetDriverId: BERT.id, status: 'pending', createdAt: '2026-12-21T08:00:00.000Z', ...over });
+
+const fetchPlanning = vi.fn(async (..._wat: unknown[]) => undefined);
+const fetchSwaps = vi.fn(async () => undefined);
+const refreshCoverageGaps = vi.fn(async () => undefined);
+const reportSick = vi.fn(async (_melding: unknown) => true);
+/** Elke aanvraag die het scherm doet, met wat erin ging. */
+let verzoeken: { url: string; body: unknown }[] = [];
+/** De cellen van het maandbord, en het voorstel van de server. */
+let bord: Record<string, Record<string, unknown>> = {};
+let voorstel: unknown[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
+  vi.clearAllMocks();
+  window.localStorage.clear();
+  verzoeken = [];
+  bord = {};
+  voorstel = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    verzoeken.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.startsWith('/api/month-planning?')) return new Response(JSON.stringify({ drivers: IEDEREEN.map(({ id, name }) => ({ id, name })), cells: bord }));
+    return new Response(JSON.stringify(url === '/api/coverage-advisor/batch' ? { items: voorstel } : {}));
+  }));
+  // Met "minder beweging" staat het cijfer op een tegel er meteen.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const teken = async (over: Record<string, unknown> = {}, kijker: Partial<User> = {}) => {
+  const onNavigate = vi.fn();
+  const gegevens = {
+    users: IEDEREEN, shifts: [dienst('ver', ELS, '2199', '2027-01-20')], leaveRequests: [], swaps: [], diversions: [], diversionsGeladen: true, updates: [],
+    planningMatrixRows: [], planningMatrixGeladen: true, planningMatrixHistory: [], activityLog: [], activityLogGeladen: true,
+    coverageDays: [], vervaldata: [], pendingDevices: [], dekkingTot: null, isInitialLoad: false,
+    fetchPlanning, fetchSwaps, refreshCoverageGaps, reportSick, ...over,
+  } as unknown as AppData;
+  const wie: User = { id: 'kijker', name: 'Test Kijker', role: 'admin', employeeId: 'kijker', isActive: true, ...kijker };
+  render(<AppDataProvider value={gegevens}><PlannerDashboardWidgets currentUser={wie} onNavigate={onNavigate} /></AppDataProvider>);
+  await act(async () => {});
+  return onNavigate;
+};
+const klik = async (plek: Element) => { await act(async () => { fireEvent.click(plek); }); };
+const tik = (naam: string | RegExp, waar: HTMLElement = document.body) => klik(within(waar).getByRole('button', { name: naam }));
+/** Het venster dat open is. Een venster dat wegschuift, neemt niets meer aan en telt niet mee. */
+const vensters = () => screen.queryAllByRole('dialog', { hidden: true }).filter((venster) => !venster.closest('[inert]'));
+const venster = () => { expect(vensters()).toHaveLength(1); return vensters()[0]; };
+const titel = () => within(venster()).getByRole('heading').textContent;
+const vul = async (label: string | RegExp, waarde: string) => { await act(async () => { fireEvent.change(within(venster()).getByLabelText(label), { target: { value: waarde } }); }); };
+const vulDatum = async (label: string, waarde: string) => { await vul(label, waarde); await act(async () => { fireEvent.blur(within(venster()).getByLabelText(label)); }); };
+const veld = (label: string | RegExp) => within(venster()).getByLabelText<HTMLInputElement | HTMLSelectElement>(label);
+const keuzes = (label: string | RegExp) => [...within(venster()).getByLabelText(label).querySelectorAll('option')].map((o) => o.textContent);
+const dagUitleg = (datum: string) => `Vervanger voor dienst 2101 op ${datum}`;
+/** Meldt Anna ziek, standaard voor vandaag alleen. */
+const meldAnnaZiek = async (totEnMet?: string) => {
+  await tik('Ziek melden');
+  await vul(/^Chauffeur/, ANNA.id);
+  if (totEnMet) await vulDatum('Tot en met', totEnMet);
+  await tik('Ziekmelding registreren', venster());
+};
+
+describe('Dashboard van de staf, ziek melden', () => {
+  it('stap 1 stuurt de chauffeur, de dagen en de opmerking door, stap 2 zet de dienst over en ververst alles', async () => {
+    await teken({ shifts: [dienst('s1', ANNA, '2101'), dienst('s2', CELIA, '2102')] });
+    await tik('Ziek melden');
+    expect(titel()).toBe('Ziekmelding registreren');
+    expect(keuzes(/^Chauffeur/)).toEqual(['Kies een chauffeur…', 'Anna Voorbeeld', 'Bert Voorbeeld', 'Celia Voorbeeld', 'Dirk Voorbeeld', 'Els Voorbeeld']);
+    expect([veld('Van').value, veld('Tot en met').value]).toEqual(['21/12/2026', '21/12/2026']);
+    await vul(/^Chauffeur/, ANNA.id);
+    await vul(/^Opmerking/, 'belde om 6 uur');
+    await tik('Ziekmelding registreren', venster());
+    expect(reportSick.mock.calls).toEqual([[{ userId: 'c1', startDate: VANDAAG, endDate: VANDAAG, comment: 'belde om 6 uur' }]]);
+
+    expect(titel()).toBe('Wie neemt de dienst over?');
+    expect(venster().textContent).toContain('Anna Voorbeeld is afgemeld, maar deze dienst staat nog op naam. Zet ze meteen over.');
+    expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+    // Wie vrij is staat bovenaan, de zieke zelf staat er niet bij.
+    const lijst = keuzes(dagUitleg('21/12/2026')).join(' | ');
+    expect(lijst).toMatch(/^Kies een chauffeur… \| Bert Voorbeeld.* \| Dirk Voorbeeld.* \| Els Voorbeeld.* \| Celia Voorbeeld/);
+    expect(lijst).not.toContain('Anna Voorbeeld');
+    const over = () => within(venster()).getByRole<HTMLButtonElement>('button', { name: 'Zet over' });
+    expect(over().disabled).toBe(true);
+    await vul(dagUitleg('21/12/2026'), BERT.id);
+    expect(over().disabled).toBe(false);
+    await klik(over());
+    expect(verzoeken.filter(({ url }) => !url.startsWith('/api/month-planning?'))).toEqual([
+      { url: '/api/admin/shift-swap', body: { date: VANDAAG, line: '2101', fromDriverId: 'c1', toDriverId: 'c2', reason: 'Ziekte' } },
+    ]);
+    expect(fetchPlanning.mock.calls).toEqual([[undefined, undefined, { silent: true }]]);
+    expect([fetchSwaps.mock.calls.length, refreshCoverageGaps.mock.calls.length]).toEqual([1, 1]);
+    expect(venster().textContent).toContain('Overgezet naar Bert Voorbeeld');
+    expect(venster().textContent).toContain('1 van 1 overgezet · alles rond');
+    await tik('Klaar', venster());
+    expect(vensters()).toEqual([]);
+  });
+
+  it('"Stel kandidaten voor" vraagt advies voor elke open dienst, vult de lijsten in en zet niets over', async () => {
+    voorstel = [
+      { date: VANDAAG, code: '2101', samenvatting: 'Dirk past.', passend: [{ id: DIRK.id, name: DIRK.name }] },
+      { date: MORGEN, code: '2101', samenvatting: 'Els past.', passend: [{ id: ELS.id, name: ELS.name }] },
+    ];
+    await teken({ shifts: [dienst('s1', ANNA, '2101'), dienst('s2', ANNA, '2101', MORGEN), dienst('s3', ANNA, '2101', '2026-12-23')] });
+    await meldAnnaZiek('22/12/2026');
+    expect(reportSick.mock.calls).toEqual([[{ userId: 'c1', startDate: VANDAAG, endDate: MORGEN, comment: '' }]]);
+    expect(venster().textContent).toContain('maar deze 2 diensten staan nog op naam.');
+    await tik('Stel kandidaten voor', venster());
+    expect(verzoeken.filter(({ url }) => !url.startsWith('/api/month-planning?'))).toEqual([
+      { url: '/api/coverage-advisor/batch', body: { items: [{ date: VANDAAG, code: '2101' }, { date: MORGEN, code: '2101' }] } },
+    ]);
+    expect([veld(dagUitleg('21/12/2026')).value, veld(dagUitleg('22/12/2026')).value]).toEqual([DIRK.id, ELS.id]);
+    expect(venster().textContent).toContain('Dirk past.');
+    // Eén overgezet, één voor later: het venster zegt hoeveel er open blijft.
+    await klik(within(venster()).getAllByRole('button', { name: 'Zet over' })[1]);
+    expect(verzoeken.at(-1)).toEqual({ url: '/api/admin/shift-swap', body: { date: MORGEN, line: '2101', fromDriverId: 'c1', toDriverId: 'c5', reason: 'Ziekte' } });
+    expect(venster().textContent).toContain('1 van 2 overgezet · nog 1 te doen');
+    await tik('Later doen (1 blijven open)', venster());
+    // Een volgende ziekmelding begint leeg, en telt de vorige niet mee.
+    await meldAnnaZiek();
+    expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+    expect(veld(dagUitleg('21/12/2026')).value).toBe('');
+    expect(venster().textContent).not.toContain('Dirk past.');
+  });
+
+  it('wie op het maandbord al iets heeft, staat niet als vrij in de lijst, en zonder de matrix is er nog geen lijst', async () => {
+    bord = { [BERT.id]: { [VANDAAG]: { code: 'EEK1', kind: 'service', label: 'Schoolrit' } } };
+    const shifts = [dienst('s1', ANNA, '2101')];
+    await teken({ shifts });
+    await meldAnnaZiek();
+    expect(keuzes(dagUitleg('21/12/2026'))[1]).toMatch(/^Celia Voorbeeld/);
+    cleanup();
+    await teken({ shifts, planningMatrixGeladen: false });
+    await meldAnnaZiek();
+    expect(keuzes(dagUitleg('21/12/2026'))).toEqual(['Kandidaten laden…']);
+    expect(within(venster()).getByRole<HTMLButtonElement>('button', { name: 'Stel kandidaten voor' }).disabled).toBe(true);
+  });
+
+  it('een planner ziet welke diensten open staan, zonder lijst, en kan een admin vragen', async () => {
+    const shifts = [dienst('s1', ANNA, '2101')];
+    await teken({ shifts }, { role: 'planner' });
+    await meldAnnaZiek();
+    expect(venster().textContent).toContain('Een admin kan ze overzetten.');
+    expect(venster().textContent).toContain('Dienst 2101');
+    expect(within(venster()).queryByRole('combobox')).toBeNull();
+    expect(within(venster()).queryByRole('button', { name: /Zet over|Stel kandidaten voor|Maandplanning/ })).toBeNull();
+    expect(within(venster()).getByRole('button', { name: 'Vraag een admin' })).toBeTruthy();
+    cleanup();
+    // Zonder admin met een mailadres is er niemand om te vragen.
+    await teken({ shifts, users: IEDEREEN.filter((u) => u !== BAAS) }, { role: 'planner' });
+    await meldAnnaZiek();
+    expect(within(venster()).queryByRole('button', { name: 'Vraag een admin' })).toBeNull();
+  });
+
+  it('zonder chauffeur of met een einde voor het begin gaat er niets weg, en de fout staat bij het veld', async () => {
+    await teken();
+    await tik('Ziek melden');
+    await vulDatum('Van', '23/12/2026');
+    expect(veld('Tot en met').value).toBe('23/12/2026');
+    await tik('Ziekmelding registreren', venster());
+    expect(venster().textContent).toContain('Kies de chauffeur die ziek is.');
+    await vul(/^Chauffeur/, BERT.id);
+    expect(venster().textContent).not.toContain('Kies de chauffeur die ziek is.');
+    expect(reportSick).not.toHaveBeenCalled();
+    await tik('Ziekmelding registreren', venster());
+    expect(reportSick.mock.calls).toEqual([[{ userId: 'c2', startDate: '2026-12-23', endDate: '2026-12-23', comment: '' }]]);
+    // Geen dienst op naam: het venster sluit meteen.
+    expect(vensters()).toEqual([]);
+  });
+
+  it('mislukt de melding, dan blijft het formulier staan zoals het was, en sluiten vraagt eerst een bevestiging', async () => {
+    reportSick.mockResolvedValueOnce(false);
+    await teken({ shifts: [dienst('s1', ANNA, '2101')] });
+    await meldAnnaZiek();
+    expect(titel()).toBe('Ziekmelding registreren');
+    expect(veld(/^Chauffeur/).value).toBe(ANNA.id);
+    await tik('Sluiten', venster());
+    expect(document.body.textContent).toContain('Wijzigingen niet bewaren?');
+    await tik('Niet bewaren');
+    // Een volgende keer is het formulier leeg, op vandaag.
+    await tik('Ziek melden');
+    expect([veld(/^Chauffeur/).value, veld('Van').value]).toEqual(['', '21/12/2026']);
+  });
+
+  it('ziek melden blijft op vandaag staan, ook als het dashboard morgen toont', async () => {
+    await teken({ shifts: [dienst('s1', ANNA, '2101'), dienst('s2', ANNA, '2101', MORGEN)] });
+    await tik('Morgen');
+    await meldAnnaZiek();
+    expect(reportSick.mock.calls).toEqual([[{ userId: 'c1', startDate: VANDAAG, endDate: VANDAAG, comment: '' }]]);
+    expect(within(venster()).getByLabelText(dagUitleg('21/12/2026'))).toBeTruthy();
+  });
+});
+
+describe('Dashboard van de staf, de tegels', () => {
+  const tegels = () => [...document.querySelectorAll('.kpi-tegel')].map((tegel) => tegel.textContent);
+  const gegevens = {
+    shifts: [dienst('s1', ANNA, '2101'), dienst('s2', BERT, '2102', MORGEN, '05:10', '12:00'), dienst('s3', DIRK, '2103', VANDAAG, '12:00', '20:00')],
+    leaveRequests: [verlof('v1', DIRK, { type: 'ziekte' }), verlof('v2', ELS, { startDate: MORGEN, endDate: MORGEN })],
+    diversions: [{ id: 'o1', line: '1', title: 'Markt', description: '', startDate: '2026-12-01' }, { id: 'o2', line: '2', title: 'Kerk', description: '', startDate: '2027-02-01' }],
+  };
+
+  it('vandaag en morgen: elke tegel telt voor de gekozen dag', async () => {
+    await teken(gegevens);
+    expect(tegels()).toEqual([
+      'Chauffeurs actief1nu aan het rijden', 'Vandaag ingepland2 / 5waarvan 1 afwezig gemeld', 'Beschikbaar3vrij en inzetbaar vandaag',
+      'Vandaag afwezig11 ziek · 0 verlof', 'Omleidingen1actieve omleiding',
+    ]);
+    await tik('Morgen');
+    expect(tegels()).toEqual([
+      'Eerste start morgen05:10Bert Voorbeeld · dienst 2102', 'Morgen ingepland1 / 5chauffeurs met dienst', 'Beschikbaar3vrij en inzetbaar morgen',
+      'Morgen afwezig10 ziek · 1 verlof', 'Omleidingen1actieve omleiding',
+    ]);
+  });
+
+  it('elke tegel opent haar eigen venster, en Omleidingen gaat naar het scherm', async () => {
+    const onNavigate = await teken(gegevens);
+    const open: [string, string][] = [['Chauffeurs actief', 'Chauffeurs actief'], ['Vandaag ingepland', 'Vandaag ingepland'], ['Beschikbaar', 'Beschikbare chauffeurs'], ['Vandaag afwezig', 'Vandaag afwezig']];
+    for (const [tegel, naam] of open) {
+      await tik(new RegExp(`^${tegel}`));
+      expect(titel()).toBe(naam);
+      await tik('Sluiten', venster());
+      expect(vensters()).toEqual([]);
+    }
+    expect(onNavigate).not.toHaveBeenCalled();
+    await tik(/^Omleidingen/);
+    expect(onNavigate.mock.calls).toEqual([['omleidingen']]);
+  });
+
+  it('Beschikbaar: wie vrij is, met zijn nummer als belknop. Wie op het maandbord bezet is, staat er niet bij', async () => {
+    bord = { [ELS.id]: { [VANDAAG]: { code: 'OPL', kind: 'service', label: 'Opleiding' } } };
+    await teken(gegevens);
+    await tik(/^Beschikbaar/);
+    expect(venster().textContent).toContain('vandaag (ma 21 dec) · 2 chauffeurs');
+    expect(within(venster()).getAllByRole('listitem').map((rij) => rij.textContent)).toEqual(['Bert Voorbeeldgeen nummer bekend', 'Celia Voorbeeld0470 11 22 33']);
+    expect(within(venster()).getAllByRole('link').map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')])).toEqual([['Bel Celia Voorbeeld', 'tel:0470112233']]);
+  });
+
+  it('Afwezig: ziekte en verlof uit het portaal en van het maandbord, en de weg naar de kalender', async () => {
+    bord = { [CELIA.id]: { [VANDAAG]: { code: 'bv', kind: 'leave', label: 'Verlof' } } };
+    const onNavigate = await teken(gegevens);
+    await tik(/^Vandaag afwezig/);
+    expect(venster().textContent).toContain('vandaag (ma 21 dec) · 2 collega\'s');
+    expect(within(venster()).getAllByRole('listitem').map((rij) => rij.textContent)).toEqual(['Dirk VoorbeeldZiek', 'Celia VoorbeeldVerlof']);
+    await tik('Volledige kalender openen', venster());
+    expect(vensters()).toEqual([]);
+    expect(onNavigate.mock.calls).toEqual([['verlof-kalender']]);
+  });
+
+  it('volgt de eigen volgorde en laat weg wat iemand verborg', async () => {
+    const dashboardVoorkeuren = { verborgen: ['omleidingen', 'beschikbaar', 'deze-week'], volgorde: ['afwezig', 'ingepland', 'chauffeurs-actief'] };
+    window.localStorage.setItem('vhb-dashboard-voorkeuren-kijker', JSON.stringify(dashboardVoorkeuren));
+    await teken(gegevens, { dashboardVoorkeuren } as Partial<User>);
+    expect(tegels().map((tekst) => /^\D+/.exec(tekst!)?.[0])).toEqual(['Vandaag afwezig', 'Vandaag ingepland', 'Chauffeurs actief']);
+    expect(screen.queryByRole('heading', { name: 'Deze week' })).toBeNull();
+  });
+
+  it('zolang de omleidingen nog laden, staat er geen cijfer', async () => {
+    await teken({ ...gegevens, diversionsGeladen: false });
+    expect(tegels()[4]).toBe('Omleidingen–omleidingen laden');
+  });
+});
+
+describe('Dashboard van de staf, de panelen', () => {
+  const paneel = (naam: string) => screen.getByRole('heading', { name: naam }).closest<HTMLElement>('.surface-card')!;
+
+  it('Open taken: elke rij brengt je naar de plek waar je beslist, bij het juiste record', async () => {
+    const onNavigate = await teken({
+      shifts: [dienst('s1', ANNA, '2101'), dienst('s2', DIRK, '2103', MORGEN), dienst('s3', DIRK, '2104', '2026-12-24')],
+      leaveRequests: [
+        verlof('v1', ANNA, { type: 'ziekte' }), verlof('v2', DIRK, { startDate: MORGEN, endDate: '2026-12-24' }),
+        verlof('v3', CELIA, { status: 'pending', startDate: '2027-01-04', endDate: '2027-01-05' }),
+      ],
+      swaps: [ruil('r1', {}), ruil('r2', { swapType: 'overname', targetDriverId: undefined, reason: 'Trouwfeest' })],
+      vervaldata: [{ userId: 'c5', soort: 'code95', validUntil: '2026-12-31' }],
+      pendingDevices: [{ userId: 'c2', name: 'Telefoon', createdAt: '2026-12-21T09:00:00.000Z' }],
+      coverageDays: [{ date: MORGEN, expected: 3, missing: ['2201', '2202'] }],
+      planningMatrixHistory: [{ id: 'i1', createdAt: '2026-12-01T08:00:00.000Z', unknownCodes: ['XX'], unmatchedDrivers: [] }],
+    });
+    const rijen: [string | RegExp, ...unknown[]][] = [
+      [/^Planning al 20 dagen niet bijgewerkt/, 'beheer-roosters'],
+      [/^Planning geladen t\/m do 24 dec, nog 3 dagen/, 'beheer-roosters'],
+      [/^Laatste import heeft aandachtspunten.*1 onbekende codes/, 'beheer-roosters'],
+      [/^Code 95 · Els Voorbeeld.*Verloopt over 10 dagen/, 'vervaldata', ['c5']],
+      [/^1 dienst nog niet herverdeeld, Anna Voorbeeld.*Ziekte · vandaag \(ma 21 dec\) \(2101\)/, 'ziekte', ['v1']],
+      [/^2 diensten nog niet herverdeeld, Dirk Voorbeeld/, 'bezetting', ['2026-12', MORGEN]],
+      [/^2 open diensten, di 22 dec.*Dienst 2201, 2202/, 'dekking', ['2026-12', MORGEN]],
+      [/^Toestel wacht op goedkeuring · Bert Voorbeeld/, 'toestellen'],
+      [/^Verlofaanvraag · Celia Voorbeeld/, 'verlof', ['v3']],
+      [/^Dienstruil · Anna Voorbeeld → Bert Voorbeeld/, 'ruil-verzoeken', ['r1']],
+      [/^Overname · Anna Voorbeeld.*Trouwfeest/, 'ruil-verzoeken', ['r2']],
+      ['Volledig overzicht', 'werkvoorraad'],
+    ];
+    expect(within(paneel('Open taken')).getAllByRole('button')).toHaveLength(rijen.length);
+    for (const [naam] of rijen) await tik(naam, paneel('Open taken'));
+    expect(onNavigate.mock.calls).toEqual(rijen.map(([, ...doel]) => doel));
+    expect(paneel('Open taken').textContent).toContain('13 items');
+  });
+
+  it('Open taken: meer dan het paneel toont, dan noemt de knop het hele aantal, en zonder taken staat er dat alles in orde is', async () => {
+    await teken({ leaveRequests: [1, 2, 3, 4, 5].map((n) => verlof(`v${n}`, CELIA, { status: 'pending', startDate: '2027-01-04', endDate: '2027-01-04' })) });
+    expect(within(paneel('Open taken')).getAllByRole('button')).toHaveLength(5);
+    expect(within(paneel('Open taken')).getByRole('button', { name: 'Alle 5 bekijken' })).toBeTruthy();
+    cleanup();
+    await teken();
+    expect(paneel('Open taken').textContent).toBe('Open takenAlles okGeen open taken of openstaande diensten.');
+  });
+
+  it('Deze week: een cel per dag met wat er open staat, en na het einde van de planning geen oordeel', async () => {
+    const dagen = [VANDAAG, MORGEN, '2026-12-23', '2026-12-24'].map((date, i) => ({ date, expected: 2, missing: i === 1 ? ['2201', '2202'] : [] }));
+    const onNavigate = await teken({ coverageDays: dagen, dekkingTot: '2026-12-24' });
+    expect(within(paneel('Deze week')).getAllByRole('listitem').map((dag) => dag.title)).toEqual([
+      'vandaag (ma 21 dec) · gedekt', 'di 22 dec · open: 2201, 2202', 'wo 23 dec · gedekt', 'do 24 dec · gedekt',
+      'vr 25 dec · geen planning', 'za 26 dec · geen planning', 'zo 27 dec · geen planning',
+    ]);
+    expect(paneel('Deze week').textContent).toContain('2 open');
+    await tik('Openstaande diensten', paneel('Deze week'));
+    expect(onNavigate.mock.calls).toEqual([['dekking']]);
+  });
+
+  it('Deze week: laden, en nog niets ingesteld', async () => {
+    await teken({ coverageDays: null });
+    expect(paneel('Deze week').textContent).toContain('laden…');
+    expect(within(paneel('Deze week')).getByRole('status', { name: 'Dekking wordt geladen' })).toBeTruthy();
+    cleanup();
+    const onNavigate = await teken({ coverageDays: [] });
+    await tik('Verwachte diensten instellen', paneel('Deze week'));
+    expect(onNavigate.mock.calls).toEqual([['dekking']]);
+  });
+
+  it('tijdens het laden staat er een skelet zonder knoppen, met evenveel tegels', async () => {
+    await teken({ isInitialLoad: true });
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(document.querySelectorAll('.kpi-raster > *')).toHaveLength(5);
+  });
+});

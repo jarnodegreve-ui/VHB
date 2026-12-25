@@ -8,20 +8,15 @@ import {
   CalendarClock,
   CalendarCog,
   CalendarDays,
-  IdCard,
-  Inbox,
   Mail,
   MapPin,
   Phone,
   Plus,
   CheckCircle2,
   UserCheck,
-  UserX,
   Users,
-  Smartphone,
 } from 'lucide-react';
-import { RuilIcoon } from '../components/RuilIcoon';
-import { EXPIRY_SOORT_LABELS, formatDatumDMJ, formatDayLong, formatPeriodeDMJ, formatShortDay, formatSyncedTime, serviceNumberOf, WEEKDAY_SHORT_SUN } from '../lib/format';
+import { formatDatumDMJ, formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from '../lib/format';
 import type { LeaveRequest, Shift, User, View } from '../types';
 import { useAppDataContext } from '../app/AppDataContext';
 import { getDaypartGreeting } from '../lib/interactive';
@@ -39,11 +34,14 @@ import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { EmptyState, KpiTegelSkelet, ModalHeader } from '../components/ui';
 import { DriverShiftRows, type AftelTone } from '../components/dashboard/DriverShiftRows';
-import { OpsPanel, OpsRow, OpsStat, relTime } from '../components/ops';
+import { OpsPanel, OpsRow, OpsStat } from '../components/ops';
 import { Button, Chip, microLabelClass, Segmented } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
+import { DashboardListModal } from '../components/dashboard/DashboardListModal';
+import { DezeWeekPaneel } from '../components/dashboard/DezeWeekPaneel';
 import { LiveActiviteit } from '../components/dashboard/LiveActiviteit';
+import { OpenTakenPaneel } from '../components/dashboard/OpenTakenPaneel';
 import { PLANNER_TEGELS, pasVoorkeurenToe, stripKlassen, useDashboardVoorkeuren } from '../lib/dashboardVoorkeuren';
 import { Card } from '../components/Card';
 import { markeerBeeld } from '../lib/startMeting';
@@ -80,7 +78,7 @@ export function PlannerDashboardWidgets({
   const {
     users, shifts, diversions, diversionsGeladen, updates, leaveRequests, swaps,
     planningMatrixRows, planningMatrixGeladen, planningMatrixHistory: matrixHistory, activityLog, activityLogGeladen, coverageDays, vervaldata, pendingDevices,
-    dekkingTot, isInitialLoad, reportSick: onSickReport,
+    isInitialLoad, reportSick: onSickReport,
     fetchPlanning, fetchSwaps, refreshCoverageGaps,
   } = useAppDataContext();
   /** Wissel vanuit de ziekmeld-flow: planning, ruilen en dekking meteen mee
@@ -344,17 +342,6 @@ export function PlannerDashboardWidgets({
     u.role === 'chauffeur' && u.isActive !== false && u.name.trim().toLowerCase() !== 'beheerder';
   const totalDrivers = users.filter(isRealDriver).length;
 
-  // Werkvoorraad — gedeelde berekening met de topbar-knop (lib/werkvoorraad):
-  // één bron van waarheid voor de teller, de rijen in 'Open taken' en de
-  // empty-state. Alles wat als rij verschijnt telt mee — niets anders.
-  // (Omleidingen tellen bewust niet mee: informatief, geen openstaande taak.)
-  const {
-    planningStale, daysSinceImport, lastImport, importIssueCount,
-    planningHorizon, horizonDagenOver, horizonKrap,
-    gapDays, vervalTaken, herverdeelPerChauffeur,
-    pendingLeave, pendingSwaps, attentionCount,
-  } = werkvoorraad;
-
   // Verlopen én nog niet gestarte omleidingen tellen niet mee: de tegel
   // zegt "actieve omleidingen" en moet dat dan ook zijn (gedeelde helper,
   // het chauffeursdashboard gebruikt dezelfde).
@@ -411,19 +398,6 @@ export function PlannerDashboardWidgets({
     }
   };
 
-  // Het paneel toont per soort een top-N (3 dekkingsdagen, 4 verlof, 4 ruil,
-  // 3 toestellen); dit is wat daarbuiten valt, zodat de teller in de kop
-  // eerlijk blijft.
-  const hiddenAttentionCount =
-    // Rijen zijn per chauffeur; wat niet getoond wordt is het werk van de
-    // chauffeurs buiten de top-3 (niet de diensten binnen een getoonde rij —
-    // die staan er met hun totaal bij).
-    herverdeelPerChauffeur.slice(3).reduce((n, g) => n + g.diensten.length, 0) +
-    Math.max(0, vervalTaken.length - 3) +
-    Math.max(0, gapDays.length - 3) +
-    Math.max(0, pendingLeave.length - 4) +
-    Math.max(0, pendingSwaps.length - 4) +
-    Math.max(0, pendingDevices.length - 3);
   const userNameById = (id: string) =>
     users.find((u) => String(u.id) === String(id))?.name || 'Onbekend';
 
@@ -611,24 +585,6 @@ export function PlannerDashboardWidgets({
           }
         : null;
 
-  // "Deze week": dekkingsstatus per dag (vandaag t/m +6) uit coverageDays —
-  // de derde kolom op brede schermen. null = nog niet geladen; een lege lijst
-  // of overal expected 0 = er zijn geen verwachte diensten ingesteld.
-  // Na de grens van de planning (24-11) is er geen dekking: die dagen zijn
-  // niet "gedekt" maar een neutrale cel. dekkingTot komt uit hetzelfde
-  // antwoord als coverageDays (de grens waarop de server afkapte), dus dagen
-  // en grens horen altijd bij elkaar; null = niet afgekapt, zoals vroeger.
-  const weekEinde = isoDate(addDays(now, 6));
-  const naGrens = (d: string) => !!dekkingTot && d > dekkingTot;
-  const weekDagen = (coverageDays ?? []).filter((d) => d.date >= today && d.date <= weekEinde && !naGrens(d.date)).sort((a, b) => a.date.localeCompare(b.date));
-  const zonderPlanning = coverageDays === null ? [] : [0, 1, 2, 3, 4, 5, 6].map((i) => isoDate(addDays(now, i))).filter(naGrens);
-  const weekZonderPlanning = zonderPlanning.length === 7;
-  // "Nog geen verwachte diensten" alleen voor een week zonder dag na de grens:
-  // een lege zondag vóór de grens zegt niets over de dagen erna.
-  const nietsVerwacht = weekDagen.length === 0 || weekDagen.every((d) => d.expected === 0);
-  const geenVerwachtingen = coverageDays !== null && zonderPlanning.length === 0 && nietsVerwacht;
-  const weekOpen = weekDagen.reduce((n, d) => n + d.missing.length, 0);
-
   // Status-strip: elke tegel als functie van zijn rasterklassen, zodat de
   // gat-vrije verdeling (stripKlassen, hierboven) per aantal zichtbare tegels klopt.
   const STRIP_TEGEL: Record<string, (className: string) => ReactNode> = {
@@ -711,145 +667,7 @@ export function PlannerDashboardWidgets({
   // Operations Center: het eerste zichtbare paneel staat links, de rest
   // stapelt rechts (zoals de vaste indeling Open taken | activiteit + week).
   const paneelOpenTaken = (
-    <OpsPanel
-      icon={<Inbox size={16} />}
-      title="Open taken"
-      aside={attentionCount > 0 ? `${attentionCount} ${attentionCount === 1 ? 'item' : 'items'}` : undefined}
-      // Het paneel blijft een top-N per soort; de volledige lijst (sorteren,
-      // filteren, zoeken) staat op /werkvoorraad (15-09). Verving de regel
-      // "+N niet getoond, open Verlof, Dienstruil, …".
-      onSeeAll={attentionCount > 0 ? () => onNavigate('werkvoorraad') : undefined}
-      seeAllLabel={hiddenAttentionCount > 0 ? `Alle ${attentionCount} bekijken` : 'Volledig overzicht'}
-    >
-      <div className="space-y-1.5">
-        {planningStale && (
-          <OpsRow
-            tone="amber"
-            icon={<CalendarClock size={16} />}
-            primary={`Planning al ${daysSinceImport} dagen niet bijgewerkt`}
-            secondary="Upload je laatste Excel zodat de planning actueel blijft."
-            onClick={() => onNavigate('beheer-roosters')}
-          />
-        )}
-        {horizonKrap && (
-          <OpsRow
-            tone={horizonDagenOver! <= 0 ? 'red' : 'amber'}
-            icon={<CalendarClock size={16} />}
-            primary={horizonDagenOver! <= 0
-              ? 'De geladen planning is op'
-              : `Planning geladen t/m ${formatDay(planningHorizon)}, nog ${horizonDagenOver} ${horizonDagenOver === 1 ? 'dag' : 'dagen'}`}
-            secondary="Importeer de volgende periode zodat chauffeurs vooruit kunnen kijken."
-            onClick={() => onNavigate('beheer-roosters')}
-          />
-        )}
-        {importIssueCount > 0 && lastImport && (
-          <OpsRow
-            tone="red"
-            icon={<AlertTriangle size={16} />}
-            primary="Laatste import heeft aandachtspunten"
-            secondary={[
-              lastImport.unknownCodes.length > 0 ? `${lastImport.unknownCodes.length} onbekende codes` : null,
-              lastImport.unmatchedDrivers.length > 0 ? `${lastImport.unmatchedDrivers.length} niet-gematchte chauffeurs` : null,
-            ].filter(Boolean).join(' · ')}
-            onClick={() => onNavigate('beheer-roosters')}
-          />
-        )}
-        {vervalTaken.slice(0, 3).map((e) => (
-          <Fragment key={`${e.userId}:${e.soort}`}>
-          <OpsRow
-            tone={e.dagen < 0 ? 'red' : 'amber'}
-            icon={<IdCard size={16} />}
-            primary={`${EXPIRY_SOORT_LABELS[e.soort] ?? e.soort} · ${userNameById(e.userId)}`}
-            secondary={e.dagen < 0
-              ? `Verlopen sinds ${formatDatumDMJ(e.validUntil)}`
-              : e.dagen === 0
-                ? `Verloopt vandaag (${formatDatumDMJ(e.validUntil)})`
-                : `Verloopt over ${e.dagen} ${e.dagen === 1 ? 'dag' : 'dagen'} (${formatDatumDMJ(e.validUntil)})`}
-            // Met de persoon in het adres: zijn datums staan meteen open.
-            onClick={() => onNavigate('vervaldata', [String(e.userId)])}
-          />
-          </Fragment>
-        ))}
-        {herverdeelPerChauffeur.slice(0, 3).map((g) => (
-          <Fragment key={`herverdeel:${g.driverId}`}>
-          <OpsRow
-            tone="red"
-            icon={<UserX size={16} />}
-            primary={`${g.diensten.length} ${g.diensten.length === 1 ? 'dienst' : 'diensten'} nog niet herverdeeld, ${userNameById(g.driverId)}`}
-            secondary={`${g.reden} · ${g.diensten.slice(0, 4).map((s) => `${formatDay(s.date)} (${serviceNumberOf(s)})`).join(', ')}${g.diensten.length > 4 ? `, +${g.diensten.length - 4}` : ''}`}
-            // Een zieke: het detail van zijn ziekmelding, dáár staan de
-            // herverdeelknoppen. Verlof of klein verlet: de Maandplanning op
-            // die dag (`herverdeelDoel` in src/lib/werkvoorraad.ts).
-            onClick={() => onNavigate(g.doel, g.doelParams)}
-          />
-          </Fragment>
-        ))}
-        {gapDays.slice(0, 3).map((d) => (
-          <Fragment key={d.date}>
-          <OpsRow
-            tone="red"
-            icon={<AlertTriangle size={16} />}
-            primary={`${d.missing.length} open ${d.missing.length === 1 ? 'dienst' : 'diensten'}, ${formatDay(d.date)}`}
-            secondary={`Dienst ${d.missing.slice(0, 6).join(', ')}${d.missing.length > 6 ? '…' : ''}`}
-            // Maand én dag: Openstaande diensten brengt die dag in beeld.
-            onClick={() => onNavigate('dekking', [d.date.slice(0, 7), d.date])}
-          />
-          </Fragment>
-        ))}
-        {pendingDevices.slice(0, 3).map((d) => (
-          <Fragment key={`${d.userId}:${d.name}:${d.createdAt}`}>
-          <OpsRow
-            tone="amber"
-            icon={<Smartphone size={16} />}
-            primary={`Toestel wacht op goedkeuring · ${userNameById(d.userId)}`}
-            secondary={d.name}
-            meta={relTime(d.createdAt)}
-            onClick={() => onNavigate('toestellen')}
-          />
-          </Fragment>
-        ))}
-        {pendingLeave.slice(0, 4).map((req) => (
-          <Fragment key={req.id}>
-          <OpsRow
-            tone="amber"
-            icon={<CalendarDays size={16} />}
-            primary={`Verlofaanvraag · ${userNameById(req.userId)}`}
-            secondary={`${formatPeriodeDMJ(req.startDate, req.endDate)} · ${req.type === 'betaald_verlof' ? 'betaald verlof' : 'klein verlet'}`}
-            meta={relTime(req.createdAt)}
-            onClick={() => onNavigate('verlof', [req.id])}
-          />
-          </Fragment>
-        ))}
-        {pendingSwaps.slice(0, 4).map((swap) => (
-          <Fragment key={swap.id}>
-          <OpsRow
-            tone="blue"
-            icon={<RuilIcoon overname={swap.swapType === 'overname'} />}
-            primary={`${swap.swapType === 'overname' ? 'Overname' : 'Dienstruil'} · ${swap.targetDriverId
-              ? `${userNameById(swap.requesterId)} → ${userNameById(swap.targetDriverId)}`
-              : userNameById(swap.requesterId)}`}
-            secondary={swap.status === 'accepted' ? 'Collega akkoord, wacht op validatie' : swap.reason || 'Wacht op een collega'}
-            meta={relTime(swap.createdAt)}
-            onClick={() => onNavigate('ruil-verzoeken', [swap.id])}
-          />
-          </Fragment>
-        ))}
-        {attentionCount === 0 && (
-          /* Neutrale kaart met alleen een groen vinkje: "alles ok" is
-             rusttoestand, geen melding (afwerking 04-09, nr. 6). */
-          <Card tone="muted" padding="none" className="flex items-center gap-3 px-4 py-3.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-paper text-emerald-700 ring-1 ring-hairline">
-              <CheckCircle2 size={16} />
-
-            </span>
-            <div>
-              <p className="text-md font-semibold text-slate-800">Alles ok</p>
-              <p className="text-xs font-normal text-slate-500">Geen open taken of openstaande diensten.</p>
-            </div>
-          </Card>
-        )}
-      </div>
-    </OpsPanel>
+    <OpenTakenPaneel werkvoorraad={werkvoorraad} userNameById={userNameById} formatDay={formatDay} onNavigate={onNavigate} />
   );
   // Rechterflank: live activiteit. Het vroegere "Systeemstatus"-paneel
   // is bewust weg: import-status en dekking staan al in de status-strip
@@ -899,64 +717,7 @@ export function PlannerDashboardWidgets({
   // nr. 10): zeven dagcellen i.p.v. een derde smalle kolom met
   // afgekapte regels. Mobiel: een tik verder op Openstaande diensten.
   const paneelDezeWeek = (
-    <OpsPanel
-      className="hidden lg:block"
-      icon={<CalendarDays size={16} />}
-      title="Deze week"
-      aside={coverageDays === null ? 'laden…' : weekZonderPlanning ? 'geen planning' : weekOpen > 0 ? `${weekOpen} open` : nietsVerwacht ? undefined : zonderPlanning.length > 0 ? `alles gedekt t/m ${formatDay(dekkingTot!)}` : 'alles gedekt'}
-      onSeeAll={() => onNavigate('dekking')}
-      seeAllLabel="Openstaande diensten"
-    >
-      {coverageDays === null ? (
-        <div className="space-y-1.5" role="status" aria-busy="true" aria-label="Dekking wordt geladen">
-          <SkeletonRow /><SkeletonRow /><SkeletonRow />
-        </div>
-      ) : geenVerwachtingen ? (
-        <EmptyState
-          icon={<AlertTriangle size={24} />}
-          title="Nog geen verwachte diensten"
-          message="Stel per dag-type in welke diensten er verwacht worden; dan zie je hier per dag wat er nog open staat."
-          action={(
-            <Button variant="secondary" size="sm" onClick={() => onNavigate('dekking')}>
-              Verwachte diensten instellen
-            </Button>
-          )}
-        />
-      ) : (
-        <ul className="grid grid-cols-7 gap-1.5" aria-label="Dekking per dag">
-          {weekDagen.map((d) => {
-            const ok = d.missing.length === 0;
-            const dag = new Date(`${d.date}T00:00:00`);
-            return (
-              <li
-                key={d.date}
-                title={ok ? `${formatDay(d.date)} · gedekt` : `${formatDay(d.date)} · open: ${d.missing.join(', ')}`}
-                className={cn('flex flex-col items-center gap-1 rounded-xl px-1 py-2 ring-1 ring-hairline', ok ? 'bg-surface-row' : 'bg-red-500/8')}
-              >
-                <span className="text-micro">{WEEKDAY_SHORT_SUN[dag.getDay()]}</span>
-                <span className="font-mono text-sm font-semibold tabular-nums text-slate-800">{dag.getDate()}</span>
-                {ok ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-label="gedekt" />
-                ) : (
-                  <span className="rounded-full bg-red-500/12 px-1.5 text-2xs font-bold tabular-nums text-red-700">{d.missing.length}</span>
-                )}
-              </li>
-            );
-          })}
-          {/* Na de grens: geen planning, dus geen stip en geen telling (neutraal). */}
-          {zonderPlanning.map((datum) => {
-            const dag = new Date(`${datum}T00:00:00`);
-            return (
-              <li key={datum} title={`${formatDay(datum)} · geen planning`} className="flex flex-col items-center gap-1 rounded-xl px-1 py-2 ring-1 ring-hairline">
-                <span className="text-micro">{WEEKDAY_SHORT_SUN[dag.getDay()]}</span>
-                <span className="font-mono text-sm font-semibold tabular-nums text-slate-500">{dag.getDate()}</span>
-                <span className="text-xs leading-none text-slate-500"><span aria-hidden="true">—</span><span className="sr-only">geen planning</span></span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </OpsPanel>
+    <DezeWeekPaneel now={now} today={today} formatDay={formatDay} onNavigate={onNavigate} />
   );
   const PANEEL: Record<string, ReactNode> = { 'open-taken': paneelOpenTaken, activiteit: paneelActiviteit, 'deze-week': paneelDezeWeek };
   // Het id reist mee: "Dashboard aanpassen" herordent de panelen, en met de
@@ -1408,47 +1169,5 @@ export function PlannerDashboardWidgets({
         onChange={bewaarDashboardVoorkeuren}
       />
     </section>
-  );
-}
-
-/** Popup-schil voor de dashboard-tegels. Bouwt op de gedeelde Modal (portal,
- *  Escape-handler, safe-area-padding, geen backdrop-nasleep) — de eerdere
- *  eigen kopie miste dat alles. */
-function DashboardListModal({
-  open,
-  onClose,
-  icon,
-  iconClassName,
-  title,
-  subtitle,
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  icon: ReactNode;
-  iconClassName: string;
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-}) {
-  return (
-    <Modal open={open} onClose={onClose} maxWidth="sm" className="flex max-h-[80dvh] flex-col !overflow-hidden !p-0">
-      <ModalHeader
-        leading={
-          <span className={cn('inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl', iconClassName)}>
-            {icon}
-          </span>
-        }
-        eyebrow={subtitle}
-        title={title}
-        onClose={onClose}
-      />
-      {/* flex-1 + min-h-0: zonder die twee krimpt dit vak in de flex-kolom
-          niet onder zijn inhoud (min-height:auto), dus was er niets te
-          scrollen en werd een lange lijst gewoon afgekapt (iPhone-bug van
-          Jarno). overscroll-contain: anders chained het scrollen door naar
-          het document (rubber-band / pull-to-refresh in standalone iOS). */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3">{children}</div>
-    </Modal>
   );
 }
