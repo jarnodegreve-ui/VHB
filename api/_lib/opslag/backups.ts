@@ -1,5 +1,6 @@
 import type { PlanningCodeRecord, PlanningMatrixRow } from "../types.js";
 import { supabaseAdmin } from "../db.js";
+import { BACKUPS_BUCKET } from "./backupBucket.js";
 import { herstelDienstregelingen, saveCoverageExpectations, saveServicesData } from "./diensten.js";
 import { saveUsersData } from "./gebruikers.js";
 import { saveDiversionsData } from "./omleidingen.js";
@@ -10,7 +11,6 @@ import { getLeaveData, saveLeaveData } from "./verlof.js";
 
 // --- Back-ups (Supabase Storage) ---
 
-export const BACKUPS_BUCKET = "backups";
 const BACKUP_RETENTION_DAYS = 30;
 
 /** Slaat een back-up-JSON op in de (private) backups-bucket en ruimt
