@@ -7,10 +7,11 @@ import { csvTekst } from '../../lib/csv';
 import { isoDate, addDagen } from '../../lib/datum';
 import { vandaagBrussel } from '../../lib/brussel';
 import { tijdstipBrussel } from '../../../shared/uurwissel';
-import { formatDayLong, formatRelatief, formatShortDay, formatTijdstip, formatUur, hoofdletter, WEEKDAY_SHORT_SUN } from '../../lib/format';
+import { formatDayLong, formatRelatief, formatShortDay, formatTijdstip, hoofdletter, WEEKDAY_SHORT_SUN } from '../../lib/format';
 import { EmptyState, PageShell, PageHeader } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 import { Button, FilterChip, Segmented, Switch } from '../../components/primitives';
+import { Activiteitsdetail } from '../../components/activiteit/Activiteitsdetail';
 import { Activiteitsregel } from '../../components/activiteit/Activiteitsregel';
 import { CATEGORY_LABELS, type Bundel, type Categorie } from '../../components/activiteit/activiteit';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
@@ -65,9 +66,7 @@ const BUNDEL_VENSTER_MS = 10 * 60 * 1000;
 /** Automatische hartslagen (crons) zijn geen menselijke actie: standaard verborgen. */
 const isRuis = (e: ActivityLogEntry) => e.category === 'system' && /^Cron /i.test(e.action);
 
-/** Het uur ("14:02") en het tijdstip ("do 8 okt, 14:02") van een regel: de
- *  vormen van src/lib/format.ts zelf, in Brusselse tijd. */
-const uur = formatUur;
+/** Het tijdstip ("do 8 okt, 14:02") in Brusselse tijd. */
 const moment = formatTijdstip;
 const dagKop = (dag: string, vandaag: string): string => {
   if (dag === vandaag) return 'Vandaag';
@@ -878,29 +877,12 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
                   </div>
                   <ul className="divide-y divide-hairline-subtle">
                     {rijen.map((b) => {
-                      const e = b.eerste;
-                      const n = b.items.length;
                       const isOpen = open.has(b.key);
                       return (
                         <li key={b.key}>
                           <Activiteitsregel bundel={b} isOpen={isOpen} toggleOpen={toggleOpen} />
                           <Uitklap open={isOpen}>
-                            <div className="bg-surface-muted/40 px-4 pb-4 pt-1 sm:pl-[calc(4.5rem+8rem+2.5rem)]">
-                              <p className="text-xs font-medium text-slate-500 sm:hidden">{e.actorName} · {e.actorRole}</p>
-                              {n === 1 ? (
-                                <p className="mt-1 text-sm text-slate-700">{e.details || 'Geen details.'}</p>
-                              ) : (
-                                <ul className="mt-1 space-y-1">
-                                  {b.items.map((x) => (
-                                    <li key={x.id} className="flex gap-3 text-sm text-slate-700">
-                                      <time dateTime={x.createdAt} className="w-12 shrink-0 text-xs text-slate-500">{uur(x.createdAt)}</time>
-                                      <span className="min-w-0">{x.details || x.action}</span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                              <p className="mt-2 text-xs text-slate-500"><time dateTime={e.createdAt}>{moment(e.createdAt)}</time> · {e.actorName} ({e.actorRole}){e.entityType ? ` · ${e.entityType}${e.entityId ? ` ${e.entityId}` : ''}` : ''}</p>
-                            </div>
+                            <Activiteitsdetail bundel={b} />
                           </Uitklap>
                         </li>
                       );
