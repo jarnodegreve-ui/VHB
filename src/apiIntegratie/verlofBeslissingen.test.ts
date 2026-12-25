@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { api, mem } from './harnas';
+import { api, KLOK_ISO, mem } from './harnas';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mail = async () => (await import('../../api/_lib/email.js')).sendLeaveDecisionEmail;
@@ -20,7 +20,9 @@ async function geenBericht() {
 }
 
 async function verwachtBeslissing(status: string, action: string, reden?: string) {
-  expect(mem.leave[0].status).toBe(status);
+  expect(mem.leave[0]).toMatchObject({
+    status, createdAt: '2026-06-01T08:00:00Z', decidedAt: KLOK_ISO,
+  });
   expect(mem.leave[0].beslisReden).toBe(reden);
   const slot = reden ? ' Reden: ' + reden : '';
   const tekst = verlof + ', beslist door Planner Proef.' + slot;
@@ -45,7 +47,8 @@ describe.each(['PATCH', 'POST'])('Beslissing via %s', ingang => {
     const token = 'tok-planner';
     return ingang === 'PATCH'
       ? api('PATCH', '/api/leave/l-a1', { token, body: { status, ifStatus: rij.status, reden } })
-      : api('POST', '/api/leave', { token, body: [{ ...rij, status, beslisReden: reden }] });
+      // Bij de lijst geeft het beheerscherm het beslismoment mee. Bij PATCH zet de server het.
+      : api('POST', '/api/leave', { token, body: [{ ...rij, status, decidedAt: KLOK_ISO, beslisReden: reden }] });
   };
 
   it.each([

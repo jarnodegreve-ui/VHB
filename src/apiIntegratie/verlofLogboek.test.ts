@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { api, mem } from './harnas';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 const zet = (wat: string, body: unknown) => api('PUT', '/api/verlof/' + wat, { token: 'tok-admin', body });
 const lijst = (body: unknown, token = 'tok-planner') => api('POST', '/api/leave', { token, body });
@@ -74,8 +74,41 @@ it('opnieuw bewaren trekt een ziekmelding geen tweede keer in', async () => {
 
 it('een open aanvraag van de planner is geen meteen goedgekeurde registratie', async () => {
   const nieuw = { ...mem.leave[0], id: 'nieuw', startDate: '2026-09-10', endDate: '2026-09-10' };
-  expect((await lijst([...mem.leave, nieuw])).status).toBe(200);
+  const res = await lijst([...mem.leave, nieuw]);
+  expect(res.status).toBe(200);
+  const vers = await api('GET', '/api/leave', { token: 'tok-planner' });
+  expect(vers.status).toBe(200);
+  expect(vers.headers.get('x-collection-revision')).toBeTruthy();
+  expect(res.headers.get('x-collection-revision')).toBe(vers.headers.get('x-collection-revision'));
   expect(logboek()).toEqual([['Verlof aangevraagd', 'Chauffeur A vroeg Betaald verlof aan voor 10/09/2026.']]);
+});
+
+it('de planning ontvangt alleen de aanvraaggegevens en de link, zonder de toelichting', async () => {
+  const nieuw = {
+    ...mem.leave[0], id: 'aanvraag-nieuw', startDate: '2026-09-10', endDate: '2026-09-10',
+    comment: 'Privétekst bij de aanvraag',
+  };
+  expect((await lijst([...mem.leave.filter(r => r.userId === '3'), nieuw], 'tok-a')).status).toBe(200);
+  expect(mem.pushesSent).toEqual([{
+    userIds: ['1', '2'],
+    payload: {
+      title: 'Nieuwe verlofaanvraag', soort: 'verlof',
+      body: 'Chauffeur A vroeg Betaald verlof aan voor 10/09/2026.', url: '/verlof/aanvraag-nieuw',
+    },
+  }]);
+});
+
+it.each([
+  ['tok-a', true], ['tok-planner', false],
+] as const)('bij intrekken door %s bewaakt de opslag de open status waar nodig', async (token, alleenPending) => {
+  mem.leave = mem.leave.filter(r => r.id === 'l-a1');
+  const bewaar = vi.spyOn(await import('../../api/_lib/storage.js'), 'saveLeaveData');
+  try {
+    expect((await lijst([], token)).status).toBe(200);
+    expect(bewaar).toHaveBeenCalledExactlyOnceWith([], ['l-a1'], { alleenPending });
+  } finally {
+    bewaar.mockRestore();
+  }
 });
 
 it('een chauffeur mag bij een nieuwe aanvraag geen beslismoment meegeven', async () => {
