@@ -260,6 +260,10 @@ async function controleer(a: Adres, wie: Wie, s: Situatie) {
 
 describe('Toegang per adres', () => {
   it('vraagt bij elke wijziging van de serverlijst een bewuste keuze', async () => {
+    const app = (await import('../../api/index')).default;
+    const zonderRoute = (app._router.stack as { route?: Route }[]).filter(laag => !laag.route);
+    // Express (2), meting, cache, herkomst, vraaginhoud, rem en foutafhandeling.
+    expect(zonderRoute, 'Nieuw onderdeel zonder eigen route. Meld een nieuw adres rechtstreeks aan of neem het hier bewust op.').toHaveLength(8);
     const verwacht = adressen.map(naam);
     const nieuw = geregistreerd.filter(a => !verwacht.includes(a));
     const weg = verwacht.filter(a => !geregistreerd.includes(a));
