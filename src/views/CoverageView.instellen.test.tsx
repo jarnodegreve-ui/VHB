@@ -65,7 +65,8 @@ afterEach(async () => {
 });
 
 const rust = () => act(async () => { await new Promise((klaar) => setTimeout(klaar, 5)); });
-const tot = (klopt: () => void) => vi.waitFor(async () => { await rust(); klopt(); });
+/** Ruim genoeg voor een trage computer: het paneel van Instellen laadt pas bij het openen. */
+const tot = (klopt: () => void) => vi.waitFor(async () => { await rust(); klopt(); }, { timeout: 4_000 });
 const klik = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el); }); await rust(); };
 const knop = (naam: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name: naam });
 const namen = () => screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Naam dag-type' });
@@ -197,6 +198,12 @@ describe('Openstaande diensten, Instellen', () => {
       await klik(knop('Zet voor in de lijst'));
       expect(screen.getByText('Alles uit de kalender staat al in de lijst.')).toBeTruthy();
       expect(toasts.map((t) => t.tone)).toEqual(['success']);
+      // Valt er een dag uit de lijst, dan zet de kalender die terug en verdwijnt de regel.
+      await klik(knop(/^Uitzonderingen/));
+      await klik(screen.getAllByRole('button', { name: 'Uitzondering verwijderen' })[3]);
+      await klik(knop('Zet voor in de lijst'));
+      expect(screen.queryByText('Alles uit de kalender staat al in de lijst.')).toBeNull();
+      expect(knop(/^Uitzonderingen/).textContent).toContain(`${3 + erbij} ingesteld · 2 verlopen`);
     } finally {
       vi.useRealTimers();
     }
@@ -223,7 +230,8 @@ describe('Openstaande diensten, Instellen', () => {
     await opent();
     await klik(knop(/^Uitzonderingen/));
     expect(knop(/^Uitzonderingen/).textContent).toContain('3 ingesteld · 2 verlopen');
-    await klik(screen.getAllByRole('button', { name: 'Uitzondering verwijderen' })[0]);
+    await klik(screen.getAllByRole('button', { name: 'Uitzondering verwijderen' })[1]);
+    expect(screen.getAllByRole<HTMLInputElement>('textbox', { name: 'Van' }).map((v) => v.value)).toEqual(['03/02/2020', '16/02/2099']);
     expect(knop(/^Uitzonderingen/).textContent).toContain('2 ingesteld · 1 verlopen');
     await klik(knop('Ruim 1 verlopen op'));
     expect(knop(/^Uitzonderingen/).textContent).toContain('1 ingesteld,');
