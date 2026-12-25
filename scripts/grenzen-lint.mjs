@@ -13,8 +13,8 @@
  *     domeinbestand rechtstreeks importeert, valt daar stil buiten.
  *  5. Alleen api/index.ts importeert HTTP-routemodules. Een uitzondering zou per
  *     bron en doel in route-imports.mjs staan, sinds ronde 18C is er geen enkele.
- *  6. Gewone imports en heruitvoer mogen geen nieuwe kring sluiten.
- *     De bestaande verbindingen staan per richting in kringverwijzingen.mjs.
+ *  6. Gewone imports en heruitvoer mogen geen kring sluiten. Een uitzondering zou
+ *     per richting in kringverwijzingen.mjs staan, sinds ronde 27A is er geen enkele.
  */
 import fs from 'node:fs';
 import path from 'node:path';

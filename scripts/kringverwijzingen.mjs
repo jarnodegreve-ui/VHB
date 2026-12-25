@@ -1,13 +1,9 @@
 import ts from 'typescript';
 
-// Alleen deze gerichte verbindingen zijn al onderdeel van een kring.
-// Verwijder een uitzondering zodra de import of de weg terug verdwijnt.
-const BESTAAND = [
-  'api/_lib/opslag/backups.ts -> api/_lib/opslag/planning.ts',
-  'api/_lib/opslag/backups.ts -> api/_lib/opslag/ruilen.ts',
-  'api/_lib/opslag/planning.ts -> api/_lib/opslag/backups.ts',
-  'api/_lib/opslag/ruilen.ts -> api/_lib/opslag/planning.ts',
-];
+// Leeg sinds ronde 27A: geen enkel bestand zit nog in een kring.
+// Eén richting per uitzondering ('bron -> doel'). Haal de regel weg zodra de import
+// of de weg terug verdwijnt, zodat de kring niet stilletjes terugkomt.
+const BESTAAND = [];
 
 // Alleen statische imports en heruitvoer laden een module direct.
 // Bij een gemengde lijst volstaat één gewoon symbool, ook een standaardimport.
