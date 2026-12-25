@@ -23,7 +23,8 @@ import { EmptyState, ViewLoader } from '../ui';
 const LazyDefectMeldenModal = lazyWithRetry(() => import('../DefectMeldenModal').then((m) => ({ default: m.DefectMeldenModal })));
 
 /** De fiche van een voertuig: de gegevens, de drie vervaldata, de open defecten en
- *  de laatste werkprestaties. De lijsten zelf houdt het scherm (VoertuigenView). */
+ *  de laatste werkprestaties. De vervaldata en de defecten houdt het scherm
+ *  (VoertuigenView), de werkprestaties haalt de fiche zelf op. */
 export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten, onClose, onBewerk, onVervaldatum, onDefectGemeld }: {
   voertuig: Vehicle;
   staf: boolean;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AppDataProvider } from '../../app/AppDataContext';
 import type { AppData } from '../../app/useAppData';
 import type { User } from '../../types';
@@ -10,6 +10,9 @@ vi.mock('../../lib/ui', async (importOriginal) => ({ ...await importOriginal<typ
 import { VoertuigenView } from '../../views/techniek/VoertuigenView';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// Een lezing die mislukt vraagt het portaal na 600 ms nog eens, en een venster sluit in
+// echte tijd: op een volle computer is de gewone ene seconde daarvoor te krap.
+configure({ asyncUtilTimeout: 4_000 });
 
 /**
  * Ronde 31E: de fiche van een voertuig (DetailModal) en het venster om ze te
@@ -116,6 +119,7 @@ describe('Voertuigen: de fiche', () => {
     expect(tekst(el)).toContain('Bus 2900 002 · Bus, lijnbus');
     expect(within(el).getByText('Niets open')).toBeTruthy();
     expect(await within(el).findByText('Nog geen werkprestaties')).toBeTruthy();
+    expect(verzoeken).toContainEqual({ methode: 'GET', pad: '/api/vehicles/b2/werken?limit=8' });
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
@@ -141,7 +145,7 @@ describe('Voertuigen: de fiche', () => {
     expect(window.location.pathname).toBe('/techniek/voertuigen');
   });
 
-  it('een geweigerde datum staat bij haar soort; opnieuw opslaan stuurt alleen die nog eens', async () => {
+  it('wat de server weigert staat bij zijn soort; opnieuw opslaan stuurt alleen dat nog eens', async () => {
     antwoorden['PUT /api/vehicles/b1/vervaldata'] = (body: { soort: string }) => (body.soort === 'keuring'
       ? Response.json({ error: 'Ongeldige invoer', veldfouten: { opmerking: 'Kies een kortere opmerking' } }, { status: 400 }) : { success: true });
     await toon();
