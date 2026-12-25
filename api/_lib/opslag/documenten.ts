@@ -174,6 +174,38 @@ export const uploadRitbladBestand = async (pad: string, bestand: Buffer): Promis
   if (error) throw error;
 };
 
+/**
+ * Rechtstreeks opladen (10-12, controle-ronde 09-12 nr. 20): een ondertekende
+ * uploadlink voor één nieuw bestand op `pad`. De browser zet het bestand er
+ * zelf mee in de bucket, want een Vercel-functie neemt hoogstens 4,5 MB aan.
+ * Twee uur geldig (vast in Supabase), alleen dat pad, en zonder upsert: wie
+ * de link heeft, kan een bestand dat er al staat niet overschrijven.
+ */
+export const maakRitbladUploadUrl = async (pad: string): Promise<string> => {
+  const { data, error } = await requireDb().storage.from(RITBLAADJE_BUCKET).createSignedUploadUrl(pad);
+  if (error || !data?.signedUrl) throw error ?? new Error("Kon geen uploadlink maken.");
+  return data.signedUrl;
+};
+
+/** Een bestand uit de bucket; null = het staat er niet (Storage antwoordt dan
+ *  400 of 404, zoals `exists()` van storage-js het leest). Elke andere fout gooit. */
+export const downloadRitbladBestand = async (pad: string): Promise<Buffer | null> => {
+  const { data, error } = await requireDb().storage.from(RITBLAADJE_BUCKET).download(pad);
+  if (error) {
+    const fout = error as { status?: unknown; originalError?: { status?: unknown } };
+    const status = fout.status ?? fout.originalError?.status;
+    if (status === 400 || status === 404) return null;
+    throw error;
+  }
+  return data ? Buffer.from(await data.arrayBuffer()) : null;
+};
+
+/** Het bestand op `pad` vervangen door deze bytes, als PDF (upsert). */
+export const vervangRitbladBestand = async (pad: string, bestand: Buffer): Promise<void> => {
+  const { error } = await requireDb().storage.from(RITBLAADJE_BUCKET).upload(pad, bestand, { contentType: "application/pdf", upsert: true });
+  if (error) throw error;
+};
+
 /** Best-effort: een achtergebleven bestand is geen fout voor de gebruiker. */
 export const verwijderRitbladBestand = async (pad: string): Promise<void> => {
   if (!pad) return;

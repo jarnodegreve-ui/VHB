@@ -8,7 +8,6 @@ import { isoDate } from '../lib/datum';
 import { useOptioneleAppData } from '../app/AppDataContext';
 import { ConfirmationModal, EmptyState, PageHeader, PageShell } from '../components/ui';
 import { apiFetch } from '../lib/api';
-import { leesAlsDataUrl } from '../lib/dataUrl';
 import { Badge, Button, Switch } from '../components/primitives';
 import { Card, CardHeader } from '../components/Card';
 import { ToonMeer, useToonMeer } from '../components/ToonMeer';
@@ -24,7 +23,21 @@ import { cacheVeiligeRitbladen, datumVoorVersie, haalRitbladen, kaartKop, volgor
 // hoort niet in wat elke chauffeur voor Ritbladen binnenhaalt.
 const LazyMededelingBeheer = lazyWithRetry(() => import('../components/MededelingBeheer'));
 
+// Dezelfde grens als RITBLAD_MAX_BYTES op de server (api/_lib/documentRoutes.ts).
 const MAX_PDF_MB = 20;
+
+/** POST met JSON; gooit bij een fout met de status en de reden van de server,
+ *  zoals meldSchrijffout ze leest. */
+const postJson = async (pad: string, body: unknown) => {
+  const response = await apiFetch(pad, { method: 'POST', body: JSON.stringify(body) });
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = '';
+    try { detail = JSON.parse(text).error || ''; } catch { /* geen JSON: de status volstaat */ }
+    throw Object.assign(new Error(detail), { status: response.status });
+  }
+  return JSON.parse(text);
+};
 
 /**
  * Ritbladen per dienstregelingversie (13-10, keuzes Jarno). Eén kaart per
@@ -184,20 +197,24 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
     }
 
     const versieId = uploadDoel.current;
+    const query = versieId ? `?versie=${encodeURIComponent(versieId)}` : '';
     setUploadBezig(versieId ?? 'huidig');
+    // Rechtstreeks naar de opslag (10-12): een Vercel-functie neemt hoogstens
+    // 4,5 MB aan, dus de bundel gaat met een uploadlink van de server zelf in
+    // de bucket, en daarna bewaart de server haar. De melding noemt de stap.
+    let stap = 'Uploaden';
     try {
-      const dataUrl = await leesAlsDataUrl(file);
-      const response = await apiFetch(versieId ? `/api/ritblaadje?versie=${encodeURIComponent(versieId)}` : '/api/ritblaadje', {
-        method: 'POST',
-        body: JSON.stringify({ filename: file.name, dataUrl, melden }),
-      });
-      const text = await response.text();
-      if (!response.ok) {
-        let detail = '';
-        try { detail = JSON.parse(text).error || ''; } catch { /* geen JSON: de status volstaat */ }
-        throw Object.assign(new Error(detail), { status: response.status });
+      const { uploadUrl, storagePath } = await postJson(`/api/ritblaadje/upload-url${query}`, { filename: file.name, sizeBytes: file.size });
+      const opgeladen = await fetch(uploadUrl, { method: 'PUT', headers: { 'content-type': 'application/pdf' }, body: file });
+      if (!opgeladen.ok) {
+        // Alleen "te groot" zegt de gebruiker iets, en de opslag meldt dat ook
+        // als 400 met statusCode 413 in de body. Haar tekst blijft buiten beeld.
+        const antwoord = await opgeladen.json().catch(() => null);
+        const teGroot = opgeladen.status === 413 || String(antwoord?.statusCode) === '413';
+        throw teGroot ? Object.assign(new Error(''), { status: 413 }) : new Error('De opslag nam het bestand niet aan.');
       }
-      const updated = JSON.parse(text);
+      stap = 'Bewaren';
+      const updated = await postJson(`/api/ritblaadje${query}`, { filename: file.name, storagePath, melden });
       notify(
         updated?.versie?.status === 'toekomstig'
           ? `Ritbladen vanaf ${formatDatumDMJ(updated.versie.geldigVanaf)} staan klaar.`
@@ -206,7 +223,7 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
       );
       await fetchLijst();
     } catch (error) {
-      meldSchrijffout('Uploaden', error);
+      meldSchrijffout(stap, error);
     } finally {
       if (mountedRef.current) setUploadBezig(null);
     }
