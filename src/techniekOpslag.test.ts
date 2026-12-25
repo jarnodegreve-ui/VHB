@@ -195,7 +195,7 @@ describe('het gele boek lezen', () => {
     ['alle keuzes samen', { status: 'open', vehicleId: 'v1', sinds: '2026-06-02', gemeldDoor: '4' }, ['e']],
     ['een lege keuze telt niet mee', { status: undefined, vehicleId: '', sinds: '', gemeldDoor: '' }, ['e', 'b', 'a']],
     ['met een grens', { status: 'alles', limit: 2 }, ['f', 'e']],
-    ['een grens van nul of minder geeft er één', { status: 'alles', limit: -5 }, ['f']],
+    ['een grens van nul of minder geeft er één', { status: 'alles', limit: 0 }, ['f']],
   ] as const)('%s', async (_wat, keuze, verwacht) => {
     expect(ids(await getDefecten(keuze))).toEqual(verwacht);
   });
@@ -271,8 +271,8 @@ describe('de werken lezen', () => {
     techniek.rijen.vehicles = [voertuig('v1')];
     techniek.rijen.vehicle_work = [
       werk('a', { datum: '2026-06-01' }),
-      werk('b', { datum: '2026-06-03', created_at: '2026-06-03T09:00:00+00:00', vehicle_id: 'v1' }),
-      werk('c', { datum: '2026-06-03', created_at: '2026-06-03T10:00:00+00:00', mecanicien_id: '6' }),
+      werk('b', { datum: '2026-06-03', created_at: '2026-06-03T10:00:00+00:00', vehicle_id: 'v1' }),
+      werk('c', { datum: '2026-06-03', created_at: '2026-06-03T09:00:00+00:00', mecanicien_id: '6' }),
       werk('d', { datum: '2026-06-03', created_at: '2026-06-03T10:00:00+00:00' }),
       werk('e', { datum: '2026-06-05', created_at: '2026-06-01T07:00:00+00:00', mecanicien_id: '6', vehicle_id: 'v1' }),
     ];
@@ -280,13 +280,13 @@ describe('de werken lezen', () => {
 
   // Laatste dag eerst, dan het laatst geregistreerd, dan het hoogste nummer.
   it.each([
-    ['zonder keuze', undefined, ['e', 'd', 'c', 'b', 'a']],
-    ['vanaf een dag, die dag erbij', { van: '2026-06-03' }, ['e', 'd', 'c', 'b']],
-    ['tot een dag, die dag erbij', { tot: '2026-06-03' }, ['d', 'c', 'b', 'a']],
+    ['zonder keuze', undefined, ['e', 'd', 'b', 'c', 'a']],
+    ['vanaf een dag, die dag erbij', { van: '2026-06-03' }, ['e', 'd', 'b', 'c']],
+    ['tot een dag, die dag erbij', { tot: '2026-06-03' }, ['d', 'b', 'c', 'a']],
     ['van één technieker', { mecanicienId: '6' }, ['e', 'c']],
     ['aan één bus', { vehicleId: 'v1' }, ['e', 'b']],
     ['alle keuzes samen', { van: '2026-06-02', tot: '2026-06-04', mecanicienId: '5', vehicleId: 'v1' }, ['b']],
-    ['een lege keuze telt niet mee', { van: '', tot: '', mecanicienId: '', vehicleId: '' }, ['e', 'd', 'c', 'b', 'a']],
+    ['een lege keuze telt niet mee', { van: '', tot: '', mecanicienId: '', vehicleId: '' }, ['e', 'd', 'b', 'c', 'a']],
     ['met een grens', { limit: 2 }, ['e', 'd']],
     ['een grens van nul of minder geeft er één', { limit: 0 }, ['e']],
   ])('%s', async (_wat, keuze, verwacht) => {

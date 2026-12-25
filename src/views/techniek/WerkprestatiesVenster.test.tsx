@@ -50,6 +50,7 @@ type Venster = Awaited<ReturnType<typeof open>>;
 const veld = (venster: Venster, naam: RegExp) => venster.getByLabelText(naam) as HTMLInputElement;
 const vul = (venster: Venster, naam: RegExp, waarde: string) => fireEvent.change(veld(venster, naam), { target: { value: waarde } });
 const uren = (venster: Venster) => veld(venster, /^Uren/).value;
+const bussen = (venster: Venster) => within(venster.getByLabelText(/^Bus/)).getAllByRole('option').map((o) => o.textContent);
 /** Wat er naar de server ging om te bewaren. */
 const bewaard = () => apiFetchMock.mock.calls.filter(([, init]) => init?.body).map(([adres, init]) => ({ adres, methode: init.method, ...JSON.parse(init.body) }));
 const bewaar = async (venster: Venster) => {
@@ -102,6 +103,10 @@ describe('de uren in het venster van een werk', () => {
     expect(await bewaar(venster)).toMatchObject([{ beginTijd: null, eindeTijd: null, werkuren: 0 }]);
   });
 
+  it('de bussen staan op kort nummer, zonder wat uit dienst is', async () => {
+    expect(bussen(await nieuweTaak())).toEqual(['Garage / algemeen', 'Bus 61 (900 v1)', 'Schoolbus T']);
+  });
+
   it('een nieuwe taak begint waar de vorige eindigde, maar alleen met een einde erbij wordt dat bewaard', async () => {
     taken = [taak()];
     const venster = await nieuweTaak();
@@ -143,11 +148,9 @@ describe('een werk aanpassen', () => {
     expect(await bewaar(venster)).toMatchObject([{ omschrijving: 'Olie en filter', beginTijd: '08:00', eindeTijd: '10:00', werkuren: 2 }]);
   });
 
-  it('de lijst met bussen: op kort nummer, zonder wat uit dienst is, behalve de bus van dit werk zelf', async () => {
+  it('is de bus van een werk intussen uit dienst, dan staat ze er bij dat werk nog wel bij', async () => {
     taken = [taak({ vehicleId: 'v3', kortNr: 63 })];
-    const venster = await open(TECHNIEKER, 'Aanpassen', 'Taak aanpassen');
-    const keuzes = within(venster.getByLabelText(/^Bus/)).getAllByRole('option').map((o) => o.textContent);
-    expect(keuzes).toEqual(['Garage / algemeen', 'Bus 61 (900 v1)', 'Bus 63 (900 v3)', 'Schoolbus T']);
+    expect(bussen(await open(TECHNIEKER, 'Aanpassen', 'Taak aanpassen'))).toEqual(['Garage / algemeen', 'Bus 61 (900 v1)', 'Bus 63 (900 v3)', 'Schoolbus T']);
   });
 });
 
