@@ -87,11 +87,14 @@ describe.each(ROLLEN)('%s vraagt iets aan dat niet kan: het antwoord zegt waarom
     ['een dienst die de collega op een andere dag van die maand rijdt', () => ruil({ returnDate: '2026-07-03' }), 400, GEWIJZIGD('14', '03/07/2026')],
     ['een dienst die op de terugdag van iemand anders is', () => { mem.planning[2].driverId = '5'; return ruil(); }, 400, GEWIJZIGD('14', '02/07/2026')],
     ['het begin van een dienstnummer', () => ruil({ returnCode: '1' }), 400, GEWIJZIGD('1', '02/07/2026')],
+    ['een dienstnummer met een kleine letter in plaats van een hoofdletter', () => { mem.planning[2].line = '14A'; return ruil({ returnCode: '14a' }); }, 400, GEWIJZIGD('14a', '02/07/2026')],
     ['een verlofdag van de collega', () => ruil({ returnCode: 'bv' }), 400, GEWIJZIGD('bv', '02/07/2026')],
     ['een woord waar vrij in staat', () => ruil({ returnCode: 'vrijdag' }), 400, GEWIJZIGD('vrijdag', '02/07/2026')],
     ['twee diensten van de collega op één dag', () => { dienstVanB(TERUGDAG); return ruil({ returnCode: '14/15' }); }, 400, 'Chauffeur B rijdt op 02/07/2026 meerdere diensten (14/15). Kies één dienst als tegenprestatie.'],
     ['een overname door wie die dag volgens het bord een dienst rijdt', () => { zetMatrix(DAG, '15'); return overname(); }, 409, RIJDT('15')],
     ['een overname door wie op het bord op een andere code staat', () => { zetMatrix(DAG, 'opl'); return overname(); }, 409, RIJDT('opl')],
+    ['een overname door wie op het bord een schoolrit heeft', () => { zetMatrix(DAG, 'eek1'); return overname(); }, 409, RIJDT('eek1')],
+    ['een overname door wie alleen op het bord ziek staat', () => { zetMatrix(DAG, 'ziek'); return overname(); }, 409, RIJDT('ziek')],
     ['een overname in hoofdletters, door wie die dag een dienst rijdt', () => { zetMatrix(DAG, '15'); return overname({ swapType: ' OVERNAME ' }); }, 409, RIJDT('15')],
     // De dag komt uit de planning, niet uit het verzoek.
     ['een overname waarin een andere dag staat dan die van de dienst', () => { zetMatrix(DAG, '15'); return overname({ shiftDate: DAG2 }); }, 409, RIJDT('15')],
@@ -152,6 +155,7 @@ describe('wat de vier controles doorlaten', () => {
       ['de collega staat op ta', () => { zetMatrix(DAG, 'ta'); return overname(); }],
       // Een overname heeft geen tegenprestatie. Staat er toch een in het verzoek, dan kijkt niemand ze na.
       ['er staat nog een tegenprestatie bij die niet bestaat', () => overname({ returnDate: TERUGDAG, returnCode: '99' })],
+      ['er staat nog een tegenprestatie bij die niet bestaat, en het soort is in hoofdletters', () => overname({ swapType: ' OVERNAME ', returnDate: TERUGDAG, returnCode: '99' })],
       ['de aanvrager is op die terugdag afwezig', () => { afwezig('3', TERUGDAG); return overname({ returnDate: TERUGDAG, returnCode: '14' }); }],
       ['de collega is de dag erna ziek', () => { afwezig('4', DAG2); return overname(); }],
       // Op het bord telt een ruil die al doorgevoerd is: B gaf dienst 15 van die dag aan C.
@@ -279,6 +283,59 @@ describe('twee nieuwe aanvragen in één lijst', () => {
       expect(stand()).toEqual(ervoor);
     }
   });
+});
+
+describe('een nieuwe aanvraag naast een ruil die er al is', () => {
+  it.each(ROLLEN)('%s: ook dan wordt de nieuwe nagekeken', async (_wie, token) => {
+    const oud = ruil({ id: 's-oud', shiftId: 'sh-13', shiftDate: DAG2, shiftLine: '13' });
+    mem.swaps = [oud];
+    const ervoor = stand();
+    expect(await vraagAan(token, oud, ruil({ returnCode: '99' }))).toEqual([400, { error: GEWIJZIGD('99', '02/07/2026') }]);
+    expect(stand()).toEqual(ervoor);
+  });
+
+  it('kan de nieuwe niet, dan is ook een beslissing in dezelfde lijst niet bewaard', async () => {
+    const oud = ruil({ id: 's-oud', shiftId: 'sh-13', status: 'accepted', shiftDate: DAG2, shiftLine: '13' });
+    mem.swaps = [oud];
+    const goedgekeurd = { ...oud, status: 'approved' };
+    const ervoor = stand();
+    expect(await vraagAan('tok-planner', goedgekeurd, ruil({ returnCode: '99' }))).toEqual([400, { error: GEWIJZIGD('99', '02/07/2026') }]);
+    expect(stand()).toEqual(ervoor);
+    // Zonder de nieuwe aanvraag gaat die beslissing wel door.
+    expect(await vraagAan('tok-planner', goedgekeurd)).toEqual([200, { success: true }]);
+    expect(mem.swaps[0].status).toBe('approved');
+  });
+
+  // B geeft dienst 15 van die dag aan C, maar dat is nog niet doorgevoerd.
+  it('een beslissing in dezelfde lijst telt nog niet mee op het bord', async () => {
+    zetMatrix(DAG, '15');
+    mem.planning.push({ id: 'sh-15', driverId: '4', date: DAG, line: '15' });
+    const oud = overname({ id: 's-oud', shiftId: 'sh-15', requesterId: '4', targetDriverId: '5', status: 'accepted', shiftDate: DAG, shiftLine: '15' });
+    mem.swaps = [oud];
+    const ervoor = stand();
+    expect(await vraagAan('tok-planner', { ...oud, status: 'approved' }, overname())).toEqual([409, { error: RIJDT('15') }]);
+    expect(stand()).toEqual(ervoor);
+  });
+});
+
+it('een aanvraag die hier geweigerd wordt, telt niet mee voor de rem op nieuwe aanvragen', async () => {
+  for (let i = 0; i < 16; i++) expect((await vraagAan('tok-a', ruil({ returnCode: '99' })))[0]).toBe(400);
+  expect(await vraagAan('tok-a', ruil())).toEqual([200, { success: true }]);
+});
+
+it.each<[string, () => Record<string, any>]>([
+  ['getPlanningData', () => ruil()],
+  ['getPlanningCodesData', () => overname()],
+  ['getPlanningMatrixRows', () => overname()],
+  ['getLeaveData', () => ruil()],
+])('mislukt een lezing (%s), dan komt er een fout en is er niets bewaard', async (functie, maak) => {
+  const opslag: any = await import('../../api/_lib/storage.js');
+  const revisie = (await api('GET', '/api/swaps', { token: 'tok-planner' })).headers.get('x-collection-revision') ?? '';
+  spionnen.push(vi.spyOn(opslag, functie).mockRejectedValue(new Error('storing')), vi.spyOn(console, 'error').mockImplementation(() => {}));
+  const ervoor = stand();
+  const res = await api('POST', '/api/swaps', { token: 'tok-planner', body: [maak()], headers: { 'x-collection-revision': revisie } });
+  expect([res.status, res.json]).toEqual([500, { error: 'Dienstruil opslaan is mislukt.' }]);
+  expect(stand()).toEqual(ervoor);
 });
 
 describe('een aanvraag die er al is, wordt niet opnieuw nagekeken', () => {

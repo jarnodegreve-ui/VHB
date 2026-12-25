@@ -9,7 +9,8 @@
  * eerste ruil. Een ruil die er al is, wordt hier niet opnieuw nagekeken. Dit
  * leest alleen.
  *
- * Wat alleen voor een chauffeur geldt, staat in het adres. Een beslissing over
+ * Wat alleen voor een chauffeur geldt, staat in het adres, net als de vorm van
+ * de velden en de status waarmee een nieuwe ruil begint. Een beslissing over
  * een ruil die er al is, volgt eigen regels (ruilBeslissing.ts en het adres).
  */
 import { laadBordVast } from "./codeDienst.js";
@@ -144,7 +145,9 @@ export const ruilAanvraagFout = async (
   {
     const nieuweRuilen = recordsToWrite.filter((n: any) => !previousById.has(String(n.id)));
     for (const next of nieuweRuilen) {
-      // Ontbrekende shift/target vangen de bestaande checks hierboven al af.
+      // Een ontbrekende dienst of collega: bij een overname hierboven al
+      // geweigerd, bij een chauffeur in het adres. Bij een ruil van staf kan
+      // het voorkomen: wat ontbreekt, wordt dan niet nagekeken.
       const offeredShift = await getShiftById(String(next.shiftId ?? ""));
       const fout = await ruilAfwezigheidsFout({ ...next, shiftDate: offeredShift?.date });
       if (fout) return { status: 409, error: fout };
