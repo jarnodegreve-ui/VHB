@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Shift, SwapRequest, User } from '../../types';
 
-const { apiJsonMock } = vi.hoisted(() => ({ apiJsonMock: vi.fn() }));
+const { apiJsonMock, notifyMock } = vi.hoisted(() => ({ apiJsonMock: vi.fn(), notifyMock: vi.fn() }));
 vi.mock('../../lib/api', () => ({ apiJson: apiJsonMock, apiFetch: vi.fn(async () => new Response('{}', { status: 200 })) }));
+vi.mock('../../lib/ui', async (echt) => ({ ...(await echt<typeof import('../../lib/ui')>()), notify: notifyMock }));
 vi.mock('../../app/AppDataContext', () => ({ useOptioneleAppData: () => null, useAppDataContext: () => null }));
 
 import { SwapRequestsView } from '../../views/SwapRequestsView';
@@ -47,6 +48,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
   apiJsonMock.mockReset().mockImplementation(async (url: string) => (url.startsWith('/api/activity/') ? [] : { ruilen: [], totaal: 0 }));
+  notifyMock.mockReset();
   window.history.replaceState(null, '', '/dienstruil');
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -61,7 +63,7 @@ describe('Beheer dienstruilen: wie het ziet en wat erin staat', () => {
   it('wat op een beslissing wacht staat bovenaan, wat afgehandeld is niet, en een ruil van de beheerder alleen voor de beheerder zelf', () => {
     const ruilen = [
       ruil('r-goed', { status: 'approved', shiftLine: '1' }), ruil('r-wacht', { status: 'pending', shiftLine: '2' }), ruil('r-later', { shiftLine: '3', shiftDate: '2026-11-22' }),
-      ruil('r-eerst', { shiftLine: '4' }), ruil('r-weg', { status: 'rejected', shiftLine: '5' }), ruil('r-beheer', { requesterId: BEHEERDER.id, shiftLine: '6', shiftDate: '2026-11-30' }),
+      ruil('r-eerst', { shiftLine: '4' }), ...(['rejected', 'cancelled', 'completed'] as const).map((status) => ruil(`r-${status}`, { status, shiftLine: '5' })), ruil('r-beheer', { requesterId: BEHEERDER.id, shiftLine: '6', shiftDate: '2026-11-30' }),
     ];
     const diensten = () => tabel().getAllByRole('row').slice(1).map((r) => /Dienst (\S+?),/.exec(tekst(r))?.[1]);
     const { rerender } = toon(ruilen);
@@ -90,6 +92,23 @@ describe('Beheer dienstruilen: wie het ziet en wat erin staat', () => {
     expect(open).toContain('Toelichting van de aanvragerTrouwfeest');
     expect(open).toContain('Overname');
     expect(open).toContain('Niet bevestigd');
+  });
+
+  it('een ruil zonder eigen dag of dienst leest ze uit de planning, ook in het verloop op de telefoon', async () => {
+    toon([ruil('uren', { shiftDate: undefined, shiftLine: undefined })]);
+    expect(tekst(tabel().getAllByRole('row')[1])).toContain('Dienst 2505, vr 20 november (06:15–14:30)');
+    await klik(rij(/Dienst 2505/));
+    expect(tekst(rij(/Dienst 2505/).closest('li'))).toContain('Krijgt dienst 2505 op vr 20 nov');
+  });
+
+  it('telefoon: te weinig rust staat al op de dichte rij, de uitleg en "(jij)" bij de kijker staan in de uitklap', async () => {
+    toon([ruil('r1', { targetDriverId: PLANNER.id, rust: [{ wie: 'collega', datum: '2026-11-20', dienst: '2505', rustVoor: 340, rustNa: null, teKort: true }] })]);
+    const li = rij(/Dienst 2505/).closest('li')!;
+    expect(within(li).getByText('Te weinig rust')).toBeTruthy();
+    expect(tekst(li)).not.toContain('(jij)');
+    await klik(rij(/Dienst 2505/));
+    expect(tekst(li)).toContain('Pieter Planner (jij)');
+    expect(tekst(li)).toContain('Te weinig rust: Jij, dienst 2505');
   });
 });
 
@@ -126,6 +145,8 @@ describe('Beheer dienstruilen: elke knop doet het juiste met de juiste ruil', ()
     const inTabel = (dienst: string) => within(tabel().getByRole('row', { name: new RegExp(`Dienst ${dienst}`) }));
     expect(['Goedkeuren', 'Afwijzen'].map((n) => [bezig(inTabel('2606').getByRole('button', { name: n })), bezig(inTabel('2505').getByRole('button', { name: n }))])).toEqual([[true, false], [true, false]]);
     await act(async () => { klaar(true); });
+    expect(notifyMock).toHaveBeenCalledExactlyOnceWith('Dienstruil goedgekeurd.', 'success');
+    expect([knop('2606', 'Goedkeuren'), knop('2606', 'Afwijzen')].map(bezig), 'na het antwoord').toEqual([false, false]);
     await klik(knop('2505', 'Afwijzen'));
     expect(onDecide).toHaveBeenLastCalledWith('r1', 'rejected', 'accepted');
   });
@@ -134,10 +155,17 @@ describe('Beheer dienstruilen: elke knop doet het juiste met de juiste ruil', ()
     const { onDecide, rerender } = toon([ruil('r1', { status: 'pending' })]);
     await klik(rij(/Dienst 2505/));
     const knoppen = () => within(rij(/Dienst 2505/).closest('li')!).getAllByRole('button').slice(1).map((b) => b.getAttribute('aria-label') ?? tekst(b));
+    const druk = (naam: string) => klik(within(rij(/Dienst 2505/).closest('li')!).getByRole('button', { name: naam }));
     expect(knoppen()).toEqual(['Wijzigingsgeschiedenis', 'Afwijzen']);
+    await druk('Afwijzen');
+    expect(onDecide.mock.calls).toEqual([['r1', 'rejected', 'pending']]);
     rerender(scherm([ruil('r1', { status: 'pending' })], { user: ADMIN, onDecide }));
     expect(knoppen()).toEqual(['Wijzigingsgeschiedenis', 'Afwijzen', 'Goedkeuren']);
-    await klik(within(rij(/Dienst 2505/).closest('li')!).getByRole('button', { name: 'Goedkeuren' }));
+    await druk('Afwijzen');
+    expect(onDecide).toHaveBeenCalledTimes(2);
+    expect(onDecide).toHaveBeenLastCalledWith('r1', 'rejected', 'pending');
+    await druk('Goedkeuren');
+    expect(onDecide).toHaveBeenCalledTimes(2);
     await bevestig('Direct goedkeuren', 'Toch goedkeuren');
     expect(onDecide).toHaveBeenLastCalledWith('r1', 'approved', 'pending');
   });
@@ -154,11 +182,14 @@ describe('Beheer dienstruilen: elke knop doet het juiste met de juiste ruil', ()
     expect(apiJsonMock).toHaveBeenLastCalledWith('/api/activity/swap/r2');
   });
 
-  it('een rij die openstaat op de telefoon blijft open na een verversing', async () => {
+  it('een rij die openstaat op de telefoon blijft open na een verversing, met de focus erop', async () => {
     const { rerender } = toon(TWEE('accepted'));
-    await klik(rij(/Dienst 2606/));
-    rerender(scherm([...TWEE('accepted'), ruil('r3', { shiftLine: '2707' })]));
-    expect(['2505', '2606', '2707'].map((d) => rij(new RegExp(`Dienst ${d}`)).getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false']);
+    const open = rij(/Dienst 2606/);
+    await klik(open);
+    open.focus();
+    rerender(scherm([ruil('r3', { shiftLine: '2707', shiftDate: '2026-11-19' }), ...TWEE('accepted')]));
+    expect(['2707', '2505', '2606'].map((d) => rij(new RegExp(`Dienst ${d}`)).getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true']);
+    expect([rij(/Dienst 2606/) === open, document.activeElement === open]).toEqual([true, true]);
   });
 });
 

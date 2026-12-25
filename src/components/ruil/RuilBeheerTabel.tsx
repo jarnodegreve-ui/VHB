@@ -27,9 +27,9 @@ type Props = {
   handleCancel: (swapId: string) => void;
 };
 
-/** De tabel van het beheer, vanaf 768 px breed. De telefoon krijgt dezelfde
- *  ruilen als lijst (RuilBeheerLijst). De knoppen beslissen hier niets zelf:
- *  het scherm houdt bij wat er openstaat, vraagt de bevestiging en bewaart. */
+/** De tabel van het beheer. RuilBeheer toont ze vanaf 768 px breed; de telefoon
+ *  krijgt dezelfde ruilen als lijst (RuilBeheerLijst). Hier staat geen toestand:
+ *  wat openstaat, de bevestigingen en het bewaren zitten in het scherm. */
 export function RuilBeheerTabel({
   actionableSwaps, users, isAdmin, shiftInfoFor, voorVerloop, naamVan, beslisBezig, setReviewSwap, setHistorySwap,
   bekijkEerstRust, vraagAfwijzenInRij, handleStatusUpdate, handleAdminForceApprove, handleAfhandelen, handleCancel,
