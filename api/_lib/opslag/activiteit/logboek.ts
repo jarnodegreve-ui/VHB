@@ -115,7 +115,7 @@ export const getLatestAuthEventAt = async (userId: string): Promise<string | nul
  * entity (bv. één service, één swap). Wordt gebruikt door de "Geschiedenis"-
  * modal vanuit admin-views.
  */
-/** De logactie van een aanmelding (api/_lib/accountRoutes.ts). */
+/** De logactie van een aanmelding (api/_lib/accountSessie.ts). */
 const AANGEMELD_ACTIE = "Aangemeld";
 
 export const getEntityHistory = async (

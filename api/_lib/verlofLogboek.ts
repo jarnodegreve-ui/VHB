@@ -7,8 +7,9 @@
  * Planner en admin sturen de hele lijst terug: wat gelijk bleef, geeft geen
  * regel.
  *
- * Eén aanvraag beslissen heeft haar eigen teksten, in verlofBeslissing.ts. Een
- * ziekmelding registreren ook, in ziekmelding.ts.
+ * Dezelfde teksten voor een beslissing staan ook in verlofBeslissing.ts: wijzig
+ * ze op beide plaatsen. Een ziekmelding registreren heeft eigen teksten, in
+ * ziekmelding.ts.
  */
 import { sendLeaveDecisionEmail, type LeaveDecisionAction } from "./email.js";
 import { LEAVE_TYPE_LABEL, PERIODE_DMJ, isActieveStaf } from "./helpers.js";

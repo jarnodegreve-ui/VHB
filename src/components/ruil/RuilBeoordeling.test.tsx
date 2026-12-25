@@ -90,6 +90,15 @@ describe('Dienstruil: het paneel om te beoordelen', () => {
     await isDicht();
   });
 
+  it('een link naar een ruil die nog niet in de lijst staat: ook dan gaat de status mee die de planner zag', async () => {
+    window.history.replaceState(null, '', '/dienstruil/r9');
+    apiJsonMock.mockImplementation(async (url: string) => (url === '/api/swaps/r9' ? ruil('r9') : { ruilen: [], totaal: 0 }));
+    const onDecide = toon(TWEE('accepted'));
+    await klik(within(await paneel()).getByRole('button', { name: 'Goedkeuren' }));
+    expect(onDecide.mock.calls).toEqual([['r9', 'approved', 'accepted']]);
+    await isDicht();
+  });
+
   it('ging het open langs Goedkeuren in de rij, dan staat de voet even op slot en daarna niet meer', async () => {
     toon(TWEE('accepted', { rust: [{ wie: 'collega', datum: '2026-11-21', dienst: '2606', rustVoor: 340, rustNa: null, teKort: true }] }));
     // Zonder wachten: het slot duurt maar 0,7 s.

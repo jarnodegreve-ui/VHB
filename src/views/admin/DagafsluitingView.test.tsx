@@ -63,7 +63,7 @@ const werk = async (adres: string, init: RequestInit = {}) => {
 };
 
 let meldingen: string[];
-const vangMelding = (e: Event) => { const { message, tone } = (e as CustomEvent).detail; meldingen.push(`${tone}: ${message}`); };
+const vangMelding = (e: Event) => { const { message, tone, action } = (e as CustomEvent).detail; meldingen.push(`${tone}: ${message}${action ? ` [${action.label}]` : ''}`); };
 const klachten = vi.fn();
 
 beforeEach(() => {
@@ -197,13 +197,14 @@ describe('Dagadministratie, een rij', () => {
     await open();
     await klik(cel('Premie voor Ada Voorbeeld'));
     await klik(cel('Premie voor Bas Proefman', 1));
+    await wacht(500);
+    expect([cel('Premie voor Ada Voorbeeld'), cel('Premie voor Bas Proefman', 1)].map((een) => een.getAttribute('aria-checked'))).toEqual(['true', 'false']);
     await typ('Opmerking voor Ada Voorbeeld', '  te laat vertrokken ');
     await typ('Opmerking voor Bas Proefman', '   ', 1);
     expect(verstuurd).toEqual([
       ['PUT', pad(DAG, 'rijen/r1'), { onvPremie: true }], ['PUT', pad(DAG, 'rijen/r2'), { onvPremie: false }],
       ['PUT', pad(DAG, 'rijen/r1'), { opmerking: 'te laat vertrokken' }], ['PUT', pad(DAG, 'rijen/r2'), { opmerking: null }],
     ]);
-    expect([cel('Premie voor Ada Voorbeeld'), cel('Premie voor Bas Proefman', 1)].map((een) => een.getAttribute('aria-checked'))).toEqual(['true', 'false']);
     expect([cel('Opmerking voor Ada Voorbeeld').value, cel('Opmerking voor Bas Proefman', 1).value]).toEqual(['te laat vertrokken', '']);
     expect(cel('Opmerking voor Ada Voorbeeld').getAttribute('maxlength')).toBe('200');
   });
@@ -298,12 +299,15 @@ describe('Dagadministratie, de dag', () => {
     expect(teksten(document.body)).toContain('· 0 overminuten');
   });
 
-  it('Alleen afwijkingen laat de rest weg, en een tweede tik haalt ze terug', async () => {
+  it('Alleen afwijkingen laat de rest weg tot een tweede tik, en wat iemand intypte blijft bij die rij', async () => {
     await open();
+    const minuten = () => rijen().map((_, nr) => cel('Overminuten', nr).value);
+    await typ('Overminuten', '1,5', 1);
+    expect(minuten()).toEqual(['', '1,5', '']);
     await klik(knop('Alleen afwijkingen'));
-    expect(rijen()).toHaveLength(2);
+    expect(minuten()).toEqual(['1,5', '']);
     await klik(knop('Alleen afwijkingen'));
-    expect(rijen()).toHaveLength(3);
+    expect(minuten()).toEqual(['', '1,5', '']);
   });
 
   it('afsluiten noemt eerst de tellingen, en gaat op vraag door naar de volgende dag', async () => {

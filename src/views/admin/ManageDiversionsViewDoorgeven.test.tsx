@@ -136,6 +136,8 @@ const typLijn = async (tekst: string) => { await act(async () => { fireEvent.cha
 const lijnen = () => [...vorm()!.querySelectorAll('button[aria-label^="Lijn "]')].map((k) => /^Lijn (.*) verwijderen$/.exec(k.getAttribute('aria-label')!)![1]);
 /** De tekst onder elk veld met een fout. */
 const fouten = () => Object.fromEntries((Object.keys(VELDEN) as Veld[]).map((v) => [v, document.getElementById(`omleiding-${v}-fout`)?.textContent]).filter(([, tekst]) => tekst));
+/** Wat er verder onder een veld staat: de uitleg, en de melding van een datumveld zelf. */
+const bij = (naam: Veld) => (vak(naam).getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent).filter(Boolean);
 /** Versturen zoals Enter het doet, zonder dat de browser eerst zelf naar lege velden kijkt. */
 const verstuur = async () => { await act(async () => { fireEvent.submit(vorm()!); }); await wacht(500); };
 const kiesPdf = async (naam: string) => {
@@ -217,6 +219,10 @@ describe('Beheer omleidingen, de lijst en het paneel', () => {
     cleanup();
     await teken(DRIE, { adres: '/o-brug' });
     expect([paneel(), open()]).toEqual([VAN['o-brug'], ['/o-brug', 'o-brug']]);
+    // Een andere omleiding krijgt een vers formulier, de velden van de vorige gaan weg.
+    const vorigVeld = vak('titel');
+    await kiesRij('o-weg');
+    expect([paneel(), vorigVeld.isConnected]).toEqual([VAN['o-weg'], false]);
   });
 
   it('na Annuleren blijft het paneel leeg op een breed scherm, na het kruisje niet', async () => {
@@ -266,7 +272,10 @@ describe('Beheer omleidingen, het formulier', () => {
     await typLijn(''); await toets('Backspace');
     expect(lijnen()).toEqual(['883', '884', '12', '13', '14']);
     await klik('Lijn 884 verwijderen');
-    expect(lijnen()).toEqual(['883', '12', '13', '14']);
+    const uitleg = () => vorm()!.textContent!.includes('Leeg laten betekent: geldt voor alle lijnen.');
+    expect([lijnen(), uitleg()]).toEqual([['883', '12', '13', '14'], false]);
+    for (const lijn of lijnen()) await klik(`Lijn ${lijn} verwijderen`);
+    expect([lijnen(), uitleg()]).toEqual([[], true]);
   });
 
   it('bewaart een omleiding met wat er in elk veld staat, en sluit', async () => {
@@ -296,13 +305,25 @@ describe('Beheer omleidingen, het formulier', () => {
     }
   });
 
-  it('stuurt niets weg zolang de titel of de omschrijving leeg is of de datums omgekeerd staan', async () => {
+  it('stuurt niets weg zolang de titel of de omschrijving leeg is', async () => {
     await teken(DRIE);
     await kiesRij('o-markt');
     await vul('titel', ' '); await vul('omschrijving', ' ');
     await verstuur();
     expect([fouten(), server.gevraagd]).toEqual([{ titel: 'Vul een titel in', omschrijving: 'Vul een omschrijving in' }, []]);
     expect(paneel()?.kop).toBe('Omleiding bewerken');
+  });
+
+  it('neemt geen start na het einde aan en geen einde voor de start', async () => {
+    await teken(DRIE);
+    await kiesRij('o-markt');
+    await vul('start', '21/11/2026');
+    await vul('eind', '01/11/2026');
+    expect([bij('start'), bij('eind')]).toEqual([['Uiterlijk 20/11/2026.'], ['Leeg = tot hij verwijderd wordt.', 'Vroegst 02/11/2026.']]);
+    await vul('start', '20/11/2026');
+    await vul('eind', '20/11/2026');
+    await klik('Opslaan');
+    expect(server.gevraagd).toEqual([['bewaar', { ...MARKT, startDate: '2026-11-20', endDate: '2026-11-20' }]]);
   });
 
   it('is bezig tot de server antwoordt: Annuleren gaat niet, en nog eens versturen doet niets', async () => {
@@ -455,9 +476,10 @@ describe('Beheer omleidingen, het menu en onbewaarde wijzigingen', () => {
   it('op een breed scherm blijft een bewaarde omleiding open, en daarna is er niets meer te vragen', async () => {
     breed = true;
     await teken(DRIE);
+    await kiesRij('o-brug');
     await vul('plaats', 'Kerk');
     await klik('Opslaan');
-    expect([server.gevraagd, paneel()]).toEqual([[['bewaar', { ...MARKT, location: 'Kerk' }]], { ...VAN['o-markt'], plaats: 'Kerk' }]);
+    expect([server.gevraagd, paneel(), open()]).toEqual([[['bewaar', { ...BRUG, location: 'Kerk' }]], { ...VAN['o-brug'], plaats: 'Kerk' }, ['/o-brug', 'o-brug']]);
     await kiesRij('o-weg');
     expect([titels(), paneel()]).toEqual([[], VAN['o-weg']]);
     await klik('Nieuwe omleiding');

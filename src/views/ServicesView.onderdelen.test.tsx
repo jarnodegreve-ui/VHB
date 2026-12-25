@@ -66,8 +66,10 @@ beforeEach(() => {
   window.addEventListener('vhb-toast', onthoudToast);
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Een paneel dat nog openstond, haalt zijn stap iets later uit de historiek: zonder wachten komt die terugstap in de volgende test aan.
+  for (let i = 0; i < 20; i++) await new Promise((klaar) => { setTimeout(klaar, 0); });
   window.removeEventListener('vhb-toast', onthoudToast);
   vi.unstubAllGlobals();
   vi.useRealTimers();
