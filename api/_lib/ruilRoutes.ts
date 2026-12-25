@@ -12,6 +12,7 @@
  *  - ruilLopend.ts: loopt er voor een dienst al een verzoek;
  *  - ruilBewaarChauffeur.ts: wat een chauffeur in zijn lijst mag wijzigen;
  *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
+ *  - ruilBewaarGoedkeuren.ts: kan een goedkeuring nog;
  *  - ruilBewaarRecords.ts: het record zoals het opgeslagen wordt;
  *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
  *
@@ -31,6 +32,7 @@ import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { ruilAanvraagFout } from "./ruilAanvraag.js";
 import { logStatusWissel, logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
 import { chauffeurWijzigingen } from "./ruilBewaarChauffeur.js";
+import { goedkeurControle } from "./ruilBewaarGoedkeuren.js";
 import { ruilRecordsVoorOpslag } from "./ruilBewaarRecords.js";
 import { ruilStatusFout } from "./ruilBewaarRegels.js";
 import { LOOPT_AL_FOUT, lopendeRuilen } from "./ruilLopend.js";
@@ -42,7 +44,7 @@ import { brusselsDay } from "./helpers.js";
 import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getSwapsData, getUsersData, getShiftById, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { COLLECTION_REVISION_HEADER, type VeldGrenzen, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
-import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen } from "./ruilRegels.js";
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
@@ -187,42 +189,10 @@ export function mountRuilRoutes(app: express.Express) {
         }
       }
 
-      // Exclusiviteit bij goedkeuren: de aanvrager moet de dienst op dat moment
-      // nog écht hebben (zie staleApprovalError). Over recordsToWrite (niet
-      // newData): een stale echo die niet weggeschreven wordt mag geen vals 409
-      // op een ongerelateerde nieuwe aanvraag veroorzaken.
-      // Halve doorvoer herkennen (zie beslisRuilIntern): staat de wissel al in
-      // de planning, controleer dan nog of de dienst bij beiden staat.
-      // Bij een geldige herhaling wordt alleen de status alsnog opgeslagen.
-      //
-      // "Goedgekeurd" is hier elke overgang die de wissel in de planning zet
-      // (ruilVoertDoor): goedkeuren, en het rechtstreeks afhandelen van een
-      // open ruil door een admin. Die tweede weg loopt dezelfde controles af.
-      const alDoorgevoerdIds = new Set<string>();
-      const wordtGoedgekeurd = (next: any) => ruilVoertDoor(previousById.get(String(next.id))?.status, next.status);
-      // Gebruikers, dienstoverzicht en planningscodes voor de bordcontrole:
-      // één keer vóór de lus, en alleen als er iets goed te keuren valt. Per
-      // ruil blijft dan alleen de matrixrij van zijn dag te lezen.
-      const bordVast = recordsToWrite.some(wordtGoedgekeurd) ? await laadBordVast() : undefined;
-      for (const next of recordsToWrite) {
-        const prev = previousById.get(String(next.id));
-        if (!wordtGoedgekeurd(next)) continue;
-        if (prev && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-          const dubbelFout = await dubbeleDienstInRijen(prev);
-          if (dubbelFout) return res.status(409).json({ error: dubbelFout });
-          alDoorgevoerdIds.add(String(next.id));
-          continue;
-        }
-        const stale = await staleApprovalError(next, previousSwaps);
-        if (stale) return res.status(409).json({ error: stale });
-        // Tussen indienen en goedkeuren kan iemand ziek gemeld zijn — bij het
-        // goedkeuren opnieuw toetsen, op de ópgeslagen voorwaarden.
-        const afwFout = await ruilAfwezigheidsFout(prev ?? next);
-        if (afwFout) return res.status(409).json({ error: afwFout });
-        // …en de collega kan intussen een dienst gekregen hebben.
-        const dubbelFout = await dubbeleInplanningFout(prev ?? next, { swaps: previousSwaps, vast: bordVast });
-        if (dubbelFout) return res.status(409).json({ error: dubbelFout });
-      }
+      // Kan elke goedkeuring nog? Alleen over wat echt geschreven wordt.
+      const goedkeuring = await goedkeurControle({ recordsToWrite, previousSwaps, previousById });
+      if ("fout" in goedkeuring) return res.status(goedkeuring.fout.status).json({ error: goedkeuring.fout.error });
+      const { alDoorgevoerdIds, bordVast } = goedkeuring;
 
       // State-machine: een afgehandelde ruil (geweigerd/geannuleerd/voltooid) kan
       // niet meer van status veranderen — ook niet door een planner via een

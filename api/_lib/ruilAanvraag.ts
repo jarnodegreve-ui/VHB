@@ -12,7 +12,7 @@
  * Wat alleen voor een chauffeur geldt, staat in ruilBewaarChauffeur.ts, de
  * status waarmee een nieuwe ruil begint in ruilBewaarRegels.ts, en de vorm van de
  * velden in het adres. Een beslissing over een ruil die er al is, volgt eigen
- * regels (ruilBeslissing.ts en het adres).
+ * regels (ruilBeslissing.ts en ruilBewaarGoedkeuren.ts).
  */
 import { laadBordVast } from "./codeDienst.js";
 import { dubbeleInplanningen, laadDagStanden } from "./dubbeleInplanning.js";
