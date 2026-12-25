@@ -234,6 +234,35 @@ describe('Activiteitenlogboek · open en dicht', () => {
     expect(within(eerste).getByText(kort)).toBeTruthy();
   });
 
+  it('houdt de tekst en de onderste regel bij de juiste actie als twee regels tegelijk openstaan', () => {
+    const [dienst, verlof] = toon(
+      regel('verlof', '07:41:12', {
+        actorName: 'Bo van de Proefomgeving', actorRole: 'admin', category: 'leave',
+        action: 'Proefverlof aangepast', details: 'Alleen de namiddag', entityType: 'leave', entityId: 'V-8',
+      }),
+      regel('dienst', '08:16:54', { entityType: 'service', entityId: 'D-3' }),
+    );
+    expect(within(dienst).getByText(actie)).toBeTruthy();
+    expect(within(verlof).getByText('Proefverlof aangepast')).toBeTruthy();
+    fireEvent.click(dienst);
+    fireEvent.click(verlof);
+
+    function inhoud(knop: HTMLElement) {
+      uitklap(knop, true);
+      const detail = knop.nextElementSibling as HTMLElement;
+      return within(detail).getAllByRole('paragraph').map(p => p.textContent);
+    }
+
+    expect(inhoud(dienst)).toEqual([
+      naam + ' · planner', tekst,
+      'za 11 jul, 10:16 · ' + naam + ' (planner) · service D-3',
+    ]);
+    expect(inhoud(verlof)).toEqual([
+      'Bo van de Proefomgeving · admin', 'Alleen de namiddag',
+      'za 11 jul, 09:41 · Bo van de Proefomgeving (admin) · leave V-8',
+    ]);
+  });
+
   it('sluit bij een filter ook de open regel die zichtbaar blijft', () => {
     const rijen = toon(regel('a', '09:01:00'), regel('b', '09:00:00', { category: 'leave' }));
     for (const knop of rijen) {
@@ -247,5 +276,88 @@ describe('Activiteitenlogboek · open en dicht', () => {
     fireEvent.change(keuze, { target: { value: 'all' } });
     expect(knoppen()).toHaveLength(2);
     for (const knop of knoppen()) uitklap(knop, false);
+  });
+});
+
+describe('Activiteitenlogboek · uitgeklapte details', () => {
+  function openDetail(...entries: ActivityLogEntry[]) {
+    const rijen = toon(...entries);
+    expect(rijen).toHaveLength(1);
+    const [knop] = rijen;
+    fireEvent.click(knop);
+    uitklap(knop, true);
+    return knop.nextElementSibling as HTMLElement;
+  }
+
+  function acties(lijst: HTMLElement) {
+    return within(lijst).getAllByRole('listitem').map(item => {
+      const uur = item.querySelector('time');
+      return [uur?.dateTime, uur?.textContent, item.querySelector('span')?.textContent];
+    });
+  }
+
+  it('toont op een telefoon eerst naam en rol, dan de losse tekst en onderaan de volledige recordgegevens', () => {
+    const detail = openDetail(regel('los', '07:03:24', {
+      actorName: 'Bo van de Proefomgeving', actorRole: 'chauffeur', entityType: 'service', entityId: 'R-42',
+    }));
+    const regels = detail.querySelectorAll('p');
+    expect([...regels].map(p => p.textContent)).toEqual([
+      'Bo van de Proefomgeving · chauffeur',
+      tekst,
+      'za 11 jul, 09:03 · Bo van de Proefomgeving (chauffeur) · service R-42',
+    ]);
+    klassen(regels[0], 'sm:hidden');
+    expect(regels[0].classList.contains('hidden')).toBe(false);
+    expect(uren(regels[2])).toEqual([[tijd('07:03:24'), 'za 11 jul, 09:03']]);
+    expect(within(detail).queryByRole('list')).toBeNull();
+  });
+
+  it('toont bij één actie zonder tekst "Geen details." en geen lijst of actienaam', () => {
+    const detail = openDetail(regel('leeg', '08:10:00', { details: '' }));
+    expect(within(detail).getByText('Geen details.')).toBeTruthy();
+    expect(within(detail).queryByText(actie)).toBeNull();
+    expect(within(detail).queryByRole('list')).toBeNull();
+  });
+
+  it('toont vanaf twee acties een lijst met elk eigen uur en bij een lege tekst de actienaam', () => {
+    const detail = openDetail(
+      regel('oud', '08:01:53', { details: '', actorRole: 'planner', entityType: 'shift', entityId: 'OUD' }),
+      regel('nieuw', '08:09:14', { details: 'Nieuwe halte', actorRole: 'admin', entityType: 'service', entityId: 'N-7' }),
+    );
+    const lijst = within(detail).getByRole('list');
+    expect(acties(lijst)).toEqual([
+      [tijd('08:09:14'), '10:09', 'Nieuwe halte'],
+      [tijd('08:01:53'), '10:01', actie],
+    ]);
+    expect([...detail.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+      naam + ' · admin',
+      'za 11 jul, 10:09 · ' + naam + ' (admin) · service N-7',
+    ]);
+    expect(uren(lijst.nextElementSibling as HTMLElement)).toEqual([[tijd('08:09:14'), 'za 11 jul, 10:09']]);
+  });
+
+  it('behoudt herhaalde teksten en de volgorde van de nieuwste naar de oudste actie, ook binnen één minuut', () => {
+    const detail = openDetail(
+      regel('midden', '08:04:03', { details: 'Andere halte' }),
+      regel('oud', '07:55:27'),
+      regel('nieuw', '08:04:52'),
+    );
+    expect(acties(within(detail).getByRole('list'))).toEqual([
+      [tijd('08:04:52'), '10:04', tekst],
+      [tijd('08:04:03'), '10:04', 'Andere halte'],
+      [tijd('07:55:27'), '09:55', tekst],
+    ]);
+  });
+
+  it.each([
+    ['zonder recordgegevens', {}, ''],
+    ['met alleen een soort', { entityType: 'shift' }, ' · shift'],
+    ['met een leeg nummer', { entityType: 'service', entityId: '' }, ' · service'],
+    ['met een nummer zonder soort', { entityType: null, entityId: 'LOS-9' }, ''],
+  ] as const)('laat onderaan geen los nummer of scheidingsteken staan %s', (_, record, slot) => {
+    const detail = openDetail(regel('actie', '22:05:11', { ...record, createdAt: tijd('22:05:11', '10') }));
+    const voet = detail.querySelector<HTMLParagraphElement>('p:last-child')!;
+    expect(voet.textContent).toBe('za 11 jul, 00:05 · ' + naam + ' (planner)' + slot);
+    expect(uren(voet)).toEqual([[tijd('22:05:11', '10'), 'za 11 jul, 00:05']]);
   });
 });
