@@ -1,39 +1,33 @@
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { lazyWithRetry } from '../../lib/lazyRetry';
-import { AlertTriangle, Bus, Pencil, Plus, ShieldCheck, Wrench, Zap } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Bus, Plus, ShieldCheck, Wrench, Zap } from 'lucide-react';
 import type { User } from '../../types';
 import { isStaf } from '../../types';
 import {
-  AANDRIJVINGEN, AANDRIJVING_LABEL, VOERTUIG_CATEGORIEEN, VOERTUIG_CATEGORIE_LABEL, VOERTUIG_CATEGORIE_MEERVOUD, VOERTUIG_STATUSSEN, VOERTUIG_STATUS_LABEL, VOERTUIG_TYPES, VOERTUIG_TYPE_LABEL,
+  AANDRIJVING_LABEL, VOERTUIG_CATEGORIEEN, VOERTUIG_CATEGORIE_MEERVOUD, VOERTUIG_TYPE_LABEL,
   type VoertuigCategorie,
-  VOERTUIG_VERVAL_LABEL, VOERTUIG_VERVAL_SOORTEN, WERKTYPE_LABEL, voertuigNaam, type VoertuigVervalSoort,
+  VOERTUIG_VERVAL_LABEL, VOERTUIG_VERVAL_SOORTEN, voertuigNaam, type VoertuigVervalSoort,
 } from '../../../shared/techniek';
-import { cn, notify } from '../../lib/ui';
-import { bulkUitvoeren, meldBulkResultaat } from '../../lib/bulk';
+import { cn } from '../../lib/ui';
 import { useZelfLadend } from '../../lib/zelfLadend';
 import { useRecordLink } from '../../app/useRecordLink';
 import { RecordOnbekend } from '../../components/RecordOnbekend';
-import { formatDateHuman, formatRelatief } from '../../lib/format';
 import {
-  bewaarVoertuig, dagenTot, laadDefecten, laadVoertuigVervaldata, laadVoertuigWerken, laadVoertuigen, maakVoertuig, TechniekFout,
-  urenMetEenheid, verwijderVoertuig, zetVoertuigVervaldatum, type Defect, type Vehicle, type VehicleBody, type VehicleExpiry, type Werkprestatie,
+  dagenTot, laadDefecten, laadVoertuigVervaldata, laadVoertuigen, zetVoertuigVervaldatum, type Defect, type Vehicle, type VehicleExpiry,
 } from '../../lib/techniek';
-import { ConfirmationModal, EmptyState, Foutkaart, PageHeader, PageShell, VersheidRegel, ViewLoader } from '../../components/ui';
-import { Modal, SluitKnop } from '../../components/Modal';
-import { Formulier } from '../../components/Formulier';
-import { useVeldfouten, useVuil } from '../../lib/formulier';
-import { meldSchrijffout } from '../../lib/fouten';
+import { EmptyState, Foutkaart, PageHeader, PageShell, VersheidRegel } from '../../components/ui';
 import { OpsStat } from '../../components/ops';
 import { SkeletonRow } from '../../components/Skeleton';
-import { Card, CardHeader } from '../../components/Card';
-import { DateInput, Field, Input, Select } from '../../components/Field';
+import { Card } from '../../components/Card';
 import { Badge, Button, FilterChip, StatusBadge } from '../../components/primitives';
 import { Tabel, TableShell, Td, Th } from '../../components/TabelBasis';
 import { VervalPil } from '../../components/VervalPil';
 import { VOERTUIG_STATUS } from '../../../shared/status';
 import { CelKnop, SortTh, StickyThead, TableToolbar, rijKlik, useSort, useTabelVoorkeur } from '../../components/Table';
+import { BewerkModal } from '../../components/voertuigen/BewerkModal';
+import { DetailModal } from '../../components/voertuigen/DetailModal';
 
-const LazyDefectMeldenModal = lazyWithRetry(() => import('../../components/DefectMeldenModal').then((m) => ({ default: m.DefectMeldenModal })));
+// De test van het verwijderen haalt het venster hier op.
+export { BewerkModal };
 
 type Filter = 'actief' | 'reserve' | 'uit_dienst' | 'alles' | 'verloopt';
 type CategorieFilter = 'alle' | VoertuigCategorie;
@@ -44,8 +38,6 @@ const KOLOMMEN = [
   ...VOERTUIG_VERVAL_SOORTEN.map((s) => ({ key: s, label: VOERTUIG_VERVAL_LABEL[s] })),
   { key: 'defecten', label: 'Open defecten' },
 ];
-
-const LEEG_FORM: VehicleBody = { busnr: '', kortNr: null, nummerplaat: '', chassisnr: '', merk: '', type: 'lijnbus', categorie: 'bus', aandrijving: 'elektrisch', status: 'actief', inDienst: '', uitDienst: '', zitplaatsen: null, opmerking: '' };
 
 /** Vaste eerste kolom (de bus), zelfde recept als Dagadministratie en RapportTabel. */
 const VASTE_KOLOM = 'sticky left-0 z-sticky bg-paper';
@@ -290,237 +282,5 @@ export function VoertuigenView({ currentUser }: { currentUser: User }) {
         />
       )}
     </PageShell>
-  );
-}
-
-function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten, onClose, onBewerk, onVervaldatum, onDefectGemeld }: {
-  voertuig: Vehicle;
-  staf: boolean;
-  currentUser: User;
-  vervaldata: Partial<Record<VoertuigVervalSoort, VehicleExpiry>>;
-  defecten: Defect[];
-  onClose: () => void;
-  onBewerk: () => void;
-  onVervaldatum: (soort: VoertuigVervalSoort, validUntil: string, opmerking: string) => Promise<void>;
-  onDefectGemeld: (d: Defect) => void;
-}) {
-  const [draft, setDraft] = useState<Record<string, { datum: string; opmerking: string }>>(() => Object.fromEntries(VOERTUIG_VERVAL_SOORTEN.map((s) => [s, { datum: vervaldata[s]?.validUntil ?? '', opmerking: vervaldata[s]?.opmerking ?? '' }])));
-  const [bezig, setBezig] = useState(false);
-  const [prestaties, setPrestaties] = useState<Werkprestatie[] | null>(null);
-  const [melden, setMelden] = useState(false);
-  // Alle werken aan deze bus, niet alleen die van de kijker: /api/werkprestaties
-  // beperkt een technieker tot zijn eigen rijen en toonde hem dus een halve fiche.
-  useEffect(() => { void laadVoertuigWerken(voertuig.id, { limit: 8 }).then(setPrestaties).catch(() => setPrestaties([])); }, [voertuig.id]);
-
-  const vervalFouten = useVeldfouten();
-  // Alleen de gewijzigde soorten; vergeleken met wat de server nu heeft, zodat
-  // een soort die bewaard is meteen weer "schoon" is en een mislukte blijft staan.
-  const gewijzigd = VOERTUIG_VERVAL_SOORTEN.filter((s) => {
-    const d = draft[s]; const oud = vervaldata[s];
-    return (d.datum || '') !== (oud?.validUntil ?? '') || (d.opmerking || '') !== (oud?.opmerking ?? '');
-  });
-  const vuil = gewijzigd.length > 0;
-
-  const opslaan = async () => {
-    if (bezig) return;
-    vervalFouten.wis();
-    setBezig(true);
-    // Fouten per soort (src/lib/bulk.ts); een veldfout van de server staat bij
-    // die soort en komt niet nog eens in de toast.
-    const veldfouten: Record<string, string> = {};
-    const errs = new Map<VoertuigVervalSoort, unknown>();
-    const resultaat = await bulkUitvoeren(gewijzigd, async (s) => {
-      try {
-        await onVervaldatum(s, draft[s].datum, draft[s].opmerking);
-      } catch (err) {
-        if (err instanceof TechniekFout && err.veldfouten) veldfouten[s] = Object.values(err.veldfouten)[0] ?? err.message;
-        errs.set(s, err);
-        throw err;
-      }
-    });
-    setBezig(false);
-    if (Object.keys(veldfouten).length > 0) vervalFouten.zet(veldfouten);
-    const overig = resultaat.mislukt.filter((f) => !(f.item in veldfouten));
-    if (resultaat.gelukt.length === 0 && overig.length > 0) {
-      // Niets bewaard: één fout met vervolgstap. Opnieuw is veilig (PUT per soort).
-      meldSchrijffout('Vervaldata opslaan', errs.get(overig[0].item), () => void opslaan());
-      return;
-    }
-    meldBulkResultaat(notify, { gelukt: resultaat.gelukt, mislukt: overig, totaal: resultaat.gelukt.length + overig.length }, {
-      item: ['vervaldatum', 'vervaldata'],
-      gedaan: 'opgeslagen',
-      allesGelukt: Object.keys(veldfouten).length === 0 ? 'Vervaldata opgeslagen.' : undefined,
-      rest: (f) => `, niet gelukt: ${f.map((x) => VOERTUIG_VERVAL_LABEL[x.item]).join(', ')}`,
-    });
-  };
-  const veld = (label: string, waarde: string | number | null | undefined) => (
-    <div className="min-w-0"><dt className="text-micro">{label}</dt><dd className="truncate text-sm font-medium text-slate-800">{waarde ?? '—'}</dd></div>
-  );
-
-  return (
-    <Modal open onClose={onClose} vuil={vuil} maxWidth="2xl" ariaLabel={`Voertuig ${voertuigNaam(voertuig)}`}>
-      <div className="space-y-5 p-6">
-        <CardHeader
-          size="lg"
-          title={voertuigNaam(voertuig)}
-          description={`${voertuig.busnr}${voertuig.merk ? ` · ${voertuig.merk}` : ''} · ${VOERTUIG_CATEGORIE_LABEL[voertuig.categorie ?? 'bus']}, ${VOERTUIG_TYPE_LABEL[voertuig.type].toLowerCase()}${voertuig.aandrijving ? `, ${AANDRIJVING_LABEL[voertuig.aandrijving].toLowerCase()}` : ''}`}
-          aside={(
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" icon={<Wrench size={14} />} onClick={() => setMelden(true)}>Defect melden</Button>
-              {staf && <Button variant="secondary" size="sm" icon={<Pencil size={14} />} onClick={onBewerk}>Fiche bewerken</Button>}
-            </div>
-          )}
-        />
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-          {veld('Nummerplaat', voertuig.nummerplaat)}
-          {veld('Chassisnummer', voertuig.chassisnr)}
-          {veld('Status', VOERTUIG_STATUS_LABEL[voertuig.status])}
-          {veld('Zitplaatsen', voertuig.zitplaatsen)}
-          {veld('In dienst sinds', voertuig.inDienst ? formatDateHuman(voertuig.inDienst) : null)}
-          {veld('Uit dienst', voertuig.uitDienst ? formatDateHuman(voertuig.uitDienst) : null)}
-          {voertuig.opmerking && <div className="col-span-2 min-w-0"><dt className="text-micro">Opmerking</dt><dd className="text-sm text-slate-700">{voertuig.opmerking}</dd></div>}
-        </dl>
-
-        <Formulier onVerstuur={opslaan} noValidate className="space-y-3">
-          <CardHeader title="Vervaldata" description="Leeg laten = niet bewaken." />
-          <div className="grid gap-3 sm:grid-cols-3">
-            {VOERTUIG_VERVAL_SOORTEN.map((s) => (
-              <div key={s} className="space-y-2 rounded-2xl bg-surface-muted p-3">
-                <Field label={VOERTUIG_VERVAL_LABEL[s]} error={vervalFouten.fouten[s]}>
-                  <DateInput value={draft[s].datum} onChange={(v) => { setDraft((d) => ({ ...d, [s]: { ...d[s], datum: v } })); vervalFouten.wisVeld(s); }} />
-                </Field>
-                <Input aria-label={`Opmerking ${VOERTUIG_VERVAL_LABEL[s]}`} value={draft[s].opmerking} maxLength={120} placeholder="Opmerking (bv. 2 stuks)" onChange={(e) => { setDraft((d) => ({ ...d, [s]: { ...d[s], opmerking: e.target.value } })); vervalFouten.wisVeld(s); }} />
-              </div>
-            ))}
-          </div>
-          <div className="flex justify-end"><Button type="submit" variant="primary" size="sm" bezig={bezig}>Vervaldata opslaan</Button></div>
-        </Formulier>
-
-        <section className="space-y-2">
-          <CardHeader title="Open defecten" aside={<span className="text-xs font-medium text-slate-500">{defecten.length}</span>} />
-          {defecten.length === 0 ? (
-            <EmptyState compact variant="klaar" title="Niets open" message="Geen openstaande meldingen voor deze bus." />
-          ) : (
-            <ul className="divide-y divide-hairline-subtle rounded-2xl border border-hairline">
-              {defecten.map((d) => (
-                <li key={d.id} className="px-3.5 py-2.5">
-                  <p className="text-sm text-slate-800"><span className="font-semibold">{WERKTYPE_LABEL[d.werktype]}</span> · {d.omschrijving}</p>
-                  <p className="text-xs text-slate-500">{d.gemeldDoorNaam ?? 'onbekend'} · {formatRelatief(d.gemeldOp)}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="space-y-2">
-          <CardHeader title="Laatste werkprestaties" />
-          {prestaties === null ? <SkeletonRow className="px-2 py-2" /> : prestaties.length === 0 ? (
-            <EmptyState compact title="Nog geen werkprestaties" message="Wat de garage aan deze bus doet, verschijnt hier." />
-          ) : (
-            <ul className="divide-y divide-hairline-subtle rounded-2xl border border-hairline">
-              {prestaties.map((w) => (
-                <li key={w.id} className="flex items-start gap-3 px-3.5 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm text-slate-800"><span className="font-semibold">{w.werkcode}</span> · {w.omschrijving}</p>
-                    <p className="text-xs text-slate-500">{formatDateHuman(w.datum)}{w.mecanicienNaam ? ` · ${w.mecanicienNaam}` : ''}</p>
-                  </div>
-                  <span className="shrink-0 text-sm font-semibold text-slate-700">{urenMetEenheid(w.werkuren)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <div className="flex justify-end"><SluitKnop onClose={onClose} variant="ghost">Sluiten</SluitKnop></div>
-      </div>
-      {melden && (
-        <Suspense fallback={<ViewLoader />}>
-          <LazyDefectMeldenModal open onClose={() => setMelden(false)} currentUser={currentUser} vasteBusId={voertuig.id} onGemeld={onDefectGemeld} />
-        </Suspense>
-      )}
-    </Modal>
-  );
-}
-
-export function BewerkModal({ voertuig, onClose, onKlaar, onVerwijderd }: { voertuig: Vehicle | null; onClose: () => void; onKlaar: (v: Vehicle) => void; onVerwijderd: (id: string) => void }) {
-  const [form, setForm] = useState<VehicleBody>(() => voertuig ? { busnr: voertuig.busnr, kortNr: voertuig.kortNr ?? null, nummerplaat: voertuig.nummerplaat ?? '', chassisnr: voertuig.chassisnr ?? '', merk: voertuig.merk ?? '', type: voertuig.type, categorie: voertuig.categorie ?? 'bus', aandrijving: voertuig.aandrijving ?? null, status: voertuig.status, inDienst: voertuig.inDienst ?? '', uitDienst: voertuig.uitDienst ?? '', zitplaatsen: voertuig.zitplaatsen ?? null, opmerking: voertuig.opmerking ?? '' } : LEEG_FORM);
-  const fouten = useVeldfouten();
-  const [bezig, setBezig] = useState(false);
-  const { vuil } = useVuil(form);
-  const zet = <K extends keyof VehicleBody>(k: K, v: VehicleBody[K]) => { setForm((f) => ({ ...f, [k]: v })); fouten.wisVeld(k); };
-  const getal = (s: string): number | null => (s.trim() === '' ? null : Number(s));
-
-  const opslaan = async () => {
-    if (bezig) return;
-    fouten.wis();
-    setBezig(true);
-    try {
-      const v = voertuig ? await bewaarVoertuig(voertuig.id, form) : await maakVoertuig(form);
-      notify(voertuig ? 'Voertuig bijgewerkt.' : 'Voertuig toegevoegd.', 'success');
-      onKlaar(v);
-    } catch (err) {
-      // Veldfouten bij het veld; de rest één toast met vervolgstap. Opnieuw
-      // alleen bij bijwerken (PUT op id), nooit bij toevoegen.
-      if (err instanceof TechniekFout && err.veldfouten) fouten.zet(err.veldfouten);
-      else meldSchrijffout('Opslaan', err, voertuig ? () => void opslaan() : undefined);
-    } finally { setBezig(false); }
-  };
-  const [bevestigVerwijderen, setBevestigVerwijderen] = useState(false);
-  // Pas na de bevestiging, server-confirmed: de dialoog toont `bezig` tot de
-  // server antwoordt. Geen optimistische verwijdering en geen ongedaan maken:
-  // de API kent geen zachte verwijdering (DELETE wist de rij, vervaldata gaan
-  // mee via on delete cascade). Opnieuw is veilig: DELETE op een id.
-  const verwijderen = async () => {
-    if (!voertuig) return;
-    setBezig(true);
-    try {
-      await verwijderVoertuig(voertuig.id);
-      notify('Voertuig verwijderd.', 'success');
-      onVerwijderd(voertuig.id);
-    } catch (err) {
-      meldSchrijffout('Verwijderen', err, () => void verwijderen());
-    } finally { setBezig(false); }
-  };
-
-  return (
-    <Modal open onClose={onClose} maxWidth="lg" ariaLabel={voertuig ? `Fiche van ${voertuigNaam(voertuig)} bewerken` : 'Voertuig toevoegen'} boven vuil={vuil}>
-      <Formulier onVerstuur={opslaan} noValidate className="p-6">
-        <CardHeader title={voertuig ? `${voertuigNaam(voertuig)}: fiche` : 'Nieuw voertuig'} />
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Field label="Busnummer" required hint="Zoals op de bus, bv. 613 026" error={fouten.fouten.busnr}><Input value={form.busnr} onChange={(e) => zet('busnr', e.target.value)} /></Field>
-          <Field label="Kort nummer" hint="Zoals chauffeurs het zeggen, bv. 26" error={fouten.fouten.kortNr}><Input inputMode="numeric" value={form.kortNr ?? ''} onChange={(e) => zet('kortNr', getal(e.target.value))} /></Field>
-          <Field label="Nummerplaat" error={fouten.fouten.nummerplaat}><Input value={form.nummerplaat ?? ''} onChange={(e) => zet('nummerplaat', e.target.value)} /></Field>
-          <Field label="Chassisnummer" error={fouten.fouten.chassisnr}><Input value={form.chassisnr ?? ''} onChange={(e) => zet('chassisnr', e.target.value)} /></Field>
-          <Field label="Merk en model" error={fouten.fouten.merk}><Input value={form.merk ?? ''} onChange={(e) => zet('merk', e.target.value)} /></Field>
-          <Field label="Zitplaatsen" error={fouten.fouten.zitplaatsen}><Input inputMode="numeric" value={form.zitplaatsen ?? ''} onChange={(e) => zet('zitplaatsen', getal(e.target.value))} /></Field>
-          <Field label="Categorie" error={fouten.fouten.categorie}><Select value={form.categorie} onChange={(e) => zet('categorie', e.target.value as VehicleBody['categorie'])}>{VOERTUIG_CATEGORIEEN.map((c) => <option key={c} value={c}>{VOERTUIG_CATEGORIE_LABEL[c]}</option>)}</Select></Field>
-          <Field label="Type" error={fouten.fouten.type}><Select value={form.type} onChange={(e) => zet('type', e.target.value as VehicleBody['type'])}>{VOERTUIG_TYPES.map((t) => <option key={t} value={t}>{VOERTUIG_TYPE_LABEL[t]}</option>)}</Select></Field>
-          <Field label="Aandrijving" error={fouten.fouten.aandrijving}><Select value={form.aandrijving ?? ''} onChange={(e) => zet('aandrijving', (e.target.value || null) as VehicleBody['aandrijving'])}><option value="">Onbekend</option>{AANDRIJVINGEN.map((a) => <option key={a} value={a}>{AANDRIJVING_LABEL[a]}</option>)}</Select></Field>
-          <Field label="Status" error={fouten.fouten.status}><Select value={form.status} onChange={(e) => zet('status', e.target.value as VehicleBody['status'])}>{VOERTUIG_STATUSSEN.map((s) => <option key={s} value={s}>{VOERTUIG_STATUS_LABEL[s]}</option>)}</Select></Field>
-          <Field label="In dienst sinds" error={fouten.fouten.inDienst}><DateInput value={form.inDienst ?? ''} onChange={(v) => zet('inDienst', v)} /></Field>
-          <Field label="Uit dienst op" error={fouten.fouten.uitDienst}><DateInput value={form.uitDienst ?? ''} onChange={(v) => zet('uitDienst', v)} /></Field>
-          <Field label="Opmerking" className="sm:col-span-2" error={fouten.fouten.opmerking}><Input value={form.opmerking ?? ''} maxLength={300} onChange={(e) => zet('opmerking', e.target.value)} /></Field>
-        </div>
-        {voertuig && (
-          <Card tone="muted" padding="sm" className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-600">
-            <span className="inline-flex items-center gap-1.5"><AlertTriangle size={14} /> Verwijderen kan alleen zonder meldingen of prestaties; anders zet je de status op “Uit dienst”.</span>
-            <Button variant="danger" size="sm" onClick={() => setBevestigVerwijderen(true)} disabled={bezig}>Verwijderen</Button>
-          </Card>
-        )}
-        <div className="mt-5 flex gap-3">
-          <SluitKnop onClose={onClose} variant="ghost" className="flex-1" disabled={bezig}>Annuleren</SluitKnop>
-          <Button type="submit" variant="primary" className="flex-1" bezig={bezig}>Opslaan</Button>
-        </div>
-      </Formulier>
-      {voertuig && (
-        <ConfirmationModal
-          open={bevestigVerwijderen}
-          onClose={() => setBevestigVerwijderen(false)}
-          onConfirm={verwijderen}
-          title="Voertuig verwijderen?"
-          message={`Bus ${voertuig.busnr} verdwijnt uit het voertuigregister, samen met zijn vervaldata. Dit kan niet ongedaan worden gemaakt.`}
-          confirmText="Verwijderen"
-        />
-      )}
-    </Modal>
   );
 }

@@ -14,6 +14,7 @@ const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 vi.mock('../../lib/api', () => ({
   apiFetch: apiFetchMock,
   apiJson: async (url: string, init?: RequestInit) => (await apiFetchMock(url, init)).json(),
+  apiLijst: async (url: string, init?: RequestInit) => { const response = await apiFetchMock(url, init); return { response, data: await response.json() }; },
 }));
 
 import { ZiekteView } from './ZiekteView';
@@ -51,6 +52,7 @@ const onthoudToast = (e: Event) => { const { detail } = e as CustomEvent<(typeof
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T10:00:00Z') });
+  window.history.replaceState(null, '', '/beheer/ziekte');
   stappen = []; toasts = []; reeksen = [];
   wisselAntwoord = () => Response.json({ success: true });
   apiFetchMock.mockReset();
@@ -187,6 +189,25 @@ describe('Ziekte: de einddatum bijstellen', () => {
     expect(detail()).toBeDefined();
   });
 
+  it('begint bij elke melding met haar eigen einddatum', async () => {
+    await toon({ leaveRequests: [ANNA, { ...BERT, endDate: DINSDAG }] });
+    const einde = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^Ziek tot en met/ }).value;
+    await open('Anna Voorbeeld');
+    expect(einde()).toBe('23/12/2026');
+    await sluit();
+    await detailDicht();
+    await open('Bert Voorbeeld');
+    expect(einde()).toBe('22/12/2026');
+  });
+
+  it('opent langs een link alleen een ziekmelding, nooit gewoon verlof', async () => {
+    const verlof = melding('v1', 'c1', { type: 'betaald_verlof' });
+    window.history.replaceState(null, '', '/beheer/ziekte/v1');
+    await toon({ leaveRequests: [ANNA, BERT, verlof] });
+    expect(screen.getByText('Deze ziekmelding is niet beschikbaar')).toBeTruthy();
+    expect(detail()).toBeUndefined();
+  });
+
   it('toont de blokken in een vaste volgorde, met verwijderen onderaan', async () => {
     await toon();
     await open('Anna Voorbeeld');
@@ -221,6 +242,21 @@ describe('Ziekte: diensten overzetten vanuit het detail', () => {
     await open('Anna Voorbeeld');
     await vi.waitFor(() => expect(keuze('2101').disabled).toBe(false), { timeout: 3000 });
     expect([keuze('2101').value, keuze('2607').value]).toEqual(['c3', '']);
+  });
+
+  it('stelt pas kandidaten voor als de keuzelijsten hun namen hebben', async () => {
+    const wacht = poort<void>();
+    const gewoon = apiFetchMock.getMockImplementation()!;
+    apiFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/month-planning')) await wacht.klaar;
+      return gewoon(url, init);
+    });
+    await toon();
+    await open('Anna Voorbeeld');
+    expect([knop('Stel kandidaten voor').disabled, keuze('2101').disabled, keuze('2101').textContent]).toEqual([true, true, 'Kandidaten laden…']);
+    await wacht.los();
+    await vi.waitFor(() => expect(knop('Stel kandidaten voor').disabled).toBe(false), { timeout: 3000 });
+    expect(keuze('2101').disabled).toBe(false);
   });
 
   it('telt in de bevestiging alleen wat gekozen is, en zet dan alles na elkaar over', async () => {
