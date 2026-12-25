@@ -40,8 +40,10 @@ let stappen: string[];
 let versies: Dienstregeling[];
 /** Het antwoord op een schrijfactie op een versie; een test kan het laten weigeren. */
 let versieAntwoord: () => Response;
+/** Wat de lijst van versies ophoudt; standaard niets. */
+let bijLezen: Promise<unknown>;
 const onthoudToast = (e: Event) => { const { detail } = e as CustomEvent<{ message: string; tone: string }>; stappen.push(`${detail.tone}: ${detail.message}`); };
-const PER_VERSIE: Record<string, Service[]> = { v0: [dienst('z1', '1900', '06:00', '14:00')], v1: [D1, D2, D3], v2: [{ ...D1, id: 'n1', startTime: '04:40' }, dienst('n2', '4100', '07:00', '15:00')] };
+const PER_VERSIE: Record<string, Service[]> = { v0: [dienst('z1', '1900', '06:00', '14:00')], v1: [D1, D2, D3], v2: [{ ...D1, id: 'n1', startTime: '04:40' }, dienst('n2', '4100', '07:00', '15:00', { varianten: [{ dagtypes: ['23'], startTime: '07:30', endTime: '15:00' }] })] };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T10:00:00Z') });
@@ -49,6 +51,7 @@ beforeEach(() => {
   stappen = [];
   versies = [ZOMER, HUIDIG, JANUARI];
   versieAntwoord = () => Response.json({ success: true });
+  bijLezen = Promise.resolve();
   laadstaat.nu = { geslaagd: true, mislukt: false, fout: null, foutZonderData: false, bezig: false, opnieuw: vi.fn() };
   downloadBlobMock.mockReset();
   apiFetchMock.mockReset();
@@ -57,6 +60,7 @@ beforeEach(() => {
     if (url.startsWith('/api/activity/')) return Response.json([]);
     if (url.startsWith('/api/services?versie=')) { const id = url.split('=')[1]; return Response.json(PER_VERSIE[id], { headers: { 'x-collection-revision': `rev-${id}` } }); }
     if (init?.method) return versieAntwoord();
+    await bijLezen;
     return Response.json({ vandaag: '2026-12-21', versies });
   });
   window.addEventListener('vhb-toast', onthoudToast);
@@ -91,6 +95,7 @@ const dicht = (naam: string) => vi.waitFor(() => expect(venster(naam)).toBeNull(
 const open = (nummer: string) => klik(`Dienst ${nummer} openen`);
 const veld = (id: string) => document.getElementById(id) as HTMLInputElement;
 const typ = (id: string, waarde: string) => fireEvent.change(veld(id), { target: { value: waarde } });
+const NIET_BESCHIKBAAR = 'Deze dienst is niet beschikbaar';
 const VELDEN = ['nummer', 'start1', 'eind1', 'loop1', 'start2', 'eind2', 'loop2', 'start3', 'eind3', 'loop3'].map((n) => `dienst-${n}`);
 const inhoud = () => VELDEN.map((id) => veld(id).value);
 /** Een belofte die de test zelf laat aflopen. */
@@ -99,13 +104,16 @@ const poort = <T,>() => { let los!: (v: T) => void; const klaar = new Promise<T>
 describe('Dienstoverzicht: één dienst', () => {
   it('zet elk gegeven in zijn eigen veld, bewaart de hele lijst en sluit pas na het antwoord', async () => {
     const wacht = poort<boolean>();
-    const { bewaard } = await toon({ onSave: vi.fn(() => wacht.klaar) });
+    const onSave = vi.fn(() => wacht.klaar);
+    const { bewaard } = await toon({ onSave });
     await open('2101');
     expect(window.location.pathname).toBe('/beheer/dienstoverzicht/d1');
     expect(inhoud()).toEqual(['2101', '04:36', '07:52', '12', '09:00', '13:10', '14', '15:05', '18:20', '16']);
     VELDEN.forEach((id, i) => typ(id, ['2102', '0636', '8:52', '22', '1000', '14:10', '24', '1605', '2420', '26'][i]));
     await klik('Dienst bijwerken');
     expect([knop('Dienst bijwerken').disabled, knop('Annuleren').disabled, venster('Dienst 2101') !== null]).toEqual([true, true, true]);
+    await act(async () => { fireEvent.submit(document.getElementById('dienst-formulier')!); });
+    expect(onSave).toHaveBeenCalledTimes(1);
     await wacht.los(true);
     await dicht('Dienst 2101');
     expect(window.location.pathname).toBe('/beheer/dienstoverzicht');
@@ -190,8 +198,10 @@ describe('Dienstoverzicht: één dienst', () => {
     cleanup();
     window.history.replaceState(null, '', '/beheer/dienstoverzicht/weg');
     await toon();
-    expect(screen.getByText('Deze dienst is niet beschikbaar')).toBeTruthy();
+    expect(screen.getByText(NIET_BESCHIKBAAR)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+    await klik('Nieuwe dienst');
+    expect([window.location.pathname, screen.queryByText(NIET_BESCHIKBAAR)]).toEqual(['/beheer/dienstoverzicht', null]);
   });
 });
 
@@ -269,6 +279,16 @@ describe('Dienstoverzicht: de Excel-import', () => {
     await dicht('Diensten importeren');
   });
 
+  it('noemt elke dienst waarvan de afwijkingen verouderen of verdwijnen', async () => {
+    const afwijkend = ['1001', '1002', '1003', '1004', '1005'].map((nr) => dienst(`a${nr}`, nr, '06:00', '14:00', { varianten: [{ dagtypes: ['26'], startTime: '07:00', endTime: '15:00' }] }));
+    await toon({ services: afwijkend });
+    await kiesBestand([{ Dienst: '1001', Start: '06:10', Eind: '14:00' }, { Dienst: '1002', Start: '06:20', Eind: '14:00' }]);
+    const v = await vraag();
+    expect(v.textContent).toContain('2 diensten behouden hun afwijkingen per dagtype.');
+    expect(v.textContent).toContain('Kijk de afwijkingen van diensten 1001 en 1002 daarna na');
+    expect(v.textContent).toContain('Let op: diensten 1003, 1004 en 1005 hebben afwijkingen per dagtype maar staan niet in het bestand en verdwijnen.');
+  });
+
   it('bewaart niets na annuleren en laat meteen een volgend bestand toe', async () => {
     const { onSave } = await toon();
     await kiesBestand(RIJEN);
@@ -300,7 +320,10 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     await open('2101');
     await kiesVersie('Januari');
     await dicht('Dienst 2101');
+    expect([window.location.pathname, screen.queryByText(NIET_BESCHIKBAAR)]).toEqual(['/beheer/dienstoverzicht', null]);
     expect(stappen).toEqual(['GET /api/services?versie=v2']);
+    // Vandaag is 7108 de langste, maar die rijdt in januari niet.
+    expect(screen.getByText('Langste dienst').nextElementSibling!.textContent).toContain('2101');
     await open('4100');
     expect(venster('Dienst 4100')!.textContent).toContain('Versie Januari: tijden en loopnummers per deel.');
     typ('dienst-loop1', '40');
@@ -333,11 +356,15 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     const v = venster('Versie Januari verwijderen')!;
     expect(v.textContent).toContain('De versie en haar 2 diensten verdwijnen; de dagen vanaf 01/01/2027 vallen terug op de vorige versie');
     versieAntwoord = () => { versies = [ZOMER, HUIDIG]; return Response.json({ success: true, planning: { status: 'ongewijzigd' } }); };
+    const lijst = poort<void>(); bijLezen = lijst.klaar;
     stappen = [];
     await klik('Verwijderen', within(v));
     await dicht('Versie Januari verwijderen');
-    expect(stappen).toEqual(['DELETE /api/dienstregelingen/v2', 'GET /api/dienstregelingen', 'success: Versie Januari verwijderd. Dienstoverzicht opgeslagen. De planning hoefde niet te wijzigen.']);
+    expect(stappen).toEqual(['DELETE /api/dienstregelingen/v2', 'GET /api/dienstregelingen']);
     expect(screen.getByRole('button', { name: 'Vanaf 14/11/2026' }).getAttribute('aria-pressed')).toBe('true');
+    await lijst.los();
+    expect(stappen.slice(2)).toEqual(['success: Versie Januari verwijderd. Dienstoverzicht opgeslagen. De planning hoefde niet te wijzigen.']);
+    expect(screen.queryByRole('button', { name: 'Januari' })).toBeNull();
   });
 
   it('meldt het als de server een versie niet wil verwijderen, en blijft op die versie', async () => {
@@ -392,6 +419,8 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     expect(tekst).toContain('04:36');
     expect(tekst).toContain('04:40');
     expect(tekst).toContain('4100');
+    await klik('Sluiten', within(screen.getByRole('dialog')));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 4000 });
   });
 
   it('noemt de versie in de import en in de naam van het CSV-bestand', async () => {
@@ -408,7 +437,9 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     await act(async () => { fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [bestand] } }); });
     const v = await vi.waitFor(() => { const w = venster('Diensten importeren'); expect(w).not.toBeNull(); return w!; }, { timeout: 4000 });
     expect(v.textContent).toContain('De lijst van versie Januari wordt vervangen door deze import.');
+    expect(v.textContent).toContain('Eén dienst behoudt zijn afwijkingen per dagtype.');
     await klik('Importeren', within(v));
+    expect(bewaard()[0].map((s) => [s.serviceNumber, s.startTime, s.varianten])).toEqual([['4100', '07:10', PER_VERSIE.v2[1].varianten]]);
     expect(bewaard()[1]).toEqual({ bulkReplace: true, versie: { id: 'v2', revisie: 'rev-v2' } });
   });
 });
