@@ -5,8 +5,8 @@ import type { LeaveRequest, User } from '../../types';
 
 /**
  * Wat er in de rij te zien is en wat een tik doet, staat in src/views/LeaveManagementViewWachtend.test.tsx, door het
- * echte scherm heen. Hier staat alleen wat dat scherm aan de rij doorgeeft: niet meer dan ze toont, dus geen opmerking,
- * reden of beoordelaar, en ook niet minder.
+ * echte scherm heen. Hier staat alleen wat dat scherm aan de rij doorgeeft: niet meer dan ze toont, dus geen opmerking
+ * en geen reden, en ook niet minder.
  */
 const { gekregen, verzoek } = vi.hoisted(() => ({ gekregen: [] as Array<ComponentProps<typeof WachtendeAanvraagRij>>, verzoek: vi.fn(async () => ({})) }));
 vi.mock('./WachtendeAanvraagRij', async (echt) => {
@@ -45,11 +45,15 @@ it('het scherm geeft de rij alleen wat ze toont, voor en na een beslissing', asy
     );
   }
   render(<Scherm />);
+  /** Wat het scherm het laatst doorgaf, en wat er dan staat. */
+  const nu = () => ({ props: gekregen.at(-1)!, html: document.querySelector('[data-vasthoud-vak]')!.innerHTML });
+  const gewoon = nu();
   await tik(screen.getByRole('checkbox', { name: 'Selecteer Anna Voorbeeld' }));
   await tik(screen.getByRole('button', { name: 'Goedkeuren (1)' }));
   await tik(within(screen.getByRole('dialog', { name: 'Aanvragen goedkeuren' })).getByRole('button', { name: 'Goedkeuren' }));
+  const beslist = nu();
 
-  expect(new Set(gekregen.map((props) => props.vast))).toEqual(new Set([false, true]));
+  expect([gewoon, beslist].map(({ props }) => props.vast)).toEqual([false, true]);
   for (const props of gekregen) {
     expect(Object.keys(props).sort()).toEqual(['aanvrager', 'diensten', 'gekozen', 'onKies', 'onOpen', 'soort', 'status', 'tot', 'van', 'vast']);
     // Ook geen hele aanvraag, gebruiker of lijst: elke waarde is een tekst, een getal, ja of nee, of een van de twee acties.
@@ -57,11 +61,12 @@ it('het scherm geeft de rij alleen wat ze toont, voor en na een beslissing', asy
     expect(JSON.stringify(props)).not.toContain('GEHEIM');
   }
 
-  // Meer heeft ze ook niet nodig: los van het scherm tekent ze met die gegevens hetzelfde, zonder zelf iets op te vragen.
-  const inHetScherm = document.querySelector('[data-vasthoud-vak]')!.innerHTML;
-  cleanup();
-  verzoek.mockClear();
-  const los = render(<WachtendeAanvraagRij {...gekregen.at(-1)!} />);
-  expect(los.container.innerHTML).toBe(inHetScherm);
-  expect(verzoek).not.toHaveBeenCalled();
+  // Meer heeft ze ook niet nodig: los van het scherm tekent ze met die gegevens hetzelfde, in beide vormen en zonder
+  // zelf iets op te vragen.
+  for (const { props, html } of [gewoon, beslist]) {
+    cleanup();
+    verzoek.mockClear();
+    expect(render(<WachtendeAanvraagRij {...props} />).container.innerHTML).toBe(html);
+    expect(verzoek).not.toHaveBeenCalled();
+  }
 });
