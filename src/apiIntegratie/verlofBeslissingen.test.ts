@@ -53,6 +53,7 @@ describe.each(['PATCH', 'POST'])('Beslissing via %s', ingang => {
 
   it.each([
     { naam: 'goedkeuring', status: 'approved', actie: 'Verlof goedgekeurd' },
+    { naam: 'goedkeuring negeert een meegestuurde reden', status: 'approved', actie: 'Verlof goedgekeurd', invoer: 'Oude reden' },
     { naam: 'annulering', status: 'cancelled', actie: 'Verlof geannuleerd' },
     { naam: 'weigering zonder reden', status: 'rejected', actie: 'Verlof afgewezen' },
     { naam: 'alleen spaties', status: 'rejected', actie: 'Verlof afgewezen', invoer: '   ' },
