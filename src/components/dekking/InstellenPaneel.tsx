@@ -3,16 +3,16 @@
  * dag-types met hun verwachte diensten, het lijstenvoorstel, de weekdagen met
  * hun periodes, de uitzonderingen en de kalender-voorzet.
  *
- * Alleen de opmaak woont hier. Alle toestand en elke schrijfactie blijven in
- * `src/views/CoverageView.tsx` en komen binnen als `staat` en `acties`: zo
- * overleeft een onbewaarde bewerking het sluiten van het paneel, zoals vóór
- * de verhuizing. De JSX is regel voor regel dezelfde als toen ze in de view
- * stond.
+ * Alleen de opmaak woont hier. Alle toestand en elke schrijfactie staan in
+ * `useDekkingsInstellingen.ts` en `useInstellenActies.ts`, die het scherm
+ * aanroept, en komen binnen als `staat` en `acties`: zo overleeft een
+ * onbewaarde bewerking het sluiten van het paneel, zoals vóór de verhuizing.
+ * De JSX is regel voor regel dezelfde als toen ze in de view stond.
  *
  * Het paneel is een eigen chunk die pas laadt als het scherm openstaat
  * (`laadInstellenPaneel` in `InstellenPlek.tsx`), zodat het niet meer in de
  * warmup van de staf zit. **Importeer hier niets wat alleen in de chunk van het scherm
- * leeft** (`src/lib/dekkingRijen.ts`, `schoolkalender.ts`, `advisor.ts`,
+ * leeft** (die twee hooks, `src/lib/dekkingRijen.ts`, `schoolkalender.ts`, `advisor.ts`,
  * `shared/coverageGaps.ts` als waarde): dan leest het paneel uit de chunk van
  * het scherm, verliest dat scherm zijn plaats in de chunk-kaart van de warmup
  * en faalt `scripts/check-bundle-size.mjs` ("staat niet in de chunk-kaart").
@@ -124,7 +124,7 @@ type DagTypeRij = CoverageDayType & { _k: number };
 type PeriodeRij = CoverageWeekdayPeriod & { _k: number };
 type UitzonderingRij = CoverageOverride & { _k: number };
 
-/** Wat het paneel toont: de toestand van de view, onveranderd doorgegeven. */
+/** Wat het paneel toont: de toestand uit `useInstellenActies`, onveranderd doorgegeven. */
 export type InstellenStaat = {
   config: CoverageConfig | null;
   dayTypes: DagTypeRij[];
@@ -156,7 +156,7 @@ export type InstellenStaat = {
   firstNameRef: Ref<HTMLInputElement>;
 };
 
-/** Wat het paneel kan doen: de handlers en setters van de view. */
+/** Wat het paneel kan doen: de handlers en setters uit `useInstellenActies`. */
 export type InstellenActies = {
   addDayType: () => void;
   updateDayTypeName: (i: number, name: string) => void;
