@@ -1,39 +1,33 @@
-import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { telDiensten } from '../../lib/dienstTelling';
 import { aantal, formatDatumDMJ, formatDayLong, formatPeriodeDMJ, formatTijdstip } from '../../lib/format';
 import { AanwezigOpScherm } from '../../components/AanwezigOpScherm';
-import { AlertTriangle, ChevronDown, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, RotateCcw, Trash2, Upload } from 'lucide-react';
 import type { PlanningMatrixImportHistory, Shift, User } from '../../types';
 import { cn, notify, openPdfInNewTab } from '../../lib/ui';
 import { isoDate } from '../../lib/availability';
-import { ConfirmationModal, EmptyState, ModalHeader, PageHeader, PageShell } from '../../components/ui';
+import { ConfirmationModal, EmptyState, PageHeader, PageShell } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 import { matrixVerzoek, pakBestandIn, teGrootFout, type IngepaktBestand } from '../../lib/bestandInpakken';
-import { Modal } from '../../components/Modal';
 import { HeropbouwPlanModal, type HeropbouwPlanStand } from '../../components/HeropbouwPlanModal';
 import { useToonMeer } from '../../components/ToonMeer';
-import { ImportCodeWijzigingen, leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
+import { leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
 import { ImportGeschiedenisRij } from '../../components/ImportGeschiedenisRij';
-import type { ImportCodeWijziging } from '../../../shared/importCodeWijziging';
-import { GedeeldeCodediensten, ImportDienstconflicten } from '../../components/ImportDienstconflicten';
-import { ImportVerlofBijCodediensten, type VerlofBijCodedienst } from '../../components/ImportVerlofBijCodediensten';
-import { ImportChauffeursVeranderd } from '../../components/ImportChauffeursVeranderd';
-import { ImportPlanChauffeurs, type ImportPlan } from '../../components/ImportPlanChauffeurs';
-import type { GedeeldeCodedienst, ImportDienstconflict } from '../../../shared/importDienstconflict';
+import type { ImportPlan } from '../../components/ImportPlanChauffeurs';
+import type { GedeeldeCodedienst } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
 import { Badge, Button, MicroLabel } from '../../components/primitives';
 import { Uitklap, uitklapChevron } from '../../components/Uitklap';
 import { Callout } from '../../components/Callout';
-import { Stat } from '../../components/Stat';
 import { Card, CardHeader } from '../../components/Card';
-import { DateInput, Field, Select } from '../../components/Field';
+import { Field, Select } from '../../components/Field';
 import { InfoTip } from '../../components/InfoTip';
-import type { VerwachtingAfwijking } from '../../../shared/coverageGaps';
 import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from '../../../shared/ruilNietToepasbaar';
-import { VerwachtingAfwijkingLijst, ZiekteReeksRij, ziekteReeksSleutel, type ZiekteReeks } from '../../components/planningSignalen';
+import { ziekteReeksSleutel, type ZiekteReeks } from '../../components/planningSignalen';
 import { meldSchrijffout } from '../../lib/fouten';
-import { Td, Th } from '../../components/TabelBasis';
 import { MaandInput } from '../../components/MaandInput';
+import { ImportVoorbeeldVenster } from '../../components/planningbeheer/ImportVoorbeeldVenster';
+import type { ImportVoorbeeld, MatrixVoorbeeld } from '../../components/planningbeheer/matrixVoorbeeld';
 
 const geblokkeerdPlan = (data: { error?: unknown; unknownCodes?: unknown; unmatchedDrivers?: unknown }): HeropbouwPlanStand => ({
   status: 'geblokkeerd',
@@ -71,40 +65,6 @@ function leesImportPlan(ruw: any): ImportPlan | null {
   return { totaal, chauffeurs };
 }
 
-/** Inklapbare preview-sectie: de import-preview groeide naar acht blokken —
- *  met een kop + teller per blok blijft het scanbaar en klap je alleen open
- *  wat je wilt nalezen. Blokken met een actiepunt staan standaard open. */
-function InklapSectie({ title, aantal, tone, defaultOpen, children }: {
-  title: string;
-  aantal?: number;
-  tone: 'amber' | 'slate' | 'red';
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(Boolean(defaultOpen));
-  const kader = tone === 'amber'
-    ? 'border-amber-200/70 bg-amber-50/70'
-    : tone === 'red'
-      ? 'border-red-200/70 bg-red-50/80'
-      : 'border-hairline bg-surface-field';
-  const label = tone === 'amber' ? 'text-amber-700' : tone === 'red' ? 'text-red-700' : 'text-slate-600';
-  return (
-    <div className={cn('rounded-3xl border', kader)}>
-      {/* rauw: hele sectiekop (eyebrow + teller + chevron) is de uitklapknop */}
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-11 w-full items-center justify-between gap-3 px-5 py-4 text-left">
-        <span className="flex items-center gap-2">
-          <MicroLabel className={label}>{title}</MicroLabel>
-          {typeof aantal === 'number' && <Badge tone={tone === 'red' ? 'red' : tone === 'amber' ? 'amber' : 'slate'} className="tabular-nums">{aantal}</Badge>}
-        </span>
-        <ChevronDown size={16} className={uitklapChevron(open, 180, cn('shrink-0', label))} />
-      </button>
-      <Uitklap open={open}>
-        <div className="px-5 pb-5">{children}</div>
-      </Uitklap>
-    </div>
-  );
-}
-
 export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOverride, onMatrixImported }: { shifts: Shift[], onSave: (s: Shift[]) => void | boolean | Promise<void | boolean>, users: User[], history: PlanningMatrixImportHistory[], canAdminOverride: boolean, onMatrixImported: () => Promise<void> }) {
   // De bevestiging van "Planning opnieuw opbouwen" toont eerst de droge run
   // (09-10); null = dicht.
@@ -131,68 +91,8 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   // Volgnummer tegen out-of-order preview-antwoorden bij snel datum-klikken.
   const previewVolgnummerRef = useRef(0);
   const voorbeeldInhoud = useRef<HTMLDivElement>(null);
-  const [matrixPreview, setMatrixPreview] = useState<null | {
-    dienstConflicten: ImportDienstconflict[];
-    gedeeldeCodediensten: GedeeldeCodedienst[];
-    importedDays: number;
-    detectedDrivers: number;
-    generatedShifts: number;
-    matchedServices: number;
-    skippedAbsences: number;
-    startDate: string | null;
-    endDate: string | null;
-    /** Volledig bereik van het bestand, vóór de periode-selectie. */
-    fileStartDate: string | null;
-    fileEndDate: string | null;
-    importedDates: string[];
-    /** Bereik van de matrix die nu al in het portaal staat (null = nog leeg). */
-    existingStart: string | null;
-    existingEnd: string | null;
-    /** Bestaande matrixdagen binnen resp. buiten het importbereik. */
-    replacedExistingDays: number;
-    retainedDays: number;
-    unknownCodes: string[];
-    unmatchedDrivers: string[];
-    verlofBijCodediensten: VerlofBijCodedienst[];
-    verlofConflicts: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string; leaveStart: string; leaveEnd: string }>;
-    /** Diensten op ziek gemelde chauffeurs — informatief, blokkeert niet:
-     *  ziekte is onvoorzien en de herverdeel-flow vangt dit na de import op. */
-    ziekteDiensten: Array<{ driverId: string; driverName: string; date: string; serviceNumber: string; leaveStart: string; leaveEnd: string }>;
-    controleMelding?: string;
-    servicesWithoutSegments: string[];
-    perDriver: Array<{
-      driverName: string;
-      driverId: string;
-      daysWithCode: number;
-      shiftsGenerated: number;
-      servicesMatched: number;
-      absences: number;
-      servicesWithoutSegments: number;
-    }>;
-    /** Naamachtige kolommen ná de "aantal"-kolom: die leest de import niet. */
-    parserWaarschuwingen: string[];
-    /** Chauffeurs vergeleken met de planning vóór deze periode. */
-    chauffeursNieuw: string[];
-    chauffeursVerdwenen: Array<{ naam: string; laatste: string }>;
-    /** "ziek" in de Excel zonder geregistreerde ziekteperiode in het portaal. */
-    ziekTeRegistreren: ZiekteReeks[];
-    /** Dag-type-lijsten die niet sporen met wat dit bestand echt rijdt. */
-    verwachtingsCheck: VerwachtingAfwijking[];
-    /** Doorgevoerde ruilen die na deze import met de planning in tegenspraak
-     *  zijn: de dienst staat in de Excel bij iemand anders (06-11). */
-    ruilenNietToepasbaar: RuilNietToepasbaar[];
-    /** Per chauffeur de dagen die deze import verandert (ronde 6, punt 18);
-     *  null = geen plan (geblokkeerd, niet te berekenen, onverwachte vorm). */
-    plan: ImportPlan | null;
-    codeWijzigingen: ImportCodeWijziging[] | null;
-    /** De periode waarvoor dit voorbeeld berekend is. Het plan staat alleen in
-     *  beeld zolang dat de periode is die de import zou versturen. */
-    planPeriode: { van: string; tot: string };
-  }>(null);
+  const [matrixPreview, setMatrixPreview] = useState<null | MatrixVoorbeeld>(null);
   const dubbelIngepland = !!matrixPreview?.dienstConflicten.length;
-  const nakijken = !!(matrixPreview?.controleMelding || matrixPreview?.servicesWithoutSegments.length
-    || matrixPreview?.gedeeldeCodediensten.length
-    || matrixPreview?.ruilenNietToepasbaar.length || matrixPreview?.verlofBijCodediensten.length || matrixPreview?.ziekteDiensten.length);
   const matrixPreviewHasIssues = !!matrixPreview && (dubbelIngepland || matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0 || matrixPreview.verlofConflicts.length > 0);
 
   // Wijzigingen sinds laatste matrix-import (in-app verlof + dienstruil
@@ -331,13 +231,6 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   const periodeGekozen = !!matrixPreview && periodeIngevuld
     && matrixPreview.planPeriode.van === periodeVan && matrixPreview.planPeriode.tot === periodeTot;
   const importPlan = matrixPreview && periodeGekozen ? matrixPreview.plan : null;
-  // Waarover de cijfers in beeld gaan zolang er geen periode gekozen is: het
-  // hele bestand na het kiezen van een bestand, of de vorige periode als een
-  // veld daarna weer leeggemaakt is.
-  const voorbeeldIsHeleBestand = !!matrixPreview
-    && (!matrixPreview.planPeriode.van || !matrixPreview.planPeriode.tot
-      || (matrixPreview.planPeriode.van === (matrixPreview.fileStartDate ?? matrixPreview.planPeriode.van)
-        && matrixPreview.planPeriode.tot === (matrixPreview.fileEndDate ?? matrixPreview.planPeriode.tot)));
   // De eerste tien chauffeurs, de rest op vraag; een ander bestand of een
   // andere periode begint opnieuw bij tien.
   const planLijst = useToonMeer(importPlan?.chauffeurs ?? GEEN_CHAUFFEURS, {
@@ -637,6 +530,29 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     } finally {
       setIsClearingPlanning(false);
     }
+  };
+
+  const annuleerImport = () => {
+    // Een herberekening die nog onderweg is hoort bij het
+    // bestand dat hier wegvalt: haar antwoord telt niet meer.
+    previewVolgnummerRef.current += 1;
+    setIsPreviewVerversen(false);
+    setMatrixPreviewOpen(false);
+    setPendingMatrixBestand(null);
+    setPendingMatrixFilename('');
+    setMatrixPreview(null);
+    setPeriodeVan('');
+    setPeriodeTot('');
+    setZiekteGeregistreerd(new Set());
+  };
+
+  // Alles wat het venster toont en doet, in één keer doorgegeven.
+  const voorbeeld: ImportVoorbeeld = {
+    matrixPreview, matrixPreviewOpen, setMatrixPreviewOpen, voorbeeldInhoud,
+    dubbelIngepland, matrixPreviewHasIssues, matrixOverwriteSummary,
+    periodeVan, periodeTot, periodeIngevuld, periodeGekozen, handlePeriodeChange,
+    isPreviewVerversen, isMatrixImporting, importPlan, planLijst,
+    ziekteRegBusy, ziekteGeregistreerd, registreerZiekte, annuleerImport, confirmMatrixImport,
   };
 
   return (
@@ -1010,477 +926,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         />
       ) : null}
 
-      {/* Gedeelde Modal: ESC, backdrop-tap, safe-area en dvh (verbeterronde 29/07 #3).
-          dismissOnBackdrop uit: een half gecontroleerde import-preview mag niet
-          per ongeluk wegklikken. */}
-      <Modal open={Boolean(matrixPreviewOpen && matrixPreview)} onClose={() => setMatrixPreviewOpen(false)} maxWidth="2xl" dismissOnBackdrop={false} className="flex max-h-overlay flex-col !overflow-hidden !p-0">
-        {matrixPreview && (
-        <>
-              <ModalHeader
-                title="Controleer voor je deze periode vervangt"
-                description="Deze stap schrijft nog niets weg. Alleen de periode die je kiest wordt vervangen, planning daarbuiten blijft staan."
-              />
-
-              <div ref={voorbeeldInhoud} className="p-6 md:p-7 space-y-6 overflow-y-auto flex-1">
-                <Card tone={matrixPreviewHasIssues ? 'danger' : nakijken ? 'warning' : 'success'} padding="sm" className="flex items-start gap-3">
-                  <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', matrixPreviewHasIssues ? 'bg-red-500' : nakijken ? 'bg-amber-500' : 'bg-emerald-500')} />
-                  <div className="min-w-0 flex-1">
-                    <p className={cn('text-sm font-semibold', matrixPreviewHasIssues ? 'text-red-700' : nakijken ? 'text-amber-800' : 'text-emerald-700')}>
-                      {matrixPreviewHasIssues ? 'Import geblokkeerd' : nakijken ? 'Controle nodig vóór import' : 'Klaar voor import'}
-                    </p>
-                    <p className={cn('mt-0.5 text-sm', matrixPreviewHasIssues ? 'text-red-800' : nakijken ? 'text-amber-900' : 'text-emerald-800')}>
-                      {matrixPreview.dienstConflicten.some(c => c.dubbeleSchoolritten?.length)
-                        ? 'Na de ruil zou dezelfde schoolrit twee keer bij één chauffeur terechtkomen. Controleer de betrokken Excel-cellen.'
-                        : dubbelIngepland
-                        ? 'Een chauffeur mag per dag maar één dienstnummer hebben. Bij een gesplitste dienst moet elk tijdvak verschillend zijn.'
-                        : matrixPreviewHasIssues
-                        ? 'Los eerst de onbekende codes, niet-gematchte chauffeurs of verlofconflicten op (planningscodes toevoegen, naam corrigeren, Excel aanpassen of verlof annuleren).'
-                        : nakijken ? 'Bekijk de waarschuwingen en controleer de toewijzingen voordat je de periode vervangt.'
-                        : 'Geen onbekende codes, niet-gematchte chauffeurs of verlofconflicten.'}
-                    </p>
-                    {dubbelIngepland && (
-                      <ImportDienstconflicten
-                        key={matrixPreview.planPeriode.van + matrixPreview.planPeriode.tot}
-                        conflicten={matrixPreview.dienstConflicten}
-                      />
-                    )}
-                    {matrixPreview.controleMelding && <p className="mt-2 text-body-sm text-amber-900">{matrixPreview.controleMelding}</p>}
-                    <p className="mt-2 text-body-sm text-slate-700">Ook schoolritten, bureau en garage tellen mee als ze als dienst zijn ingesteld. Controleer ontbrekende uren apart.</p>
-                  </div>
-                </Card>
-
-                {matrixPreview.gedeeldeCodediensten.length > 0 && (
-                  <InklapSectie title="Dezelfde code bij een ruil" aantal={matrixPreview.gedeeldeCodediensten.length} tone="amber" defaultOpen>
-                    <GedeeldeCodediensten diensten={matrixPreview.gedeeldeCodediensten} />
-                  </InklapSectie>
-                )}
-
-                {matrixPreview.verlofBijCodediensten.length > 0 && (
-                  <InklapSectie title="Gepland verlof bij een codedienst" aantal={matrixPreview.verlofBijCodediensten.length} tone="amber" defaultOpen>
-                    <ImportVerlofBijCodediensten diensten={matrixPreview.verlofBijCodediensten} />
-                  </InklapSectie>
-                )}
-
-                {matrixPreview.verlofConflicts.length > 0 && (
-                  <Card tone="danger" padding="sm">
-                    <div className="flex items-start gap-3">
-                      <div className="rounded-2xl bg-red-100 p-2 text-red-700"><AlertTriangle size={18} /></div>
-                      <div className="flex-1">
-                        <MicroLabel className="text-red-700">Conflict met goedgekeurd verlof</MicroLabel>
-                        <p className="mt-1 text-sm font-medium text-red-900">
-                          De Excel zet {matrixPreview.verlofConflicts.length} dienst{matrixPreview.verlofConflicts.length === 1 ? '' : 'en'} op een chauffeur die voor die dag al goedgekeurd verlof heeft.
-                        </p>
-                        <ul className="mt-3 space-y-1 text-xs text-red-900">
-                          {matrixPreview.verlofConflicts.slice(0, 8).map((c, i) => (
-                            <li key={i} className="flex items-start gap-2">
-                              <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
-                              <span>
-                                <span className="font-semibold">{c.driverName}</span>
-                                {', '}
-                                {formatDatumDMJ(c.date)}, dienst {c.serviceNumber}
-                                <span className="text-red-700"> · verlof {formatPeriodeDMJ(c.leaveStart, c.leaveEnd)}</span>
-                              </span>
-                            </li>
-                          ))}
-                          {matrixPreview.verlofConflicts.length > 8 && (
-                            <li className="italic text-red-700">… en nog {matrixPreview.verlofConflicts.length - 8} meer.</li>
-                          )}
-                        </ul>
-                      </div>
-                    </div>
-                  </Card>
-                )}
-
-                {/* Doorgevoerde ruilen die deze Excel tegenspreekt (06-11): de
-                    dienst staat bij de gever noch de ontvanger. De import gaat
-                    door (waarschuwing, geen blokkade), maar zonder dit vak
-                    verdween zo'n wissel stil in "(n niet toepasbaar)" en bleef
-                    de ruil "Goedgekeurd" terwijl een derde de dienst reed. */}
-                {matrixPreview.ruilenNietToepasbaar.length > 0 && (
-                  <InklapSectie title="Doorgevoerde ruilen die niet in deze Excel passen" aantal={matrixPreview.ruilenNietToepasbaar.length} tone="amber" defaultOpen>
-                    <p className="text-xs font-medium text-amber-900/80">
-                      Goedgekeurd en doorgevoerd in het portaal, maar met dit bestand komt de dienst bij iemand anders te staan. Importeer je toch, dan rijdt die andere chauffeur de dienst en blijft de ruil als goedgekeurd staan. Zet de dienst in de Excel bij wie hem volgens de ruil rijdt, of controleer eerst wie hem moet rijden. Alleen vandaag en later staan hier.
-                    </p>
-                    <ul className="mt-3 space-y-1.5 text-xs text-amber-900">
-                      {matrixPreview.ruilenNietToepasbaar.map((r) => (
-                        <li key={`${r.id}-${r.been}`} className="flex items-start gap-2">
-                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                          <span>
-                            {beschrijfRuilNietToepasbaar(r, formatDatumDMJ)}
-                            {r.handmatig && <span className="text-amber-700"> · ingevoerd door de planner</span>}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </InklapSectie>
-                )}
-
-                {/* Kolommen die de import bewust niet leest (ná "aantal"):
-                    een chauffeur die daar per ongeluk staat, verdween tot nu
-                    geruisloos uit het portaal. */}
-                {matrixPreview.parserWaarschuwingen.length > 0 && (
-                  <InklapSectie title="Kolommen buiten de import" aantal={matrixPreview.parserWaarschuwingen.length} tone="amber" defaultOpen>
-                    <ul className="space-y-1.5 text-xs font-medium text-amber-900">
-                      {matrixPreview.parserWaarschuwingen.map((w, i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                          <span>{w}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </InklapSectie>
-                )}
-
-                {/* Chauffeurs vergeleken met de planning vóór deze periode:
-                    een weggevallen Excel-kolom (of een nieuwe collega) valt zo
-                    op vóór je vervangt, niet weken later op de dekking. */}
-                {(matrixPreview.chauffeursVerdwenen.length > 0 || matrixPreview.chauffeursNieuw.length > 0) && (
-                  <InklapSectie
-                    title="Chauffeurs veranderd t.o.v. de vorige planning"
-                    aantal={matrixPreview.chauffeursVerdwenen.length + matrixPreview.chauffeursNieuw.length}
-                    tone="amber"
-                    defaultOpen
-                  >
-                    <ImportChauffeursVeranderd verdwenen={matrixPreview.chauffeursVerdwenen} nieuw={matrixPreview.chauffeursNieuw} />
-                  </InklapSectie>
-                )}
-
-                {/* "ziek" in de Excel zonder ziekteperiode in het portaal: het
-                    Ziekte-blad, de digest en de advisor kennen die afwezigheid
-                    dan niet. Registreren kan meteen hiervandaan. */}
-                {matrixPreview.ziekTeRegistreren.length > 0 && (
-                  <InklapSectie title="Ziekte nog niet geregistreerd" aantal={matrixPreview.ziekTeRegistreren.length} tone="amber" defaultOpen>
-                    <p className="text-xs font-medium text-amber-900/80">
-                      Deze chauffeurs staan in de Excel als "ziek", maar hebben geen ziekteperiode in het portaal, het Ziekte-blad en de meldingen kennen hen dan niet. Registreren kan meteen:
-                    </p>
-                    {/* Zelfde rij-component als het Ziekte-blad: één presentatie
-                        (datumvorm, knoptekst, chips) op beide plekken. */}
-                    <ul className="mt-3 space-y-2">
-                      {matrixPreview.ziekTeRegistreren.map((r) => {
-                        const sleutel = ziekteReeksSleutel(r);
-                        return (
-                          <ZiekteReeksRij
-                            key={sleutel}
-                            reeks={r}
-                            bezig={ziekteRegBusy === sleutel}
-                            klaar={ziekteGeregistreerd.has(sleutel)}
-                            disabled={!!ziekteRegBusy}
-                            onRegistreer={registreerZiekte}
-                          />
-                        );
-                      })}
-                    </ul>
-                  </InklapSectie>
-                )}
-
-                {/* Dag-type-lijsten die niet sporen met wat dit bestand rijdt:
-                    een dienstregelingswissel valt zo al hier op, niet pas als
-                    fantoomgaten op de dekking (20-08). */}
-                {matrixPreview.verwachtingsCheck.length > 0 && (
-                  <InklapSectie title="Dekking-verwachtingen wijken af" aantal={matrixPreview.verwachtingsCheck.length} tone="amber" defaultOpen>
-                    <p className="text-xs font-medium text-amber-900/80">
-                      Vergelijking van de dag-type-lijsten (Openstaande diensten → Instellen) met wat dit bestand echt rijdt:
-                    </p>
-                    <VerwachtingAfwijkingLijst afwijkingen={matrixPreview.verwachtingsCheck} />
-                  </InklapSectie>
-                )}
-
-                {/* Informatief, blokkeert niet: ziekte is onvoorzien — de Excel
-                    wordt vooraf gemaakt. Na de import staan deze diensten als
-                    "nog te herverdelen" op dashboard en maandplanning. */}
-                {matrixPreview.ziekteDiensten.length > 0 && (
-                  <InklapSectie title="Ziek gemelde chauffeurs in deze Excel" aantal={matrixPreview.ziekteDiensten.length} tone="amber">
-                    <p className="text-sm font-medium text-amber-900">
-                      {matrixPreview.ziekteDiensten.length} dienst{matrixPreview.ziekteDiensten.length === 1 ? ' staat' : 'en staan'} op een chauffeur die ziek gemeld is.
-                      Ziekte op zich houdt de import niet tegen. Na een geslaagde import staan deze diensten als "nog te herverdelen" op het dashboard en in de maandplanning.
-                    </p>
-                    <ul className="mt-3 space-y-1 text-xs text-amber-900">
-                      {matrixPreview.ziekteDiensten.slice(0, 6).map((c, i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                          <span>
-                            <span className="font-semibold">{c.driverName}</span>
-                            {', '}
-                            {formatDatumDMJ(c.date)}, dienst {c.serviceNumber}
-                            <span className="opacity-75"> · ziek {formatPeriodeDMJ(c.leaveStart, c.leaveEnd)}</span>
-                          </span>
-                        </li>
-                      ))}
-                      {matrixPreview.ziekteDiensten.length > 6 && (
-                        <li className="italic opacity-75">… en nog {matrixPreview.ziekteDiensten.length - 6} meer.</li>
-                      )}
-                    </ul>
-                  </InklapSectie>
-                )}
-
-                <div className="grid gap-4 md:grid-cols-4">
-                  <Stat label="Dagen" value={matrixPreview.importedDays} />
-                  <Stat label="Chauffeurs" value={matrixPreview.detectedDrivers} />
-                  <Stat label="Roosterregels" value={matrixPreview.generatedShifts} />
-                  <Stat label="Afwezigheden" value={matrixPreview.skippedAbsences} />
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-[1.3fr_1fr]">
-                  <Card className="@container">
-                    <div className="flex items-center justify-between gap-3">
-                      <MicroLabel>Importperiode</MicroLabel>
-                      {isPreviewVerversen && <MicroLabel className="text-oker-700">Bijwerken…</MicroLabel>}
-                    </div>
-                    <p className="mt-2 text-sm font-medium text-slate-500">
-                      Het bestand loopt van {matrixPreview.fileStartDate ? formatDatumDMJ(matrixPreview.fileStartDate) : '?'} t/m {matrixPreview.fileEndDate ? formatDatumDMJ(matrixPreview.fileEndDate) : '?'}. Alleen de periode die je hieronder kiest wordt geïmporteerd en vervangen; latere maanden die nog niet vaststaan laat je erbuiten.
-                    </p>
-                    <div className="mt-3 grid gap-3 @xs:grid-cols-2">
-                      <Field label="Van" htmlFor="import-periode-van">
-                        <DateInput
-                          id="import-periode-van"
-                          disabled={isMatrixImporting}
-                          value={periodeVan}
-                          min={matrixPreview.fileStartDate ?? undefined}
-                          max={periodeTot || matrixPreview.fileEndDate || undefined}
-                          onChange={(v) => handlePeriodeChange(v, periodeTot)}
-                        />
-                      </Field>
-                      <Field label="Tot en met" htmlFor="import-periode-tot">
-                        <DateInput
-                          id="import-periode-tot"
-                          disabled={isMatrixImporting}
-                          value={periodeTot}
-                          min={periodeVan || matrixPreview.fileStartDate || undefined}
-                          max={matrixPreview.fileEndDate ?? undefined}
-                          onChange={(v) => handlePeriodeChange(periodeVan, v)}
-                        />
-                      </Field>
-                    </div>
-                    {periodeGekozen ? (
-                      <p className="mt-3 text-sm font-medium text-slate-500">
-                        {matrixPreview.importedDays} dag{matrixPreview.importedDays === 1 ? '' : 'en'} geselecteerd. Alleen dit bereik wordt vervangen{matrixPreview.retainedDays > 0
-                          ? `, ${matrixPreview.retainedDays} bestaande dag${matrixPreview.retainedDays === 1 ? ' erbuiten blijft' : 'en erbuiten blijven'} staan.`
-                          : '; er staat geen planning buiten dit bereik.'}
-                      </p>
-                    ) : !periodeIngevuld ? (
-                      <p className="mt-3 text-sm font-semibold text-amber-800" role="status">
-                        Nog geen periode gekozen. Kies Van en Tot en met: zonder periode wordt er niets geïmporteerd. De cijfers op dit scherm gelden tot dan voor {voorbeeldIsHeleBestand ? 'het hele bestand' : formatPeriodeDMJ(matrixPreview.planPeriode.van, matrixPreview.planPeriode.tot)}.
-                      </p>
-                    ) : isPreviewVerversen ? (
-                      <p className="mt-3 text-sm font-medium text-slate-500" role="status">
-                        Het voorbeeld voor deze periode wordt berekend…
-                      </p>
-                    ) : (
-                      // Beide datums staan er, maar het voorbeeld in beeld is
-                      // niet van deze periode: de herberekening is mislukt.
-                      // Dezelfde datum opnieuw intikken geeft niets door, dus
-                      // staat de weg terug hier (de toast is na tien seconden weg).
-                      <div className="mt-3 flex flex-wrap items-center gap-3">
-                        <p className="text-sm font-semibold text-amber-800" role="status">
-                          Het voorbeeld voor deze periode is niet berekend. Tot dan wordt er niets geïmporteerd.
-                        </p>
-                        <Button variant="secondary" size="sm" onClick={() => { void handlePeriodeChange(periodeVan, periodeTot); }}>
-                          Opnieuw berekenen
-                        </Button>
-                      </div>
-                    )}
-                  </Card>
-
-                  <Card>
-                    <MicroLabel>Impact op actieve planning</MicroLabel>
-                    <p className="mt-2 text-lg font-semibold text-slate-900">
-                      <span className="font-mono tabular-nums tracking-[-0.01em]">{matrixOverwriteSummary?.affectedExistingShifts || 0}</span> bestaande roosterregels geraakt
-                    </p>
-                    <p className="mt-2 text-sm font-medium text-slate-500">
-                      {matrixOverwriteSummary?.currentShiftCount || 0} actieve regels in totaal; {matrixOverwriteSummary?.incomingShiftCount || 0} nieuwe komen binnen, {matrixOverwriteSummary?.retainedExistingShifts || 0} buiten het bereik blijven ongewijzigd.
-                    </p>
-                  </Card>
-                </div>
-
-                <Card tone="accent" padding="sm">
-                  <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <MicroLabel className="text-oker-700">Wat wordt overschreven</MicroLabel>
-                      <p className="mt-2 text-sm font-medium text-oker-900">
-                        {matrixOverwriteSummary?.affectedExistingShifts || 0} bestaande roosterregels binnen het importbereik worden vervangen door {matrixPreview.generatedShifts} nieuw opgebouwde roosterregels. Alles buiten het bereik blijft staan.
-                      </p>
-                    </div>
-                    <Badge tone="oker" className="tabular-nums">
-                      {matrixOverwriteSummary?.currentStartDate
-                        ? `Actief: ${formatDatumDMJ(matrixOverwriteSummary.currentStartDate)}${matrixOverwriteSummary.currentEndDate && matrixOverwriteSummary.currentEndDate !== matrixOverwriteSummary.currentStartDate ? ` t/m ${formatDatumDMJ(matrixOverwriteSummary.currentEndDate)}` : ''}`
-                        : 'Nog geen actieve planning'}
-                    </Badge>
-                  </div>
-                </Card>
-
-                {/* De periodes sluiten niet aan: dagen zonder planning tussen de
-                    bestaande matrix en dit bestand. Meestal een verkeerd of
-                    onvolledig bestand — informatief, blokkeert niet. */}
-                {matrixOverwriteSummary?.gap && (
-                  <Card tone="warning" padding="sm">
-                    <div className="flex items-start gap-3">
-                      <div className="rounded-2xl bg-amber-100 p-2 text-amber-700"><AlertTriangle size={18} /></div>
-                      <div>
-                        <MicroLabel className="text-amber-700">De periodes sluiten niet aan</MicroLabel>
-                        <p className="mt-1 text-sm font-medium text-amber-900">
-                          Tussen {formatDatumDMJ(matrixOverwriteSummary.gap.van)} en {formatDatumDMJ(matrixOverwriteSummary.gap.tot)} {matrixOverwriteSummary.gap.dagen === 1 ? 'valt 1 dag' : `vallen ${matrixOverwriteSummary.gap.dagen} dagen`} zonder planning.
-                          Controleer of je het juiste bestand uploadt. Een gat tussen periodes houdt de import op zich niet tegen.
-                        </p>
-                      </div>
-                    </div>
-                  </Card>
-                )}
-
-                {/* Wat de import voor wie verandert (ronde 6, punt 18): hetzelfde
-                    soort plan als de droge run van de heropbouw, berekend met
-                    de opbouw en de ruil-replay van de import zelf. Bij een
-                    blokkade schrijft de import niets, dan staat hier niets.
-                    Geen plan (niet te berekenen, onverwachte vorm, of van een
-                    andere periode dan de velden hierboven) is één neutrale
-                    regel, nooit "geen wijzigingen": de import blijft mogelijk.
-                    De codediensten staan apart, omdat hun verdeling uit de
-                    matrix komt en ook zonder de tijdregels bekend kan zijn. */}
-                {!matrixPreviewHasIssues && (
-                  <ImportPlanChauffeurs isPreviewVerversen={isPreviewVerversen} periodeIngevuld={periodeIngevuld} importPlan={importPlan} planLijst={planLijst} />
-                )}
-
-                {!matrixPreviewHasIssues && !isPreviewVerversen && periodeGekozen && (
-                  <ImportCodeWijzigingen wijzigingen={matrixPreview.codeWijzigingen} />
-                )}
-
-                {/* Kleur volgt de zwaarste inhoud: rood alleen bij onbekende
-                    codes; alleen niet-gematchte chauffeurs = amber (zoals hun
-                    eigen kaart) — rode kop om amber inhoud gaf een gemengd
-                    signaal op precies het scherm waar rood "geblokkeerd" is. */}
-                <InklapSectie
-                  title="Codes en chauffeurs"
-                  aantal={matrixPreview.unknownCodes.length + matrixPreview.unmatchedDrivers.length}
-                  tone={matrixPreview.unknownCodes.length > 0 ? 'red' : matrixPreview.unmatchedDrivers.length > 0 ? 'amber' : 'slate'}
-                  defaultOpen={matrixPreview.unknownCodes.length > 0 || matrixPreview.unmatchedDrivers.length > 0}
-                >
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <div className="rounded-2xl bg-surface-white ring-1 ring-hairline p-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <MicroLabel className={matrixPreview.unknownCodes.length > 0 ? 'text-red-700' : 'text-slate-500'}>Onbekende codes</MicroLabel>
-                        <Badge tone={matrixPreview.unknownCodes.length > 0 ? 'red' : 'emerald'} stil={matrixPreview.unknownCodes.length === 0} className="tabular-nums">{matrixPreview.unknownCodes.length}</Badge>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {matrixPreview.unknownCodes.length > 0 ? matrixPreview.unknownCodes.map((code) => (
-                          <Fragment key={code}><Badge tone="red">{code}</Badge></Fragment>
-                        )) : (
-                          <span className="text-sm text-slate-500">Geen onbekende codes.</span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="rounded-2xl bg-surface-white ring-1 ring-hairline p-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <MicroLabel className={matrixPreview.unmatchedDrivers.length > 0 ? 'text-amber-700' : 'text-slate-500'}>Niet-gematchte chauffeurs</MicroLabel>
-                        <Badge tone={matrixPreview.unmatchedDrivers.length > 0 ? 'amber' : 'emerald'} stil={matrixPreview.unmatchedDrivers.length === 0} className="tabular-nums">{matrixPreview.unmatchedDrivers.length}</Badge>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {matrixPreview.unmatchedDrivers.length > 0 ? matrixPreview.unmatchedDrivers.map((driver) => (
-                          <Fragment key={driver}><Badge tone="amber">{driver}</Badge></Fragment>
-                        )) : (
-                          <span className="text-sm font-medium text-slate-500">Alle chauffeurs werden herkend.</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </InklapSectie>
-
-                {matrixPreview.servicesWithoutSegments.length > 0 && (
-                  <InklapSectie title="Services zonder geldige uren" aantal={matrixPreview.servicesWithoutSegments.length} tone="amber" defaultOpen>
-                    <p className="text-sm font-medium text-amber-900">
-                      Voor deze nummers ontbreken geldige uren. Er komen geen tijdregels in het rooster. Vul de uren aan in het Dienstoverzicht en controleer de ruilen van deze diensten.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {matrixPreview.servicesWithoutSegments.map((code) => (
-                        <Fragment key={code}><Badge tone="amber">{code}</Badge></Fragment>
-                      ))}
-                    </div>
-                  </InklapSectie>
-                )}
-
-                {matrixPreview.perDriver.length > 0 && (
-                  <InklapSectie title="Per chauffeur" aantal={matrixPreview.perDriver.length} tone="slate">
-                    <p className="text-xs font-medium text-slate-500">
-                      De kolom Codes telt onder meer afwezigheden, schoolritten, bureau en garage in de Excel. Shifts telt de roosterregels na de ruilen. Geen uren wijst op ontbrekende tijden in het dienstoverzicht.
-                    </p>
-                    <div className="mt-4 overflow-x-auto">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr>
-                            <Th className="px-2 py-2 pr-3">Chauffeur</Th>
-                            <Th className="px-2 py-2 text-right">Dagen</Th>
-                            <Th className="px-2 py-2 text-right">Diensten</Th>
-                            <Th className="px-2 py-2 text-right">Shifts</Th>
-                            <Th className="px-2 py-2 text-right">Codes</Th>
-                            <Th className="px-2 py-2 pl-2 text-right">Geen uren</Th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {matrixPreview.perDriver.map((d) => {
-                            const hasWarn = d.servicesWithoutSegments > 0;
-                            const noShifts = d.servicesMatched > 0 && d.shiftsGenerated === 0;
-                            return (
-                              <tr
-                                key={d.driverId}
-                                className={cn(
-                                  'border-t border-hairline-subtle transition-colors hover:bg-surface-soft-hover',
-                                  hasWarn || noShifts ? 'text-amber-900' : 'text-slate-700'
-                                )}
-                              >
-                                <Td className="px-2 py-2 pr-3 text-xs font-semibold text-inherit">{d.driverName}</Td>
-                                <Td className="px-2 py-2 text-right text-xs tabular-nums text-inherit">{d.daysWithCode}</Td>
-                                <Td className="px-2 py-2 text-right text-xs tabular-nums text-inherit">{d.servicesMatched}</Td>
-                                <Td className={cn('px-2 py-2 text-right text-xs tabular-nums font-semibold text-inherit', noShifts && 'text-amber-700')}>
-                                  {d.shiftsGenerated}
-                                </Td>
-                                <Td className="px-2 py-2 text-right text-xs tabular-nums text-slate-500">{d.absences}</Td>
-                                <Td className={cn('px-2 py-2 pl-2 text-right text-xs tabular-nums', hasWarn ? 'font-semibold text-amber-700' : 'text-slate-300')}>
-                                  {d.servicesWithoutSegments || '—'}
-                                </Td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </InklapSectie>
-                )}
-              </div>
-
-              <div className="p-5 md:p-6 bg-slate-50 flex gap-3 shrink-0">
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  className="flex-1"
-                  onClick={() => {
-                    // Een herberekening die nog onderweg is hoort bij het
-                    // bestand dat hier wegvalt: haar antwoord telt niet meer.
-                    previewVolgnummerRef.current += 1;
-                    setIsPreviewVerversen(false);
-                    setMatrixPreviewOpen(false);
-                    setPendingMatrixBestand(null);
-                    setPendingMatrixFilename('');
-                    setMatrixPreview(null);
-                    setPeriodeVan('');
-                    setPeriodeTot('');
-                    setZiekteGeregistreerd(new Set());
-                  }}
-                >
-                  Annuleren
-                </Button>
-                <Button
-                  variant="success"
-                  size="lg"
-                  className={cn('flex-1', matrixPreviewHasIssues && 'bg-slate-400 hover:bg-slate-400 shadow-none')}
-                  onClick={confirmMatrixImport}
-                  disabled={isMatrixImporting || isPreviewVerversen || matrixPreviewHasIssues || !periodeGekozen}
-                  title={matrixPreviewHasIssues ? 'Los eerst de gemelde conflicten of fouten op.' : undefined}
-                >
-                  {isMatrixImporting ? 'Importeren…' : matrixPreviewHasIssues ? 'Eerst fouten oplossen' : !periodeIngevuld ? 'Kies eerst de periode' : 'Vervang deze periode'}
-                </Button>
-              </div>
-        </>
-        )}
-      </Modal>
+      <ImportVoorbeeldVenster {...voorbeeld} />
     </PageShell>
   );
 }
