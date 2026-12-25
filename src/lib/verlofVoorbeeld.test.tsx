@@ -64,7 +64,7 @@ describe('De berekening van het voorbeeld', () => {
         { dag: '2026-11-19', afwezig: 2, limiet: 1 }, { dag: '2026-11-20', afwezig: 2, limiet: 1 },
       ],
     });
-    expect(antwoord!.conflictingShifts[0]).toBe(shifts[1]);
+    [shifts[1], shifts[3], shifts[4]].forEach((ingepland, i) => expect(antwoord!.conflictingShifts[i]).toBe(ingepland));
   });
 
   it('klein verlet gaat nooit boven het budget, ook niet als dat op is', () => {
@@ -95,6 +95,12 @@ describe('De berekening van het voorbeeld', () => {
 });
 
 describe('De twee wegen voor de verloflimiet', () => {
+  it('allebei kijken ze elke dag na, ook van een periode van ruim twee maanden', () => {
+    const lang = { startDate: '2026-11-16', endDate: '2027-01-22' }, bovenLimiet = [{ dag: '2027-01-22', afwezig: 2, limiet: 1 }];
+    expect(reken(ANNA, { ...lang, bezettingServer: { '2027-01-22': 1 } })).toMatchObject({ bovenLimiet });
+    expect(reken(PLANNER, { ...lang, leaveRequests: [verlof(BERT, '2027-01-22')] })).toMatchObject({ bovenLimiet });
+  });
+
   it.each([['een planner', PLANNER], ['een beheerder', BEHEER]] as const)('%s rekent op de verlofrijen, nooit op de aantallen van de server', (_wie, kijker) => {
     const leaveRequests = [verlof(BERT, '2026-11-17')];
     const antwoord = reken(kijker, { leaveRequests })!;
@@ -102,15 +108,19 @@ describe('De twee wegen voor de verloflimiet', () => {
     expect(reken(kijker, { leaveRequests, bezettingServer: { '2026-11-16': 5, '2026-11-17': 5 } })).toEqual(antwoord);
   });
 
-  // Op 17 en 18 november is er volgens de server al iemand vrij. Op de 18e is dat wie kijkt zelf.
+  // Op 17 en 18 november is er volgens de server al iemand vrij, op de 18e is dat Anna zelf. Tim en Floor tellen niet
+  // mee in de bezetting: voor hen is er geen limiet, wat de server ook antwoordt.
   it.each([
     ['een chauffeur', ANNA, [{ dag: '2026-11-17', afwezig: 2, limiet: 1 }]], ['een technieker', TIM, []], ['een flexi-jobber', FLOOR, []],
-  ] as const)('%s rekent op de aantallen van de server, nooit op een rij van een ander', (_wie, kijker, bovenLimiet) => {
+  ] as const)('%s krijgt nooit iets te zien door een rij van een ander', (_wie, kijker, bovenLimiet) => {
     const bezettingServer = { '2026-11-17': 1, '2026-11-18': 1 }, eigen = verlof(kijker, '2026-11-18');
     const antwoord = reken(kijker, { bezettingServer, leaveRequests: [eigen] })!;
     expect(antwoord).toMatchObject({ gebruikt: 1, bovenLimiet });
     // De server geeft het verlof van een ander niet. Stond het er toch, dan telt het nergens mee.
-    expect(reken(kijker, { bezettingServer, leaveRequests: [verlof(BERT, '2026-11-16', '2026-11-20'), eigen] })).toEqual(antwoord);
+    const vanBert = verlof(BERT, '2026-11-16', '2026-11-20');
+    expect(reken(kijker, { bezettingServer, leaveRequests: [vanBert, eigen] })).toEqual(antwoord);
+    // Ook niet als de server nog geen enkel aantal gaf.
+    expect(reken(kijker, { leaveRequests: [vanBert] })!.bovenLimiet).toEqual([]);
   });
 });
 
@@ -121,30 +131,33 @@ describe('Wat het scherm aan de berekening geeft', () => {
   const veld = (naam: string) => document.getElementById([...document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find((l) => l.textContent!.startsWith(naam))!.htmlFor)!;
 
   it.each([
-    ['een chauffeur', ANNA, 'Verlof aanvragen', { '2026-11-17': 1 }],
-    ['een planner die registreert voor Anna', PLANNER, 'Verlof registreren', {}],
-  ] as const)('%s: wat ze gebruikt en niets meer, en alleen als daar iets aan wijzigt', async (_wie, kijker, opent, bezettingServer) => {
+    ['een chauffeur', ANNA], ['een technieker', TIM], ['een planner die registreert voor Anna', PLANNER], ['een beheerder die registreert voor Anna', BEHEER],
+  ] as const)('%s: deze twaalf gegevens en geen andere, en wie een opmerking typt laat niets opnieuw uitrekenen', async (_wie, kijker) => {
+    const staf = kijker === PLANNER || kijker === BEHEER, voor = staf ? ANNA : kijker;
     vi.useFakeTimers({ now: new Date('2026-11-05T10:00:00+01:00'), toFake: ['Date'] });
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
-    const leaveRequests = [verlof(ANNA, '2026-03-02'), verlof(ANNA, '2026-03-03', '2026-03-04', 'ziekte')];
-    const users = [ANNA, PLANNER], shifts = [dienst(ANNA, '2026-11-17', '08:00', '16:00')];
+    const leaveRequests = [verlof(voor, '2026-03-02'), verlof(voor, '2026-03-03', '2026-03-04', 'ziekte')];
+    // De lijsten gaan in hun geheel mee, ook met wie op pauze staat en met een dienst die voorbij is.
+    const users = [ANNA, { ...BERT, isActive: false }, TIM, PLANNER, BEHEER];
+    const shifts = [dienst(voor, '2026-10-17', '08:00', '16:00'), dienst(voor, '2026-11-17', '08:00', '16:00')];
     render(<LeaveManagementView user={kijker} users={users} leaveRequests={leaveRequests} shifts={shifts} onSave={vi.fn()} onDecide={vi.fn()} />);
     await doe(() => undefined);
-    await doe(() => knop(opent).click());
-    if (kijker === PLANNER) await doe(() => fireEvent.change(veld('Chauffeur'), { target: { value: ANNA.id } }));
+    await doe(() => knop(staf ? 'Verlof registreren' : 'Verlof aanvragen').click());
+    if (staf) await doe(() => fireEvent.change(veld('Chauffeur'), { target: { value: ANNA.id } }));
     await doe(() => document.querySelector<HTMLElement>('[role="dialog"] [data-iso="2026-11-16"]')!.click());
     await doe(() => document.querySelector<HTMLElement>('[role="dialog"] [data-iso="2026-11-17"]')!.click());
 
     const { calls } = vi.mocked(verlofVoorbeeld).mock;
-    const gegeven = calls.at(-1)![0];
-    expect(gegeven).toEqual({
-      startDate: '2026-11-16', endDate: '2026-11-17', type: 'betaald_verlof', isPlanner: kijker === PLANNER, user: kijker, users, aanvraagVoorId: ANNA.id,
-      leaveRequests, verlofRequests: [leaveRequests[0]], shifts, limieten: { standaard: 1, periodes: [] }, bezettingServer,
+    expect(calls.at(-1)![0]).toEqual({
+      startDate: '2026-11-16', endDate: '2026-11-17', type: 'betaald_verlof', isPlanner: staf, user: kijker, users, aanvraagVoorId: voor.id,
+      leaveRequests, verlofRequests: [leaveRequests[0]], shifts, limieten: { standaard: 1, periodes: [] }, bezettingServer: staf ? {} : { '2026-11-17': 1 },
     });
-    // De opmerking gaat niet mee, en wie ze typt laat niets opnieuw uitrekenen.
+    // De opmerking laat niets opnieuw uitrekenen. Een andere soort wel, één keer.
     const keren = calls.length;
     await doe(() => fireEvent.change(veld('Opmerking'), { target: { value: 'Een opmerking' } }));
     expect((veld('Opmerking') as HTMLTextAreaElement).value).toBe('Een opmerking');
     expect(calls).toHaveLength(keren);
+    await doe(() => fireEvent.change(veld('Type verlof'), { target: { value: 'klein_verlet' } }));
+    expect(calls.slice(keren).map(([invoer]) => invoer.type)).toEqual(['klein_verlet']);
   });
 });

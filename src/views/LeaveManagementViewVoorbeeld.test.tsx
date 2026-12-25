@@ -1,6 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import type { VerlofOpdracht } from '../lib/verlofOpdracht';
 import type { LeaveRequest, Shift, User } from '../types';
 
 /**
@@ -8,8 +9,9 @@ import type { LeaveRequest, Shift, User } from '../types';
  * hoogstens drie vakken: het saldo na deze aanvraag, de dagen waarop er te veel chauffeurs tegelijk vrij zijn, en de
  * diensten die al ingepland staan. Alles loopt via het echte scherm, met een vaste klok en verzonnen gegevens.
  *
- * Voor de verloflimiet zijn er twee wegen. Een chauffeur of technieker heeft het verlof van anderen niet, dus rekent
- * het scherm daar op de aantallen per dag van de server. Planner en beheerder rekenen op de verlofrijen zelf.
+ * Voor de verloflimiet zijn er twee wegen. Een chauffeur heeft het verlof van anderen niet, dus rekent het scherm daar
+ * op de aantallen per dag van de server. Planner en beheerder rekenen op de verlofrijen zelf. Voor wie niet meetelt in
+ * de bezetting, zoals een technieker of een flexi-jobber, is er geen limiet.
  */
 const server = vi.hoisted(() => ({
   limieten: {} as object,
@@ -44,7 +46,9 @@ import { LeaveManagementView } from './LeaveManagementView';
 if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
 
 const mens = (id: string, name: string, role: User['role'], extra: Partial<User> = {}): User => ({ id, name, employeeId: id, role, isActive: true, ...extra });
-/** Bijna iedereen heeft een ander budget, en Anna in 2027 nog een ander. Zo valt op van wie en van welk jaar het saldo is. */
+/** Anna, Tim, Pia en Ada hebben elk een ander budget, en Anna in 2027 nog een ander. Zo valt op van wie en van welk jaar
+ *  het saldo is. Bert, Celia en Floor hebben het gewone van 24. Kijkt er een chauffeur of technieker, dan heeft iedereen
+ *  dat (zie afgeschermd): daar toont het verbruik van wie het saldo is. */
 const ANNA = mens('c1', 'Anna Voorbeeld', 'chauffeur', { verlofBudget: 20, verlofBudgetten: { 2027: 22 } });
 const BERT = mens('c2', 'Bert Voorbeeld', 'chauffeur');
 const CELIA = mens('c3', 'Celia Voorbeeld', 'chauffeur');
@@ -56,6 +60,9 @@ const MENSEN = [ANNA, BERT, CELIA, FLOOR, TIM, PLANNER, BEHEER];
 const isStaf = (wie: User) => wie.role === 'planner' || wie.role === 'admin';
 /** Zo geeft de server iemand aan een chauffeur of technieker: zonder verlofbudget, ook over henzelf. */
 const afgeschermd = ({ id, name, role, section }: User): User => ({ id, name, role, section, employeeId: '' });
+
+/** Wat het scherm wil bewaren: een lijst, of bij planner en beheerder een opdracht voor de laatste lijst. */
+const bewaar = vi.fn(async (_wat: LeaveRequest[] | VerlofOpdracht) => true);
 
 let teller = 0;
 const verlof = (wie: User, startDate: string, endDate = startDate, extra: Partial<LeaveRequest> = {}): LeaveRequest =>
@@ -73,6 +80,7 @@ beforeEach(() => {
     limieten: { standaard: 1, periodes: [{ id: 'kerst', naam: 'Kerstvakantie', van: '2026-12-21', tot: '2027-01-03', max: 2 }] },
     bezetting: {}, bereikbaar: true, gevraagd: [], onderweg: {},
   });
+  bewaar.mockClear();
 });
 afterEach(async () => {
   cleanup();
@@ -84,6 +92,12 @@ afterEach(async () => {
 });
 
 const wacht = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+/** Een antwoord dat onderweg blijft tot de test het loslaat. */
+const onderweg = () => {
+  let los!: () => void;
+  const belofte = new Promise<void>((klaar) => { los = klaar; });
+  return { belofte, los: () => act(async () => { los(); await vi.advanceTimersByTimeAsync(0); }) };
+};
 type Stand = { kijker: User; mensen: User[]; verlof: LeaveRequest[]; diensten: Shift[] };
 /** Het echte scherm. Met de functie die het teruggeeft, komt er iets nieuws binnen terwijl het venster openstaat. */
 const teken = async (kijker: User, start: Partial<Stand> = {}) => {
@@ -92,7 +106,7 @@ const teken = async (kijker: User, start: Partial<Stand> = {}) => {
   function Scherm() {
     const [nu, setNu] = useState(begin);
     zet = setNu;
-    return <LeaveManagementView user={nu.kijker} users={nu.mensen} leaveRequests={nu.verlof} shifts={nu.diensten} onSave={vi.fn()} onDecide={vi.fn()} />;
+    return <LeaveManagementView user={nu.kijker} users={nu.mensen} leaveRequests={nu.verlof} shifts={nu.diensten} onSave={bewaar} onDecide={vi.fn()} />;
   }
   render(<Scherm />);
   await wacht();
@@ -123,10 +137,27 @@ const kiesPeriode = async (van: string, tot: string) => {
   await typ('Startdatum', van);
   await typ('Einddatum', tot);
 };
-/** De gekleurde vakken in het venster, van boven naar onder: hun kleur en alles wat erin staat. */
-const voorbeeld = () => [...venster().querySelectorAll('.bg-emerald-50, .bg-red-50, .bg-amber-50')].map((vak) => {
+/** Klassen die iets verbergen, ook als dat alleen op een telefoon of op een computer is. */
+const VERBERGT = /(^|:)(hidden|invisible|sr-only|opacity-0|h-0|max-h-0)$/;
+/** Niet te zien, of overgeslagen door een schermlezer. */
+const verborgen = (deel: Element | null): boolean => !!deel
+  && ([...deel.classList].some((klasse) => VERBERGT.test(klasse)) || deel.getAttribute('aria-hidden') === 'true' || verborgen(deel.parentElement));
+/** Alle tekst in een vak, per onderdeel waar ze in staat. */
+const teksten = (vak: Element) => {
+  const per = new Map<Element, string>(), loper = document.createTreeWalker(vak, NodeFilter.SHOW_TEXT);
+  while (loper.nextNode()) per.set(loper.currentNode.parentElement!, (per.get(loper.currentNode.parentElement!) ?? '') + loper.currentNode.nodeValue);
+  return [...per].map(([deel, tekst]) => (verborgen(deel) ? `(verborgen) ${tekst}` : tekst));
+};
+/** Waar de gekleurde vakken in staan. Ergens anders in het venster staat er geen enkel. */
+const houder = () => {
+  const vakken = [...venster().querySelectorAll('.bg-emerald-50, .bg-red-50, .bg-amber-50')];
+  expect(vakken.filter((vak) => vak.parentElement !== vakken[0].parentElement)).toEqual([]);
+  return vakken[0]?.parentElement ?? null;
+};
+/** Alles in het voorbeeld, van boven naar onder: de kleur en de tekst. Ook een vak of een regel die er niet hoort, of niet te zien is. */
+const voorbeeld = () => [...(houder()?.children ?? [])].map((vak) => {
   const kleur = vak.matches('.bg-emerald-50.text-emerald-700') ? 'groen' : vak.matches('.bg-red-50.text-red-700') ? 'rood' : vak.matches('.bg-amber-50.text-amber-800') ? 'amber' : 'andere kleur';
-  return `${kleur}: ${[...vak.querySelectorAll('span, p')].map((deel) => deel.textContent).join(' | ')}`;
+  return `${kleur}: ${teksten(vak).join(' | ')}`;
 });
 const saldo = () => voorbeeld().filter((vak) => / verlofdag/.test(vak));
 const limiet = () => voorbeeld().filter((vak) => /limiet/.test(vak));
@@ -174,6 +205,7 @@ describe('Voorbeeld bij een verlofaanvraag: de dagen en het saldo', () => {
       // Van maandag tot maandag, met de feestdag en een zondag ertussen.
       ['09/11/2026', '16/11/2026', '6 verlofdagen', true],
       ['10/11/2026', '11/11/2026', '1 verlofdag', true],
+      ['15/11/2026', '17/11/2026', '2 verlofdagen', true],
     ] as const) {
       await kiesPeriode(van, tot);
       expect(voorbeeld()).toHaveLength(1);
@@ -183,7 +215,12 @@ describe('Voorbeeld bij een verlofaanvraag: de dagen en het saldo', () => {
     for (const dag of ['11/11/2026', '15/11/2026']) {
       await kiesPeriode(dag, dag);
       expect(voorbeeld()).toEqual([]);
+      expect(venster().textContent).not.toMatch(/verlofdag|limiet|budget|resterend/i);
     }
+    // Dat houdt het versturen niet tegen.
+    expect(bewaar).not.toHaveBeenCalled();
+    await klik(zegt === 'aangevraagd' ? 'Aanvraag indienen' : 'Vastleggen');
+    expect(bewaar).toHaveBeenCalledTimes(1);
   });
 
   it.each(WEGEN)('$weg: precies op het jaarbudget en één dag erover', async ({ kijker, voor, tot, open, precies, erover }) => {
@@ -202,6 +239,15 @@ describe('Voorbeeld bij een verlofaanvraag: de dagen en het saldo', () => {
     expect(saldo()).toEqual(['groen: 2 verlofdagen vast te leggen | 19 / 20 | 1 dag resterend na deze periode.']);
     await kiesPeriode('16/11/2026', '20/11/2026');
     expect(saldo()).toEqual(['rood: 5 verlofdagen vast te leggen | 22 / 20 | ⚠ 2 dagen boven het jaarbudget. Controleer het papier.']);
+  });
+
+  it('wie al boven het budget zat, ziet alles wat er te veel is, en een budget van nul is ook een budget', async () => {
+    await teken(PLANNER, { mensen: [ANNA, { ...BERT, verlofBudget: 0 }, PLANNER], verlof: [verlof(ANNA, '2026-03-02', '2026-03-25')] });
+    await registreerVoor(ANNA)();
+    await kiesPeriode('16/11/2026', '16/11/2026');
+    expect(saldo()).toEqual(['rood: 1 verlofdag vast te leggen | 22 / 20 | ⚠ 2 dagen boven het jaarbudget. Controleer het papier.']);
+    await kiesIn('Chauffeur', BERT.id);
+    expect(saldo()).toEqual(['rood: 1 verlofdag vast te leggen | 1 / 0 | ⚠ 1 dag boven het jaarbudget. Controleer het papier.']);
   });
 
   it('in het saldo zit alleen goedgekeurd betaald verlof van die persoon in dat jaar', async () => {
@@ -315,10 +361,38 @@ describe('Voorbeeld bij een verlofaanvraag: de verloflimiet voor wie zelf aanvra
 
   it('antwoordt de server niet, dan telt elke dag als leeg en geldt de gewone limiet van twee', async () => {
     server.bereikbaar = false;
-    await teken(ANNA);
+    // Ook nu nooit de rijen van anderen in de plaats, mochten die er toch staan.
+    await teken(ANNA, { verlof: [verlof(BERT, '2026-11-16'), verlof(CELIA, '2026-11-16')] });
     await vraagZelf();
     await kiesPeriode('16/11/2026', '17/11/2026');
     expect(voorbeeld()).toEqual(['groen: 2 verlofdagen aangevraagd | 2 / 24 | 22 dagen resterend na deze aanvraag.']);
+    // Kwamen alleen de limieten niet, dan gelden er twee.
+    cleanup();
+    Object.assign(server, { bereikbaar: true, bezetting: { '2026-11-16': 1, '2026-11-17': 2 }, onderweg: { limieten: new Promise(() => {}) } });
+    await teken(ANNA);
+    await vraagZelf();
+    await kiesPeriode('16/11/2026', '17/11/2026');
+    expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | di 17 nov: 3 van 2.']);
+  });
+
+  it('wie er vrij is, komt nergens in het venster te staan, ook niet als er rijen van anderen zouden zijn', async () => {
+    server.bezetting = { '2026-11-16': 2 };
+    await teken(ANNA, { verlof: [verlof(BERT, '2026-11-16'), verlof(CELIA, '2026-11-16', '2026-11-17')] });
+    await vraagZelf();
+    await kiesPeriode('16/11/2026', '17/11/2026');
+    expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | ma 16 nov: 3 van 1.']);
+    expect(venster().outerHTML).not.toMatch(/Bert|Celia/);
+  });
+
+  it('valt de server later weg, dan blijven de aantallen staan die er al waren', async () => {
+    server.bezetting = { '2026-11-16': 1 };
+    await teken(ANNA);
+    await vraagZelf();
+    // Januari komt erbij, november blijft.
+    await kiesPeriode('11/01/2027', '11/01/2027');
+    server.bereikbaar = false;
+    await kiesPeriode('16/11/2026', '16/11/2026');
+    expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | ma 16 nov: 2 van 1.']);
   });
 
   it('kwam alleen het aantal niet, dan maakt eigen goedgekeurd verlof er nooit minder dan nul van', async () => {
@@ -332,10 +406,12 @@ describe('Voorbeeld bij een verlofaanvraag: de verloflimiet voor wie zelf aanvra
 
   it.each([['een technieker', TIM], ['een flexi-jobber', FLOOR]] as const)('%s bezet geen dienst, dus staat er nooit een limiet', async (_wie, kijker) => {
     server.bezetting = { '2026-11-16': 9, '2026-11-17': 9 };
-    await teken(kijker);
+    // De rijen van anderen krijgt die nooit van de server. Ook als ze er toch waren, hoort er geen naam te staan.
+    await teken(kijker, { verlof: [verlof(BERT, '2026-11-16'), verlof(CELIA, '2026-11-16', '2026-11-17')] });
     await vraagZelf();
     await kiesPeriode('16/11/2026', '17/11/2026');
     expect(voorbeeld()).toEqual(['groen: 2 verlofdagen aangevraagd | 2 / 24 | 22 dagen resterend na deze aanvraag.']);
+    expect(venster().outerHTML).not.toMatch(/Bert|Celia/);
   });
 });
 
@@ -358,7 +434,17 @@ describe('Voorbeeld bij een verlofaanvraag: de verloflimiet voor planner en behe
       await kiesPeriode('16/11/2026', '21/11/2026');
       expect(limiet()).toEqual([`amber: Boven de verloflimiet op 3 dagen | ma 16 nov: 3 van 1, do 19 nov: 2 van 1, vr 20 nov: 2 van 1.${papier}`]);
       expect(server.gevraagd.filter((adres) => adres.includes('bezetting'))).toEqual([]);
+      // Wie er vrij is, staat in de kalender en niet hier.
+      expect(houder()!.outerHTML).not.toMatch(/Voorbeeld|Bert|Celia/);
     });
+
+  it('antwoordt de server niet, dan geldt ook hier de gewone limiet van twee', async () => {
+    server.bereikbaar = false;
+    await teken(PLANNER, { verlof: [verlof(BERT, '2026-11-16', '2026-11-17'), verlof(CELIA, '2026-11-17')] });
+    await registreerVoor(ANNA)();
+    await kiesPeriode('16/11/2026', '17/11/2026');
+    expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | di 17 nov: 3 van 2. Het staat al op papier, dus je kan het gewoon vastleggen.']);
+  });
 
   it('ook hier de limiet van elke dag apart', async () => {
     await teken(PLANNER, { verlof: [verlof(BERT, '2026-12-18', '2026-12-22'), verlof(CELIA, '2026-12-22')] });
@@ -401,10 +487,60 @@ describe('Voorbeeld bij een verlofaanvraag: de diensten die al ingepland staan',
   });
 });
 
-describe('Voorbeeld bij een verlofaanvraag: het volgt alles wat er nog wijzigt', () => {
-  const laatLos = () => { let los!: () => void; const belofte = new Promise<void>((klaar) => { los = klaar; }); return { belofte, los: () => act(async () => { los(); await vi.advanceTimersByTimeAsync(0); }) }; };
+describe('Voorbeeld bij een verlofaanvraag: de drie vakken samen', () => {
+  it('een planner die het papier van vorige maand registreert, ziet ze ook voor dagen die voorbij zijn', async () => {
+    await teken(PLANNER, { verlof: [verlof(ANNA, '2026-03-02', '2026-03-20'), verlof(BERT, '2026-10-12')], diensten: [dienst(ANNA, '2026-10-13')] });
+    await registreerVoor(ANNA)();
+    await kiesPeriode('12/10/2026', '15/10/2026');
+    expect(voorbeeld()).toEqual([
+      'rood: 4 verlofdagen vast te leggen | 21 / 20 | ⚠ 1 dag boven het jaarbudget. Controleer het papier.',
+      'amber: Boven de verloflimiet op 1 dag | ma 12 okt: 2 van 1. Het staat al op papier, dus je kan het gewoon vastleggen.',
+      'amber: 1 dienst staat al ingepland in deze periode | De planner herverdeelt deze bij goedkeuring.',
+    ]);
+  });
 
-  // Bij een chauffeur ververst ook het antwoord van de server het voorbeeld. Een planner vraagt niets op.
+  it.each([
+    ['een chauffeur', ANNA, vraagZelf, '2026-03-28', 'boven', 'Aanvraag indienen', 'pending'],
+    ['een planner die registreert', PLANNER, registreerVoor(ANNA), '2026-03-24', 'onder', 'Vastleggen', 'approved'],
+  ] as const)('%s: ze houden niets tegen, en blijven staan zolang het bewaren loopt', async (_wie, kijker, open, tot, plaats, knop, status) => {
+    server.bezetting = { '2026-11-16': 1 };
+    const lijst = [verlof(ANNA, '2026-03-02', tot), ...(isStaf(kijker) ? [verlof(BERT, '2026-11-16')] : [])];
+    await teken(kijker, { verlof: lijst, diensten: [dienst(ANNA, '2026-11-16')] });
+    await open();
+    await kiesPeriode('16/11/2026', '16/11/2026');
+    const drie = voorbeeld();
+    expect(drie.map((vak) => vak.split(':')[0])).toEqual(['rood', 'amber', 'amber']);
+    // Een chauffeur ziet ze boven de soort en de opmerking, planner en beheerder eronder.
+    const naast = plaats === 'boven' ? houder()!.nextElementSibling : houder()!.previousElementSibling;
+    expect(naast!.querySelector('label')?.textContent).toMatch(plaats === 'boven' ? /^Type verlof/ : /^Opmerking/);
+
+    const { belofte, los } = onderweg();
+    bewaar.mockImplementationOnce(async () => { await belofte; return true; });
+    await klik(knop);
+    expect(bewaar).toHaveBeenCalledTimes(1);
+    const wat = bewaar.mock.calls[0][0];
+    expect((typeof wat === 'function' ? wat(lijst) : wat)!.slice(lijst.length)).toEqual([expect.objectContaining({ userId: ANNA.id, startDate: '2026-11-16', endDate: '2026-11-16', type: 'betaald_verlof', status })]);
+    expect(voorbeeld()).toEqual(drie);
+    await los();
+  });
+});
+
+describe('Voorbeeld bij een verlofaanvraag: wat er wijzigt terwijl het venster openstaat', () => {
+  it('het blijft staan bij een foutmelding over de periode', async () => {
+    await teken(PLANNER);
+    await vraagVoor(ANNA)();
+    await kiesPeriode('02/11/2026', '03/11/2026');
+    // Voor een ander mag een periode die voorbij is, voor jezelf niet.
+    await kiesIn('Voor wie', '');
+    const eerst = voorbeeld();
+    expect(eerst).toEqual(['groen: 2 verlofdagen aangevraagd | 2 / 26 | 24 dagen resterend na deze aanvraag.']);
+    await klik('Aanvraag indienen');
+    expect(venster().textContent).toContain('Je kan geen verlof aanvragen in het verleden.');
+    expect(bewaar).not.toHaveBeenCalled();
+    expect(voorbeeld()).toEqual(eerst);
+  });
+
+  // Bij een chauffeur ververst ook het antwoord van de server het voorbeeld. Een planner vraagt die aantallen niet op.
   it.each([
     ['een chauffeur', ANNA, vraagZelf, (dagen: number) => `groen: ${dagen} verlofdagen aangevraagd | ${dagen} / 24 | ${24 - dagen} dagen resterend na deze aanvraag.`],
     ['een planner die registreert', PLANNER, registreerVoor(ANNA), (dagen: number) => `groen: ${dagen} verlofdagen vast te leggen | ${dagen} / 20 | ${20 - dagen} dagen resterend na deze periode.`],
@@ -425,11 +561,12 @@ describe('Voorbeeld bij een verlofaanvraag: het volgt alles wat er nog wijzigt',
     expect(voorbeeld()).toEqual([]);
   });
 
-  it('de aantallen van de server die pas na de keuze binnenkomen', async () => {
+  it.each([['betaald verlof', 'betaald_verlof'], ['klein verlet', 'klein_verlet']] as const)('de aantallen van de server die pas na de keuze binnenkomen, bij %s', async (_wat, soort) => {
     server.bezetting = { '2027-01-12': 1 };
     await teken(ANNA);
     await vraagZelf();
-    const { belofte, los } = laatLos();
+    await kiesSoort(soort);
+    const { belofte, los } = onderweg();
     server.onderweg.bezetting = belofte;
     await kiesPeriode('11/01/2027', '12/01/2027');
     expect(limiet()).toEqual([]);
@@ -438,15 +575,31 @@ describe('Voorbeeld bij een verlofaanvraag: het volgt alles wat er nog wijzigt',
     expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | di 12 jan: 2 van 1.']);
   });
 
-  it('de limieten die pas na de keuze binnenkomen: tot dan geldt de gewone limiet van twee', async () => {
-    const { belofte, los } = laatLos();
-    server.onderweg.limieten = belofte;
-    await teken(PLANNER, { verlof: [verlof(BERT, '2026-11-16')] });
-    await registreerVoor(ANNA)();
+  it('na een wijziging in het eigen verlof vraagt een chauffeur de aantallen opnieuw op', async () => {
+    server.bezetting = { '2026-11-16': 1 };
+    const ververs = await teken(ANNA);
+    await vraagZelf();
     await kiesPeriode('16/11/2026', '16/11/2026');
-    expect(limiet()).toEqual([]);
-    await los();
     expect(limiet()).toHaveLength(1);
+    server.bezetting = {};
+    await ververs({ verlof: [verlof(ANNA, '2026-11-23')] });
+    await wacht();
+    expect(limiet()).toEqual([]);
+  });
+
+  it.each([
+    ['een andere gewone limiet', { standaard: 1, periodes: [] }, 1],
+    ['alleen een uitzonderingsperiode', { standaard: 2, periodes: [{ id: 'nov', naam: 'November', van: '2026-11-16', tot: '2026-11-16', max: 1 }] }, 2],
+    ['alleen een aparte dag', { standaard: 2, periodes: [], perDag: { '2026-11-16': 1 } }, 2],
+  ])('de limieten die pas na de keuze binnenkomen, %s: tot dan gelden er twee', async (_wat, limieten, opDe17e) => {
+    const { belofte, los } = onderweg();
+    Object.assign(server, { limieten, onderweg: { limieten: belofte } });
+    await teken(PLANNER, { verlof: [verlof(BERT, '2026-11-16', '2026-11-17'), verlof(CELIA, '2026-11-17')] });
+    await registreerVoor(ANNA)();
+    await kiesPeriode('16/11/2026', '17/11/2026');
+    expect(limiet()).toEqual(['amber: Boven de verloflimiet op 1 dag | di 17 nov: 3 van 2. Het staat al op papier, dus je kan het gewoon vastleggen.']);
+    await los();
+    expect(limiet()).toEqual([`amber: Boven de verloflimiet op 2 dagen | ma 16 nov: 2 van 1, di 17 nov: 3 van ${opDe17e}. Het staat al op papier, dus je kan het gewoon vastleggen.`]);
   });
 
   it('de diensten, het verlof en de gebruikers, elk apart', async () => {
@@ -461,6 +614,11 @@ describe('Voorbeeld bij een verlofaanvraag: het volgt alles wat er nog wijzigt',
     expect(limiet()).toHaveLength(1);
     await ververs({ mensen: MENSEN.map((wie) => (wie === ANNA ? { ...ANNA, verlofBudget: 25 } : wie)) });
     expect(saldo()).toEqual(['groen: 2 verlofdagen vast te leggen | 3 / 25 | 22 dagen resterend na deze periode.']);
+    // Evenveel rijen, maar er staat iets anders in.
+    await ververs({ diensten: [dienst(BERT, '2026-11-17')] });
+    expect(diensten()).toEqual([]);
+    await ververs({ verlof: [verlof(ANNA, '2026-03-02', '2026-03-03'), verlof(BERT, '2026-11-16', '2026-11-16', { status: 'pending' })] });
+    expect(voorbeeld()).toEqual(['groen: 2 verlofdagen vast te leggen | 4 / 25 | 21 dagen resterend na deze periode.']);
   });
 
   it('het eigen account', async () => {
@@ -474,10 +632,16 @@ describe('Voorbeeld bij een verlofaanvraag: het volgt alles wat er nog wijzigt',
   });
 
   it('een andere chauffeur: zolang er niemand gekozen is, gaat het voorbeeld over wie registreert', async () => {
-    await teken(PLANNER, { verlof: [verlof(BERT, '2026-03-02', '2026-03-05'), verlof(BERT, '2026-11-16')], diensten: [dienst(BERT, '2026-11-17')] });
+    await teken(PLANNER, {
+      verlof: [verlof(PLANNER, '2026-03-02', '2026-03-04'), verlof(BERT, '2026-03-02', '2026-03-05'), verlof(BERT, '2026-11-16')],
+      diensten: [dienst(PLANNER, '2026-11-16'), dienst(PLANNER, '2026-11-17'), dienst(BERT, '2026-11-17')],
+    });
     await klik('Verlof registreren');
     await kiesPeriode('16/11/2026', '17/11/2026');
-    expect(voorbeeld()).toEqual(['groen: 2 verlofdagen vast te leggen | 2 / 26 | 24 dagen resterend na deze periode.']);
+    expect(voorbeeld()).toEqual([
+      'groen: 2 verlofdagen vast te leggen | 5 / 26 | 21 dagen resterend na deze periode.',
+      'amber: 2 diensten staan al ingepland in deze periode | De planner herverdeelt deze bij goedkeuring.',
+    ]);
     await kiesIn('Chauffeur', ANNA.id);
     expect(voorbeeld()).toEqual([
       'groen: 2 verlofdagen vast te leggen | 2 / 20 | 18 dagen resterend na deze periode.',

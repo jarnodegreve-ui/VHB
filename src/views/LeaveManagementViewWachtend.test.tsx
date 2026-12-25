@@ -107,8 +107,8 @@ const rijVan = (id: string) => {
 };
 /** De gewone soorten onderdelen waar iemand op kan tikken of met Tab op uitkomt. */
 const TE_BEDIENEN = 'a, button, input, label, [role=button], [tabindex]';
-/** Wat een vinger, een muis of een toets nog doorgeeft naast een gewone tik. Van Enter maakt de browser zelf een tik. */
-const ANDERE_GEBAREN = ['pointerDown', 'pointerUp', 'mouseDown', 'mouseUp', 'mouseEnter', 'touchStart', 'touchEnd', 'keyDown', 'keyUp', 'doubleClick', 'contextMenu'] as const;
+/** Wat een vinger, een pen, een muis of de spatiebalk nog doorgeeft naast een gewone tik. De tik zelf maakt de browser, ook bij Enter en bij de spatiebalk. */
+const ANDERE_GEBAREN = ['pointerEnter', 'pointerMove', 'pointerDown', 'pointerUp', 'mouseEnter', 'mouseMove', 'mouseDown', 'mouseUp', 'touchStart', 'touchMove', 'touchEnd', 'keyDown', 'keyUp', 'doubleClick', 'contextMenu'] as const;
 /** Klassen die iets verbergen of doffer maken, ook als dat alleen op een telefoon of op een computer is. */
 const VERBERGT = /(^|:)(hidden|invisible|sr-only|opacity-.+)$/;
 const vakjeVan = (id: string) => within(rijVan(id).voorop as HTMLElement).getByRole<HTMLInputElement>('checkbox');
@@ -121,6 +121,8 @@ const lees = (id: string) => {
   // Ook het keuzevakje en de knop zelf. Binnen het keuzevakje is het echte vinkveld bewust alleen voor een schermlezer.
   expect([vakVan(id), rij, ...rij.children, ...initialen.parentElement!.querySelectorAll('*')].flatMap((deel) => klassen(deel, VERBERGT))).toEqual([]);
   expect(initialen.getAttribute('aria-hidden')).toBe('true');
+  // Bij het aanwijzen toont alleen het driehoekje een tekst.
+  expect([...vakVan(id).querySelectorAll('[title]')]).toEqual(driehoek ? [driehoek] : []);
   if (driehoek) {
     expect([driehoek.getAttribute('aria-label'), driehoek.getAttribute('aria-hidden')]).toEqual([driehoek.getAttribute('title'), null]);
     expect(delen(driehoek, 1)[0].matches('svg.lucide-triangle-alert.text-red-500')).toBe(true);
@@ -252,7 +254,7 @@ describe('Verlof, "Wachtend op goedkeuring": de gewone rij', () => {
     await tik(voorop.querySelector('span')!);
     expect([screen.queryByRole('dialog'), gekozen()]).toEqual([null, ['w2']]);
     // Wat er bij aanraken, erover gaan, een toets, een dubbele klik of een rechtse klik nog bijkomt, doet zelf niets: alleen een tik telt.
-    for (const deel of [rij, voorop, knop!, initialen]) for (const gebaar of ANDERE_GEBAREN) await act(async () => { fireEvent[gebaar](deel); });
+    for (const deel of [rij, voorop, knop!, initialen]) for (const gebaar of ANDERE_GEBAREN) await act(async () => { fireEvent[gebaar](deel, { key: ' ' }); });
     expect([screen.queryByRole('dialog'), gekozen()]).toEqual([null, ['w2']]);
     await tik(initialen);
     expect(screen.getByRole('dialog', { name: 'Bert Voorbeeld' })).toBeTruthy();
@@ -370,7 +372,7 @@ describe('Verlof, "Wachtend op goedkeuring": de net besliste rij', () => {
     const balk = () => screen.queryByText(/geselecteerd$/)?.textContent;
     const ervoor = balk();
     for (const deel of alles) for (const gebaar of ['click', ...ANDERE_GEBAREN] as const) {
-      await act(async () => { fireEvent[gebaar](deel); });
+      await act(async () => { fireEvent[gebaar](deel, { key: ' ' }); });
       expect([window.location.pathname, balk()]).toEqual(['/verlof/w2', ervoor]);
     }
     // De status staat achteraan, met de opmaak waarmee ze haar maat houdt naast een lange naam.

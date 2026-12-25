@@ -13,6 +13,7 @@ import { verlofBalans, verlofDagen } from './leaveBalance';
  *
  * Voor de verloflimiet zijn er twee wegen, en die mengen nooit. Planner en beheerder rekenen op de verlofrijen. Wie
  * geen van beide is, heeft het verlof van anderen niet (privacy) en rekent op de aantallen per dag van de server.
+ * Voor wie niet meetelt in de bezetting, zoals een technieker of een flexi-jobber, is er geen limiet.
  *
  * Het scherm (src/views/LeaveManagementView.tsx) houdt de velden, haalt die aantallen op en toont het resultaat.
  */
