@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from 'react';
-import { Archive, Plus, History, X, Check } from 'lucide-react';
+import { Plus, X, Check } from 'lucide-react';
 import { isStaf } from '../types';
 import type { LeaveRequest, Shift, SwapRequest, User } from '../types';
 import { ConfirmationModal, EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
@@ -10,15 +10,14 @@ import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
 import { OpenRuilRij } from '../components/ruil/OpenRuilRij';
 import { RuilAanvraagVenster } from '../components/ruil/RuilAanvraagVenster';
 import { RuilBeheer } from '../components/ruil/RuilBeheer';
+import { RuilBeoordeling } from '../components/ruil/RuilBeoordeling';
 import { isTakeoverSwap, returnLabel, TakeoverBadge, toelichting } from '../components/ruil/ruilWeergave';
 import { useRuilAanvraag } from '../components/ruil/useRuilAanvraag';
 import { LijstKaart } from '../components/RecordRij';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
 import { Card } from '../components/Card';
-import { Avatar } from '../components/Avatar';
 import { AfgehandeldeRuilen } from '../components/ruil/AfgehandeldeRuilen';
-import { SlideOver } from '../components/SlideOver';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
 import { RuilVerloop } from '../components/RuilVerloop';
 import { ruilStatusMap } from '../../shared/ruilUitkomst';
@@ -956,103 +955,21 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
         urenStukken={urenStukken}
       />
 
-      {/* Beoordeling in een side panel: volledige ruil-context + dezelfde
-          beslis-acties als de tabelrij, zonder paginawissel. */}
-      <SlideOver
-        open={!!reviewSwap}
-        onClose={() => setReviewSwap(null)}
-        title={reviewSwap ? (users.find((u) => u.id === reviewSwap.requesterId)?.name ?? 'Onbekend') : 'Dienstruil'}
-        subtitle={reviewSwap ? `Aangevraagd op ${formatDateHuman(reviewSwap.createdAt)}` : undefined}
-        icon={reviewSwap ? <Avatar naam={users.find((u) => u.id === reviewSwap.requesterId)?.name ?? 'Onbekend'} size="lg" /> : undefined}
-        footer={reviewSwap ? (
-          <div className={cn('flex items-center gap-2', voetOpSlot > 0 && 'pointer-events-none')}>
-            <Button
-              variant="ghost"
-              size="md"
-              icon={<History size={14} />}
-              onClick={() => setHistorySwap(reviewSwap)}
-              aria-label="Wijzigingsgeschiedenis"
-              title="Wijzigingsgeschiedenis"
-            />
-            {reviewSwap.status === 'accepted' && (
-              <>
-                <Button
-                  variant="danger"
-                  size="lg"
-                  className="flex-1"
-                  onClick={() => wijsAfInPaneel(reviewSwap)}
-                >
-                  Afwijzen
-                </Button>
-                <Button
-                  variant="success"
-                  size="lg"
-                  className="flex-1"
-                  icon={<Check size={16} />}
-                  onClick={() => { handleStatusUpdate(reviewSwap.id, 'approved', reviewSwap.status); setReviewSwap(null); }}
-                >
-                  Goedkeuren
-                </Button>
-              </>
-            )}
-            {reviewSwap.status === 'pending' && (isAdmin ? (
-              <>
-                <Button
-                  variant="danger"
-                  size="lg"
-                  className="flex-1"
-                  onClick={() => wijsAfInPaneel(reviewSwap)}
-                >
-                  Afwijzen
-                </Button>
-                <Button
-                  variant="success"
-                  size="lg"
-                  className="flex-1"
-                  icon={<Check size={16} />}
-                  onClick={() => { handleAdminForceApprove(reviewSwap.id); setReviewSwap(null); }}
-                >
-                  Goedkeuren
-                </Button>
-              </>
-            ) : (
-              <>
-                <Badge tone="amber" stil className="mr-auto">Wacht op collega</Badge>
-                <Button
-                  variant="danger"
-                  size="lg"
-                  onClick={() => wijsAfInPaneel(reviewSwap)}
-                >
-                  Afwijzen
-                </Button>
-              </>
-            ))}
-            {reviewSwap.status === 'approved' && (
-              <>
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  className="flex-1"
-                  icon={<Archive size={16} />}
-                  onClick={() => { handleAfhandelen(reviewSwap.id); setReviewSwap(null); }}
-                >
-                  Afhandelen
-                </Button>
-                <Button
-                  variant="danger"
-                  size="lg"
-                  className="flex-1"
-                  onClick={() => { handleCancel(reviewSwap.id); setReviewSwap(null); }}
-                >
-                  Annuleren
-                </Button>
-              </>
-            )}
-          </div>
-        ) : undefined}
+      <RuilBeoordeling
+        reviewSwap={reviewSwap}
+        users={users}
+        isAdmin={isAdmin}
+        voetOpSlot={voetOpSlot}
+        setReviewSwap={setReviewSwap}
+        setHistorySwap={setHistorySwap}
+        wijsAfInPaneel={wijsAfInPaneel}
+        handleStatusUpdate={handleStatusUpdate}
+        handleAdminForceApprove={handleAdminForceApprove}
+        handleAfhandelen={handleAfhandelen}
+        handleCancel={handleCancel}
       >
         {reviewSwap && ruilDetail(reviewSwap)}
-      </SlideOver>
+      </RuilBeoordeling>
 
       <EntityHistoryModal
         open={!!historySwap}

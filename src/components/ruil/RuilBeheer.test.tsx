@@ -182,6 +182,17 @@ describe('Beheer dienstruilen: elke knop doet het juiste met de juiste ruil', ()
     expect(apiJsonMock).toHaveBeenLastCalledWith('/api/activity/swap/r2');
   });
 
+  it('telefoon: een eigen ruil van de planner staat ook in Mijn verzoeken, en klapt daar apart open en dicht', async () => {
+    toon([ruil('r1', { requesterId: PLANNER.id })]);
+    const mijn = within(screen.getByRole('list', { name: 'Mijn verzoeken' })).getByRole('button', { name: /Dienst 2505/ });
+    const open = () => [rij(/Dienst 2505/), mijn].map((b) => b.getAttribute('aria-expanded'));
+    await klik(rij(/Dienst 2505/));
+    expect(open()).toEqual(['true', 'false']);
+    await klik(mijn);
+    await klik(rij(/Dienst 2505/));
+    expect(open()).toEqual(['false', 'true']);
+  });
+
   it('een rij die openstaat op de telefoon blijft open na een verversing, met de focus erop', async () => {
     const { rerender } = toon(TWEE('accepted'));
     const open = rij(/Dienst 2606/);
