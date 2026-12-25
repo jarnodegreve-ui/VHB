@@ -1,8 +1,9 @@
 /**
  * Dienstruil: aanvragen, accepteren, beslissen, doorvoeren en terugdraaien.
  * De handmatige wissel staat in handmatigeDienstwissel.ts, het overzicht van
- * uitgevoerde wissels in uitgevoerdeDienstwissels.ts, de beslissing over één
- * ruil in ruilBeslissing.ts, wat een beslissing in de planning verplaatst in
+ * uitgevoerde wissels in uitgevoerdeDienstwissels.ts, de controles op een
+ * nieuwe aanvraag in ruilAanvraag.ts, de beslissing over één ruil in
+ * ruilBeslissing.ts, wat een beslissing in de planning verplaatst in
  * ruilDoorvoer.ts, en wat de collega laat weten (gezien, bekeken) in
  * ruilOntvangst.ts.
  *
@@ -23,13 +24,14 @@ import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
 import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
+import { ruilAanvraagFout } from "./ruilAanvraag.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
-import { DAG_DMJ, toLookupToken, isTakeoverCode, normalizeSwapType, TAKEOVER_CODES, isActieveStaf, brusselsDay } from "./helpers.js";
+import { toLookupToken, normalizeSwapType, isActieveStaf, brusselsDay } from "./helpers.js";
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
+import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { meldingenPerTekst, naamVoorMelding, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
@@ -38,7 +40,6 @@ import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleI
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
-import { dubbeleInplanningen, laadDagStanden } from "./dubbeleInplanning.js";
 
 /** Verwijdert de snake_case-databasealiassen uit een client-swaprecord, zodat
  *  alleen de camelCase-API-velden overblijven (zie toPublicSwap in helpers). */
@@ -467,128 +468,9 @@ export function mountRuilRoutes(app: express.Express) {
         }
       }
 
-      // Datum-shape afdwingen op nieuwe records — rol-onafhankelijk (de check
-      // zat eerst alleen in de chauffeur-tak; de motivatie geldt voor élke rol:
-      // een kapot formaat maakt de terugruil stil onzichtbaar in rooster/feed).
-      for (const next of recordsToWrite) {
-        if (previousById.has(String(next.id))) continue;
-        if (next.returnDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(next.returnDate))) {
-          return res.status(400).json({ error: "Ongeldige terugruil-datum: verwacht JJJJ-MM-DD." });
-        }
-      }
-
-      // De tegenprestatie moet écht bestaan en van de aangezochte collega zijn.
-      // Tot nu toe werd alleen het datumformaat gecontroleerd, terwijl de
-      // planning-doorvoer die twee velden rechtstreeks vertaalt naar
-      // `update planning set driverId`. Twee gaten die dat openliet:
-      //
-      //  1) een aanvrager kon een returnDate/returnCode meesturen die naar een
-      //     ándere (aantrekkelijkere) dienst van de collega wijst dan de wizard
-      //     toonde — twee mensen moeten akkoord gaan, maar de collega ziet in de
-      //     UI wat er staat, niet wat er zou gebeuren;
-      //  2) staat de collega die dag op twéé verschillende diensten, dan plakt
-      //     /api/availability die samen tot "4101/4205". Als returnCode matcht
-      //     dat geen enkele rij: de aangeboden dienst verhuisde wél, de
-      //     tegenprestatie niet, en de 1-op-1 ruil werd stil een eenzijdige
-      //     overname met alleen een waarschuwing in de log.
-      //
-      // 'vrij' blijft geldig zonder planning-rij: dan geeft de collega een vrije
-      // dag en valt er niets te verplaatsen (zie swapHasReturnShift in storage).
-      for (const next of recordsToWrite) {
-        if (previousById.has(String(next.id))) continue;
-        if (normalizeSwapType(next.swapType) === "overname") continue;
-        const code = String(next.returnCode ?? "").trim();
-        const date = String(next.returnDate ?? "").trim();
-        if (!code || !date || code.toLowerCase() === "vrij") continue;
-        const targetId = String(next.targetDriverId ?? "");
-        const dagShifts = await getPlanningData({ driverId: targetId, monthIso: date.slice(0, 7) });
-        const match = dagShifts.some((s: any) => String(s.date) === date && String(s.line).trim() === code);
-        if (!match) {
-          // Users pas hier ophalen: in het normale geval kost dit niets.
-          const naam = (await getUsersData()).find((u: any) => String(u.id) === targetId)?.name ?? "De collega";
-          return res.status(400).json({
-            error: code.includes("/")
-              ? `${naam} rijdt op ${DAG_DMJ(date)} meerdere diensten (${code}). Kies één dienst als tegenprestatie.`
-              : `Dienst ${code} staat op ${DAG_DMJ(date)} niet op naam van ${naam}, de planning is intussen gewijzigd. Vernieuw en kies opnieuw.`,
-          });
-        }
-      }
-
-      // Ruil zonder tegenprestatie ('overname'): alleen toegestaan als de
-      // collega die dag géén dienst rijdt én in de planning op vrij/bv/tk/ta
-      // staat. Rol-onafhankelijk: een dienst doorschuiven naar iemand die rijdt
-      // (of ziek is) is voor elke rol onzin, niet enkel voor een chauffeur.
-      // Het type zelf is immutable (zie de accepteer-tak hierboven), dus deze
-      // check hoeft alleen op nieuwe records.
-      {
-        const newTakeovers = recordsToWrite.filter(
-          (n: any) => !previousById.has(String(n.id)) && normalizeSwapType(n.swapType) === "overname",
-        );
-        if (newTakeovers.length > 0) {
-          // Eén keer vóór de lus: gebruikers, dienstoverzicht en planningscodes.
-          const bordVast = await laadBordVast();
-          const usersForTakeover = bordVast.users as any[];
-          for (const next of newTakeovers) {
-            const targetId = String(next.targetDriverId ?? "").trim();
-            if (!targetId) {
-              return res.status(400).json({ error: "Selecteer een collega aan wie je de dienst wil doorgeven." });
-            }
-            const offeredShift = await getShiftById(String(next.shiftId ?? ""));
-            if (!offeredShift) {
-              return res.status(400).json({ error: "De aangeboden dienst bestaat niet (meer)." });
-            }
-            const date = String(offeredShift.date);
-            // Alleen actieve chauffeurs in de naam-index: een gepauzeerd oud
-            // account met dezelfde naam liet de sleutel wegvallen, waardoor de
-            // overname met "staat niets in de planning" werd geweigerd terwijl
-            // /api/availability de collega wél aanbood (controle-ronde 27-08,
-            // bevinding 23; zelfde regel als /api/planning-presence). Het bord
-            // (berekenCelWaarheid) neemt dezelfde chauffeurs.
-            //
-            // De cel van het BORD, niet de rauwe matrixcel (controle 29-09): wie
-            // via een wissel een schoolrit kreeg, staat in de matrix nog op
-            // 'vrij' en kreeg er zo een tweede dienst bij; wie zijn dienst
-            // afgaf, staat er nog met die dienst en werd onterecht geweigerd.
-            // Zonder de afwezigheden: die toetst ruilAfwezigheidsFout hieronder.
-            const { standOp } = await laadDagStanden([date], { swaps: previousSwaps, vast: bordVast });
-            const code = standOp(date)?.bord.celVan(targetId)?.code;
-            if (!isTakeoverCode(code)) {
-              const naam = usersForTakeover.find((u: any) => String(u.id) === targetId)?.name ?? "De collega";
-              return res.status(409).json({
-                error: code
-                  ? `${naam} staat op ${DAG_DMJ(date)} ingepland als '${code}'. Ruilen zonder tegenprestatie kan alleen als de collega die dag ${TAKEOVER_CODES.join("/")} staat.`
-                  : `Voor ${naam} staat er op ${DAG_DMJ(date)} niets in de planning. Ruilen zonder tegenprestatie kan alleen als de collega die dag ${TAKEOVER_CODES.join("/")} staat.`,
-              });
-            }
-            // Dubbelcheck op de planning zelf: de matrix is de bron van de
-            // codes, maar een handmatig toegevoegde dienst staat er niet in.
-            // Volgens DE regel (api/_lib/dubbeleInplanning.ts), op de stand
-            // van die dag die hierboven al gelezen is. Bij het indienen telt
-            // élke rij van de collega op die dag, ook een met het nummer van
-            // de aangeboden dienst: de uitzondering voor een herhaalde
-            // doorvoer hoort bij goedkeuren, niet hier.
-            if (dubbeleInplanningen(standOp, [{ driverId: targetId, date, krijgt: offeredShift.line, aanvraag: true }]).length > 0) {
-              const naam = usersForTakeover.find((u: any) => String(u.id) === targetId)?.name ?? "De collega";
-              return res.status(409).json({ error: `${naam} heeft op ${DAG_DMJ(date)} toch een dienst in de planning staan, ruilen zonder tegenprestatie kan dan niet.` });
-            }
-          }
-        }
-      }
-
-      // Afwezigheids-check voor élke nieuwe ruil (1-op-1 én overname): de
-      // verlofmodule is sinds de ziek-melden-knop een eigen bron naast de
-      // matrix — wie dáár ziek of met verlof gemeld staat, staat in de Excel
-      // vaak nog gewoon op 'vrij'. In beide richtingen (collega op de dienstdag,
-      // aanvrager op de terugruil-dag) — zie ruilAfwezigheidsFout.
-      {
-        const nieuweRuilen = recordsToWrite.filter((n: any) => !previousById.has(String(n.id)));
-        for (const next of nieuweRuilen) {
-          // Ontbrekende shift/target vangen de bestaande checks hierboven al af.
-          const offeredShift = await getShiftById(String(next.shiftId ?? ""));
-          const fout = await ruilAfwezigheidsFout({ ...next, shiftDate: offeredShift?.date });
-          if (fout) return res.status(409).json({ error: fout });
-        }
-      }
+      // De vier controles op een nieuwe aanvraag, voor elke rol.
+      const aanvraagFout = await ruilAanvraagFout(recordsToWrite, previousSwaps, previousById);
+      if (aanvraagFout) return res.status(aanvraagFout.status).json({ error: aanvraagFout.error });
 
       // Het ruiltype ligt vast bij het indienen. Bestaande records erven dus
       // altijd het opgeslagen type: een client die het veld niet meestuurt
