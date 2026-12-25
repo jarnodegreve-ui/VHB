@@ -1,10 +1,10 @@
 // @vitest-environment node
 /**
  * Back-ups en herstelpunten in de bestandsopslag: bewaren, opruimen en
- * teruglezen. De echte opslaglaag draait tegen een Supabase Storage in het
- * geheugen. De tests van src/apiIntegratie bootsen deze functies na, dus hier
- * ligt vast welke map het is, welke namen de bestanden krijgen en wat er
- * opgeruimd wordt.
+ * teruglezen. De echte opslaglaag draait tegen een nabootsing van Supabase
+ * Storage in het geheugen. De tests van src/apiIntegratie bootsen deze functies
+ * zelf na, dus hier ligt vast welke map het is, welke naam een herstelpunt
+ * krijgt en wat er opgeruimd wordt.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,8 @@ const mem = vi.hoisted(() => ({
   // Per soort aanroep wat de volgende keren misloopt. null = die keer lukt het,
   // '' = geen fout en ook geen gegevens.
   mis: { upload: [], createBucket: [], list: [], download: [], remove: [] } as Record<Stap, Array<string | null>>,
-  // Elke aanroep van de opslag, in volgorde.
+  // Elke aanroep van de opslag, in volgorde. De opties bij het bewaren en bij de
+  // lijst staan er niet bij: of die kloppen, blijkt uit wat er bewaard en gevonden wordt.
   stappen: [] as Array<[Stap, ...unknown[]]>,
 }));
 
@@ -75,7 +76,7 @@ vi.mock('../api/_lib/db.js', () => {
 });
 
 // Zoals op productie, zodat een andere map die alleen daar geldt ook opvalt.
-process.env.VERCEL_ENV = 'production';
+Object.assign(process.env, { VERCEL: '1', VERCEL_ENV: 'production', NODE_ENV: 'production' });
 const { getImportSnapshot, getLatestBackup, storeBackup, storeImportSnapshot } = await import('../api/_lib/storage.js');
 
 const MAP = 'backups';
@@ -152,7 +153,7 @@ describe('een back-up bewaren', () => {
 });
 
 describe('oude back-ups opruimen', () => {
-  it('houdt er om twee uur ’s nachts dertig over, die van vannacht erbij', async () => {
+  it('houdt er om twee uur UTC dertig over, die van vannacht erbij', async () => {
     for (let d = 40; d >= 1; d--) zet(nacht(new Date(Date.UTC(2026, 11, 25 - d)).toISOString().slice(0, 10)));
     expect(await storeBackup(nacht('2026-12-25'), '{}')).toEqual({ removedOld: 11 });
     expect(namen()).toHaveLength(30);
@@ -164,7 +165,7 @@ describe('oude back-ups opruimen', () => {
     ['precies dertig dagen oud blijft', '2026-12-25T00:00:00.000Z', true],
     ['één tel ouder gaat weg', '2026-12-25T00:00:00.001Z', false],
     ['een dag ouder gaat weg', '2026-12-26T00:00:00.000Z', false],
-    ['een dag jonger blijft', '2026-12-24T23:59:59.999Z', true],
+    ['één tel jonger blijft', '2026-12-24T23:59:59.999Z', true],
   ])('%s, gerekend vanaf middernacht UTC van de dag in de naam', async (_naam, nu, blijft) => {
     vi.setSystemTime(new Date(nu));
     zet(nacht('2026-11-25'));
@@ -182,9 +183,9 @@ describe('oude back-ups opruimen', () => {
     expect(namen()).toHaveLength(121);
   });
 
-  it('blijft af van herstelpunten en van elk ander soort bestand', async () => {
+  it('blijft af van herstelpunten en van andere bestanden', async () => {
     const andere = [
-      punt('2026-01-05T08-00-00-000Z'), 'kopie-vhb-backup-2026-01-05.json', 'leesmij.txt',
+      punt('2026-01-05T08-00-00-000Z'), 'kopie-vhb-backup-2026-01-05.json', 'VHB-backup-2026-01-05.json', 'leesmij.txt',
       'vhb-backup-2026-01-05.json.oud', 'vhb-backup-2026-01-05-voor-herstel.json', 'vhb-backup-2026-01-05xjson', 'vhb-backup-2026-1-5.json',
     ];
     for (const naam of andere) zet(naam);
@@ -237,10 +238,10 @@ describe('een herstelpunt bewaren', () => {
   });
 
   it('haalt niets weg zolang het er niet meer dan vijf zijn', async () => {
-    for (const naam of dagen.slice(1)) zet(naam);
-    await storeImportSnapshot(vol);
+    // Een voor een erbij: ook met drie of vier mag er geen weg.
+    for (const d of ['01', '02', '03', '04', '05']) await storeImportSnapshot(stand(`2026-12-${d}T08:00:00.000Z`));
     expect(namen()).toHaveLength(5);
-    expect(soorten()).toEqual(['upload', 'list']);
+    expect(soorten()).not.toContain('remove');
   });
 
   it('haalt er meer tegelijk weg als er te veel staan, ook voorbij de eerste honderd namen', async () => {
@@ -313,6 +314,8 @@ describe('een herstelpunt teruglezen', () => {
   });
 
   it('geeft null als het bestand er niet is, niet gelezen kan worden of niets teruggeeft', async () => {
+    // Er staat een ander naast, dat mag er niet stil voor in de plaats komen.
+    zet(punt('2026-12-24T09-00-00-000Z'), JSON.stringify(stand('een ander')));
     expect(await getImportSnapshot(NAAM)).toBeNull();
     zet(NAAM, JSON.stringify(stand('wel goed')));
     mem.mis.download = ['storage onbereikbaar', ''];
@@ -360,6 +363,8 @@ describe('de laatste back-up teruglezen', () => {
     ['het ophalen mislukt', { download: ['Object not found'] }, /^Back-up downloaden mislukt: Object not found$/],
     ['het bestand niets teruggeeft', { download: [''] }, /^Back-up downloaden mislukt: leeg$/],
   ])('zegt het als %s', async (_naam, mis, tekst) => {
+    // De vorige staat er nog, die mag er niet stil voor in de plaats komen.
+    zet(nacht('2026-12-23'));
     zet(nacht('2026-12-24'));
     Object.assign(mem.mis, mis);
     await expect(getLatestBackup()).rejects.toThrow(tekst);
