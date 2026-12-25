@@ -109,6 +109,20 @@ describe('InstellenPaneel, wat er staat', () => {
     expect(plaatsen).toEqual([...plaatsen].sort((a, b) => a - b));
   });
 
+  it('elke week loopt van maandag tot zondag, en elke dag kiest alleen voor zichzelf', () => {
+    toon();
+    const lijsten = screen.getAllByRole<HTMLSelectElement>('combobox', { name: /^Dag-type voor \w+dag( vanaf .+)?$/ });
+    const week = ['Maandag', 'Dinsdag', 'Woensdag', 'Donderdag', 'Vrijdag', 'Zaterdag', 'Zondag'];
+    expect(lijsten.map((lijst) => lijst.getAttribute('aria-label')!.split(' ')[2])).toEqual([...week, ...week, ...week]);
+    // Elke keuzelijst krijgt een andere waarde dan ze al had, anders gebeurt er niets.
+    const nieuw = lijsten.map((lijst) => (lijst.value === 'zaterdag' ? 'schooldag' : 'zaterdag'));
+    lijsten.forEach((lijst, i) => fireEvent.change(lijst, { target: { value: nieuw[i] } }));
+    const nummers = [1, 2, 3, 4, 5, 6, 0];
+    expect(geroepen).toEqual(lijsten.map((_, i) => (i < 7
+      ? ['setWeekday', nummers[i], nieuw[i]]
+      : ['setPeriodWeekday', Math.floor(i / 7) - 1, nummers[i % 7], nieuw[i]])));
+  });
+
   it('zonder geladen instellingen staat Opslaan uit en is er nog niets te kiezen', () => {
     toon({ config: null });
     expect(screen.getAllByRole<HTMLButtonElement>('button').map((k) => [k.textContent, k.disabled])).toEqual([['Opslaan', true]]);
