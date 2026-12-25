@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { isEchteIsoDag } from '../api/_lib/opslag/basis';
+import { getDagtypeKalender } from '../api/_lib/storage';
 import { dagPlus, isIsoDag } from '../shared/rapporten/periode';
 import { addDagen, isoDate } from './lib/datum';
 import { minNaarHHMM } from './lib/dienst';
@@ -10,9 +10,16 @@ import { dagVan } from './lib/meldingen';
 import { vandaagIso as vandaagTechniek } from './lib/techniek';
 import { vandaagLokaal } from './lib/verval';
 
-vi.mock('../api/_lib/db.js', () => ({ db: null }));
+const vraag = vi.hoisted(() => ({
+  select: vi.fn().mockReturnThis(),
+  order: vi.fn().mockReturnThis(),
+  gte: vi.fn().mockReturnThis(),
+  lte: vi.fn().mockReturnThis(),
+  range: vi.fn().mockResolvedValue({ data: [], error: null }),
+}));
+vi.mock('../api/_lib/db.js', () => ({ db: { from: () => vraag } }));
 vi.mock('./lib/api', () => ({}));
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 // Een lokaal tijdstip blijft lokaal, ook als de UTC-datum anders is.
 it.each([
@@ -47,8 +54,12 @@ it.each([
   ['2024-02-29', true], ['2026-02-29', false], ['2024-02-30', false],
   ['2026-04-31', false], ['2026-13-01', false], ['2026-01-00', false],
   ['2026-12-31', true], ['2026-1-01', false], ['2026-01-01T00:00:00Z', false],
-] as const)('opslag en rapporten beoordelen %s op dezelfde manier', (datum, geldig) => {
-  expect(isEchteIsoDag(datum)).toBe(geldig);
+] as const)('opslag en rapporten beoordelen %s op dezelfde manier', async (datum, geldig) => {
+  await getDagtypeKalender({ van: datum, tot: datum });
+  expect(vraag.range).toHaveBeenCalledOnce();
+  const grens = geldig ? [['datum', datum]] : [];
+  expect(vraag.gte.mock.calls).toEqual(grens);
+  expect(vraag.lte.mock.calls).toEqual(grens);
   expect(isIsoDag(datum)).toBe(geldig);
 });
 
