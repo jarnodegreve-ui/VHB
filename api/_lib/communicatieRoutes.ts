@@ -30,6 +30,7 @@ import { bijlagenUitKolom, omleidingBijlagen } from "./helpers.js";
 import { DienstregelingOnbekend, MigratieOntbreektError, getDienstregelingen, getDiversionsData, getServicesData, getUpdatesData, getUpdateReadCounts, getUpdateReadIdsForUser, getUsersData, logActivity, markUpdatesRead, saveServicesData, uploadUpdateBijlage, verwijderUpdateBijlage, ondertekenUpdateBijlage, zetUpdateBijlagen, uploadDiversionBijlage, verwijderDiversionBijlage, verwijderDiversionLegacyBijlage, verplaatsDiversionLegacyBijlage, ondertekenDiversionBijlagen, diversionBijlagePad, diversionLegacyPad, zetDiversionBijlagen, summarizeServiceChanges, diffServiceChanges } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, detectMassDelete, isPlainRecord, massDeleteResponse, newRecordId, recordConflictResponse, recordRevisionMissingResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { herstelBewezen, herstelOmleidingBijlagen, herstelUpdateBijlagen } from "./bijlagenHerstel.js";
+import { dienstoverzichtLezen, versieUitQuery } from "./dienstoverzicht.js";
 
 // --- PDF-bijlagen bij een omleiding (2026-09-25_diversions_bijlagen.sql) ---
 // Zelfde afspraak als bij de updates: het bestand staat in de privé bucket
@@ -178,9 +179,6 @@ const updateResponseRecord = async (id: string) => {
 // PDF bij een update zetten: een base64 data-URL in de body, een strak id
 // (de sleutel in de bucket) en upsert, zodat opnieuw uploaden het vorige
 // bestand vervangt. Zelfde vorm als bij de omleidingen (leesPdfUpload).
-
-/** `?versie=<id>` op /api/services: de gevraagde dienstregelingversie, of undefined (vandaag). */
-const versieUitQuery = (req: express.Request): string | undefined => String(req.query.versie ?? "").trim() || undefined;
 
 /** " (versie vanaf 14/11/2026)" voor de logregel; leeg als de versie onbekend is. */
 const versieOmschrijving = async (versieId: string): Promise<string> => {
@@ -380,19 +378,7 @@ export function mountCommunicatieRoutes(app: express.Express) {
   // Alleen planner en admin (23-09, Jarno): het leesrecht voor elke rol was
   // een overblijfsel van toen chauffeurs het Dienstoverzicht nog zagen (tot
   // 26-04); geen chauffeur- of techniekerscherm vraagt deze lijst op.
-  // `?versie=<id>`: het dienstoverzicht van die dienstregelingversie (08-10);
-  // zonder parameter de versie die vandaag geldt, zoals elk ander scherm ze ziet.
-  app.get("/api/services", authenticate, requireRole("planner", "admin"), async (req, res) => {
-    try {
-      const data = await getServicesData({ versieId: versieUitQuery(req) });
-      res.setHeader(COLLECTION_REVISION_HEADER, revisionOf(data));
-      res.json(data);
-    } catch (err) {
-      if (err instanceof DienstregelingOnbekend) return res.status(404).json({ error: "Deze versie van de dienstregeling bestaat niet (meer)." });
-      console.error("Error reading services data:", err);
-      res.status(500).json({ error: "Gegevens laden is mislukt." });
-    }
-  });
+  app.get("/api/services", authenticate, requireRole("planner", "admin"), dienstoverzichtLezen);
 
   app.post("/api/services", authenticate, requireRole("planner", "admin"), async (req: AuthenticatedRequest, res) => {
     try {
