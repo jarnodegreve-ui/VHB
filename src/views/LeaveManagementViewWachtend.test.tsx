@@ -1,0 +1,294 @@
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { LeaveRequest, Shift, User } from '../types';
+
+/**
+ * De rij van een aanvraag in "Wachtend op goedkeuring", voor planner en beheerder. Ze heeft twee vormen.
+ * Gewoon: een keuzevakje, met daarnaast een knop met de initialen, de naam, de periode en een pijltje.
+ * Net beslist: een halve tel op haar plaats, met haar nieuwe status en zonder iets om op te tikken.
+ * Alles loopt via het echte scherm, met een vaste klok en verzonnen gegevens. Hoelang de stand duurt en
+ * wat het paneel na een beslissing doet, staat in LeaveManagementViewBeslissen.test.tsx.
+ */
+vi.mock('../lib/api', () => ({
+  apiJson: vi.fn(async () => ({})),
+  apiFetch: vi.fn(async () => new Response('{}', { status: 200 })),
+}));
+
+import { LeaveManagementView } from './LeaveManagementView';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
+
+const mens = (id: string, name: string, role: User['role'] = 'chauffeur') => ({ id, name, employeeId: id, role, isActive: true }) as User;
+const ANNA = mens('c1', 'Anna Voorbeeld');
+const BERT = mens('c2', 'Bert Voorbeeld');
+const CELIA = mens('c3', 'Celia Voorbeeld');
+/** Staat niet in de lijst met gebruikers. */
+const WEG = mens('c9', 'Niet In De Lijst');
+
+const aanvraag = (id: string, wie: User, startDate: string, endDate = startDate, extra: Partial<LeaveRequest> = {}): LeaveRequest =>
+  ({ id, userId: wie.id, startDate, endDate, type: 'betaald_verlof', status: 'pending', createdAt: '2026-11-01T08:00:00.000Z', ...extra });
+let teller = 0;
+const dienst = (wie: User, date: string): Shift =>
+  ({ id: `dienst-${++teller}`, driverId: wie.id, date, line: '2101', startTime: '08:00', endTime: '16:30', busNumber: '', loopnr: '' });
+/** Drie wachtende aanvragen: een week met een opmerking erbij, één dag klein verlet, en iemand die niet in de lijst staat. */
+const DRIE = () => [
+  aanvraag('w1', ANNA, '2026-12-07', '2026-12-11', { comment: 'Alleen voor de planning' }),
+  aanvraag('w2', BERT, '2026-12-08', '2026-12-08', { type: 'klein_verlet' }),
+  aanvraag('w3', WEG, '2026-12-21', '2026-12-22'),
+];
+
+beforeEach(() => {
+  // De klok staat stil tot een test ze laat lopen: een net besliste rij blijft dus staan zolang de test kijkt.
+  vi.useFakeTimers({ now: new Date('2026-11-05T10:00:00+01:00'), toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  window.history.replaceState(null, '', '/verlof');
+});
+afterEach(async () => {
+  cleanup();
+  // Een venster ruimt na het sluiten nog zijn stap in de historiek op. Laat dat uitlopen, anders wacht de volgende test erop.
+  await vi.advanceTimersByTimeAsync(1000);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  window.history.replaceState(null, '', '/');
+});
+
+const wacht = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const tik = (doel: Element) => act(async () => { fireEvent.click(doel); });
+/** Zolang doet de server over een beslissing. Het antwoord komt in een eigen taak, zoals in de browser. */
+const SERVER_MS = 100;
+
+/** Het echte scherm, met een lijst die elke beslissing overneemt zodra de server antwoordt. */
+const teken = async (start: LeaveRequest[], { rol = 'planner', shifts = [] }: { rol?: User['role']; shifts?: Shift[] } = {}) => {
+  const beslissingen: string[][] = [];
+  const kijker = mens('kijker', 'Test Kijker', rol);
+  function Scherm() {
+    const [lijst, setLijst] = useState(start);
+    return (
+      <LeaveManagementView
+        user={kijker} users={[kijker, ANNA, BERT, CELIA]} leaveRequests={lijst} shifts={shifts} onSave={vi.fn()}
+        onDecide={async (id, status, _gezien, beslisReden) => {
+          beslissingen.push([id, status]);
+          await new Promise((klaar) => setTimeout(klaar, SERVER_MS));
+          setLijst((nu) => nu.map((r) => (r.id === id ? { ...r, status, beslisReden, decidedAt: '2026-11-05T09:00:00.000Z' } : r)));
+          return true;
+        }}
+      />
+    );
+  }
+  render(<Scherm />);
+  await wacht();
+  return beslissingen;
+};
+
+/** De vakken die de lijst om haar rijen zet, op volgorde. Een vak met een net besliste rij is inert. */
+const ids = () => [...document.querySelectorAll('[data-vasthoud-vak]')].map((vak) => vak.getAttribute('data-vasthoud-vak')!);
+const vakVan = (id: string) => document.querySelector(`[data-vasthoud-vak="${id}"]`)!;
+const delen = (vak: Element, aantal: number) => { expect(vak.children).toHaveLength(aantal); return [...vak.children]; };
+const klassen = (vak: Element, patroon: RegExp) => [...vak.classList].filter((klasse) => patroon.test(klasse)).sort();
+/** De rij zelf en haar delen, van links naar rechts. In de gewone vorm zit alles na het keuzevakje in de knop. */
+const rijVan = (id: string) => {
+  const beslist = vakVan(id).hasAttribute('inert');
+  const [rij] = delen(vakVan(id), 1);
+  const [voorop, ...rest] = delen(rij, beslist ? 4 : 2);
+  const [initialen, midden, achteraan] = beslist ? rest : delen(rest[0], 3);
+  const [boven, onder] = delen(midden, 2);
+  const [naam, driehoek, ...over] = boven.children;
+  expect(over).toEqual([]);
+  return { beslist, rij, voorop, knop: beslist ? null : (rest[0] as HTMLButtonElement), initialen, midden, naam, driehoek, onder, achteraan };
+};
+/** Alles waar iemand op kan tikken of met Tab op uitkomt. */
+const TE_BEDIENEN = 'a, button, input, label, [role=button], [tabindex]';
+const vakjeVan = (id: string) => within(rijVan(id).voorop as HTMLElement).getByRole<HTMLInputElement>('checkbox');
+const gekozen = () => ids().filter((id) => vakjeVan(id).checked);
+/** Wat er in een rij te lezen is, ook voor een schermlezer. */
+const lees = (id: string) => {
+  const { beslist, rij, initialen, naam, driehoek, onder, achteraan } = rijVan(id);
+  // Alles wat er te lezen valt, staat in die delen. Een opmerking of een reden staat er dus niet bij.
+  expect(rij.textContent).toBe([initialen, naam, onder, achteraan].map((deel) => deel.textContent).join(''));
+  expect(initialen.getAttribute('aria-hidden')).toBe('true');
+  if (driehoek) {
+    expect(driehoek.getAttribute('aria-label')).toBe(driehoek.getAttribute('title'));
+    expect(delen(driehoek, 1)[0].matches('svg.lucide-triangle-alert.text-red-500')).toBe(true);
+  }
+  const inhoud = { initialen: initialen.textContent, naam: naam.textContent, diensten: driehoek?.getAttribute('title') ?? null, regel: onder.textContent };
+  if (beslist) return { status: achteraan.textContent, ...inhoud };
+  expect(achteraan.matches('svg.lucide-chevron-right')).toBe(true);
+  return { keuze: vakjeVan(id).getAttribute('aria-label'), ...inhoud };
+};
+/** De eigen kleur en lijn van een rij, los van wat er bij het aanwijzen verandert. */
+const kleur = (id: string) => klassen(rijVan(id).rij, /^(bg-|ring-(?!1$))/);
+const GEWOON = ['bg-surface-row', 'ring-hairline'];
+
+describe('Verlof, "Wachtend op goedkeuring": de gewone rij', () => {
+  it.each(['planner', 'admin'] as const)('voor een %s: keuzevakje, initialen, naam, en daaronder de periode met de soort', async (rol) => {
+    await teken(DRIE(), { rol });
+    expect(ids()).toEqual(['w1', 'w2', 'w3']);
+    expect(ids().map(lees)).toEqual([
+      { keuze: 'Selecteer Anna Voorbeeld', initialen: 'AV', naam: 'Anna Voorbeeld', diensten: null, regel: '07/12/2026 t/m 11/12/2026 · Betaald verlof' },
+      { keuze: 'Selecteer Bert Voorbeeld', initialen: 'BV', naam: 'Bert Voorbeeld', diensten: null, regel: '08/12/2026 · Klein verlet' },
+      // Zo leest een schermlezer het vandaag voor bij iemand die niet in de lijst met gebruikers staat.
+      { keuze: 'Selecteer undefined', initialen: 'ON', naam: 'Onbekend', diensten: null, regel: '21/12/2026 t/m 22/12/2026 · Betaald verlof' },
+    ]);
+  });
+
+  it.each(['chauffeur', 'technieker'] as const)('een %s ziet deze lijst niet, ook niet met een eigen aanvraag erin', async (rol) => {
+    await teken([...DRIE(), aanvraag('eigen', mens('kijker', ''), '2026-12-14')], { rol });
+    // De eigen aanvraag staat er wel, op haar eigen plaats.
+    expect(document.querySelector('[data-record="eigen"]')).toBeTruthy();
+    expect(ids()).toEqual([]);
+    expect(screen.queryByText('Wachtend op goedkeuring')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Anna|Bert|Onbekend/);
+  });
+
+  it('het driehoekje telt de diensten van die chauffeur in die periode, met de eerste en de laatste dag erbij', async () => {
+    await teken([aanvraag('w1', ANNA, '2026-12-07', '2026-12-11'), aanvraag('w2', BERT, '2026-12-08'), aanvraag('w3', CELIA, '2026-12-08', '2026-12-09')], {
+      shifts: [
+        ...['2026-12-06', '2026-12-07', '2026-12-09', '2026-12-11', '2026-12-12'].map((dag) => dienst(ANNA, dag)),
+        dienst(BERT, '2026-12-08'),
+        // De dag ervoor en de dag erna tellen niet, en de diensten van een ander ook niet.
+        dienst(CELIA, '2026-12-07'), dienst(CELIA, '2026-12-10'),
+      ],
+    });
+    expect(ids().map((id) => lees(id).diensten)).toEqual(['3 ingeplande dienst(en) in deze periode', '1 ingeplande dienst(en) in deze periode', null]);
+  });
+
+  it('een lange naam en een lange tweede regel worden afgekapt, de rest van de rij houdt haar maat', async () => {
+    await teken([aanvraag('w1', ANNA, '2026-12-07', '2026-12-11')], { shifts: [dienst(ANNA, '2026-12-07')] });
+    const { voorop, knop, initialen, midden, naam, driehoek, onder, achteraan } = rijVan('w1');
+    expect([naam, onder].map((deel) => klassen(deel, /^(truncate|block|line-clamp|whitespace|break)/))).toEqual([['truncate'], ['block', 'truncate']]);
+    // Afkappen lukt alleen als ook de vakken eromheen mogen krimpen.
+    expect([knop!, midden].map((deel) => klassen(deel, /^(min-w-|flex-1$)/))).toEqual([['flex-1', 'min-w-0'], ['flex-1', 'min-w-0']]);
+    expect([voorop, initialen, driehoek.children[0], achteraan].map((deel) => klassen(deel, /shrink/))).toEqual(Array(4).fill(['shrink-0']));
+  });
+
+  it('het keuzevakje kiest alleen die ene rij, en een gekozen rij krijgt haar eigen kleur', async () => {
+    await teken(DRIE());
+    const vakje = vakjeVan('w1');
+    expect([gekozen(), ids().map(kleur)]).toEqual([[], [GEWOON, GEWOON, GEWOON]]);
+    await tik(vakje);
+    expect(gekozen()).toEqual(['w1']);
+    expect(ids().map(kleur)).toEqual([['bg-slate-100/60', 'ring-hairline-strong'], GEWOON, GEWOON]);
+    expect(screen.getByText('1 aanvraag geselecteerd')).toBeTruthy();
+    // Het vakje zelf blijft staan: wie met het toetsenbord kiest, verliest zijn plaats niet.
+    expect(vakjeVan('w1')).toBe(vakje);
+    await tik(vakje);
+    expect(gekozen()).toEqual([]);
+    expect(kleur('w1')).toEqual(GEWOON);
+    // Kiezen opent niets.
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('de knop begint naast het keuzevakje en opent die ene aanvraag, de rand van de rij doet niets', async () => {
+    await teken(DRIE());
+    const { rij, voorop, knop, initialen } = rijVan('w2');
+    expect(knop!.matches('button[type=button]')).toBe(true);
+    // De knop ligt ook niet onzichtbaar over de rij, en alleen het keuzevakje en de knop zijn te bedienen, ook met Tab.
+    expect(klassen(knop!, /^(absolute|fixed|-?inset-|before:|after:)/)).toEqual([]);
+    expect([...vakVan('w2').querySelectorAll(TE_BEDIENEN)]).toEqual([voorop, vakjeVan('w2'), knop]);
+    expect([vakjeVan('w2').tabIndex, knop!.tabIndex]).toEqual([0, 0]);
+    await tik(rij);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await tik(voorop.querySelector('span')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await tik(voorop.querySelector('span')!);
+    await tik(initialen);
+    expect(screen.getByRole('dialog', { name: 'Bert Voorbeeld' })).toBeTruthy();
+    expect(window.location.pathname).toBe('/verlof/w2');
+    // Openen kiest niets.
+    expect(gekozen()).toEqual([]);
+  });
+
+  it('bij het aanwijzen kleurt de hele rij, en het pijltje mee', async () => {
+    await teken(DRIE());
+    const { rij, knop, achteraan } = rijVan('w1');
+    expect(klassen(rij, /^(group$|hover:)/)).toEqual(['group', 'hover:bg-surface-row-hover', 'hover:elev-1', 'hover:ring-hairline-strong']);
+    expect(klassen(knop!, /hover:/)).toEqual([]);
+    expect(klassen(achteraan, /hover:/)).toEqual(['group-hover:text-slate-600']);
+  });
+});
+
+describe('Verlof, "Wachtend op goedkeuring": de net besliste rij', () => {
+  const SHIFTS = () => [dienst(ANNA, '2026-12-07'), dienst(ANNA, '2026-12-08'), dienst(BERT, '2026-12-08')];
+  const inVenster = (naam: string, knop: string) => tik(within(screen.getByRole('dialog', { name: naam })).getByRole('button', { name: knop }));
+  /** Alles kiezen en in één keer goedkeuren met de balk boven de lijst. De server antwoordt aanvraag per aanvraag. */
+  const keurAllesGoed = async () => {
+    const aantal = ids().length;
+    for (const id of ids()) await tik(vakjeVan(id));
+    await tik(screen.getByRole('button', { name: `Goedkeuren (${aantal})` }));
+    await inVenster('Aanvragen goedkeuren', 'Goedkeuren');
+    for (let keer = 0; keer < aantal; keer++) await wacht(SERVER_MS);
+  };
+  const keurGoedInPaneel = async (id: string, naam: string) => {
+    await tik(rijVan(id).knop!);
+    await inVenster(naam, 'Goedkeuren');
+    await wacht(SERVER_MS);
+  };
+
+  it.each(['planner', 'admin'] as const)('voor een %s: dezelfde naam, periode en diensten, met de nieuwe status erachter', async (rol) => {
+    const beslissingen = await teken(DRIE(), { rol, shifts: SHIFTS() });
+    await keurAllesGoed();
+    expect(beslissingen).toEqual([['w1', 'approved'], ['w2', 'approved'], ['w3', 'approved']]);
+    expect(ids().map(lees)).toEqual([
+      { status: 'Goedgekeurd', initialen: 'AV', naam: 'Anna Voorbeeld', diensten: '2 ingeplande dienst(en) in deze periode', regel: '07/12/2026 t/m 11/12/2026 · Betaald verlof' },
+      { status: 'Goedgekeurd', initialen: 'BV', naam: 'Bert Voorbeeld', diensten: '1 ingeplande dienst(en) in deze periode', regel: '08/12/2026 · Klein verlet' },
+      { status: 'Goedgekeurd', initialen: 'ON', naam: 'Onbekend', diensten: null, regel: '21/12/2026 t/m 22/12/2026 · Betaald verlof' },
+    ]);
+  });
+
+  it('afgewezen in het paneel, met een reden: de rij zegt alleen Afgewezen', async () => {
+    const beslissingen = await teken(DRIE());
+    await tik(rijVan('w1').knop!);
+    await inVenster('Anna Voorbeeld', 'Afwijzen');
+    await act(async () => { fireEvent.change(screen.getByLabelText('Reden van afwijzing'), { target: { value: 'Te veel collega\'s vrij' } }); });
+    await inVenster('Anna Voorbeeld', 'Afwijzen');
+    await wacht(SERVER_MS);
+    expect(beslissingen).toEqual([['w1', 'rejected']]);
+    expect(lees('w1')).toEqual({ status: 'Afgewezen', initialen: 'AV', naam: 'Anna Voorbeeld', diensten: null, regel: '07/12/2026 t/m 11/12/2026 · Betaald verlof' });
+    expect(ids().map((id) => rijVan(id).beslist)).toEqual([true, false, false]);
+  });
+
+  it.each([
+    ['in het paneel', () => keurGoedInPaneel('w1', 'Anna Voorbeeld')],
+    ['met de balk', keurAllesGoed],
+  ] as const)('beslist %s: het binnenste vak blijft hetzelfde element en de naam verschuift niet', async (_waar, beslis) => {
+    await teken(DRIE(), { shifts: SHIFTS() });
+    const vroeger = rijVan('w1');
+    // De maat van het keuzevakje, op een telefoon en met een muis.
+    const maat = (vak: Element) => klassen(vak, /min-[hw]-|^(inline-)?flex$|shrink/);
+    const ruimte = (vak: Element) => klassen(vak, /^(gap|px|py)-/);
+    const [maatVakje, tekst] = [maat(vroeger.voorop), vroeger.midden.outerHTML];
+    const [ruimteRij, ruimteKnop] = [ruimte(vroeger.rij), ruimte(vroeger.knop!)];
+    expect([maatVakje.length, ruimteRij.length, ruimteKnop.length]).toEqual([6, 3, 1]);
+    await beslis();
+    const nu = rijVan('w1');
+    expect([vroeger.beslist, nu.beslist]).toEqual([false, true]);
+    expect(nu.rij).toBe(vroeger.rij);
+    expect(nu.midden.outerHTML).toBe(tekst);
+    // Waar het keuzevakje stond, blijft een lege plaats van dezelfde maat, die een schermlezer overslaat.
+    expect([maat(nu.voorop), nu.voorop.innerHTML, nu.voorop.getAttribute('aria-hidden')]).toEqual([maatVakje, '', 'true']);
+    // Ook rond en tussen de delen blijft evenveel ruimte. In de gewone rij deelt de knop die ruimte in.
+    expect([ruimte(nu.rij), klassen(nu.rij, /^gap-/)]).toEqual([ruimteRij, ruimteKnop]);
+    expect(nu.initialen.outerHTML).toBe(vroeger.initialen.outerHTML);
+  });
+
+  it('er valt niets meer op te tikken, en ook een rij die gekozen was krijgt de gewone kleur', async () => {
+    await teken(DRIE());
+    await tik(vakjeVan('w1'));
+    expect(kleur('w1')).not.toEqual(GEWOON);
+    await keurGoedInPaneel('w1', 'Anna Voorbeeld');
+    const { rij, achteraan } = rijVan('w1');
+    expect(rijVan('w1').beslist).toBe(true);
+    expect(kleur('w1')).toEqual(GEWOON);
+    expect(vakVan('w1').querySelectorAll(TE_BEDIENEN)).toHaveLength(0);
+    const alles = [rij, ...rij.querySelectorAll('*')];
+    expect(alles.flatMap((deel) => klassen(deel, /^(group$|hover:|cursor-)/))).toEqual([]);
+    // Een tik die er toch nog op landt, opent niets: het paneel blijft bij de volgende aanvraag.
+    for (const deel of alles) await tik(deel);
+    expect(window.location.pathname).toBe('/verlof/w2');
+    // De status staat achteraan en houdt haar maat naast een lange naam.
+    expect(klassen(achteraan, /shrink/)).toEqual(['shrink-0']);
+  });
+});
