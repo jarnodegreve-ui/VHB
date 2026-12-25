@@ -4,23 +4,22 @@ import { WACHTWOORD_MIN } from '../../lib/wachtwoord';
 import { nieuweUserFormulierSchema, userFormulierSchema, wachtwoordResetSchema } from '../../../shared/schemas/user';
 import { CalendarOff, FolderOpen, History, Info, LogIn, MailPlus, Pause, Play, Plus, RotateCcw, Send, ShieldOff, Trash2, Upload, UserX } from 'lucide-react';
 import { ROLLEN, ROL_LABELS } from '../../../shared/schemas/constanten';
-import { ACCOUNT_STATUS } from '../../../shared/status';
 import type { User } from '../../types';
 import { useAppDataContext } from '../../app/AppDataContext';
 import { cn, notify } from '../../lib/ui';
-import { EXPIRY_SOORT_LABELS, formatDatumDMJ, formatTijdstip, hoofdletter } from '../../lib/format';
+import { EXPIRY_SOORT_LABELS, formatTijdstip, hoofdletter } from '../../lib/format';
 import { sortedNameToken, vindNaamBotsingen } from '../../lib/planning';
 import { ConfirmationModal, EmptyState, ModalHeader, PageHeader, PageShell } from '../../components/ui';
 import { CredentialsModal } from '../../components/CredentialsModal';
 import { apiFetch } from '../../lib/api';
-import { Badge, Button, FilterChip, IconButton, MicroLabel, Segmented, TOON_NAAR_BADGE, Switch } from '../../components/primitives';
+import { Button, FilterChip, IconButton, MicroLabel, Segmented, Switch } from '../../components/primitives';
 import { BulkBar, Checkbox, SortTh, StickyThead, TableToolbar, useSort, useTabelVoorkeur } from '../../components/Table';
 import { Tabel, TableShell, Td, Th } from '../../components/TabelBasis';
 import { useQueryParam } from '../../app/router';
 import { ActieMenu, type ActieMenuItem } from '../../components/ActieMenu';
 import { Card, CardHeader } from '../../components/Card';
-import { Avatar } from '../../components/Avatar';
-import { Skeleton } from '../../components/Skeleton';
+import { NaamInTabel, NaamOpKaart } from '../../components/gebruikers/Gebruikersnaam';
+import { AccountBadge, Gebruikerstellers, MeldingenBadge, ToestellenTelling } from '../../components/gebruikers/Gebruikersstatus';
 import { DateInput, Field, Input, Select } from '../../components/Field';
 import { Modal, SluitKnop } from '../../components/Modal';
 import { Formulier } from '../../components/Formulier';
@@ -234,18 +233,12 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
   const actieveUsers = users.filter((u) => u.isActive !== false && u.name.trim().toLowerCase() !== 'beheerder');
   const pushTotaal = actieveUsers.length;
   const pushMetAan = actieveUsers.filter((u) => pushUserIds.has(String(u.id))).length;
-  /** Meldingen aan/uit per rij: tabel kaal ("Aan"), kaart stil ("Meldingen aan"). */
-  const meldingenBadge = (u: User, kaart: boolean) => {
-    const tekst = (t: string) => (kaart ? `Meldingen ${t}` : hoofdletter(t));
-    if (pushStaat === 'laden') return <Skeleton className={cn('h-4', kaart ? 'w-24' : 'w-8')} rounded="full" />;
-    if (pushStaat === 'mislukt') return <Badge tone="slate" kaal={!kaart} stil={kaart}>{tekst('onbekend')}</Badge>;
-    const aan = pushUserIds.has(String(u.id));
-    return <Badge tone={aan ? 'emerald' : 'slate'} kaal={!kaart} stil={kaart}>{tekst(aan ? 'aan' : 'uit')}</Badge>;
-  };
-  /** Aantal toestellen van een gebruiker, of een plaatshouder zolang de lijst er niet is. */
-  const toestellenTelling = (u: User) => (toestellenStaat === 'geladen'
-    ? toestellenPerUser.get(String(u.id)) ?? 0
-    : toestellenStaat === 'laden' ? <Skeleton className="inline-block h-4 w-6 align-middle" /> : 'onbekend');
+  const meldingenBadge = (u: User, kaart: boolean) => (
+    <MeldingenBadge pushStaat={pushStaat} aan={pushUserIds.has(String(u.id))} kaart={kaart} />
+  );
+  const toestellenTelling = (u: User) => (
+    <ToestellenTelling toestellenStaat={toestellenStaat} aantal={toestellenPerUser.get(String(u.id)) ?? 0} />
+  );
   // Adoptie-zicht voor de uitrol (idee 47): hoeveel actieve chauffeurs hebben
   // ooit ingelogd? Wie nooit inlogde bereik je met niets wat het portaal stuurt
   // — dat is precies wie je nog persoonlijk moet meekrijgen.
@@ -826,32 +819,15 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
               title="Gebruikerslijst"
               description="Status, meldingen en sessies per medewerker."
               aside={(
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Uitrol-teller: hoeveel actieve medewerkers kunnen de
-                      meldingen die de app verstuurt écht ontvangen? */}
-                  {pushStaat === 'geladen' ? (
-                    <Badge tone={pushMetAan > 0 ? 'emerald' : 'slate'} stil className="tabular-nums">
-                      {pushMetAan} van {pushTotaal} met meldingen
-                    </Badge>
-                  ) : pushStaat === 'laden' ? (
-                    <Skeleton className="h-6 w-44" rounded="full" />
-                  ) : (
-                    <Badge tone="slate" stil>Meldingen niet geladen</Badge>
-                  )}
-                  {/* Adoptie: hoeveel chauffeurs logden ooit in? Rood zolang er
-                      nog een groep is die je persoonlijk moet meekrijgen;
-                      daarna een stille chip. */}
-                  <Badge tone={nooitIngelogd > 0 ? 'red' : 'emerald'} stil={nooitIngelogd === 0} className="tabular-nums">
-                    {chauffeursOoitIn} van {actieveChauffeurs.length} chauffeurs ooit ingelogd
-                  </Badge>
-                  {/* Accounts zonder één cel in de geïmporteerde planning:
-                      nieuwe collega, vertrokken, of weggevallen Excel-kolom. */}
-                  {aantalNietInPlanning > 0 && (
-                    <Badge tone="amber" icon={<CalendarOff size={12} />}>
-                      {aantalNietInPlanning} niet in de planning
-                    </Badge>
-                  )}
-                </div>
+                <Gebruikerstellers
+                  pushStaat={pushStaat}
+                  pushMetAan={pushMetAan}
+                  pushTotaal={pushTotaal}
+                  nooitIngelogd={nooitIngelogd}
+                  chauffeursOoitIn={chauffeursOoitIn}
+                  aantalChauffeurs={actieveChauffeurs.length}
+                  aantalNietInPlanning={aantalNietInPlanning}
+                />
               )}
             />
             <TableToolbar
@@ -947,30 +923,13 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
                       />
                     </Td>
                     <Td>
-                      <div className="flex items-start gap-2.5">
-                        <Avatar naam={u.name} size="md" className="mt-px" />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-slate-800">{u.name}</div>
-                          {/* Rol als gewone metaregel: een pil per rij voor iets dat
-                              bij 40 van de 45 rijen "chauffeur" is, maakt de echte
-                              signalen (Niet in planning) onzichtbaar. Staf krijgt
-                              wat meer gewicht, geen kleur. */}
-                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <span className={cn('text-xs capitalize', (u.role === 'admin' || u.role === 'planner') ? 'font-semibold text-slate-700' : 'font-medium text-slate-500')}>{rolRegel(u)}</span>
-                            {nietInPlanning(u) && (
-                              <Badge
-                                tone="amber"
-                                icon={<CalendarOff size={12} />}
-                                title={laatsteInPlanning(u)
-                                  ? `Laatste dag in de planning: ${formatDatumDMJ(laatsteInPlanning(u))}, daarna komt dit account niet meer voor (weggevallen Excel-kolom of vertrokken).`
-                                  : 'Dit account komt in geen enkele dag van de geïmporteerde planning voor, nieuwe collega, vertrokken, of een weggevallen kolom in de Excel.'}
-                              >
-                                Niet in planning
-                              </Badge>
-                            )}
-                          </div>
-                        </div>
-                      </div>
+                      <NaamInTabel
+                        naam={u.name}
+                        rol={rolRegel(u)}
+                        staf={u.role === 'admin' || u.role === 'planner'}
+                        nietInPlanning={nietInPlanning(u)}
+                        laatste={laatsteInPlanning(u)}
+                      />
                     </Td>
                     {voorkeur.zichtbaar('status') && <Td><AccountBadge actief={u.isActive !== false} kaal /></Td>}
                     {/* Zonder abonnement komt géén enkele melding aan. */}
@@ -1005,17 +964,12 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
                     label={`Selecteer ${u.name}`}
                     className={cn('-ml-3 -mt-3', isBulkProtected(u) && 'opacity-30')}
                   />
-                  <Avatar naam={u.name} size="md" />
-                  <div>
-                    <div className="font-semibold text-slate-800 leading-tight">{u.name}</div>
-                    {/* Rol zoals op desktop: een stille metaregel, geen pil. */}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <span className={cn('text-xs capitalize', (u.role === 'admin' || u.role === 'planner') ? 'font-semibold text-slate-700' : 'font-medium text-slate-500')}>{rolRegel(u)}</span>
-                      {nietInPlanning(u) && (
-                        <Badge tone="amber" icon={<CalendarOff size={12} />}>Niet in planning</Badge>
-                      )}
-                    </div>
-                  </div>
+                  <NaamOpKaart
+                    naam={u.name}
+                    rol={rolRegel(u)}
+                    staf={u.role === 'admin' || u.role === 'planner'}
+                    nietInPlanning={nietInPlanning(u)}
+                  />
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1.5">
                   <AccountBadge actief={u.isActive !== false} />
@@ -1305,9 +1259,3 @@ export function ManageUsersView({ title = 'Gebruikers', currentUser }: {
 }
 
 /** Menu-item voor het ⋯-overflowmenu per gebruikersrij. */
-
-/** Accountstatus uit ACCOUNT_STATUS: kaal in de tabelcel, stil op de kaart. */
-function AccountBadge({ actief, kaal = false }: { actief: boolean; kaal?: boolean }) {
-  const s = ACCOUNT_STATUS[actief ? 'actief' : 'gepauzeerd'];
-  return <Badge tone={TOON_NAAR_BADGE[s.toon]} kaal={kaal} stil={!kaal}>{s.label}</Badge>;
-}
