@@ -19,7 +19,7 @@ import { authenticate, requireRole, isCronAuthorized } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
 import { encryptOpensslCompatible } from "./backupCrypto.js";
 import { symbolicateTopFrame } from "./symbolicate.js";
-import { getOcpiRegistration } from "./ocpi.js";
+import { getOcpiRegistration } from "./storage.js";
 import { getVehicleExpiries, getVehicles } from "./techniekStorage.js";
 import { VOERTUIG_VERVAL_LABEL, voertuigNaam } from "../../shared/schemas/techniek.js";
 import { heeftRol, isTechnieker } from "../../shared/toegang.js";
