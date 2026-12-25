@@ -1,7 +1,7 @@
 /**
  * Planning: diensten, planningsmatrix en -codes, dienstnotities, het toewijzen
- * van een open dienst, het maandbord (zie maandbord.ts) en de beschikbaarheid
- * (zie beschikbaarheid.ts).
+ * van een open dienst (zie dienstToewijzen.ts), het maandbord (zie maandbord.ts)
+ * en de beschikbaarheid (zie beschikbaarheid.ts).
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
@@ -20,22 +20,18 @@ import { berekenCodeWijzigingen } from "./importCodeWijzigingen.js";
 import type { ImportCodeWijziging } from "../../shared/importCodeWijziging.js";
 import { controleerImport } from "./importControle.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
-import { dienstToegewezenTekst } from "./meldingTeksten.js";
 import { berekenVerwachtingsCheck } from "./dekkingsControle.js";
 import { wijzigingenSindsImport } from "./wijzigingenSindsImport.js";
 import { beschikbaarheidPerDag } from "./beschikbaarheid.js";
 import { maandbord } from "./maandbord.js";
+import { wijsDienstToeIntern } from "./dienstToewijzen.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
-import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, toLookupToken, sortedNameToken, isTakeoverCode, vindOngeregistreerdeZiekte } from "./helpers.js";
+import { addDagenIso, brusselsDay, DAG_DMJ, PERIODE_DMJ, sortedNameToken, vindOngeregistreerdeZiekte } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { parsePlanningMatrixXlsxMetWaarschuwingen } from "./matrixXlsx.js";
 import { leesMatrixUpload } from "./matrixUpload.js";
-import { bouwPlanningUitMatrix, laadOpbouwBron, laadDagtypeKalender, getPlanningMatrixGrenzen, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getServicesData, getSwapsData, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, getShiftsOnDate, getServiceSegments, saveMatrixRowAssignments, insertPlanningRows, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
-import { type BeslisActor, COLLECTION_REVISION_HEADER, ISO_DAY_RE, actorReq, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
-import { ruilAfwezigheidsFout } from "./ruilRegels.js";
-import { bordVanDag } from "./codeDienst.js";
-import { dagtypeVanDag } from "../../shared/dagtype.js";
-import { dubbeleInplanningen, onbekendeCodeFout } from "./dubbeleInplanning.js";
+import { bouwPlanningUitMatrix, laadOpbouwBron, getPlanningMatrixGrenzen, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
+import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 import { planningTijdFout } from "./planningTijden.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
@@ -102,129 +98,6 @@ const parseMatrixInputMetPeriode = async (body: any) => {
 
 /** Tot wanneer de planning in het portaal loopt (ISO-dag) — zie GET /api/planning. */
 const PLANNING_TOT_HEADER = "x-planning-tot";
-
-// --- Onbemande dienst toewijzen (vanuit Dekking) ----------------------------
-//
-// Een gat in de dekking = een verwachte dienst die op die dag op níémand
-// staat. De dienstwissel kan daar niets mee (die verplaatst een bestaande
-// rij); tot nu kon zo'n gat alleen via een nieuwe Excel-upload gevuld worden.
-// Deze route schrijft de toewijzing in de planning-matrix (de bron waaruit
-// elke heropbouw genereert — zo overleeft ze "opnieuw opbouwen") én zet de
-// dienstblokken direct in de planning. Een nieuwe Excel-import vervangt de
-// matrix en dus ook deze toewijzing: bewust, de Excel is dan de waarheid en
-// het gat verschijnt gewoon weer in de dekking.
-/** Onbemande dienst toewijzen (matrix + planning + log + push) achter
- *  POST /api/planning/assign-service.
- *  Gedrag identiek aan de oude route-body. */
-export async function wijsDienstToeIntern(invoer: { date: unknown; serviceNumber: unknown; driverId: unknown }, actor: BeslisActor): Promise<
-  { fout: { status: number; error: string } } | { rows: number; serviceNumber: string; driverName: string; date: string }
-> {
-    const date = String(invoer.date ?? "").trim();
-    const serviceNumber = String(invoer.serviceNumber ?? "").trim();
-    const driverId = String(invoer.driverId ?? "").trim();
-    if (!ISO_DAY_RE.test(date)) return { fout: { status: 400, error: "Ongeldige datum (JJJJ-MM-DD verwacht)." } };
-    if (!serviceNumber || !driverId) return { fout: { status: 400, error: "Kies de dienst én de chauffeur." } };
-
-    // De planningscodes en de ruilen gaan mee voor het bord van die dag (zie
-    // de bordcontrole verderop); in dezelfde beweging, dus geen extra ronde.
-    const [users, services, matrixRows, dayRows, codes, swaps, kalender] = await Promise.all([
-      getUsersData(),
-      // Het dienstoverzicht zoals het op díe dag geldt (versies, 08-10).
-      getServicesData({ datum: date }),
-      getPlanningMatrixRows(),
-      getShiftsOnDate(date),
-      getPlanningCodesData(),
-      getSwapsData(),
-      laadDagtypeKalender(),
-    ]);
-    const matrixRow = (matrixRows as any[]).find((r) => String(r.source_date) === date);
-    const driver = users.find((u) => String(u.id) === driverId);
-    if (!driver || driver.isActive === false) return { fout: { status: 400, error: "De gekozen chauffeur bestaat niet (meer) of is inactief." } };
-
-    const dienstToken = toLookupToken(serviceNumber);
-    const service = (services as any[]).find((s) => toLookupToken(s.serviceNumber) === dienstToken);
-    if (!service) return { fout: { status: 400, error: `Dienst ${serviceNumber} staat niet in het dienstoverzicht.` } };
-    // De tijden van dát dagtype (10-10): een afwijking per dagtype geldt ook hier.
-    const segments = getServiceSegments(service, dagtypeVanDag(date, matrixRow?.day_type, kalender).code);
-    if (segments.length === 0) return { fout: { status: 400, error: `Dienst ${service.serviceNumber} heeft geen tijdsblokken in het dienstoverzicht, vul die eerst aan.` } };
-
-    // De dienst moet écht onbemand zijn (tussen openen en klikken kan een
-    // collega hem al ingevuld hebben) en de chauffeur mag die dag niets rijden.
-    const alBemand = dayRows.find((r) => toLookupToken(r.line) === dienstToken);
-    if (alBemand) {
-      const naam = users.find((u) => String(u.id) === String(alBemand.driverId))?.name ?? "iemand";
-      return { fout: { status: 409, error: `Dienst ${service.serviceNumber} is op ${date} intussen al ingevuld door ${naam}, vernieuw de pagina.` } };
-    }
-    // DE regel (api/_lib/dubbeleInplanning.ts): wie een dienst krijgt, mag die
-    // dag geen andere hebben. Eerst wat in de planning-rijen staat, dan de
-    // afwezigheid, dan de matrixcel en wat alleen het bord toont (zie verderop).
-    const bord = bordVanDag(date, { rows: matrixRow ? [matrixRow] : [], users: users as any[], services: services as any[], codes: codes as any[], leave: [], swaps: swaps as any[], kalender });
-    const conflicten = dubbeleInplanningen(() => ({ rijen: dayRows, bord }), [{ driverId, date, krijgt: service.serviceNumber }]);
-    const heeftAl = conflicten.find((c) => c.bron === "rijen");
-    if (heeftAl) return { fout: { status: 409, error: `${driver.name} rijdt op ${DAG_DMJ(date)} al dienst ${heeftAl.dienst}, dubbele inplanning kan niet.` } };
-    const afwFout = await ruilAfwezigheidsFout({ requesterId: "", targetDriverId: driverId, swapType: "overname", shiftDate: date });
-    if (afwFout) return { fout: { status: 409, error: afwFout } };
-
-    // Matrix-rij van die dag: sleutel is de chauffeursnáám zoals de Excel die
-    // schrijft — hergebruik een bestaande naamvariant van deze chauffeur als
-    // die er is (accenten/volgorde), anders de naam uit gebruikersbeheer.
-    if (!matrixRow) return { fout: { status: 409, error: `Er is geen geïmporteerde planning voor ${date}, importeer eerst de Excel.` } };
-    const assignments: Record<string, string> = { ...(matrixRow.assignments ?? {}) };
-    const eigenToken = toLookupToken(driver.name);
-    const eigenSorted = sortedNameToken(driver.name);
-    const bestaandeKey = Object.keys(assignments).find((k) => toLookupToken(k) === eigenToken || sortedNameToken(k) === eigenSorted);
-    const huidigeCode = bestaandeKey ? String(assignments[bestaandeKey] ?? "").trim() : "";
-    // Alleen een lege cel of een overneembare code (vrij/bv/tk/ta) mag
-    // overschreven worden — zelfde regel als de overname bij dienstruil.
-    if (huidigeCode && !isTakeoverCode(huidigeCode)) {
-      return { fout: { status: 409, error: `${driver.name} staat op ${date} al op '${huidigeCode}' in de planning, die cel kan niet stil overschreven worden.` } };
-    }
-    // De matrixcel is vrij, maar wat zegt het BORD (controle 29-09)? Wie via
-    // een wissel een code-dienst kreeg (schoolrit, bureau, garage) heeft geen
-    // rijen in de planning en staat in de matrix nog op 'vrij': de cel werd
-    // dan overschreven, de chauffeur reed twee diensten en het bord schoof de
-    // nieuwe dienst door naar wie de wissel gaf. Zonder de afwezigheden, die
-    // zijn hierboven al getoetst.
-    const opBord = conflicten[0];
-    if (opBord) {
-      return { fout: { status: 409, error: opBord.bron === "onbekend"
-        ? onbekendeCodeFout(driver.name, opBord)
-        : `${driver.name} rijdt op ${DAG_DMJ(date)} al dienst ${opBord.dienst}, dubbele inplanning kan niet.` } };
-    }
-    assignments[bestaandeKey ?? driver.name] = String(service.serviceNumber);
-
-    const nieuweRijen = segments.map((segment: any) => ({
-      id: `${date}-${driver.id}-${service.serviceNumber}-${segment.segment}`,
-      date,
-      startTime: segment.startTime,
-      endTime: segment.endTime,
-      line: String(service.serviceNumber),
-      busNumber: "",
-      loopnr: segment.loopnr ?? "",
-      driverId: String(driver.id),
-    }));
-    // Eerst de matrix (de bron), dan de planning-rijen. Faalt de tweede stap,
-    // dan zet de eerstvolgende heropbouw de planning alsnog goed vanuit de
-    // matrix — nooit andersom een rij zonder bron.
-    await saveMatrixRowAssignments(String(matrixRow.id), assignments);
-    await insertPlanningRows(nieuweRijen as any);
-
-    await logActivity(
-      actorReq(actor),
-      "planning",
-      "Dienst toegewezen",
-      `Dienst ${service.serviceNumber} op ${DAG_DMJ(date)} toegewezen aan ${driver.name} (was onbemand). ${nieuweRijen.length} rij(en) toegevoegd; matrix bijgewerkt.`,
-    );
-    await sendPushToUsers([driverId], {
-      title: "Dienst toegewezen",
-      soort: "planning",
-      // Weekdag, datum en de uren van elk deel: de rijen die hierboven op naam
-      // van de chauffeur in de planning gezet zijn (meldingTeksten.ts).
-      body: dienstToegewezenTekst({ dienst: service.serviceNumber, datum: date, delen: nieuweRijen }),
-      url: viewUrl("rooster"),
-    });
-    return { rows: nieuweRijen.length, serviceNumber: String(service.serviceNumber), driverName: driver.name, date };
-}
 
 export function mountPlanningRoutes(app: express.Express) {
   app.get("/api/planning/codediensten", authenticate, requireRole("chauffeur"), async (req: AuthenticatedRequest, res) => {
