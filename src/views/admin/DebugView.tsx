@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bug, CheckCircle2, Gauge, ChevronDown, ChevronRight, DownloadCloud, EyeOff, FlaskConical, Mail, Plus, RotateCcw, Trash2, UploadCloud } from 'lucide-react';
+import { Bug, Gauge, DownloadCloud, FlaskConical, Mail, Plus, Trash2, UploadCloud } from 'lucide-react';
 import type { Service, Shift, User } from '../../types';
 import { cn, downloadBlob, notify } from '../../lib/ui';
 import { Foutkaart, PageHeader, PageShell, VersheidRegel } from '../../components/ui';
 import { useZelfLadend } from '../../lib/zelfLadend';
 import { apiFetch, apiJson } from '../../lib/api';
-import { Badge, Button, Chip, IconButton, StatusBadge } from '../../components/primitives';
+import { Badge, Button, Chip } from '../../components/primitives';
 import { Card, CardHeader } from '../../components/Card';
 import { InfoTip } from '../../components/InfoTip';
 import { ActieMenu } from '../../components/ActieMenu';
-import { FoutDetail } from '../../components/systeemstatus/FoutDetail';
+import { FoutRijen } from '../../components/systeemstatus/FoutRijen';
 import type { FoutGroep, FoutStatus } from '../../components/systeemstatus/foutGroep';
 import { BUILD_INFO, RELEASE, getServiceWorkerVersion } from '../../lib/appVersion';
 import { isoDate } from '../../lib/availability';
-import { formatDateTimeHuman, formatDatumDMJ, formatMomentDMJ, formatRelatief } from '../../lib/format';
+import { formatDatumDMJ, formatMomentDMJ } from '../../lib/format';
 import { OcpiCard } from './OcpiCard';
 import { HerstelPlanModal } from '../../components/HerstelPlanModal';
 import type { HerstelPlan } from '../../../shared/herstelPlan';
 import { herstelVerzending, type HerstelBestand } from '../../lib/herstelBestand';
-import { FOUTGROEP_STATUS } from '../../../shared/status';
 import { meldSchrijffout, schrijffout } from '../../lib/fouten';
-import { TableShell, Td, Th } from '../../components/TabelBasis';
+import { TableShell, Th } from '../../components/TabelBasis';
 import { vandaagBrussel } from '../../lib/brussel';
 
 const COLLECTION_LABELS: Record<string, string> = {
@@ -63,21 +62,6 @@ const leesSchemaStatus = async (): Promise<SchemaStatus> => {
 
 type FoutenAntwoord = { groepen: FoutGroep[]; statusBeschikbaar: boolean };
 type PlatteFout = { id: string | number; createdAt: string; message: string; source?: string; url?: string; userId?: string };
-
-const BRON_LABEL: Record<string, string> = {
-  'window.onerror': 'crash',
-  unhandledrejection: 'rejection',
-  'error-toast': 'fout-toast',
-  'react-boundary': 'render-crash',
-  gebruikersmelding: 'melding',
-  csp: 'CSP',
-};
-
-/** Status van een foutgroep uit FOUTGROEP_STATUS; een regressie ("Opnieuw")
- *  wint van de opgeslagen status en blijft een gekleurde chip. */
-function FoutgroepBadge({ groep }: { groep: FoutGroep }) {
-  return <StatusBadge status={groep.regressie ? 'regressie' : groep.status} map={FOUTGROEP_STATUS} stil />;
-}
 
 // --- Laadtijd bij gebruikers (ronde 3, 19-09) ---
 // De prestatiebewaking (src/lib/monitoring.ts) meldt een sessie alleen als ze
@@ -259,61 +243,6 @@ function FoutenSectie() {
         )}
       </div>
     </Card>
-  );
-}
-
-function FoutRijen({ groep: g, uit, onToggle, bezig, statusBeschikbaar, onStatus }: {
-  groep: FoutGroep;
-  uit: boolean;
-  onToggle: () => void;
-  bezig: boolean;
-  statusBeschikbaar: boolean;
-  onStatus: (status: FoutStatus) => void;
-}) {
-  const items = [
-    ...(g.status !== 'opgelost' ? [{ label: 'Opgelost', icon: <CheckCircle2 size={16} />, onClick: () => onStatus('opgelost') }] : []),
-    ...(g.status !== 'genegeerd' ? [{ label: 'Negeren', icon: <EyeOff size={16} />, onClick: () => onStatus('genegeerd') }] : []),
-    ...(g.status !== 'open' ? [{ label: 'Heropenen', icon: <RotateCcw size={16} />, onClick: () => onStatus('open') }] : []),
-  ].map((it) => ({ ...it, disabled: bezig }));
-  return (
-    <>
-      <tr className={cn('align-top transition-colors hover:bg-surface-row-hover', g.status === 'genegeerd' && 'opacity-60')}>
-        <Td className="pr-0">
-          <IconButton label={uit ? 'Details verbergen' : 'Details tonen'} variant="ghost" size="sm" aria-expanded={uit} onClick={onToggle}>
-            {uit ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          </IconButton>
-        </Td>
-        <Td className="min-w-0 max-w-md">
-          <p className="break-words text-sm font-medium text-slate-800">{g.message}</p>
-          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-slate-500">
-            {g.referentie && <Chip tone="oker" title="Referentie zoals de gebruiker die op het foutscherm ziet">{g.referentie}</Chip>}
-            <Chip mono={false}>{BRON_LABEL[g.source] ?? g.source}</Chip>
-            {g.topFrame ? <span className="[overflow-wrap:anywhere]">{g.topFrame}</span> : <span>geen bronregel</span>}
-          </p>
-        </Td>
-        <Td className="text-right">
-          <Badge tone="slate" stil className="tabular-nums" title={`${g.gebruikers} ${g.gebruikers === 1 ? 'gebruiker' : 'gebruikers'}`}>{g.aantal}×</Badge>
-        </Td>
-        <Td className="whitespace-nowrap text-slate-600"><span title={formatDateTimeHuman(g.laatste)}>{formatRelatief(g.laatste)}</span></Td>
-        <Td>
-          <span className="flex flex-wrap gap-1">
-            {g.releases.length === 0 ? <span className="text-xs text-slate-500">—</span> : g.releases.slice(0, 3).map((r) => <Chip key={r}>{r}</Chip>)}
-            {g.releases.length > 3 && <Chip mono={false}>+{g.releases.length - 3}</Chip>}
-          </span>
-        </Td>
-        <Td><FoutgroepBadge groep={g} /></Td>
-        <Td className="text-right">
-          {statusBeschikbaar && items.length > 0 && <ActieMenu label="Status wijzigen" size="sm" items={items} />}
-        </Td>
-      </tr>
-      {uit && (
-        <tr className="bg-slate-50/60">
-          <td colSpan={7} className="px-4 py-4">
-            <FoutDetail groep={g} />
-          </td>
-        </tr>
-      )}
-    </>
   );
 }
 
