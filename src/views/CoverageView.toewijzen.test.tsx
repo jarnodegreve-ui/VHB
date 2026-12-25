@@ -76,8 +76,10 @@ const knop = (naam: string) => venster().getByRole<HTMLButtonElement>('button', 
 const tabel = () => screen.getByRole('table', { name: 'Openstaande diensten januari 2027' });
 const rij = (datum: string) => within(tabel().querySelector<HTMLElement>(`tr[data-record="${datum}"]`)!);
 const toon = async (data?: Partial<AppData>) => {
-  render(data ? <AppDataProvider value={data as AppData}><CoverageView /></AppDataProvider> : <CoverageView />);
+  const scherm = (nu?: Partial<AppData>) => (nu ? <AppDataProvider value={nu as AppData}><CoverageView /></AppDataProvider> : <CoverageView />);
+  const { rerender } = render(scherm(data));
   await tot(() => tabel());
+  return { daarna: (nu: Partial<AppData>) => rerender(scherm(nu)) };
 };
 const tekst = () => vensters().at(-1)!.textContent;
 
@@ -146,6 +148,13 @@ describe('één openstaande dienst toewijzen', () => {
     expect(toasts[0]).toMatch(/^error: .*Anna rijdt die dag al dienst 2101\./);
     expect(tekst()).toContain('Kandidaten voor dienst 2102');
     expect(venster().getAllByRole<HTMLButtonElement>('button', { name: 'Wijs toe' }).map((k) => k.disabled)).toEqual([false, false]);
+    // Zonder verbinding: hetzelfde, en opnieuw proberen kan.
+    antwoorden[TOEWIJZEN] = () => { throw new TypeError('geen bereik'); };
+    await klik(knop('Toch toewijzen'));
+    await klik(knop('Toewijzen'));
+    expect(toasts).toHaveLength(2);
+    expect(toasts[1]).toMatch(/^error: Toewijzen/);
+    expect(knop('Toch toewijzen').disabled).toBe(false);
     expect(gevraagd('/api/coverage-gaps')).toHaveLength(keren);
   });
 
@@ -245,17 +254,53 @@ describe('alle openstaande diensten van één dag toewijzen', () => {
     expect([lijst('2102').value, lijst('2607').value]).toEqual(['c1', 'c2']);
   });
 
+  it('laadt het advies nog, dan staat dat er en wacht de knop, en een eigen keuze van intussen blijft staan', async () => {
+    let los!: (uit: unknown) => void;
+    const advies = antwoorden['/api/coverage-advisor/batch'];
+    antwoorden['/api/coverage-advisor/batch'] = () => new Promise((klaar) => { los = klaar; });
+    await toon(gegevens());
+    await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+    expect(tekst()).toContain('Advies berekenen…');
+    fireEvent.change(lijst('2607'), { target: { value: 'c1' } });
+    expect(knop('Wijs alles toe (1)').disabled).toBe(true);
+    await act(async () => { los(advies({ serviceNumber: '' })); });
+    await rust();
+    expect(tekst()).not.toContain('Advies berekenen…');
+    // Anna staat al bij 2607, dus krijgt 2102 de tweede uit het advies.
+    expect([lijst('2102').value, lijst('2607').value, knop('Wijs alles toe (2)').disabled]).toEqual(['c2', 'c1', false]);
+    // Het kruisje bovenaan sluit ook.
+    await klik(venster().getAllByRole('button', { name: 'Sluiten' })[0]);
+    expect(vensters()).toHaveLength(0);
+  });
+
+  it('valt de verbinding weg, dan staat dat bij elke dienst', async () => {
+    antwoorden[TOEWIJZEN] = () => { throw new TypeError('geen bereik'); };
+    await toon(gegevens());
+    await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+    const keren = gevraagd('/api/coverage-gaps').length;
+    await klik(knop('Wijs alles toe (2)'));
+    await klik(knop('Wijs alles toe'));
+    await tot(() => expect(venster().getAllByRole('alert').map((a) => a.textContent)).toEqual(Array(2).fill('Netwerkfout, deze dienst is niet toegewezen.')));
+    expect(toasts).toEqual(['error: 0 van 2 diensten toegewezen, 2 mislukt, zie de rijen.']);
+    expect(knop('Wijs alles toe (2)').disabled).toBe(false);
+    expect(gevraagd('/api/coverage-gaps')).toHaveLength(keren);
+  });
+
   it('toont tijdens het toewijzen dat het bezig is, en de namen pas als het bord en de planning geladen zijn', async () => {
     let bord!: (uit: unknown) => void; let los!: (uit: unknown) => void;
     antwoorden['/api/month-planning'] = () => new Promise((klaar) => { bord = klaar; });
     antwoorden[TOEWIJZEN] = () => new Promise((klaar) => { los = klaar; });
-    await toon(gegevens());
+    const eerst = gegevens({ planningMatrixGeladen: false });
+    const { daarna } = await toon(eerst);
     await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
     expect(gevraagd('/api/month-planning')).toHaveLength(1);
     expect([lijst('2102').disabled, [...lijst('2102').options].map((o) => o.textContent)]).toEqual([true, ['Kandidaten laden…']]);
     // Volgens het bord heeft Bert die dag een schoolrit, ook al staat er geen dienst met uren.
     await act(async () => { bord({ drivers: [], cells: { c2: { [DONDERDAG]: { code: 'EEK6', kind: 'service', label: 'Schoolrit', segments: [], swapId: 'w1' } } } }); });
     await rust();
+    // Het bord is er, de planning zelf nog niet.
+    expect([lijst('2102').disabled, lijst('2102').options.length]).toEqual([true, 1]);
+    daarna({ ...eerst, planningMatrixGeladen: true });
     expect([lijst('2102').disabled, [...lijst('2102').options].map((o) => o.textContent)]).toEqual([false, ['Kies een chauffeur…', 'Anna Voorbeeld · vrij · 1 dag deze week', 'Bert Voorbeeld', 'Celia Voorbeeld']]);
     await klik(knop('Wijs alles toe (2)'));
     await klik(knop('Wijs alles toe'));
