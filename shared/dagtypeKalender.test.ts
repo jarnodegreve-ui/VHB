@@ -55,6 +55,14 @@ describe('leesDatum', () => {
     expect(leesDatum('2027-02-30')).toBeNull();
     expect(leesDatum('')).toBeNull();
   });
+
+  it.each(['2027-02-31', '31/02/2027', '29/2/2027', '31-04-2027', '2027-13-01', '01/13/2027', '2027-00-10', '0/1/2027', '2027-01-00', '4/1/27'])('maakt van %s geen andere dag', (datum) => {
+    expect(leesDatum(datum)).toBeNull();
+    expect(kalenderUitRijen([kop, [datum, '', '21', '', '', '2'], ['29/02/2028', '', '22', '', '', '']])).toEqual({
+      dagen: [{ datum: '2028-02-29', typedag: '22', maxVerlof: null }],
+      overgeslagen: [{ regel: 2, inhoud: `${datum}, 21, 2`, reden: 'Geen leesbare datum.' }],
+    });
+  });
 });
 
 describe('regimeVan, weekdagKortVan, kalenderRijen, perDagVan, samenvatting', () => {
