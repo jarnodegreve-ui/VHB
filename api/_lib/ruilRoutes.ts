@@ -10,6 +10,7 @@
  * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
  * volgorde dat gaat. Deze stappen staan apart:
  *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
+ *  - ruilBewaarRecords.ts: het record zoals het opgeslagen wordt;
  *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
@@ -27,6 +28,7 @@ import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { ruilAanvraagFout } from "./ruilAanvraag.js";
 import { logStatusWissel, logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
+import { ruilRecordsVoorOpslag } from "./ruilBewaarRecords.js";
 import { ruilStatusFout } from "./ruilBewaarRegels.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
@@ -42,13 +44,9 @@ import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
 import { magRuilOvergang, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
 
-/** Verwijdert de snake_case-databasealiassen uit een client-swaprecord, zodat
- *  alleen de camelCase-API-velden overblijven (zie toPublicSwap in helpers). */
-/** Bovengrens van de vrije reden bij een ruilverzoek (zoals de toelichting bij verlof). */
-const MAX_REDEN = 1000;
 /** Elk veld van een ruil in de lijst-save: vorm altijd, lengte voor wat nieuw
  *  is of wijzigt. De reden heeft verderop haar eigen grens en melding
- *  (MAX_REDEN). De onderste zes zet of leest de server zelf en staan er alleen
+ *  (MAX_REDEN, in ruilBewaarRecords.ts). De onderste zes zet of leest de server zelf en staan er alleen
  *  voor de vorm: zo krijgt elk veld van het record dezelfde toets, ook wat
  *  geen invoer is. `verloop` en `rust` horen er nooit bij: die leidt de server
  *  af en ze komen als lijst en object met de echo terug. */
@@ -67,19 +65,6 @@ const RUIL_VELD_GRENZEN: VeldGrenzen = {
   shiftDate: Infinity,
   shiftLine: Infinity,
   targetSeenAt: Infinity,
-};
-const SWAP_DB_ALIASSEN = ["shiftid", "requesterid", "targetdriverid", "createdat", "decidedat", "return_date", "return_code", "swap_type", "shift_date", "shift_line", "target_seen_at"] as const;
-
-const stripSwapAliassen = (record: any): any => {
-  if (!record || typeof record !== "object") return record;
-  const schoon: Record<string, unknown> = { ...record };
-  for (const alias of SWAP_DB_ALIASSEN) delete schoon[alias];
-  // `verloop` is door GET /api/swaps afgeleid uit het activiteitenlog en komt
-  // met de array-save gewoon terug van de client: het is nooit invoer.
-  delete schoon.verloop;
-  // Idem voor `rust`: door de server nagerekend, nooit invoer.
-  delete schoon.rust;
-  return schoon;
 };
 
 /** Het venster van de dienstruilen (shared/ruilVenster.ts): de grens van
@@ -409,85 +394,10 @@ export function mountRuilRoutes(app: express.Express) {
       const aanvraagFout = await ruilAanvraagFout(recordsToWrite, previousSwaps, previousById);
       if (aanvraagFout) return res.status(aanvraagFout.status).json({ error: aanvraagFout.error });
 
-      // Het ruiltype ligt vast bij het indienen. Bestaande records erven dus
-      // altijd het opgeslagen type: een client die het veld niet meestuurt
-      // (oudere bundel uit de PWA-cache) mag een overname niet stil naar een
-      // 1-op-1 ruil omzetten. shift_date/shift_line komen NOOIT van de client:
-      // nieuw = server-side uit de planning-rij, bestaand = opgeslagen waarde —
-      // dit is de sleutel voor de automatische planning-doorvoer hieronder.
-      const finalRecords: any[] = [];
-      const nu = new Date().toISOString();
-      for (const rauw of recordsToWrite) {
-        // Alleen de bekende camelCase-velden gaan door. saveSwapsData haalt de
-        // records door toPublicSwap, en die valt voor élk veld terug op de
-        // snake_case-databasekolom (target_seen_at, decidedat, ...). Een client
-        // die zo'n alias meestuurde omzeilde daarmee de server-overrides
-        // hieronder: targetSeenAt werd wel op prev gezet, maar target_seen_at
-        // bleef in de spread staan en werd alsnog de Gezien-bevestiging
-        // (security-audit 07-09, bevinding 4).
-        const n = stripSwapAliassen(rauw);
-        const prev = previousById.get(String(n.id));
-        // Vrije tekst begrensd (05-11): de reden komt in mails, pushes en het log.
-        if ((!prev || String(prev.reason ?? "") !== String(n.reason ?? "")) && String(n.reason ?? "").length > MAX_REDEN) {
-          return res.status(400).json({ error: `De reden is te lang (maximaal ${MAX_REDEN} tekens).` });
-        }
-        let shiftDate = prev?.shiftDate;
-        let shiftLine = prev?.shiftLine;
-        if (!prev) {
-          const offeredShift = await getShiftById(String(n.shiftId ?? ""));
-          shiftDate = offeredShift?.date || undefined;
-          shiftLine = offeredShift?.line || undefined;
-        }
-        // Zodra de collega heeft ingestemd (status niet meer 'pending') liggen
-        // de vóórwaarden van de ruil vast — alleen status en beslismoment mogen
-        // daarna nog wijzigen.
-        //
-        // Zonder deze bevriezing kon een planner een geaccepteerde ruil eerst
-        // inhoudelijk herschrijven (andere collega, andere tegenprestatie) en
-        // hem dan goedkeuren. Geen enkele guard hield dat tegen — er wordt geen
-        // 'accepted' geschreven en er is geen pending → approved-sprong —
-        // terwijl de doorvoer wél de gewijzigde voorwaarden uitvoert en de log
-        // "Dienstruil goedgekeurd" noteert alsof de collega daarmee instemde.
-        const bevroren = prev && String(prev.status) !== "pending"
-          ? {
-              shiftId: prev.shiftId,
-              requesterId: prev.requesterId,
-              targetDriverId: prev.targetDriverId,
-              returnDate: prev.returnDate,
-              returnCode: prev.returnCode,
-              // Ook reason en createdAt liggen vast: de reden draagt bij een
-              // handmatige admin-wissel de attributie ("Handmatige wissel door
-              // …") — herschrijfbaar laten zou een planner de zichtbare
-              // uitvoerder laten wegpoetsen. Het chauffeur-pad bevroor deze
-              // velden al (immutable-lijst in de accepteer-tak).
-              reason: prev.reason,
-              createdAt: prev.createdAt,
-            }
-          : {};
-        // decidedAt server-gezaghebbend (spiegel van de PATCH-route): een reeds
-        // besliste ruil behoudt zijn oorspronkelijke tijdstip (niet herschrijfbaar
-        // via een latere array-save), een verse beslissing krijgt het servertijd-
-        // stip, en 'accepted'/ongewijzigd 'pending' hebben geen beslismoment.
-        const wasBeslist = prev && String(prev.status) !== "pending" && String(prev.status) !== "accepted";
-        const wordtBeslist = String(n.status) !== "pending" && String(n.status) !== "accepted";
-        const decidedAtDef = wasBeslist
-          ? prev!.decidedAt
-          : (wordtBeslist ? new Date().toISOString() : (prev?.decidedAt ?? undefined));
-        finalRecords.push({
-          ...n,
-          ...bevroren,
-          swapType: normalizeSwapType(prev ? prev.swapType : n.swapType),
-          shiftDate,
-          shiftLine,
-          // createdAt is van de server (05-11): nieuw = nu, bestaand = de
-          // opgeslagen waarde (voor een niet-open ruil bevroor dat al).
-          createdAt: prev ? (prev.createdAt ?? nu) : nu,
-          decidedAt: decidedAtDef,
-          // Gezien-bevestiging is nooit client-schrijfbaar via deze route: de
-          // opgeslagen waarde wint altijd (nieuw record = nog niet bevestigd).
-          targetSeenAt: prev?.targetSeenAt,
-        });
-      }
+      // Het record zoals het opgeslagen wordt, met wat de server zelf bepaalt.
+      const opslag = await ruilRecordsVoorOpslag({ recordsToWrite, previousById });
+      if ("fout" in opslag) return res.status(opslag.fout.status).json({ error: opslag.fout.error });
+      const { finalRecords } = opslag;
 
       // De controles hierboven gebruiken de opgeslagen aanvraag. Alleen bij
       // een nog open aanvraag kan de beheerder in dezelfde beslissing een
