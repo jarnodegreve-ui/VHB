@@ -9,6 +9,7 @@
  *
  * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
  * volgorde dat gaat. Deze stappen staan apart:
+ *  - ruilLopend.ts: loopt er voor een dienst al een verzoek;
  *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
  *  - ruilBewaarRecords.ts: het record zoals het opgeslagen wordt;
  *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
@@ -30,10 +31,11 @@ import { ruilAanvraagFout } from "./ruilAanvraag.js";
 import { logStatusWissel, logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
 import { ruilRecordsVoorOpslag } from "./ruilBewaarRecords.js";
 import { ruilStatusFout } from "./ruilBewaarRegels.js";
+import { LOOPT_AL_FOUT, lopendeRuilen } from "./ruilLopend.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
-import { toLookupToken, normalizeSwapType, brusselsDay } from "./helpers.js";
+import { normalizeSwapType, brusselsDay } from "./helpers.js";
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getSwapsData, getUsersData, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
@@ -133,47 +135,8 @@ export function mountRuilRoutes(app: express.Express) {
       const lengteFout = recordLengteFout(newData, previousById, RUIL_VELD_GRENZEN);
       if (lengteFout) return res.status(400).json({ error: lengteFout });
       const swapIdsToDelete: string[] = [];
-      // Eén lopende ruil per dienst — voorkomt dat twee gelijktijdige verzoeken
-      // voor dezelfde shift allebei blijven lopen of goedgekeurd raken.
-      //
-      // BEWUST zonder 'approved': sinds de planning-doorvoer (#289) verhuist een
-      // goedgekeurde ruil de dienst écht naar de collega, maar de rij-id blijft
-      // de oorspronkelijke chauffeur bevatten. Stond 'approved' er nog in, dan
-      // blokkeerde die afgehandelde ruil voor eeuwig élk nieuw verzoek voor
-      // dezelfde shiftId — de nieuwe eigenaar kon de dienst dus nooit doorgeven
-      // of terugruilen (409). Dat een dienst niet twee keer tegelijk weggegeven
-      // wordt, bewaakt de eigendomscheck hieronder al: alleen de húidige
-      // eigenaar kan hem aanbieden.
-      const OPEN_SWAP_STATES = new Set(["pending", "accepted"]);
-      // Exclusiviteit geldt per VOLLEDIGE dienst (datum + dienstnummer), niet per
-      // planning-rij: een gesplitste dienst staat als meerdere rijen in de
-      // planning, dus een check op shiftId sloot alleen dát deel af en op het
-      // tweede deel kon een tweede verzoek starten — terwijl de doorvoer altijd
-      // de hele dienst verplaatst. Jarno 18-09: meerdere wissels ná elkaar op
-      // dezelfde dienst mogen, twee tegelijk op delen van één dienst niet.
-      const dienstSleutelVan = (date: unknown, line: unknown) => {
-        const dag = String(date ?? "").trim();
-        const nummer = toLookupToken(String(line ?? ""));
-        return dag && nummer ? `${dag}__${nummer}` : "";
-      };
-      const openDienstSleutels = new Set<string>();
-      const openShiftIds = new Set<string>();
-      for (const s of previousSwaps) {
-        if (!OPEN_SWAP_STATES.has(String(s.status))) continue;
-        const sleutel = dienstSleutelVan(s.shiftDate, s.shiftLine);
-        if (sleutel) openDienstSleutels.add(sleutel);
-        // Vangnet voor records van vóór de shift_info-migratie: die dragen geen
-        // datum/dienstnummer, daar blijft de rij-id het enige aanknopingspunt.
-        openShiftIds.add(String(s.shiftId));
-      }
-      /** Loopt er al een verzoek voor deze dienst? `shift` komt van de server
-       *  (getShiftById), nooit uit de payload: anders ontwijkt een verzonnen
-       *  shiftDate de controle. */
-      const looptAlEenVerzoek = (shiftId: unknown, shift: { date: string; line: string } | null) => {
-        const sleutel = dienstSleutelVan(shift?.date, shift?.line);
-        return (!!sleutel && openDienstSleutels.has(sleutel)) || openShiftIds.has(String(shiftId ?? ""));
-      };
-      const LOOPT_AL_FOUT = "Voor deze dienst loopt al een ruilverzoek, ook als dat over een ander deel van dezelfde dienst gaat. Trek dat eerst in of wacht de beslissing af.";
+      const looptAlEenVerzoek = lopendeRuilen(previousSwaps);
+
       // Wat er werkelijk weggeschreven wordt. Planner/admin schrijven de hele
       // payload (vertrouwde rol); voor een chauffeur bouwen we de set op uit
       // enkel de records die hij/zij legitiem toevoegt of beantwoordt — zo
