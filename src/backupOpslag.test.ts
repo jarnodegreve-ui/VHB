@@ -50,10 +50,11 @@ vi.mock('../api/_lib/db.js', () => {
       },
       // Zoals Supabase: hoogstens honderd namen als er geen aantal gevraagd is.
       // Bewust in de volgorde van het bewaren, want sorteren doet de code zelf.
-      list: async (_pad?: string, opties: { limit?: number } = {}) => {
+      // Een pad is een submap en geen begin van een naam. Submappen zijn er niet.
+      list: async (pad?: string, opties: { limit?: number } = {}) => {
         const mislukt = stap('list', map);
         if (mislukt) return mislukt;
-        const namen = [...(mem.mappen.get(map)?.keys() ?? [])].slice(0, opties.limit ?? 100);
+        const namen = pad ? [] : [...(mem.mappen.get(map)?.keys() ?? [])].slice(0, opties.limit ?? 100);
         return { data: namen.map((name) => ({ name })), error: null };
       },
       download: async (naam: string) => {
@@ -73,6 +74,8 @@ vi.mock('../api/_lib/db.js', () => {
   return { supabase: null, db: null, get supabaseAdmin() { return mem.sleutel ? { storage } : null; } };
 });
 
+// Zoals op productie, zodat een andere map die alleen daar geldt ook opvalt.
+process.env.VERCEL_ENV = 'production';
 const { getImportSnapshot, getLatestBackup, storeBackup, storeImportSnapshot } = await import('../api/_lib/storage.js');
 
 const MAP = 'backups';
