@@ -1,3 +1,16 @@
+/**
+ * De beslissing over één dienstruil: mag deze persoon dit, kan het nog, wat
+ * verhuist er in de planning, en wie hoort ervan. Het adres, PATCH
+ * /api/swaps/:id, staat in ruilRoutes.ts.
+ *
+ * De volgorde is de bescherming, dus dit blijft één geheel. Pas na alle
+ * controles verhuist er iets in de planning, en pas daarna verandert de stand
+ * van de ruil, op voorwaarde dat ze intussen niet wisselde. Logboek, melding
+ * en mail komen als laatste.
+ *
+ * POST /api/swaps bewaart een hele lijst en beslist daarbij op een eigen
+ * manier, in ruilRoutes.ts.
+ */
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan } from "./codeDienst.js";
 import { type BeslisActor, actorReq } from "./collectie.js";

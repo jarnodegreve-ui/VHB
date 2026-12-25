@@ -1,9 +1,10 @@
 /**
  * Dienstruil: aanvragen, accepteren, beslissen, doorvoeren en terugdraaien.
  * De handmatige wissel staat in handmatigeDienstwissel.ts, het overzicht van
- * uitgevoerde wissels in uitgevoerdeDienstwissels.ts, wat een beslissing in de
- * planning verplaatst in ruilDoorvoer.ts, en wat de collega laat weten (gezien,
- * bekeken) in ruilOntvangst.ts.
+ * uitgevoerde wissels in uitgevoerdeDienstwissels.ts, de beslissing over één
+ * ruil in ruilBeslissing.ts, wat een beslissing in de planning verplaatst in
+ * ruilDoorvoer.ts, en wat de collega laat weten (gezien, bekeken) in
+ * ruilOntvangst.ts.
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is

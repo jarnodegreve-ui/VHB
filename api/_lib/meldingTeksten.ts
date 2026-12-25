@@ -71,7 +71,7 @@ export const naamVoorMelding = (users: ReadonlyArray<{ id: unknown; name?: unkno
  * Wat een beslissing aantoonbaar in de planning zette: de richting, en per
  * been of de dienst nu staat waar die richting hem zet (`aangeboden` = de
  * dienst van de aanvrager, `terug` = de dienst die hij ervoor terugkrijgt).
- * Dezelfde vorm als de `PlanningBeweging` van de ruilroutes.
+ * Dezelfde vorm als de `PlanningBeweging` in ruilDoorvoer.ts.
  */
 export type RuilPlanningStand = {
   richting: "doorgevoerd" | "teruggedraaid";
