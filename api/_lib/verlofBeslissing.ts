@@ -8,7 +8,7 @@
  * Logboek, mail en melding komen als laatste.
  *
  * POST /api/leave bewaart een hele lijst en beslist daarbij op een eigen
- * manier, in verlofRoutes.ts.
+ * manier, met de controles in verlofControle.ts.
  */
 import { type BeslisActor, actorReq } from "./collectie.js";
 import { isMissingColumnError } from "./deviceGate.js";
