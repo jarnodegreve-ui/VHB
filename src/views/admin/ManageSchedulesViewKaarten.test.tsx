@@ -101,6 +101,15 @@ const knop = (naam: string, waar: Element = document.body) => [...waar.querySele
 const klik = (deel: Element) => act(async () => { fireEvent.click(deel); await vi.advanceTimersByTimeAsync(0); });
 const wacht = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
+describe('Beheer planning, de kaarten', () => {
+  it('staan in een vaste volgorde', async () => {
+    await open();
+    expect([...document.querySelectorAll('h1, h2, h3')].map((een) => een.textContent)).toEqual([
+      'Beheer planning', 'Excel-matrix importeren', 'Wijzigingen sinds vorige import', 'Actieve planning', 'Recente matriximports', 'Print maandrooster', 'Huidige planning',
+    ]);
+  });
+});
+
 describe('Beheer planning, wat er sinds de vorige import wijzigde', () => {
   it('telt verlof, ziekte en ruilen apart, en klapt open met elk op zijn plaats', async () => {
     await open();
@@ -183,6 +192,17 @@ describe('Beheer planning, de kaart Actieve planning', () => {
     await vragen[0].geef({ error: 'Onbekende codes in de matrix.', blocked: true, unknownCodes: ['XX7'], unmatchedDrivers: ['Leo Onbekend'] }, 400);
     expect(teksten(venster()!.querySelector('[role="alert"]')!)).toEqual(['Opnieuw opbouwen kan nu niet', 'Onbekende codes in de matrix.', 'Onbekende codes: XX7.', 'Niet-gematchte chauffeurs: Leo Onbekend.']);
     expect(knop('Opnieuw opbouwen', venster()!).disabled).toBe(true);
+  });
+
+  it('houdt de server het pas bij de bevestiging tegen, dan blijft het venster open met de reden', async () => {
+    await open();
+    await klik(knop('Planning opnieuw opbouwen'));
+    await vragen[0].geef({ plan: PLAN });
+    await klik(knop('Opnieuw opbouwen', venster()!));
+    await vragen[1].geef({ error: 'Er kwam net een ruil bij.', blocked: true }, 400);
+    await wacht(1000);
+    expect(teksten(venster()!.querySelector('[role="alert"]')!)).toEqual(['Opnieuw opbouwen kan nu niet', 'Er kwam net een ruil bij.']);
+    expect([onMatrixImported.mock.calls.length, meldingen]).toEqual([0, []]);
   });
 
   it('mislukt de droge run, dan rekent Opnieuw proberen nog eens droog', async () => {
