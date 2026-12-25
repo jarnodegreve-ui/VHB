@@ -65,8 +65,8 @@ describe('wie las wat', () => {
   });
 
   it('telt ook wat na de eerste duizend bevestigingen komt', async () => {
-    toegang.rijen.update_reads = Array.from({ length: 2300 }, (_, i) => ({ update_id: `u-${1 + (i % 2)}`, user_id: String(i) }));
-    expect(await getUpdateReadCounts()).toEqual({ 'u-1': 1150, 'u-2': 1150 });
+    toegang.rijen.update_reads = Array.from({ length: 2300 }, (_, i) => ({ update_id: i < 1000 ? 'u-1' : i < 2000 ? 'u-2' : 'u-3', user_id: String(i) }));
+    expect(await getUpdateReadCounts()).toEqual({ 'u-1': 1000, 'u-2': 1000, 'u-3': 300 });
     toegang.rijen.update_reads = Array.from({ length: 1001 }, (_, i) => ({ update_id: `u-${String(i).padStart(4, '0')}`, user_id: '3' }));
     const ids = await getUpdateReadIdsForUser('3');
     expect(ids).toHaveLength(1001);
@@ -81,16 +81,19 @@ describe('wie las wat', () => {
   });
 });
 
+// Volgens setup_security.sql en schemaProbes.ts heeft de echte tabel geen kolom
+// voor "dringend". De code rekent op vier vormen van de tabel, en die staan hier
+// alle vier. Welke vorm productie heeft, gaat deze test niet na.
 describe('een dringende update bewaren', () => {
   const GEWOON = ['id', 'date', 'title', 'category', 'content', 'bijlagen'];
-  const VANDAAG = [...GEWOON, 'bijlagen_tonen', 'isurgent'];
+  const MET_VLAG = [...GEWOON, 'bijlagen_tonen', 'isurgent'];
   const update = (id: string, extra: Record<string, unknown> = {}) => ({ id, date: '1/6/2026', title: `Titel ${id}`, category: 'veiligheid', content: `Tekst ${id}`, isUrgent: false, ...extra });
   const dringend = (id: string, extra: Record<string, unknown> = {}) => update(id, { isUrgent: true, ...extra });
   const rijen = () => toegang.rijen.updates;
   /** Wat het portaal daarna leest: het nummer en of het dringend is. */
   const vlaggen = async () => Object.fromEntries((await getUpdatesData()).map((u) => [u.id, u.isUrgent]));
 
-  beforeEach(() => { toegang.kolommen.updates = VANDAAG; toegang.rijen.updates = []; });
+  beforeEach(() => { toegang.kolommen.updates = MET_VLAG; toegang.rijen.updates = []; });
 
   it('zet de vlag bij de dringende update, en niet bij de andere in dezelfde lijst', async () => {
     await saveUpdatesData([update('u-1'), dringend('u-2', { category: '', bijlagenTonen: true })]);
@@ -109,7 +112,7 @@ describe('een dringende update bewaren', () => {
     expect(rijen()[0].title).toBe('Nieuwe titel');
   });
 
-  // Zo is het vandaag: staat er geen enkele dringende update meer in de lijst, dan schrijft het portaal de vlag niet.
+  // Zo werkt de code vandaag: staat er geen enkele dringende update meer in de lijst, dan schrijft ze de vlag niet.
   it('laat de vlag staan als de enige dringende update gewoon wordt, terwijl de rest wel bewaard is', async () => {
     await saveUpdatesData([update('u-1'), dringend('u-2')]);
     await saveUpdatesData([update('u-1'), update('u-2', { title: 'Niet meer dringend' })]);
@@ -133,10 +136,14 @@ describe('een dringende update bewaren', () => {
     expect(gewaarschuwd).toEqual([]);
   });
 
-  it('bewaart de update zelf als de tabel geen van de twee kolommen heeft, en schrijft een waarschuwing', async () => {
-    toegang.kolommen.updates = GEWOON;
+  it.each([
+    ['zoals de repo ze beschrijft', [...GEWOON, 'bijlagen_tonen'], { bijlagen_tonen: true }],
+    ['van voor het vinkje bij de bijlagen', GEWOON, {}],
+  ])('bewaart in een tabel zonder kolom voor de vlag (%s) al de rest, schrijft een waarschuwing, en daarna leest niemand dat ze dringend is', async (_vorm, kolommen, extra) => {
+    toegang.kolommen.updates = kolommen;
     await saveUpdatesData([dringend('u-1', { bijlagenTonen: true })]);
-    expect(rijen()).toEqual([{ id: 'u-1', date: '1/6/2026', title: 'Titel u-1', category: 'veiligheid', content: 'Tekst u-1' }]);
+    expect(rijen()).toEqual([{ id: 'u-1', date: '1/6/2026', title: 'Titel u-1', category: 'veiligheid', content: 'Tekst u-1', ...extra }]);
+    expect(await vlaggen()).toEqual({ 'u-1': false });
     expect(gewaarschuwd).toEqual([[expect.stringContaining('Update zelf is wel bewaard.'), expect.objectContaining({ code: 'PGRST204' })]]);
   });
 

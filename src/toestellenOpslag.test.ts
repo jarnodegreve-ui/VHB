@@ -3,13 +3,13 @@
  * Wat het beheer van toestellen aan de database vraagt (28C), met de echte
  * opslag op een tabel in het geheugen: welke rij verandert, welke niet, en wat
  * er met een fout gebeurt. Wie wat mag, staat in
- * apiIntegratie/toestellenBeheer.test.ts. Het aanmelden van een toestel en de
- * sessies van geblokkeerde toestellen staan in storageFilters.test.ts.
+ * apiIntegratie/toestellenBeheer.test.ts. Hoe een nieuw toestel zich aanmeldt
+ * en de sessies van geblokkeerde toestellen staan in storageFilters.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leegToegang, toegang } from './apiIntegratie/toegangDatabase';
 import {
-  deleteDevice, getDevice, listAllDevices, listDevicesForUser, listSessionIdsForUser, renameDevice, revokeAllDevices, setDeviceStatus,
+  deleteDevice, getDevice, listAllDevices, listDevicesForUser, listSessionIdsForUser, registerDevice, renameDevice, revokeAllDevices, setDeviceStatus,
 } from '../api/_lib/storage.js';
 
 vi.mock('../api/_lib/db.js', async () => ({ db: (await import('./apiIntegratie/toegangDatabase')).toegangDb, supabase: null, supabaseAdmin: null }));
@@ -77,7 +77,7 @@ describe('toestellen lezen', () => {
     const alles = await listAllDevices();
     expect(alles).toHaveLength(1003);
     expect(alles.map((d) => d.deviceToken)).toEqual(tabel().map((r) => r.device_token));
-    expect(await listDevicesForUser('3')).toHaveLength(1001);
+    expect((await listDevicesForUser('3')).map((d) => d.deviceToken)).toEqual(tabel().slice(0, 1001).map((r) => r.device_token));
   });
 });
 
@@ -112,6 +112,16 @@ describe('een toestel goedkeuren, blokkeren, hernoemen of schrappen', () => {
   });
 });
 
+describe('een toestel dat zich opnieuw aanmeldt', () => {
+  it.each([['wachten op goedkeuring', false], ['vanzelf goedgekeurd worden', true]])('schrijft alleen het tijdstip en de aanmelding op de eigen rij: een blokkade blijft staan, ook als nieuwe toestellen %s', async (_wat, vanzelf) => {
+    van('3', 'gedeeld')!.status = 'revoked';
+    const wijziging = await gewijzigd(async () => {
+      expect(await registerDevice('3', 'gedeeld', 'Andere naam', vanzelf, undefined, 's-nieuw')).toMatchObject({ created: false, device: { userId: '3', name: 'iPhone · app', status: 'revoked', sessionId: 's-nieuw' } });
+    });
+    expect(wijziging).toEqual([['3', 'gedeeld', { last_seen_at: NU, session_id: 's-nieuw' }]]);
+  });
+});
+
 describe('iemand gaat uit dienst of wordt gepauzeerd', () => {
   it('blokkeert elk toestel van die persoon en zegt hoeveel er veranderden', async () => {
     toegang.rijen.user_devices.push(rij('3', 'oud', { status: 'revoked' }));
@@ -126,7 +136,7 @@ describe('iemand gaat uit dienst of wordt gepauzeerd', () => {
       rij('3', 'a', { session_id: 's-1' }), rij('3', 'b', { session_id: 's-1' }), rij('3', 'c', { session_id: 's-2', status: 'revoked' }),
       rij('3', 'd'), rij('3', 'e', { session_id: '' }), rij('4', 'a', { session_id: 's-4' }),
     ];
-    expect(await listSessionIdsForUser('3')).toEqual(['s-1', 's-2']);
+    expect((await listSessionIdsForUser('3')).sort()).toEqual(['s-1', 's-2']);
     expect(await listSessionIdsForUser('5')).toEqual([]);
   });
 });

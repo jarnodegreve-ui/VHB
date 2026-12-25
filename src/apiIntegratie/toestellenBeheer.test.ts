@@ -75,7 +75,7 @@ describe('de schakelaar voor goedkeuring', () => {
     ]);
   });
 
-  it.each([['niets', undefined], ['een leeg antwoord', {}], ['leeg', { enabled: null }], ['tekst', { enabled: 'false' }], ['een cijfer', { enabled: 0 }]])(
+  it.each([['niets', undefined], ['een lege vraag', {}], ['een leeg veld', { enabled: null }], ['tekst', { enabled: 'false' }], ['een cijfer', { enabled: 0 }]])(
     'een vraag zonder ja of nee (%s) wijzigt niets',
     async (_wat, body) => {
       const res = await beheer('gate', body);
@@ -171,12 +171,12 @@ describe('goedkeuren, blokkeren en schrappen', () => {
     expect(logboek()).toEqual([['system', 'Toestel geschrapt', 'Chauffeur A, sessie beëindigd.'], ['system', 'Toestel geschrapt', 'Chauffeur B.']]);
   });
 
-  it('is de persoon intussen verwijderd, dan staat het nummer in het logboek', async () => {
-    mem.devices.push(toestel('88', 'dev-x', { sessionId: null }), toestel('88', 'dev-y', { sessionId: null }));
-    await beheer('approve', { userId: '88', deviceToken: 'dev-x' });
-    await beheer('revoke', { userId: '88', deviceToken: 'dev-x' });
-    await beheer('delete', { userId: '88', deviceToken: 'dev-x' });
-    expect(mem.activity.map((r: any) => r.message)).toEqual(['88.', '88.', '88.']);
+  // Met de persoon gaan ook de toestellen uit de database. Zo antwoordt de server vandaag aan wie nog op een oude lijst klikt.
+  it('is de persoon intussen verwijderd, dan staat bij goedkeuren en blokkeren het nummer in het logboek, en valt er niets te schrappen', async () => {
+    for (const pad of ['approve', 'revoke']) expect((await beheer(pad, { userId: '88', deviceToken: 'dev-x' })).json).toEqual({ success: true });
+    expect((await beheer('delete', { userId: '88', deviceToken: 'dev-x' })).json).toMatchObject({ code: 'last_device' });
+    expect(logboek()).toEqual([['system', 'Toestel goedgekeurd', '88.'], ['system', 'Toestel geblokkeerd', '88.']]);
+    expect(mem.devices).toHaveLength(4);
   });
 
   it('het laatste toestel van iemand is niet te schrappen, hoeveel er bij anderen ook staan', async () => {
@@ -228,6 +228,53 @@ describe('goedkeuren, blokkeren en schrappen', () => {
   });
 });
 
+describe('wat er aan een toestel wijzigt, geldt bij het eerstvolgende verzoek', () => {
+  const OUD = { userId: '3', deviceToken: 'dev-oud' };
+  const mag = async () => { const res = await api('GET', '/api/updates', { token: 'tok-a', device: 'dev-oud' }); return res.json?.code ?? res.status; };
+  const zelf = (pad: string) => api('POST', `/api/me/toestellen/${pad}`, { token: 'tok-a' });
+
+  beforeEach(async () => {
+    // De server onthoudt een toestel een halve minuut. De database geeft bij
+    // elke lezing een nieuwe rij. Zonder deze kopie wijzigt het harnas ook de
+    // rij die de server nog onthoudt, en dan valt een vergeten opfrisbeurt
+    // hier niet op.
+    const s = await opslag();
+    const lees = s.getDevice;
+    vi.spyOn(s, 'getDevice').mockImplementation(async (...wie: unknown[]) => { const rij = await lees(...wie); return rij && { ...rij }; });
+  });
+
+  it.each([
+    ['goedkeuren', 'pending', 'device_pending', () => beheer('approve', OUD), 200],
+    ['blokkeren', 'approved', 200, () => beheer('revoke', OUD), 'device_revoked'],
+    ['schrappen', 'approved', 200, () => beheer('delete', OUD), 'device_unknown'],
+    ['zelf uitloggen op alle andere toestellen', 'approved', 200, () => zelf('uitloggen-anderen'), 'device_unknown'],
+    ['zelf uitloggen op dat ene toestel', 'approved', 200, async () => {
+      const { toestellen } = (await api('GET', '/api/me/toestellen', { token: 'tok-a' })).json;
+      return zelf(`${toestellen.find((t: any) => !t.ditToestel).id}/uitloggen`);
+    }, 'device_unknown'],
+  ])('%s', async (_wat, status, voor, doe, na) => {
+    van('3', 'dev-oud').status = status;
+    expect(await mag()).toBe(voor);
+    expect((await doe()).status).toBe(200);
+    expect(await mag()).toBe(na);
+  });
+
+  it('loopt uitloggen op alle andere toestellen halverwege vast, dan geldt het toch voor wat al weg is', async () => {
+    mem.devices.push(toestel('3', 'dev-laatste'));
+    const s = await opslag();
+    const schrap = s.deleteDevice;
+    vi.spyOn(s, 'deleteDevice').mockImplementation(async (userId: unknown, deviceToken: unknown) => {
+      if (deviceToken === 'dev-laatste') throw new Error('verbinding weg');
+      return schrap(userId, deviceToken);
+    });
+    expect(await mag()).toBe(200);
+    const res = await zelf('uitloggen-anderen');
+    expect([res.status, res.json]).toEqual([500, { error: 'Uitloggen op andere toestellen is mislukt.' }]);
+    expect([await mag(), van('3', 'dev-oud'), van('3', 'dev-laatste')?.status]).toEqual(['device_unknown', undefined, 'approved']);
+    expect(logboek()).toEqual([]);
+  });
+});
+
 describe('een geblokkeerd toestel en de eigen lijst', () => {
   const eigen = () => api('GET', '/api/me/toestellen', { token: 'tok-a' });
 
@@ -240,7 +287,48 @@ describe('een geblokkeerd toestel en de eigen lijst', () => {
     // De aanmelding op dat toestel stopt wel, de blokkade blijft staan.
     expect(een.json).toEqual({ success: true, id, sessieBeeindigd: true });
     expect(mem.beeindigdeSessies).toEqual(['geheime-sessie-dev-oud']);
-    expect(van('3', 'dev-oud').status).toBe('revoked');
+    expect(van('3', 'dev-oud')?.status).toBe('revoked');
+    expect(logboek()).toEqual([]);
+  });
+
+  it('zelf uitloggen op de andere toestellen: het logboek telt de toestellen en de aanmeldingen die echt stopten', async () => {
+    const uit = async () => (await api('POST', '/api/me/toestellen/uitloggen-anderen', { token: 'tok-a' })).json;
+    expect(await uit()).toEqual({ success: true, aantal: 1, sessies: 1 });
+    mem.devices.push(toestel('3', 'dev-een'), toestel('3', 'dev-twee'), toestel('3', 'dev-drie', { sessionId: null }));
+    expect(await uit()).toEqual({ success: true, aantal: 3, sessies: 2 });
+    // Een derde keer valt er niets meer uit te loggen, en komt er ook geen regel bij.
+    expect(await uit()).toEqual({ success: true, aantal: 0, sessies: 0 });
+    expect(mem.devices.map((d: any) => [d.userId, d.deviceToken])).toEqual([['1', 'dev-admin'], ['3', 'dev-ok'], ['4', 'dev-ok']]);
+    expect(logboek()).toEqual([
+      ['system', 'Uitgelogd op andere toestellen', 'Chauffeur A: 1 toestel ingetrokken, 1 sessie beëindigd.'],
+      ['system', 'Uitgelogd op andere toestellen', 'Chauffeur A: 3 toestellen ingetrokken, 2 sessies beëindigd.'],
+    ]);
+  });
+
+  it('zelf uitloggen op één toestel: het logboek noemt het toestel, en zegt alleen iets over de aanmelding als die echt stopte', async () => {
+    // Een collega gebruikt dezelfde Mac: die blijft daar aangemeld.
+    mem.devices.unshift(toestel('4', 'dev-oud', { sessionId: 'geheime-sessie-collega' }));
+    mem.devices.push(toestel('3', 'dev-tablet', { name: 'iPad · app', sessionId: null }));
+    for (const [naam, sessieBeeindigd] of [['Mac · browser', true], ['iPad · app', false]] as const) {
+      const { id } = (await eigen()).json.toestellen.find((t: any) => t.naam === naam);
+      expect((await api('POST', `/api/me/toestellen/${id}/uitloggen`, { token: 'tok-a' })).json).toEqual({ success: true, id, sessieBeeindigd });
+    }
+    expect(mem.beeindigdeSessies).toEqual(['geheime-sessie-dev-oud']);
+    expect(van('4', 'dev-oud')).toBeDefined();
+    expect(logboek()).toEqual([
+      ['system', 'Toestel uitgelogd', 'Chauffeur A: Mac · browser, sessie beëindigd.'],
+      ['system', 'Toestel uitgelogd', 'Chauffeur A: iPad · app.'],
+    ]);
+  });
+
+  it('een toestel van een collega is niet uit te loggen, ook niet met het juiste nummer', async () => {
+    mem.devices.push(toestel('4', 'dev-collega'));
+    const { toestellen } = (await api('GET', '/api/me/toestellen', { token: 'tok-b' })).json;
+    const { id } = toestellen.find((t: any) => !t.ditToestel);
+    const res = await api('POST', `/api/me/toestellen/${id}/uitloggen`, { token: 'tok-a' });
+    expect([res.status, res.json]).toEqual([404, { error: 'Toestel niet gevonden.' }]);
+    expect(van('4', 'dev-collega')).toBeDefined();
+    expect(mem.beeindigdeSessies).toEqual([]);
     expect(logboek()).toEqual([]);
   });
 
@@ -291,15 +379,19 @@ describe('wie dit mag, en wat er nooit in een antwoord staat', () => {
     expect(logboek()).toEqual([]);
   });
 
-  it('het nummer van een sessie staat in geen enkel antwoord', async () => {
+  it('het nummer van een aanmelding staat in geen antwoord over toestellen, en ook niet in het profiel of bij de start van de app', async () => {
     const antwoorden = [];
     for (const [methode, pad, body] of VRAGEN) antwoorden.push(await api(methode, pad, { token: 'tok-admin', device: 'dev-admin', body }));
     antwoorden.push(await api('GET', '/api/me/toestellen', { token: 'tok-a' }));
     antwoorden.push(await api('POST', '/api/devices/register', { token: 'tok-a', body: { name: 'iPhone · app' } }));
-    mem.devices.push(toestel('3', 'dev-drie'));
+    antwoorden.push(await api('GET', '/api/me', { token: 'tok-a' }));
+    antwoorden.push(await api('POST', '/api/auth/session', { token: 'tok-a', body: { action: 'resume' } }));
+    mem.devices.push(toestel('3', 'dev-twee', { name: 'iPad · app' }), toestel('3', 'dev-drie'));
+    const { id } = (await api('GET', '/api/me/toestellen', { token: 'tok-a' })).json.toestellen.find((t: any) => t.platform === 'iPad');
+    antwoorden.push(await api('POST', `/api/me/toestellen/${id}/uitloggen`, { token: 'tok-a' }));
     antwoorden.push(await api('POST', '/api/me/toestellen/uitloggen-anderen', { token: 'tok-a' }));
-    expect(antwoorden.map((a) => a.status)).toEqual(Array(10).fill(200));
-    expect(mem.beeindigdeSessies).toContain('geheime-sessie-dev-drie');
+    expect(antwoorden.map((a) => a.status)).toEqual(Array(13).fill(200));
+    expect(mem.beeindigdeSessies).toEqual(expect.arrayContaining(['geheime-sessie-dev-twee', 'geheime-sessie-dev-drie']));
     expect(JSON.stringify(antwoorden.map((a) => a.json))).not.toMatch(/geheime-sessie|sessionId/);
   });
 

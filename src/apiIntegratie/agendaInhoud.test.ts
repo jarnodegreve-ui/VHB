@@ -78,6 +78,9 @@ describe('agenda-link: wie ze krijgt en hoe ze eruitziet', () => {
     const paden = await Promise.all(['tok-a', 'tok-b', 'tok-planner', 'tok-admin'].map(padVan));
     expect(paden.map((p) => p.split('/')[3])).toEqual(['3', '4', '2', '1']);
     expect(new Set(paden.map((p) => p.split('/')[4])).size).toBe(4);
+    // Het nummer van een collega in de vraag zetten verandert daar niets aan.
+    const metNummer = await api('GET', '/api/calendar-url?userId=4&id=4', { token: 'tok-a' });
+    expect(new URL(metNummer.json.url).pathname).toBe(paden[0]);
   });
 
   it('het kenmerk van een collega opent een andere agenda niet, met of zonder .ics erachter', async () => {

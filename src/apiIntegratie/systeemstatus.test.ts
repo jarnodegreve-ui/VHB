@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Systeemstatus (28C): wat een beheerder ziet over de database en de
- * mailinstellingen, zonder een geheim erin, en de testmail, die alleen naar de
+ * mailinstellingen, zonder wachtwoord of sleutel, en de testmail, die alleen naar de
  * vrager zelf gaat. Er vertrekt hier nooit een echte mail: het harnas vangt
  * `sendEmail` op, en wie daar omheen gaat vindt geen mailprogramma.
  */
@@ -78,7 +78,7 @@ describe('GET /api/health/details', () => {
     expect((await details()).smtp).toStrictEqual(smtp);
   });
 
-  it('toont geen enkel geheim', async () => {
+  it('toont geen wachtwoord, geen sleutel en geen rij uit een tabel, en met een afzender erbij ook de aanmeldnaam niet', async () => {
     zetMail({ ...POST, SMTP_FROM: 'portaal@voorbeeld.invalid', SMTP_HOST: 'post.voorbeeld.invalid' });
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'sleutel-van-de-database');
     const tekst = JSON.stringify(await details());

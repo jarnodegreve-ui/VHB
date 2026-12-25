@@ -13,7 +13,8 @@ import type { Dienstregeling } from '../../types';
 import { useDienstregelingen } from './useDienstregelingen';
 
 const versie = (id: string, geldigVanaf: string, status: Dienstregeling['status'] = 'verlopen'): Dienstregeling => ({ id, naam: null, geldigVanaf, opmerking: null, createdAt: '', createdBy: null, aantalDiensten: 1, status, geldigTot: null });
-const VERSIES = [versie('nu', '2026-06-01', 'huidig'), versie('toekomst/1', '2026-11-14', 'toekomstig'), versie('oud', '2025-12-14'), versie('ouder', '2025-06-29'), versie('later', '2027-01-01', 'toekomstig')];
+// De versie van vandaag staat met opzet niet vooraan: ze komt uit haar status, niet uit haar plaats.
+const VERSIES = [versie('toekomst/1', '2026-11-14', 'toekomstig'), versie('oud', '2025-12-14'), versie('nu', '2026-06-01', 'huidig'), versie('ouder', '2025-06-29'), versie('later', '2027-01-01', 'toekomstig')];
 
 /** Wat de server geeft: de versies, en per versie de diensten en haar nummer. */
 let server: { versies: unknown; diensten: Record<string, () => Response | Promise<Response>> };
@@ -70,6 +71,18 @@ describe('de versies van het dienstoverzicht', () => {
     await kies(result, 'nu');
     await act(async () => { await result.current.herlaadDiensten(); });
     expect([result.current.versieDiensten, opgehaald()]).toEqual([null, []]);
+  });
+
+  it('haalt een versie opnieuw op als je er via vandaag naar terugkeert, en toont intussen niet de lijst van daarnet', async () => {
+    const result = await open();
+    await kies(result, 'oud');
+    await kies(result, 'nu');
+    let antwoord!: (r: Response) => void;
+    server.diensten.oud = () => new Promise<Response>((klaar) => { antwoord = klaar; });
+    await kies(result, 'oud');
+    expect([result.current.laden, nummers(result)]).toEqual([true, null]);
+    await act(async () => { antwoord(diensten('1901', 'rev-nieuw')()); });
+    expect([result.current.laden, nummers(result)]).toEqual([false, ['1901']]);
   });
 
   it('haalt de gekozen versie ook opnieuw op als de lijst met versies ververst wordt', async () => {

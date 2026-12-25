@@ -243,6 +243,8 @@ describe('wat elke rol na een onderbreking of een wijziging ophaalt', () => {
     doe(laatste().refetchers);
     return opNaam(vragen);
   };
+  const EIGEN: Array<[string, User]> = [['een chauffeur', chauffeur], ['een chauffeur die ook technieker is', { ...chauffeur, id: '6', ookTechnieker: true } as User], ['een technieker', { id: '5', name: 'Technieker T', role: 'technieker' } as User]];
+  const STAF: Array<[string, User]> = [['een planner', planner], ['een beheerder', { id: '1', name: 'Annelies Admin', role: 'admin' } as User]];
   const RONDES: Array<[string, (r: Refetchers) => unknown, (eigenId: string) => Vraag[], Vraag[]]> = [
     ['de volledige ronde', (r) => r.refetchAll(), (id) => [...VOLLEDIG, alleen(id)], [...VOLLEDIG, alles, DEKKING, ...MATRIX, ['fetchUsers']]],
     ['de lichte ronde', (r) => r.refetchLicht({ planning: false }), () => LICHT, LICHT],
@@ -254,13 +256,22 @@ describe('wat elke rol na een onderbreking of een wijziging ophaalt', () => {
   ];
 
   describe.each(RONDES)('%s', (_naam, doe, voorEigen, voorStaf) => {
-    it.each([['een chauffeur', chauffeur], ['een chauffeur die ook technieker is', { ...chauffeur, id: '6', ookTechnieker: true } as User], ['een technieker', { id: '5', name: 'Technieker T', role: 'technieker' } as User]])('%s', (_wie, wie) => {
+    it.each(EIGEN)('%s', (_wie, wie) => {
       expect(opgehaald(wie, doe)).toEqual(opNaam(voorEigen(wie.id)));
     });
-    it.each([['een planner', planner], ['een beheerder', { id: '1', name: 'Annelies Admin', role: 'admin' } as User]])('%s', (_wie, wie) => {
+    it.each(STAF)('%s', (_wie, wie) => {
       expect(opgehaald(wie, doe)).toEqual(opNaam(voorStaf));
     });
   });
+
+  // Ziekte is geen verlof: alleen planning en beheer lezen dat er iets aan een ziekmelding wijzigde.
+  const berichten = (wie: User) => {
+    renderHook(() => useLiveUpdates(true, wie, maakBronnen()));
+    laatste().refetchers.refetchLeave('ziekte');
+    return meldLive.mock.calls.map(([soort]) => soort);
+  };
+  it.each(EIGEN)('een gewijzigde ziekmelding: %s krijgt daar geen bericht van', (_wie, wie) => { expect(berichten(wie)).toEqual([]); });
+  it.each(STAF)('een gewijzigde ziekmelding: %s krijgt er een bericht van', (_wie, wie) => { expect(berichten(wie)).toEqual(['ziekte']); });
 
   it('een bron die mislukt houdt de andere niet tegen, en de ronde eindigt gewoon', async () => {
     const b = maakBronnen();
@@ -276,7 +287,7 @@ describe('wat elke rol na een onderbreking of een wijziging ophaalt', () => {
       const b = maakBronnen();
       const { result } = renderHook(() => useLiveUpdates(true, chauffeur, b));
       const eerste = result.current.catchUp();
-      vi.advanceTimersByTime(CATCHUP_BUNDEL_MS - 1);
+      vi.advanceTimersByTime(30_000 - 1);
       expect(result.current.catchUp()).toBe(eerste);
       expect(b.fetchSwaps).toHaveBeenCalledTimes(1);
       vi.advanceTimersByTime(1);

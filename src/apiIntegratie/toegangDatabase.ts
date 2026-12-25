@@ -3,8 +3,14 @@
  * vragen aan Supabase om de opslag van toestellen, updates, leesbevestigingen,
  * aanwezigheid en het logboek zelf te laten draaien. Met wat de echte database
  * erbij doet: hoogstens 1000 rijen per antwoord, een lege waarde past op geen
- * enkel filter, twee tijdstippen vergelijken als moment en niet als tekst, een
- * onbekende kolom weigeren, en een dubbele sleutel overslaan of overschrijven.
+ * enkel filter, twee tijdstippen vergelijken als moment en niet als tekst, en
+ * een dubbele sleutel overslaan of overschrijven. Zonder gevraagde volgorde
+ * komen de rijen de ene keer van voor naar achter en de andere keer omgekeerd:
+ * de echte database belooft dan ook niets.
+ *
+ * Een kolom die niet bestaat, weigert ze alleen voor een tabel waarvan de test
+ * de kolommen opgeeft. Verwijzingen tussen tabellen kent ze niet: hier kan een
+ * leesbevestiging blijven staan van een update die weg is.
  *
  * Gebruik: `db` van de nagebootste api/_lib/db.js op `toegangDb` zetten, en
  * voor elke test `leegToegang()`. Een vraag die hier niet staat mislukt luid.
@@ -34,21 +40,28 @@ export const toegang = {
   functie: null as null | ((naam: string, velden: Rij) => unknown),
 };
 
+/** Hoe vaak er gelezen is zonder volgorde. */
+let zonderVolgorde = 0;
+
 export const leegToegang = () => {
   toegang.rijen = {};
   toegang.kolommen = {};
   toegang.vragen = [];
   toegang.faalt = null;
   toegang.functie = null;
+  zonderVolgorde = 0;
 };
 
 const leeg = (v: unknown) => v === null || v === undefined;
 const isMoment = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v);
-/** Kleiner dan nul als `a` eerst komt. */
+/** Kleiner dan nul als `a` eerst komt. Een lege waarde telt als de grootste. */
 const vergelijk = (a: any, b: any): number => {
+  if (leeg(a) || leeg(b)) return Number(leeg(a)) - Number(leeg(b));
   const [x, y] = isMoment(a) && isMoment(b) ? [Date.parse(a), Date.parse(b)] : [a, b];
   return x < y ? -1 : x > y ? 1 : 0;
 };
+/** Wat er over de draad gaat: een veld zonder waarde reist niet mee. */
+const verstuurd = (rij: Rij): Rij => Object.fromEntries(Object.entries(rij).filter(([, waarde]) => waarde !== undefined));
 
 const vraagAan = (tabel: string) => {
   let soort: Soort = 'lees';
@@ -61,22 +74,30 @@ const vraagAan = (tabel: string) => {
   const filters: Array<(r: Rij) => boolean> = [];
   const volgorde: Array<{ kolom: string; richting: 1 | -1 }> = [];
 
-  const past = (kolom: string, klopt: (waarde: any) => boolean) => { filters.push((r) => !leeg(r[kolom]) && klopt(r[kolom])); return vraag; };
+  /** Welke kolommen er gelezen worden, om te kiezen, te filteren of te sorteren. */
+  const gelezen = new Set<string>();
+
+  const past = (kolom: string, klopt: (waarde: any) => boolean) => { gelezen.add(kolom); filters.push((r) => !leeg(r[kolom]) && klopt(r[kolom])); return vraag; };
   const kies = (r: Rij): Rij => (kolommen === '*' ? { ...r } : Object.fromEntries(kolommen.split(',').map((k) => [k.trim(), r[k.trim()]])));
 
   const voerUit = async () => {
     toegang.vragen.push([soort, tabel]);
     const stuk = toegang.faalt?.(soort, tabel);
     if (stuk) return { data: null, error: stuk, count: null };
-    const kent = toegang.kolommen[tabel];
-    const onbekend = kent && teSchrijven.flatMap((r) => Object.keys(r)).find((k) => !kent.includes(k));
-    if (onbekend) return { data: null, error: { code: 'PGRST204', message: `Could not find the '${onbekend}' column of '${tabel}' in the schema cache` }, count: null };
+    const onbekend = (namen: Iterable<string>) => toegang.kolommen[tabel] && [...namen].find((k) => !toegang.kolommen[tabel].includes(k));
+    const nietTeSchrijven = onbekend(teSchrijven.flatMap((r) => Object.keys(r)));
+    if (nietTeSchrijven) return { data: null, error: { code: 'PGRST204', message: `Could not find the '${nietTeSchrijven}' column of '${tabel}' in the schema cache` }, count: null };
+    if (gevraagd && kolommen !== '*') for (const k of kolommen.split(',')) gelezen.add(k.trim());
+    const nietTeLezen = onbekend(gelezen);
+    if (nietTeLezen) return { data: null, error: { code: '42703', message: `column ${tabel}.${nietTeLezen} does not exist` }, count: null };
 
     const alle = (toegang.rijen[tabel] ??= []);
     let raak = alle.filter((r) => filters.every((f) => f(r)));
     if (soort === 'wijzig') for (const r of raak) Object.assign(r, teSchrijven[0]);
     if (soort === 'verwijder') toegang.rijen[tabel] = alle.filter((r) => !raak.includes(r));
     if (soort === 'bewaar' || soort === 'bewaar wat nieuw is') {
+      const sleutels = teSchrijven.map((rij) => JSON.stringify(sleutelVan(tabel).map((k) => String(rij[k]))));
+      if (soort === 'bewaar' && new Set(sleutels).size < sleutels.length) return { data: null, error: { code: '21000', message: 'ON CONFLICT DO UPDATE command cannot affect row a second time' }, count: null };
       for (const rij of teSchrijven) {
         const bestaand = alle.find((r) => sleutelVan(tabel).every((k) => String(r[k]) === String(rij[k])));
         if (!bestaand) alle.push({ ...rij });
@@ -86,7 +107,8 @@ const vraagAan = (tabel: string) => {
     // Na het schrijven komt een rij alleen terug als er om gevraagd is, met select().
     if (soort !== 'lees' && !gevraagd) return { data: null, error: null, count: null };
     const count = telling ? raak.length : null;
-    raak = [...raak].sort((a, b) => volgorde.reduce((uit, { kolom, richting }) => uit || vergelijk(a[kolom], b[kolom]) * richting, 0));
+    if (volgorde.length) raak = [...raak].sort((a, b) => volgorde.reduce((uit, { kolom, richting }) => uit || vergelijk(a[kolom], b[kolom]) * richting, 0));
+    else if (soort === 'lees' && zonderVolgorde++ % 2) raak = [...raak].reverse();
     if (bereik) raak = raak.slice(bereik[0], bereik[1] + 1);
     const data = raak.slice(0, PER_ANTWOORD).map(kies);
     if (!een) return { data, error: null, count };
@@ -95,25 +117,31 @@ const vraagAan = (tabel: string) => {
 
   const vraag = {
     select(k = '*', opties: { count?: string } = {}) { kolommen = k; gevraagd = true; telling = Boolean(opties.count); return vraag; },
-    update(velden: Rij) { soort = 'wijzig'; teSchrijven = [velden]; return vraag; },
+    update(velden: Rij) { soort = 'wijzig'; teSchrijven = [verstuurd(velden)]; return vraag; },
     upsert(rijen: Rij | Rij[], opties: { onConflict?: string; ignoreDuplicates?: boolean } = {}) {
       soort = opties.ignoreDuplicates ? 'bewaar wat nieuw is' : 'bewaar';
-      teSchrijven = Array.isArray(rijen) ? rijen : [rijen];
-      // Een andere sleutel dan die van de tabel weigert de echte database ook.
-      if (opties.onConflict && opties.onConflict !== sleutelVan(tabel).join(',')) throw new Error(`Geen sleutel ${opties.onConflict} op ${tabel}`);
+      teSchrijven = (Array.isArray(rijen) ? rijen : [rijen]).map(verstuurd);
+      // In één lijst krijgt elke rij de kolommen van alle rijen samen: wat ze niet heeft, wordt leeg.
+      const samen = Object.fromEntries(teSchrijven.flatMap((r) => Object.keys(r)).map((k) => [k, null]));
+      if (Array.isArray(rijen)) teSchrijven = teSchrijven.map((r) => ({ ...samen, ...r }));
+      // Een andere sleutel dan die van de tabel weigert de echte database ook, de volgorde maakt niet uit.
+      const gevraagdeSleutel = opties.onConflict?.split(',').map((k) => k.trim()).sort().join();
+      if (gevraagdeSleutel && gevraagdeSleutel !== [...sleutelVan(tabel)].sort().join()) throw new Error(`Geen sleutel ${opties.onConflict} op ${tabel}`);
       return vraag;
     },
     delete() { soort = 'verwijder'; return vraag; },
     eq: (kolom: string, waarde: unknown) => past(kolom, (v) => String(v) === String(waarde)),
     neq: (kolom: string, waarde: unknown) => past(kolom, (v) => String(v) !== String(waarde)),
     in: (kolom: string, waarden: unknown[]) => past(kolom, (v) => waarden.map(String).includes(String(v))),
+    gt: (kolom: string, waarde: unknown) => past(kolom, (v) => vergelijk(v, waarde) > 0),
     gte: (kolom: string, waarde: unknown) => past(kolom, (v) => vergelijk(v, waarde) >= 0),
     lt: (kolom: string, waarde: unknown) => past(kolom, (v) => vergelijk(v, waarde) < 0),
+    lte: (kolom: string, waarde: unknown) => past(kolom, (v) => vergelijk(v, waarde) <= 0),
     not(kolom: string, wat: string, waarde: unknown) {
       if (wat !== 'is' || waarde !== null) throw new Error('toegangDatabase kent alleen not(…, is, null)');
       return past(kolom, () => true);
     },
-    order(kolom: string, { ascending: omhoog = true }: { ascending?: boolean } = {}) { volgorde.push({ kolom, richting: omhoog ? 1 : -1 }); return vraag; },
+    order(kolom: string, { ascending: omhoog = true }: { ascending?: boolean } = {}) { gelezen.add(kolom); volgorde.push({ kolom, richting: omhoog ? 1 : -1 }); return vraag; },
     range(van: number, tot: number) { bereik = [van, tot]; return vraag; },
     maybeSingle() { een = true; return vraag; },
     then(goed: (uitkomst: unknown) => unknown, mis?: (reden: unknown) => unknown) { return voerUit().then(goed, mis); },
