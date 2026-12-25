@@ -67,7 +67,7 @@ describe('een voertuig', () => {
   });
 
   it('één voertuig opzoeken, toevoegen, wijzigen en verwijderen', async () => {
-    techniek.rijen.vehicles = [voertuig('a'), RIJ];
+    techniek.rijen.vehicles = [voertuig('a'), { ...RIJ }];
     expect(await getVehicle('v1')).toEqual(VOERTUIG);
     expect(await getVehicle('v9')).toBeNull();
 
@@ -249,6 +249,7 @@ describe('een werk van de garage', () => {
 
   it('toevoegen, opzoeken, wijzigen en verwijderen', async () => {
     techniek.rijen.vehicles = [voertuig('v1', { kort_nr: 61 })];
+    techniek.rijen.vehicle_defects = [melding('d1')];
     techniek.rijen.vehicle_work = [werk('ander')];
     const nieuw = await createWerkprestatie(BODY);
     expect(nieuw).toEqual({ ...WERK, id: expect.any(String), busnr: '900 v1', createdAt: expect.any(String) });

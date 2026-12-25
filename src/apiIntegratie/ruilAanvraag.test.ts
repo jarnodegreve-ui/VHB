@@ -429,7 +429,8 @@ describe('een dienst in twee delen, een andere maand, een nummer dat op een ande
     ['de code op het bord', () => { zetMatrix(DAG, '15'); return overname(); }, 409, RIJDT('15')],
     ['toch een dienst in de planning', () => { dienstVanB(DAG); return overname(); }, 409, TOCH()],
   ])('begint het nummer van een ander met dat van de collega, dan noemt het antwoord toch de juiste naam: %s', async (_wat, maak, status, error) => {
-    mem.users.push({ id: '44', name: 'Chauffeur D', email: 'd@vhb.be', role: 'chauffeur', isActive: true });
+    // Vooraan in de lijst: anders vindt ook een te ruime zoekopdracht toevallig eerst de juiste.
+    mem.users.unshift({ id: '44', name: 'Chauffeur D', email: 'd@vhb.be', role: 'chauffeur', isActive: true });
     invalidateUsersCache();
     const nieuw = maak();
     for (const [, token] of ROLLEN) expect(await vraagAan(token, nieuw)).toEqual([status, { error }]);

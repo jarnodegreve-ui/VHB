@@ -325,11 +325,11 @@ describe('een defect melden', () => {
 
   it('lukt het bericht niet, dan staat de melding er toch', async () => {
     const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
     await spioneer(import('../../api/_lib/push.js'), 'sendPushToUsers', async () => { throw new Error('geen verbinding'); });
     expect((await meld()).status).toBe(201);
     expect(stil.mock.calls).toEqual([['[techniek] push nieuwe melding mislukt:', 'geen verbinding']]);
     expect(techniek.rijen.vehicle_defects).toHaveLength(1);
-    stil.mockRestore();
   });
 });
 
@@ -374,6 +374,13 @@ describe('een melding afhandelen', () => {
     expect(rij()).toEqual(['open', null, null]);
     expect(logboek()).toEqual([['system', 'Melding open', 'Bus 61: Lamp stuk', 'Chauffeur B']]);
     expect(mem.pushesSent).toEqual([]);
+  });
+
+  it('opnieuw open en dan zonder manuren afgehandeld: vandaag blijven de manuren van de vorige keer staan', async () => {
+    await wijzig({ status: 'uitgevoerd', uitgevoerdWerk: 'Lamp vervangen', manuren: 2 });
+    await wijzig({ status: 'open' });
+    // Zo stuurt het venster een leeg veld. De uitleg gaat weg, de manuren niet: een leeg getal telt als niet meegestuurd.
+    expect((await wijzig({ status: 'uitgevoerd', uitgevoerdOp: '2026-06-15', uitgevoerdWerk: null, manuren: null })).json).toMatchObject({ uitgevoerdWerk: null, manuren: 2 });
   });
 
   it('wat er verder aan de melding wijzigt, geeft geen logregel en geen bericht, ook niet als ze al uitgevoerd was', async () => {
@@ -434,11 +441,11 @@ describe('een melding afhandelen', () => {
 
   it('lukt het bericht aan de melder niet, dan blijft de afhandeling staan', async () => {
     const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
     await spioneer(import('../../api/_lib/push.js'), 'sendPushToUsers', async () => { throw new Error('geen verbinding'); });
     expect((await wijzig({ status: 'uitgevoerd' })).status).toBe(200);
     expect(stil.mock.calls).toEqual([['[techniek] push afgehandeld mislukt:', 'geen verbinding']]);
     expect(rij()).toEqual(['uitgevoerd', '5', '2026-06-15']);
-    stil.mockRestore();
   });
 });
 
@@ -477,11 +484,17 @@ describe('de werkprestaties', () => {
       expect(ids(await lees(`/api/vehicles/v1/werken${deel}`, TECHNIEKER)), deel).toEqual(verwacht);
     }
     expect(await vraag('GET', '/api/vehicles/v9/werken', TECHNIEKER)).toMatchObject({ status: 404, json: GEEN_VOERTUIG });
+
+    // Zonder grens komen er duizend mee, de nieuwste eerst.
+    techniek.rijen.vehicle_work.push(...Array.from({ length: 1100 }, (_, i) => werk(`oud-${i}`, { vehicle_id: 'v1', datum: '2026-05-01' })));
+    const alle = await lees('/api/vehicles/v1/werken', TECHNIEKER);
+    expect([alle.length, ids(alle.slice(0, 2))]).toEqual([1000, ['b', 'a']]);
   });
 
   it('een werk registreren: een technieker altijd op eigen naam, de staf ook voor een ander', async () => {
     expect((await vraag('POST', '/api/werkprestaties', TECHNIEKER, { ...WERK, mecanicienId: '6' })).json).toMatchObject({ mecanicienId: '5', mecanicienNaam: 'Tom Technieker' });
     expect((await vraag('POST', '/api/werkprestaties', PLANNER, { ...WERK, vehicleId: '', mecanicienId: '6', werkcode: 'A', werkuren: 0.25 })).json).toMatchObject({ mecanicienId: '6', mecanicienNaam: 'Tina Technieker', vehicleId: null });
+    techniek.rijen.vehicle_defects = [melding('d1', { vehicle_id: 'v2' })];
     const { status, json } = await vraag('POST', '/api/werkprestaties', ADMIN, { ...WERK, vehicleId: 'v2', beginTijd: '08:00', eindeTijd: '09:30', kmstand: 1000, defectId: 'd1' });
     expect(status).toBe(201);
     expect(json).toEqual({
@@ -593,9 +606,9 @@ describe('het jaarrapport van de werkprestaties', () => {
   });
 
   it('leest tot 5000 werken, ook boven de 1000 per antwoord van de database', async () => {
-    techniek.rijen.vehicle_work = Array.from({ length: 1200 }, (_, i) => werk(`w${i}`));
-    expect(await rapport()).toMatchObject({ aantal: 1200, totaalUren: 1200 });
-    expect(techniek.vragen.map((v) => v[v.length - 1])).toEqual(['rij 0 tot 999', 'rij 1000 tot 1999']);
+    techniek.rijen.vehicle_work = Array.from({ length: 5100 }, (_, i) => werk(`w${i}`));
+    expect(await rapport()).toMatchObject({ aantal: 5000, totaalUren: 5000 });
+    expect(techniek.vragen.map((v) => v[v.length - 1])).toEqual([0, 1000, 2000, 3000, 4000].map((van) => `rij ${van} tot ${van + 999}`));
   });
 });
 
@@ -613,19 +626,46 @@ describe('de database geeft een fout', () => {
 
   it.each(ADRESSEN)('%s %s', async (methode, pad, body, zin) => {
     const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
     const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
     techniek.faalt = () => stuk;
     // Wat de database zegt, komt in het logboek van de server en niet in het antwoord.
-    expect(await vraag(methode, pad, ADMIN, body)).toMatchObject({ status: 500, json: { error: zin } });
+    const uit = await vraag(methode, pad, ADMIN, body);
+    expect([uit.status, uit.json]).toEqual([500, { error: zin }]);
     expect(stil.mock.calls).toEqual([[zin, stuk]]);
 
-    // Bestaan de tabellen nog niet, dan zegt het antwoord welk bestand er moet lopen.
+    // Bestaan de tabellen nog niet, dan zegt het antwoord welk bestand er moet lopen. Behalve bij het tellen:
+    // dat gaat zonder tekst, en dan ziet supabase-js de ontbrekende tabel niet. Daar staat er nul.
     techniek.faalt = () => ({ code: '42P01', message: 'relation "public.vehicles" does not exist' });
-    expect(await vraag(methode, pad, ADMIN, body)).toMatchObject({
-      status: 503, json: { error: 'De techniek-tabellen bestaan nog niet: draai supabase/2026-09-13_techniek_voertuigen.sql in de SQL Editor.' },
-    });
+    const zonder = await vraag(methode, pad, ADMIN, body);
+    expect([zonder.status, zonder.json]).toEqual(pad === '/api/defecten/aantal-open' ? [200, { open: 0 }]
+      : [503, { error: 'De techniek-tabellen bestaan nog niet: draai supabase/2026-09-13_techniek_voertuigen.sql in de SQL Editor.' }]);
     expect(stil.mock.calls).toHaveLength(1);
     expect([mem.activity, mem.pushesSent]).toEqual([[], []]);
-    stil.mockRestore();
+  });
+
+  // Hierboven mislukt al de eerste vraag, en dat is meestal lezen. Hier lukt het lezen, en weigert de database pas wat er geschreven wordt.
+  it.each([
+    ['een voertuig toevoegen', 'POST', '/api/vehicles', BUS, 'Kon het voertuig niet bewaren.'],
+    ['een voertuig wijzigen', 'PUT', '/api/vehicles/v1', BUS, 'Kon het voertuig niet bewaren.'],
+    ['een voertuig verwijderen', 'DELETE', '/api/vehicles/v2', undefined, 'Kon het voertuig niet verwijderen.'],
+    ['een vervaldatum zetten', 'PUT', '/api/vehicles/v1/vervaldata', { soort: 'keuring', validUntil: '2027-01-01' }, 'Kon de vervaldatum niet opslaan.'],
+    ['een vervaldatum weghalen', 'PUT', '/api/vehicles/v1/vervaldata', { soort: 'keuring', validUntil: '' }, 'Kon de vervaldatum niet opslaan.'],
+    ['een defect melden', 'POST', '/api/defecten', { vehicleId: 'v1', werktype: 'T', omschrijving: 'Lamp stuk' }, 'Kon de melding niet bewaren.'],
+    ['een melding afhandelen', 'PATCH', '/api/defecten/d1', { status: 'uitgevoerd' }, 'Kon de melding niet bijwerken.'],
+    ['een werk registreren', 'POST', '/api/werkprestaties', WERK, 'Kon de werkprestatie niet bewaren.'],
+    ['een werk wijzigen', 'PUT', '/api/werkprestaties/w1', WERK, 'Kon de werkprestatie niet bewaren.'],
+    ['een werk verwijderen', 'DELETE', '/api/werkprestaties/w1', undefined, 'Kon de werkprestatie niet verwijderen.'],
+  ] as const)('pas bij het schrijven: %s', async (_naam, methode, pad, body, zin) => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
+    techniek.rijen.vehicle_defects = [melding('d1')];
+    techniek.rijen.vehicle_work = [werk('w1')];
+    const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
+    techniek.faalt = (soort) => (soort === 'lees' ? null : stuk);
+    const uit = await vraag(methode, pad, ADMIN, body);
+    expect([uit.status, uit.json]).toEqual([500, { error: zin }]);
+    // Geen regel in het logboek en geen bericht over iets dat er niet kwam.
+    expect([stil.mock.calls, mem.activity, mem.pushesSent]).toEqual([[[zin, stuk]], [], []]);
   });
 });
