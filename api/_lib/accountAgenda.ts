@@ -1,6 +1,6 @@
 /**
  * De agenda-link van een medewerker en de feed die een agenda-app ophaalt.
- * accountRoutes.ts roept deze adressen op. Het geheim wordt één keer gelezen,
+ * accountRoutes.ts meldt deze adressen aan. Het geheim wordt één keer gelezen,
  * bij het laden van dit bestand: laad het dus nooit pas bij een verzoek.
  */
 

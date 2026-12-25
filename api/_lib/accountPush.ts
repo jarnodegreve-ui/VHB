@@ -1,6 +1,6 @@
 /**
  * Meldingen op een toestel aan- en afzetten, en wie ze kan ontvangen.
- * accountRoutes.ts roept deze adressen op. Het versturen staat in push.ts.
+ * accountRoutes.ts meldt deze adressen aan. Het versturen staat in push.ts.
  */
 
 import express from "express";

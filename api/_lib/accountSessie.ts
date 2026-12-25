@@ -1,6 +1,6 @@
 /**
  * De sessie: aanmelden, afmelden en de app opnieuw openen.
- * accountRoutes.ts roept dit adres op.
+ * accountRoutes.ts meldt dit adres aan.
  */
 
 import express from "express";

@@ -1,5 +1,5 @@
 /**
- * De eigen voorkeuren bewaren. accountRoutes.ts roept dit adres als laatste op.
+ * De eigen voorkeuren bewaren. accountRoutes.ts meldt dit adres als laatste aan.
  */
 
 import express from "express";

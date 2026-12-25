@@ -1,6 +1,6 @@
 /**
  * Het eigen profiel (/api/me) en het overzicht van de eigen beveiliging.
- * accountRoutes.ts roept deze adressen op. De sessiestart waar de uitleg
+ * accountRoutes.ts meldt deze adressen aan. De sessiestart waar de uitleg
  * hieronder naar verwijst, staat in accountSessie.ts.
  */
 

@@ -1,6 +1,6 @@
 /**
  * De eigen meldingen: lezen, als gelezen markeren en verwijderen.
- * accountRoutes.ts roept deze adressen op.
+ * accountRoutes.ts meldt deze adressen aan.
  */
 
 import express from "express";
