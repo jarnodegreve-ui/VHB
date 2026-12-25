@@ -9,6 +9,7 @@
  *
  * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
  * volgorde dat gaat. Deze stappen staan apart:
+ *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
  *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
@@ -26,6 +27,7 @@ import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { ruilAanvraagFout } from "./ruilAanvraag.js";
 import { logStatusWissel, logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
+import { ruilStatusFout } from "./ruilBewaarRegels.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
@@ -37,7 +39,7 @@ import { ruilAanvraagRateLimit } from "./rateLimit.js";
 import { COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
-import { STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
+import { magRuilOvergang, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
 
 /** Verwijdert de snake_case-databasealiassen uit een client-swaprecord, zodat
@@ -336,73 +338,9 @@ export function mountRuilRoutes(app: express.Express) {
         recordsToWrite = writes;
       }
 
-      // Beleid: een ruil rechtstreeks goedkeuren vanuit 'pending' (dus zonder
-      // bevestiging van de collega) mag enkel een admin. Planners keuren pas
-      // goed nadat de collega accepteerde ('accepted' → 'approved'). Zo wordt de
-      // UI-keuze ook server-side afgedwongen, niet enkel via verborgen knoppen.
-      if (req.appUser?.role !== "admin") {
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (prev && prev.status === "pending" && next.status === "approved") {
-            return res.status(403).json({ error: "Niet toegestaan: een ruil zonder bevestiging van de collega kan alleen een admin rechtstreeks goedkeuren." });
-          }
-        }
-      }
-      // Nieuwe records starten altijd als 'pending', voor elke rol. Eerst gold
-      // dit alleen voor wie geen admin is (het bypass-gat: een planner stuurde
-      // het pending-record onder een NIEUW id met status 'approved' in). Een
-      // admin kon zo nog een record meteen als 'approved' aanmaken: dat werd
-      // opgeslagen zonder doorvoer in de planning, en een planner kon het
-      // daarna afhandelen, de laatste weg naar 'completed' zonder doorvoer
-      // (01-10, tweede lezing). De app maakt via deze route alleen aanvragen
-      // aan; een wissel door de planning zelf loopt via /api/admin/shift-swap.
-      // Het id van een NIEUW record heeft voor elke rol dezelfde vaste vorm
-      // (04-12; voor wie geen staf is stond dat hierboven al): zonder id werd
-      // het "undefined", en een id met een komma of aanhalingsteken breekt
-      // later een filter op id. Een bestaand record houdt het id dat het heeft.
-      for (const next of newData) {
-        if (previousById.has(String(next.id))) continue;
-        if (next.status !== "pending") {
-          return res.status(403).json({ error: "Niet toegestaan: nieuwe wisselverzoeken starten als 'pending'." });
-        }
-        if (!RECORD_ID_RE.test(String(next.id ?? ""))) {
-          return res.status(400).json({ error: "Ongeldig aanvraag-id." });
-        }
-      }
-
-      // 'accepted' ís de instemming van de aangezochte collega — geen enkele
-      // stafrol mag hem schrijven, ook een admin niet. De regel hierboven
-      // blokkeerde alleen de sprong pending → approved; via pending → accepted
-      // → approved was instemming alsnog te vervalsen (zelfde gat als in
-      // PATCH /api/swaps/:id). Een admin keurt zonder bevestiging goed via de
-      // directe pending → approved-weg.
-      if (isStafRol(req.appUser!.role)) {
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (String(next.status) === "accepted" && String(prev?.status ?? "") !== "accepted") {
-            return res.status(403).json({ error: "Niet toegestaan: alleen de aangezochte collega kan een ruil accepteren." });
-          }
-        }
-      }
-
-      // Statuswissels door de planning: dezelfde tabel als PATCH /api/swaps/:id
-      // (shared/ruilOvergangen.ts). Nieuw sinds 01-10: afhandelen ('completed')
-      // kan een planner alleen vanuit 'approved'; een admin mag een open ruil
-      // rechtstreeks afhandelen, en dat loopt hieronder als een goedkeuring
-      // (controles, doorvoer, beslismoment, log en melding).
-      //
-      // Bewust NIET door de tabel: een record dat van status wisselt naar iets
-      // wat geen beslissing is (terug naar 'pending', of een onbekende status).
-      // Deze route liet dat altijd toe en PATCH niet; dat verschil blijft staan.
-      if (isStafRol(req.appUser!.role)) {
-        const partij = req.appUser!.role === "admin" ? "admin" : "planner";
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (!prev || String(prev.status) === String(next.status) || !STAF_BESLIS_STATUSSEN.includes(String(next.status))) continue;
-          const oordeel = beoordeelStafOvergang(partij, prev.status, next.status);
-          if (!oordeel.ok) return res.status(oordeel.status).json({ error: oordeel.error });
-        }
-      }
+      // Welke status mag: vier regels, voor elke rol in dezelfde volgorde.
+      const statusFout = ruilStatusFout({ req, newData, previousById });
+      if (statusFout) return res.status(statusFout.status).json({ error: statusFout.error });
 
       if (isStafRol(req.appUser!.role)) {
         for (const [id, prev] of vensterById) {
