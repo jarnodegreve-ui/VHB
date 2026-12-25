@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AuthenticatedRequest, ShiftRecord, SwapRecord } from '../api/_lib/types';
 import * as opslag from '../api/_lib/storage';
 import {
-  heropbouwPlanning, reapplyApprovedSwaps, replayTekst, verstuurRoosterMeldingen,
+  dienstenVerschillenVoorPlanning, heropbouwPlanning, reapplyApprovedSwaps, replayTekst, verstuurRoosterMeldingen,
   ROOSTER_MELDING_WACHTRIJ_KEY,
 } from '../api/_lib/planningHeropbouw';
 import { roosterAfdrukken, roosterDagAfdrukken, verstuurRoosterPushes } from '../api/_lib/roosterMelding';
@@ -80,6 +80,24 @@ function redenInLog(melding: string) {
     verzoek, 'planning', 'Planning niet automatisch bijgewerkt', 'Na een wijziging in het dienstoverzicht: ' + melding,
   );
 }
+
+const overzicht = {
+  id: 'oud', serviceNumber: '71',
+  startTime: '07:00', endTime: '09:00', loopnr: 'L1',
+  startTime2: '11:00', endTime2: '13:00', loopnr2: 'L2',
+  startTime3: '16:00', endTime3: '18:00', loopnr3: 'L3',
+};
+it.each([
+  ['startTime', '07:05'], ['endTime', '09:05'], ['loopnr', 'L4'],
+  ['startTime2', '11:05'], ['endTime2', '13:05'], ['loopnr2', 'L4'],
+  ['startTime3', '16:05'], ['endTime3', '18:05'], ['loopnr3', 'L4'],
+])('een wijziging aan alleen %s telt mee voor de heropbouw', (veld, waarde) => {
+  expect(dienstenVerschillenVoorPlanning([overzicht], [{ ...overzicht, [veld]: waarde }])).toBe(true);
+});
+
+it('een nieuw intern nummer bij dezelfde dienst verandert het dienstoverzicht niet', () => {
+  expect(dienstenVerschillenVoorPlanning([overzicht], [{ ...overzicht, id: 'nieuw' }])).toBe(false);
+});
 
 const erbij = '1 dienst(en) erbij of bij iemand anders (05/01/2027 dienst 72)';
 const weg = '1 dienst(en) weg bij de huidige chauffeur (05/01/2027 dienst 72)';
@@ -176,6 +194,18 @@ it('meldt bij de handmatige heropbouw meteen', async () => {
   expect(meld).toHaveBeenCalledExactlyOnceWith(new Map([['a', [dag]]]), { rijen: [later] });
 });
 
+it('de knop meldt alleen wie na de heropbouw nog van het eerste rooster afwijkt', async () => {
+  wachtrij = { laatsteWijziging: nu, basis: Object.fromEntries(roosterDagAfdrukken([dienst])) };
+  rooster = [later, tweede];
+  const nieuw = [dienst, { ...tweede, endTime: '12:00' }];
+  opbouw.mockResolvedValue(bouw(nieuw));
+  expect(await heropbouwPlanning(verzoek, 'handmatig')).toMatchObject({
+    status: 'bijgewerkt', gewijzigdeChauffeurs: 2, gemeld: 1, meldingUitgesteld: false,
+  });
+  expect(meld).toHaveBeenCalledExactlyOnceWith(new Map([['b', [morgen]]]), { rijen: nieuw });
+  expect(await verstuurRoosterMeldingen(begin + tienMinuten)).toEqual({ status: 'leeg', ontvangers: 0 });
+});
+
 it.each([
   { laatsteWijziging: nu, basis: {} },
   { laatsteWijziging: nu, basis: 'ongeldig' },
@@ -230,21 +260,39 @@ it('behoudt bij een wijziging tijdens het melden zowel de oude als de nieuwe ont
   expect(meld.mock.calls[1][0]).toEqual(new Map([['a', [dag]], ['b', [morgen]]]));
 });
 
+const ruil = (shiftLine: string, shiftDate: string, decidedAt: string): SwapRecord => ({
+  id: shiftLine, shiftId: 's' + shiftLine, shiftDate, shiftLine, status: 'approved', swapType: 'overname',
+  requesterId: 'a', targetDriverId: 'b', createdAt: '2026-12-01T10:00:00Z', decidedAt,
+});
+
+it('telt alleen ruilen die januari raken, ook als alleen de terugdienst in januari valt', async () => {
+  const uit = bouw([dienst, tweede]);
+  const bereik = { van: '2027-01-01', tot: '2027-01-31' };
+  const resultaat = await reapplyApprovedSwaps(uit, bereik, undefined, [
+    ruil('71', dag, nu),
+    ruil('83', '2027-02-02', nu),
+    { ...ruil('84', '2026-12-31', '2026-12-29T10:00:00Z'), swapType: 'ruil', returnDate: morgen, returnCode: '72' },
+  ]);
+  expect(resultaat).toMatchObject({ applied: 2, skipped: 0, nietToepasbaar: [] });
+  expect(uit.shifts.map(s => [s.line, s.driverId])).toEqual([['71', 'b'], ['72', 'a']]);
+});
+
 it('toont vanaf vandaag in België per dag de laatst besliste afwijking eerst', async () => {
-  const ruil = (shiftLine: string, shiftDate: string, decidedAt: string): SwapRecord => ({
-    id: shiftLine, shiftId: 's' + shiftLine, shiftDate, shiftLine, status: 'approved', swapType: 'overname',
-    requesterId: 'a', targetDriverId: 'b', createdAt: '2026-12-01T10:00:00Z', decidedAt,
-  });
   const ruilen = [
     ruil('70', '2027-01-03', nu), ruil('71', dag, '2026-12-02T10:00:00Z'),
     ruil('72', dag, nu), ruil('73', morgen, nu),
   ];
-  const uit = bouw(ruilen.map(r => ({
-    ...dienst, id: r.shiftId, date: r.shiftDate!, line: r.shiftLine!, driverId: 'c',
-  })));
+  const uit = bouw([
+    ...ruilen.map(r => ({ ...dienst, id: r.shiftId, date: r.shiftDate!, line: r.shiftLine!, driverId: 'c' })),
+    { ...dienst, id: 's74', date: '2027-01-06', line: '74' },
+    { ...dienst, id: 's75', date: '2027-01-07', line: '75', driverId: 'c' },
+  ]);
+  // De aangeboden dienst 74 kan naar b. De terugdienst 75 staat bij c in plaats van bij b.
+  ruilen.push({ ...ruil('74', '2027-01-06', nu), swapType: 'ruil', returnDate: '2027-01-07', returnCode: '75' });
   const resultaat = await reapplyApprovedSwaps(uit, undefined, undefined, ruilen);
-  expect(resultaat.nietToepasbaar.map(r => [r.dag, r.dienst, r.dienstBij])).toEqual([
-    [dag, '72', ['Proef c']], [dag, '71', ['Proef c']], [morgen, '73', ['Proef c']],
+  expect(resultaat.nietToepasbaar.map(r => [r.been, r.dag, r.dienst, r.dienstBij])).toEqual([
+    ['aangeboden', dag, '72', ['Proef c']], ['aangeboden', dag, '71', ['Proef c']],
+    ['aangeboden', morgen, '73', ['Proef c']], ['terug', '2027-01-07', '75', ['Proef c']],
   ]);
 });
 
