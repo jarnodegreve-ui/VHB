@@ -2,7 +2,7 @@ import { posix as pad } from 'node:path';
 import ts from 'typescript';
 
 const INGANG = 'api/index.ts';
-// Leeg sinds ronde 18C: geen enkel bestand haalt nog iets uit een routebestand.
+// Leeg sinds ronde 18C: van de server haalt alleen api/index.ts nog iets uit een routebestand.
 // Eén richting per uitzondering ('bron -> doel'). Haal de regel weg zodra de laatste
 // import uit die route verdwijnt, zodat de verbinding niet stilletjes terugkomt.
 const BESTAAND = [];

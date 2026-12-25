@@ -4,7 +4,7 @@ import { api, baseUrl, KLOK_ISO, mem } from './harnas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // De registratie van het laadplein: één rij met wat het portaal en de beheerder
-// van de palen afspraken. Deze tests volgen die rij aan elk adres dat ze leest:
+// van de palen afspraken. Deze tests volgen die rij in alles wat ze gebruikt:
 // de back-up, de stand voor beheerders, de toegang voor de andere kant, de
 // aanmelding van de andere kant en het ophalen. De echte lezing draait hier
 // tegen de nagebootste database van het harnas.
@@ -27,6 +27,7 @@ const RIJ = {
   cpo_country_code: 'NL',
   cpo_endpoints: [
     { identifier: 'credentials', role: 'RECEIVER', url: `${PALEN}/credentials` },
+    { identifier: 'sessions', role: 'RECEIVER', url: `${PALEN}/ontvangst` },
     { identifier: 'sessions', role: 'SENDER', url: `${PALEN}/sessions` },
     { identifier: 'locations', url: `${PALEN}/locations` },
   ],
@@ -40,8 +41,8 @@ const ADMIN = { token: 'tok-admin' };
 const CRON = { headers: { Authorization: 'Bearer test-cron-secret' } };
 const metSleutel = (sleutel: string) => ({ headers: { Authorization: `Token ${sleutel}` } });
 
-/** Zoals api(), maar in het antwoord mag geen enkele sleutel staan. Alleen de
- *  back-up en het antwoord op een aanmelding geven er een mee, zo hoort het. */
+/** Zoals api(), maar in het antwoord mag geen enkele sleutel staan. Alleen de export
+ *  van een beheerder en het antwoord op een aanmelding geven er een mee, zo hoort het. */
 const vraag = async (...gevraagd: Parameters<typeof api>) => {
   const res = await api(...gevraagd);
   expect(JSON.stringify([res.json, [...res.headers]]), gevraagd[1]).not.toMatch(SLEUTEL);
@@ -62,7 +63,7 @@ const toegang = async (...sleutels: string[]) => {
 /** De registratie in de back-up, in de export en in die van de nacht. */
 const inBackup = async () => {
   const nu = await api('GET', '/api/backup', ADMIN);
-  const nacht = await api('GET', '/api/cron/backup', CRON);
+  const nacht = await vraag('GET', '/api/cron/backup', CRON);
   expect([nu.status, nacht.status, nacht.json.success, nacht.json.integrity]).toEqual([200, 200, true, { ok: true, issues: [] }]);
   const bewaard = JSON.parse(mem.laatsteBackup!.body);
   for (const inhoud of [nu.json, bewaard]) expect(inhoud).toHaveProperty('ocpiRegistration');
@@ -172,7 +173,10 @@ describe('registratie van het laadplein: de rij staat er', () => {
     zetRijen(RIJ);
     expect((await vraag('GET', '/api/ocpi/status', ADMIN)).json).toEqual({
       registered: true, ocpiVersion: '2.2', cpoPartyId: 'XYZ', cpoCountryCode: 'NL',
-      endpoints: [{ identifier: 'credentials', role: 'RECEIVER' }, { identifier: 'sessions', role: 'SENDER' }, { identifier: 'locations', role: null }],
+      endpoints: [
+        { identifier: 'credentials', role: 'RECEIVER' }, { identifier: 'sessions', role: 'RECEIVER' },
+        { identifier: 'sessions', role: 'SENDER' }, { identifier: 'locations', role: null },
+      ],
       registeredAt: '2026-06-01T08:00:00+00:00', configured: false,
     });
   });
@@ -206,18 +210,33 @@ describe('registratie van het laadplein: de rij staat er', () => {
     expect(mem.hartslagen).toEqual([{ naam: 'ocpi-sync', details: 'Sync ok (all).' }]);
   });
 
-  it('verdwijnt de rij tijdens het ophalen, dan zegt elk deel het zelf', async () => {
+  it('een adres in de rij dat niet toegestaan is, krijgt nooit een vraag', async () => {
+    zetRijen({ ...RIJ, cpo_endpoints: RIJ.cpo_endpoints.map((e) => (e.identifier === 'locations' ? { ...e, url: 'https://elders.example.com/locations' } : e)) });
+    expect((await vraag('POST', '/api/ocpi/sync', ADMIN)).json).toMatchObject({
+      success: false, errors: ["locations: OCPI: sender-endpoint 'locations' wijst naar een niet-toegestane host (elders.example.com)."],
+    });
+    expect(buiten.map((b) => new URL(b.adres).pathname)).toEqual(['/ocpi/2.2.1/sessions']);
+  });
+
+  it('verdwijnt de sleutel of de hele rij tijdens het ophalen, dan zegt elk deel het zelf', async () => {
     zetRijen(RIJ);
-    let keer = 0;
-    await volgTabel((q) => { keer += 1; if (keer === 2) zetRijen(); return q; });
+    // De eerste lezing beslist of er iets op te halen valt, daarna leest elk deel zelf.
+    const lezingen = [[RIJ], [{ ...RIJ, cpo_token_c: null }], []];
+    await volgTabel((q) => { zetRijen(...(lezingen.shift() ?? [])); return q; });
     const uitleg = 'OCPI: nog niet geregistreerd (geen Token C). Voer eerst de handshake uit.';
     expect((await vraag('POST', '/api/ocpi/sync', ADMIN)).json).toEqual({ ...NIETS_OPGEHAALD, errors: [`locations: ${uitleg}`, `sessions: ${uitleg}`] });
-    expect(buiten).toEqual([]);
+    expect([lezingen, buiten]).toEqual([[], []]);
   });
 });
 
 describe('registratie van het laadplein: de andere kant meldt zich aan', () => {
-  const aanmelding = (sleutel: string, body: Record<string, unknown>) => api('POST', '/api/ocpi/2.2.1/credentials', { ...metSleutel(base64(sleutel)), body });
+  /** Zoals vraag(), maar op één plaats in het antwoord staat de eigen sleutel. */
+  const aanmelding = async (sleutel: string, body: Record<string, unknown>) => {
+    const res = await api('POST', '/api/ocpi/2.2.1/credentials', { ...metSleutel(base64(sleutel)), body });
+    const { token: _eigen, ...rest } = res.json.data ?? {};
+    expect(JSON.stringify([{ ...res.json, data: rest }, [...res.headers]])).not.toMatch(SLEUTEL);
+    return res;
+  };
 
   it('de eerste keer komt er een eigen sleutel bij, en daarna geldt alleen die nog', async () => {
     const res = await aanmelding(EERSTE, { token: ANDERE, roles: [{ role: 'CPO', party_id: 'XYZ', country_code: 'NL' }] });
@@ -243,7 +262,16 @@ describe('registratie van het laadplein: de andere kant meldt zich aan', () => {
     }
   });
 
-  it('met een sleutel die niet meer geldt verandert er niets', async () => {
+  it('lukt het bewaren niet, dan krijgt de andere kant een fout zonder uitleg', async () => {
+    zetRijen(RIJ);
+    const mislukt = { data: null, error: { message: 'canceling statement due to statement timeout' } };
+    await volgTabel((q) => { const echt = q._run; return Object.assign(q, { _run: async () => (q._op === 'upsert' ? mislukt : echt()) }); });
+    expect(await aanmelding(EIGEN, { token: NIEUWE })).toMatchObject({ status: 500, json: { status_code: 3000, status_message: 'Credentials verwerken mislukt.' } });
+    expect(mem.loonRijen.ocpi_registration).toEqual([RIJ]);
+    expect(logboek).toEqual(['error: [ocpi] credentials verwerken mislukt: OCPI-registratie opslaan mislukt: ' + mislukt.error.message]);
+  });
+
+  it('met een sleutel die niet geldt verandert er niets', async () => {
     zetRijen(RIJ);
     for (const sleutel of [EERSTE, ANDERE, NIEUWE]) expect((await aanmelding(sleutel, { token: NIEUWE })).status).toBe(401);
     expect(mem.loonRijen.ocpi_registration).toEqual([RIJ]);
