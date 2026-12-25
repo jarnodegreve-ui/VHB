@@ -1,25 +1,22 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent as ReactMouseEvent } from 'react';
-import { AlertTriangle, Archive, Plus, ArrowLeftRight, ChevronRight, Handshake, History, Phone, Printer, X, Check } from 'lucide-react';
+import { AlertTriangle, Archive, Plus, ChevronRight, Handshake, History, Printer, X, Check } from 'lucide-react';
 import { isStaf } from '../types';
-import type { LeaveRequest, Shift, SwapRequest, SwapType, User } from '../types';
-import { ConfirmationModal, EmptyState, Foutkaart, ModalHeader, PageHeader, PageShell } from '../components/ui';
-import { Modal } from '../components/Modal';
-import { Formulier } from '../components/Formulier';
-import { useVeldfouten, useVuil } from '../lib/formulier';
+import type { LeaveRequest, Shift, SwapRequest, User } from '../types';
+import { ConfirmationModal, EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { Badge, Button, IconButton, MicroLabel } from '../components/primitives';
 import { RuilStatusBadge } from '../components/RuilStatusBadge';
 import { Uitklap } from '../components/Uitklap';
 import { AfgehandeldeRuilRij } from '../components/ruil/AfgehandeldeRuilRij';
-import { CollegaKaart } from '../components/ruil/CollegaKaart';
-import { cnCard } from '../components/ruil/keuzekaart';
 import { MijnRuilRij } from '../components/ruil/MijnRuilRij';
 import { OpenRuilRij } from '../components/ruil/OpenRuilRij';
+import { RuilAanvraagVenster } from '../components/ruil/RuilAanvraagVenster';
+import { useRuilAanvraag } from '../components/ruil/useRuilAanvraag';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
 import { useArchief, useToonMeerMetArchief } from '../lib/archief';
 import { apiFetch, apiJson } from '../lib/api';
 import { Card } from '../components/Card';
 import { Avatar } from '../components/Avatar';
-import { DateInput, Field, SearchField, Textarea } from '../components/Field';
+import { DateInput } from '../components/Field';
 import { AfgehandeldeRuilen } from '../components/ruil/AfgehandeldeRuilen';
 import { SlideOver } from '../components/SlideOver';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
@@ -28,11 +25,10 @@ import { ruilStatusMap } from '../../shared/ruilUitkomst';
 import { statusLabel } from '../../shared/status';
 import { RuilRust } from '../components/RuilRust';
 import { RuilBekekenBaken } from '../components/RuilBekekenBaken';
-import { fetchAvailability, isoDate, addDays } from '../lib/availability';
+import { isoDate } from '../lib/availability';
 import { addDagen } from '../lib/datum';
 import { ruilOverzichtQuery, ruilPeriodeFout, standaardRuilPeriode, type RuilPeriode } from '../lib/ruilOverzicht';
-import { formatDateHuman, formatDatumDMJ, formatPeriodeDMJ, formatShortDay, hoofdletter, serviceNumberOf, tijdvak } from '../lib/format';
-import { dienstSleutel, eigenDienstOp, groepeerPerDienst } from '../lib/ruilWizard';
+import { formatDateHuman, formatDatumDMJ, formatPeriodeDMJ, formatShortDay, hoofdletter, tijdvak } from '../lib/format';
 import { dienstUrenOpBord, dienstUrenUitPlanning, type BordPerMaand } from '../lib/bordUren';
 import type { MonthPlanning } from '../lib/monthPlanning';
 import { normalizePlanningToken } from '../lib/planning';
@@ -49,10 +45,6 @@ import { useRecordLink } from '../app/useRecordLink';
 import { useCollectieStaat } from '../app/collectieStaat';
 import { brengRecordInBeeld } from '../lib/recordLink';
 import { citaat } from '../../shared/tekst';
-import { planningTelefoon } from '../lib/planningTelefoon';
-import { navigeer } from '../app/router';
-
-type ReturnOption = { date: string; code: string; isFree: boolean };
 
 /** Plaatsgrendel van het beoordelingspaneel: binnen deze afstand (px) van het
  *  punt van de openingsklik is een klik "dezelfde plek", en pas een beweging of
@@ -89,8 +81,6 @@ const TakeoverBadge = ({ compact = false }: { compact?: boolean }) => (
 );
 
 export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [], onSave, onDecide, preselectShiftId = null, onPreselectConsumed, onConfirmSeen }: { user: User, swaps: SwapRequest[], shifts: Shift[], users: User[], leaveRequests?: LeaveRequest[], onSave: (s: SwapRequest[] | ((vers: SwapRequest[]) => SwapRequest[])) => void | boolean | Promise<void | boolean>, onDecide?: (id: string, status: SwapRequest['status'], seenStatus?: string) => Promise<boolean>, preselectShiftId?: string | null, onPreselectConsumed?: () => void, onConfirmSeen?: (id: string) => Promise<boolean> }) {
-  const [showOfferModal, setShowOfferModal] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   // Bevestigingen via de nette ConfirmationModal i.p.v. kale window.confirm
   // (browser-popup met "vhb-five.vercel.app meldt…" schrikt chauffeurs af).
   const [expandedSwapIds, setExpandedSwapIds] = useState<string[]>([]);
@@ -104,21 +94,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     variant: 'danger' | 'warning';
     run: () => void | Promise<unknown>;
   } | null>(null);
-  const [selectedShift, setSelectedShift] = useState<string>('');
-  const [selectedTargetDriver, setSelectedTargetDriver] = useState<string>('');
-  const [reason, setReason] = useState('');
-  // Wizard i.p.v. 3 afhankelijke dropdowns: één vraag per stap, tikbare
-  // kaarten, en een samenvatting vóór het indienen (UX-review: dit was de
-  // moeilijkste flow — keuze-overload met tot 56 opties in één select).
-  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
-  const [showAllReturns, setShowAllReturns] = useState(false);
-  // Stap 1 toont eerst de komende ~2 weken; bij een volle 8-wekenplanning
-  // stonden er anders 30-40 kaarten in één modal.
-  const [showAllShifts, setShowAllShifts] = useState(false);
-  // Stap 2: zoeken op naam in de lijst van collega's (ronde 6, punt 12). Hoort
-  // niet bij de invoer van de aanvraag: een zoekterm alleen vraagt bij het
-  // sluiten geen "Wijzigingen niet bewaren?".
-  const [collegaZoek, setCollegaZoek] = useState('');
   const [historySwap, setHistorySwap] = useState<SwapRequest | null>(null);
   // "Kijkt ook mee" (ronde 6, punt 20), alleen voor staf en lui: Dienstruil
   // zit in de warmup van de chauffeur en die ziet nooit iemand. Een gewone
@@ -185,102 +160,9 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   const reviewSwap = isStaf(user.role) && link.staat === 'gevonden' ? link.record : null;
   const setReviewSwap = (swap: SwapRequest | null) => (swap ? link.open(swap.id) : link.sluit());
   const eigenDoel = !isStaf(user.role) && link.staat === 'gevonden' ? link.record : null;
-  // Dienstruil-matching: wie is vrij op de dag van de gekozen dienst?
-  const [freeForDate, setFreeForDate] = useState<Set<string> | null>(null);
-  // Dienstcode per collega die die dag rijdt, zodat een bezette collega
-  // "dienst 2104" toont i.p.v. een kaal "bezet" — bij een 1-op-1 ruil op
-  // dezelfde dag is dat net de collega die je zoekt.
-  const [linesForDate, setLinesForDate] = useState<Record<string, string>>({});
-  // Reden per collega die die dag niet kiesbaar is (verlof, ziek, opleiding…),
-  // van de server; stap 2 toont ze onder de naam in plaats van "Bezet".
-  const [redenForDate, setRedenForDate] = useState<Record<string, string>>({});
-  // Ruil zonder tegenprestatie: per collega-id de planningcode ('vrij', 'bv',
-  // 'tk', 'ta') waarop hij/zij de dienst die dag mag overnemen. Komt van de
-  // server; alleen wie hierin staat, kan als overname aangeduid worden.
-  const [takeoverForDate, setTakeoverForDate] = useState<Record<string, string> | null>(null);
-  const [matchLoading, setMatchLoading] = useState(false);
-  // Vorm van de aanvraag: 1-op-1 ruil (default) of overname zonder tegenprestatie.
-  const [swapType, setSwapType] = useState<SwapType>('ruil');
-  // Scroll terug naar boven bij elke stapwissel: wie in stap 2 ver naar
-  // beneden scrolde, opende stap 3 anders halverwege de lijst.
-  const wizardScrollRef = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    wizardScrollRef.current?.scrollTo({ top: 0 });
-  }, [wizardStep]);
-  // 1-op-1 ruil: wat neemt de aanvrager in ruil van de collega?
-  const [returnPick, setReturnPick] = useState<string>(''); // "date|code"
-  // Tranche 3A: de knop blijft uit zolang een stap ontbreekt (met de uitleg
-  // eronder); komt er tóch een submit door, dan staat de fout bij die stap.
-  // Sleutels: 'dienst' (stap 1), 'collega' (stap 2), 'tegenprestatie' (stap 3).
-  const wizardFouten = useVeldfouten();
-  // Drie stappen kwijt door een tik naast de modal is het ergste geval van de
-  // app: met invoer vraagt sluiten eerst bevestiging.
-  const { vuil: wizardVuil } = useVuil({ selectedShift, selectedTargetDriver, returnPick, swapType, reason }, showOfferModal);
-  const [returnOptions, setReturnOptions] = useState<ReturnOption[] | null>(null);
-  const [returnLoading, setReturnLoading] = useState(false);
-
-  const selectedShiftDate = shifts.find((s) => s.id === selectedShift)?.date;
-
-  useEffect(() => {
-    if (!selectedShiftDate) {
-      setFreeForDate(null);
-      setTakeoverForDate(null);
-      setLinesForDate({});
-      setRedenForDate({});
-      return;
-    }
-    let cancelled = false;
-    setMatchLoading(true);
-    fetchAvailability(selectedShiftDate, selectedShiftDate, { takeover: true })
-      .then((res) => {
-        if (cancelled) return;
-        const day = res.days.find((d) => d.date === selectedShiftDate);
-        setFreeForDate(new Set(day?.free ?? []));
-        setTakeoverForDate(day?.takeover ?? {});
-        setLinesForDate(day?.lines ?? {});
-        setRedenForDate(day?.reden ?? {});
-      })
-      .catch(() => { if (!cancelled) { setFreeForDate(null); setTakeoverForDate(null); } })
-      .finally(() => { if (!cancelled) setMatchLoading(false); });
-    return () => { cancelled = true; };
-  }, [selectedShiftDate]);
-
-  // Komende diensten + vrije dagen van de gekozen collega (8 weken vooruit),
-  // zodat de aanvrager kiest wat hij in ruil neemt (1-op-1 ruil).
-  useEffect(() => {
-    if (!selectedTargetDriver) {
-      setReturnOptions(null);
-      setReturnPick('');
-      return;
-    }
-    let cancelled = false;
-    setReturnLoading(true);
-    setReturnPick('');
-    const today = new Date();
-    fetchAvailability(isoDate(today), isoDate(addDays(today, 56)))
-      .then((res) => {
-        if (cancelled) return;
-        const opts: ReturnOption[] = [];
-        for (const day of res.days) {
-          const dienst = day.lines?.[selectedTargetDriver];
-          // Rijdt de collega die dag twéé verschillende diensten, dan plakt
-          // /api/availability ze samen tot "4101/4205". Zo'n samengestelde
-          // code matcht geen enkele planning-rij, dus bij de doorvoer zou de
-          // terugruil stil niets verplaatsen en werd de 1-op-1 ruil feitelijk
-          // een eenzijdige overname. De server weigert hem nu; hier bieden we
-          // hem niet meer aan, i.p.v. de aanvrager een doodlopend pad in te
-          // sturen.
-          if (dienst?.includes('/')) continue;
-          if (dienst) opts.push({ date: day.date, code: dienst, isFree: false });
-          else if (day.free?.includes(selectedTargetDriver)) opts.push({ date: day.date, code: 'vrij', isFree: true });
-        }
-        opts.sort((a, b) => a.date.localeCompare(b.date));
-        setReturnOptions(opts);
-      })
-      .catch(() => { if (!cancelled) setReturnOptions([]); })
-      .finally(() => { if (!cancelled) setReturnLoading(false); });
-    return () => { cancelled = true; };
-  }, [selectedTargetDriver, user.id]);
+  // Een ruil aanvragen (drie stappen): toestand, effecten en versturen staan
+  // in de hook, het venster in RuilAanvraagVenster onderaan.
+  const aanvraag = useRuilAanvraag({ user, swaps, shifts, users, onSave, preselectShiftId, onPreselectConsumed });
 
   const isPlanner = user.role === 'planner' || user.role === 'admin';
   // Op de telefoon staat voor een chauffeur eerst wat op zijn antwoord wacht,
@@ -295,8 +177,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   // dan een Foutkaart met Opnieuw proberen, nooit "Nog geen ruilverzoeken".
   const laad = useCollectieStaat('swaps');
   const foutkaart = <Foutkaart compact boodschap={laad.fout ?? 'De dienstruilen konden niet laden.'} onOpnieuw={laad.opnieuw} bezig={laad.bezig} />;
-  // Bel-link voor "Vraag de planning om hulp" in de wizard, zelfde bron als het rooster.
-  const planningTel = useMemo(() => planningTelefoon(users), [users]);
   const isAdmin = user.role === 'admin';
   /** Naam bij een id, voor het verloop per persoon (RuilVerloop). */
   const naamVan = (id: string) => users.find((u) => u.id === id)?.name;
@@ -321,22 +201,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
       run: () => { void onSave((vers) => vers.filter((s) => s.id !== swap.id)); },
     });
   };
-  const todayIso = isoDate(new Date());
-  // Alleen kómende eigen diensten, chronologisch — verleden diensten ruilen
-  // heeft geen zin en vulde de keuzelijst nodeloos. Eén kaart per dienst: een
-  // gesplitste dienst is meerdere planning-rijen, maar de ruil (en de
-  // doorvoer) gaat altijd over de hele dienst (zie lib/ruilWizard).
-  const myShifts = groepeerPerDienst(shifts.filter(s => s.driverId === user.id && s.date >= todayIso));
-  // Diensten waarvoor al een verzoek loopt: de server weigert een tweede met
-  // een 409, en dat geldt sinds 18-09 voor de hele dienst (ook het andere deel
-  // van een gesplitste dienst). Hier tonen we dat vóór het indienen, zodat de
-  // wizard niet doodloopt op een foutmelding.
-  const lopendeRuilSleutels = new Set(
-    swaps
-      .filter((s) => (s.status === 'pending' || s.status === 'accepted') && s.shiftDate && s.shiftLine)
-      .map((s) => dienstSleutel({ date: String(s.shiftDate), line: String(s.shiftLine) })),
-  );
-  const heeftLopendeRuil = (s: Pick<Shift, 'date' | 'line'>) => lopendeRuilSleutels.has(dienstSleutel(s));
   /**
    * Dienst-info bij een ruil. `shifts` bevat alleen de éigen planning, dus de
    * aangeboden dienst zit er lang niet altijd in: de aangezochte collega heeft
@@ -412,27 +276,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   // eigen 'vr 18/07'-variant (datum-consolidatie).
   const fmtShort = formatShortDay;
 
-  // Ruil gestart vanuit het rooster: open de wizard meteen op stap 2 met de
-  // aangetikte dienst voorgeselecteerd (scheelt de chauffeur stap 1).
-  useEffect(() => {
-    if (!preselectShiftId) return;
-    // De aangetikte rij kan het tweede deel van een gesplitste dienst zijn;
-    // de kaart draagt het id van het eerste deel.
-    const rij = shifts.find((s) => s.id === preselectShiftId);
-    const shift = rij ? myShifts.find((s) => dienstSleutel(s) === dienstSleutel(rij)) : undefined;
-    if (shift) {
-      setSelectedShift(shift.id);
-      setSelectedTargetDriver('');
-      setReturnPick('');
-      setSwapType('ruil');
-      setCollegaZoek('');
-      setWizardStep(2);
-      wizardFouten.wis();
-      setShowOfferModal(true);
-    }
-    onPreselectConsumed?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preselectShiftId]);
   /** Ruil zonder tegenprestatie: de collega neemt de dienst gewoon over. */
   const isTakeoverSwap = (swap: SwapRequest) => swap.swapType === 'overname';
   // "krijgt: dienst 4101 (vr 10/07)" of "krijgt: vrij (vr 10/07)"
@@ -442,50 +285,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     const what = swap.returnCode.toLowerCase() === 'vrij' ? 'vrij' : `dienst ${swap.returnCode}`;
     return `${what} (${fmtShort(swap.returnDate)})`;
   };
-  // Beschikbaar op de dag van de aangeboden dienst = vrij (geen dienst, geen
-  // verlof) óf op vrij/bv/tk/ta in de planning (dan kan een overname).
-  const takeoverCodeFor = (driverId: string) => takeoverForDate?.[driverId];
-  const isAvailableOnShiftDate = (driverId: string) =>
-    !!freeForDate?.has(driverId) || !!takeoverForDate?.[driverId];
-  /** Keuzekaart van stap 2, met wat een tik erop beslist. */
-  const collegaKnop = (u: User, context: string | null) => (
-    <CollegaKaart
-      key={u.id}
-      naam={u.name}
-      context={context}
-      gekozen={selectedTargetDriver === u.id}
-      onKies={() => {
-        setSelectedTargetDriver(u.id);
-        setReturnPick('');
-        wizardFouten.wis();
-        setShowAllReturns(false);
-        // Terug naar de standaardvorm als deze collega geen overname toelaat.
-        if (!takeoverCodeFor(u.id)) setSwapType('ruil');
-        setWizardStep(3);
-      }}
-    />
-  );
-  // Alle collega's alfabetisch (Jarno 07-10: niet langer "vrije eerst", de
-  // naam is waarop je zoekt). Alleen chauffeurs: planner/admin staan niet in
-  // de planning-matrix en toonden daardoor altijd "bezet" → doodlopend pad in
-  // stap 3.
-  const eligibleTargetDrivers = useMemo(() => users
-    .filter((u) => u.id !== user.id && u.isActive !== false && u.role === 'chauffeur' && u.name.toLowerCase() !== 'beheerder')
-    .sort((a, b) => a.name.localeCompare(b.name)), [users, user.id]);
-  // Wie die dag niet kiesbaar is als vrije collega (verlof, ziek, opleiding…)
-  // staat apart onder de lijst, met de reden van de server. Zonder
-  // beschikbaarheid (laden mislukt) blijft het één lijst. Iedereen blijft
-  // kiesbaar: de planner kan altijd overschrijven.
-  const nietBeschikbaarOpShiftDate = (driverId: string) => !!freeForDate && !isAvailableOnShiftDate(driverId) && !linesForDate[driverId];
-  // Het zoekveld filtert beide lijsten op naam; hoofdletters en accenten tellen
-  // niet (dezelfde vergelijking als de planning). Volgorde en labels blijven.
-  const zoekTerm = normalizePlanningToken(collegaZoek);
-  const opNaam = (u: User) => !zoekTerm || normalizePlanningToken(u.name).includes(zoekTerm);
-  const kiesbareCollegas = eligibleTargetDrivers.filter((u) => !nietBeschikbaarOpShiftDate(u.id) && opNaam(u));
-  const nietBeschikbareCollegas = eligibleTargetDrivers.filter((u) => nietBeschikbaarOpShiftDate(u.id) && opNaam(u));
-  const freeCount = freeForDate
-    ? eligibleTargetDrivers.filter((u) => isAvailableOnShiftDate(u.id)).length
-    : null;
   // Elke lijst in de volgorde van lib/ruilVolgorde (Jarno 28-09): wat nog
   // actie vraagt bovenaan, per groep de vroegste dienst eerst. De server geeft
   // de ruilen op id, dus zonder sortering stonden ze willekeurig.
@@ -578,65 +377,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     } finally {
       setIsConfirmingSeen(null);
     }
-  };
-
-  const handleOfferShift = async () => {
-    // Alleen stap 3 verstuurt (tegenlezing 12-11): een impliciete submit
-    // vanuit het zoekveld van stap 2 (Enter, de zoektoets van een klavier)
-    // mag nooit een aanvraag laten vertrekken, ook niet als dienst, collega en
-    // tegenprestatie al gekozen waren. Tweede slot naast de onKeyDown daar.
-    if (isSubmitting || wizardStep !== 3) return;
-    const isTakeover = swapType === 'overname';
-    if (!selectedShift) {
-      wizardFouten.zet({ dienst: 'Kies eerst de dienst die je wilt afgeven.' });
-      setWizardStep(1);
-      return;
-    }
-    if (!selectedTargetDriver) {
-      wizardFouten.zet({ collega: 'Kies eerst de collega met wie je ruilt.' });
-      setWizardStep(2);
-      return;
-    }
-    if (!isTakeover && !returnPick) {
-      wizardFouten.zet({ tegenprestatie: 'Kies eerst wat je van je collega overneemt.' });
-      return;
-    }
-    // Dubbele bodem naast de servercheck: nooit een overname indienen op een
-    // collega die die dag niet vrij/bv/tk/ta staat.
-    if (isTakeover && !takeoverCodeFor(selectedTargetDriver)) {
-      wizardFouten.zet({ tegenprestatie: 'Deze collega kan je dienst die dag niet overnemen. Kies Ruilen (1-op-1).' });
-      return;
-    }
-    wizardFouten.wis();
-
-    const sep = returnPick.indexOf('|');
-    const returnDate = returnPick.slice(0, sep);
-    const returnCode = returnPick.slice(sep + 1);
-
-    const newSwap: SwapRequest = {
-      id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      shiftId: selectedShift,
-      requesterId: user.id,
-      targetDriverId: selectedTargetDriver,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      reason,
-      swapType,
-      // Bij een overname is er bewust geen tegenprestatie.
-      ...(isTakeover ? {} : { returnDate, returnCode }),
-    };
-
-    // Pas sluiten/wissen ná een geslaagde save — bij een fout blijft de
-    // ingevulde aanvraag staan zodat de chauffeur niet opnieuw moet beginnen.
-    setIsSubmitting(true);
-    const ok = await Promise.resolve(onSave([...swaps, newSwap])).finally(() => setIsSubmitting(false));
-    if (ok === false) return;
-    setShowOfferModal(false);
-    setSelectedShift('');
-    setSelectedTargetDriver('');
-    setReason('');
-    setReturnPick('');
-    setSwapType('ruil');
   };
 
   const handleStatusUpdate = (swapId: string, newStatus: SwapRequest['status'], seenStatus?: string, toastTekst?: string) => {
@@ -972,20 +712,7 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
           <Button
             variant="primary"
             icon={<Plus size={16} />}
-            onClick={() => {
-              // Verse wizard bij elk openen — geen halve vorige aanvraag.
-              setWizardStep(1);
-              setSelectedShift('');
-              setSelectedTargetDriver('');
-              setReturnPick('');
-              setSwapType('ruil');
-              setReason('');
-              setCollegaZoek('');
-              setShowAllReturns(false);
-              setShowAllShifts(false);
-              wizardFouten.wis();
-              setShowOfferModal(true);
-            }}
+            onClick={aanvraag.openWizard}
           >
             Dienstruil aanvragen
           </Button>
@@ -1481,312 +1208,16 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
         </AfgehandeldeRuilen>
       )}
 
-      {/* Gedeelde Modal i.p.v. eigen portal: ESC, backdrop-tap, safe-area en
-          dvh-begrenzing komen daar vandaan (verbeterronde 29/07 #3). */}
-      <Modal open={showOfferModal} onClose={() => setShowOfferModal(false)} vuil={wizardVuil} maxWidth="md" className="flex max-h-overlay flex-col !overflow-hidden !p-0">
-              {/* 44x44 op de terugknop (het kruisje van ModalHeader is dat op
-                  touch ook): dit zijn de enige twee uitwegen uit een
-                  driestapswizard op een telefoon. Ze stonden op 36 resp. 38px
-                  — onder de norm, en buiten het bereik van
-                  scripts/mobile-audit.mjs, dat nooit een modal opent. */}
-              <ModalHeader
-                leading={wizardStep > 1 ? (
-                  <IconButton label="Vorige stap" variant="secondary" size="md" onClick={() => setWizardStep((s) => (s === 3 ? 2 : 1))}>
-                    <ChevronRight size={18} className="rotate-180" />
-                  </IconButton>
-                ) : undefined}
-                eyebrow={`Stap ${wizardStep} van 3`}
-                title={wizardStep === 1 ? 'Welke dienst wil je ruilen?' : wizardStep === 2 ? 'Met welke collega?' : 'Hoe wil je ruilen?'}
-                onClose={() => setShowOfferModal(false)}
-              />
-              <Formulier ref={wizardScrollRef} onVerstuur={handleOfferShift} noValidate className="p-6 md:p-7 space-y-4 overflow-y-auto flex-1">
-                {/* ── Stap 1: kies je eigen (komende) dienst ── */}
-                {wizardStep === 1 && (
-                  myShifts.length === 0 ? (
-                    <Card tone="warning" padding="none" className="space-y-2.5 px-4 py-3 text-sm font-medium text-amber-800">
-                      <p>Je hebt geen komende diensten om te ruilen. {isPlanner ? 'Via Systeemstatus kan je een fictieve testdienst aanmaken om de flow te proberen.' : 'Vraag de planning om hulp.'}</p>
-                      {/* Dezelfde uitweg als bij een verlof-conflict in het rooster: bellen
-                          als een planner een nummer heeft, anders de weg naar Contacten. */}
-                      {!isPlanner && (planningTel
-                        ? <Button variant="secondary" size="sm" icon={<Phone size={14} />} onClick={() => { window.location.href = planningTel; }}>Bel de planning</Button>
-                        : <Button variant="secondary" size="sm" icon={<Phone size={14} />} onClick={() => navigeer('contacten')}>Contacten</Button>)}
-                    </Card>
-                  ) : (
-                    <div className="space-y-2" data-fout={wizardFouten.fouten.dienst ? '' : undefined}>
-                      {wizardFouten.fouten.dienst && <p role="alert" className="text-xs font-medium text-red-700">{wizardFouten.fouten.dienst}</p>}
-                      {(showAllShifts ? myShifts : myShifts.slice(0, 8)).map((s) => {
-                        const bezet = heeftLopendeRuil(s);
-                        return (
-                        /* rauw: wizard-keuzekaart (datum + dienst + chevron), eigen layout via cnCard */
-                        <button
-                          key={s.id}
-                          type="button"
-                          disabled={bezet}
-                          onClick={() => { setSelectedShift(s.id); setSelectedTargetDriver(''); setReturnPick(''); setCollegaZoek(''); wizardFouten.wis(); setWizardStep(2); }}
-                          className={`${cnCard(selectedShift === s.id)} disabled:cursor-not-allowed disabled:opacity-60`}
-                        >
-                          <span className="min-w-0">
-                            <span className="block text-sm font-bold text-slate-800">{hoofdletter(formatDateHuman(s.date))}</span>
-                            <span className="block text-xs font-medium text-slate-500 tabular-nums">Dienst {serviceNumberOf(s)} · {tijdvak(s.startTime, s.endTime)}{s.delen > 1 ? ` · in ${s.delen} delen` : ''}</span>
-                          </span>
-                          {bezet ? (
-                            <Badge tone="blue" stil className="shrink-0 whitespace-nowrap">Ruil loopt al</Badge>
-                          ) : (
-                            <ChevronRight size={16} className="shrink-0 text-slate-300" />
-                          )}
-                        </button>
-                        );
-                      })}
-                      {!showAllShifts && myShifts.length > 8 && (
-                        <Button variant="ghost" size="sm" full onClick={() => setShowAllShifts(true)}>
-                          Meer tonen ({myShifts.length - 8} extra)
-                        </Button>
-                      )}
-                    </div>
-                  )
-                )}
-
-                {/* ── Stap 2: kies de collega (vrije eerst) ── */}
-                {wizardStep === 2 && (
-                  <>
-                    <p className="text-xs font-medium text-slate-500">
-                      Jouw dienst: <span className="font-bold text-slate-800">Dienst {serviceNumberOf(shifts.find((s) => s.id === selectedShift))}</span>
-                      {selectedShiftDate && <span> · {formatDateHuman(selectedShiftDate)}</span>}
-                    </p>
-                    {matchLoading ? (
-                      <p className="text-sm font-medium text-slate-500 py-6 text-center">Beschikbaarheid laden…</p>
-                    ) : (
-                      <>
-                        {/* Enter (de zoektoets van de iPhone) mag het formulier
-                            niet indienen: dit is het enige veld van de stap, en
-                            wie van stap 3 terugkwam heeft al een collega en een
-                            tegenprestatie gekozen. De toets sluit het klavier. */}
-                        <SearchField
-                          value={collegaZoek}
-                          onChange={setCollegaZoek}
-                          label="Zoek een collega"
-                          placeholder="Zoek op naam…"
-                          enterKeyHint="search"
-                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
-                        />
-                        {zoekTerm && kiesbareCollegas.length + nietBeschikbareCollegas.length === 0 && (
-                          <p role="status" className="text-xs font-medium text-slate-500">Geen collega gevonden met die naam.</p>
-                        )}
-                        <div className="space-y-2" data-fout={wizardFouten.fouten.collega ? '' : undefined}>
-                          {wizardFouten.fouten.collega && <p role="alert" className="text-xs font-medium text-red-700">{wizardFouten.fouten.collega}</p>}
-                          {kiesbareCollegas.map((u) => {
-                            const free = freeForDate?.has(u.id);
-                            // Planningcode ('bv', 'tk', 'ta') leest preciezer dan
-                            // "vrij" — en zegt meteen of een overname kan.
-                            const code = takeoverCodeFor(u.id);
-                            // Collega met een dienst: toon ze — bij een 1-op-1
-                            // ruil op dezelfde dag is dát de collega die je zoekt.
-                            const rijdt = linesForDate[u.id];
-                            // Eén korte contextcode onder de naam (Jarno 23-09): BV/TK/TA,
-                            // Vrij, of het dienstnummer; geen badge of kleur, de naam
-                            // is waaraan je kiest.
-                            const context = !freeForDate ? null
-                              : code && code !== 'vrij' ? code.toUpperCase()
-                                : free || code ? 'Vrij'
-                                  : rijdt ? `Dienst ${rijdt}` : 'Niet beschikbaar';
-                            return collegaKnop(u, context);
-                          })}
-                        </div>
-                        {nietBeschikbareCollegas.length > 0 && (
-                          // Apart onder de lijst (Jarno 07-10), met de reden van de
-                          // server (verlof, ziek, opleiding…) in plaats van "Bezet".
-                          <div className="space-y-2">
-                            <MicroLabel className="ml-1 pt-2">Niet beschikbaar op {selectedShiftDate ? formatDateHuman(selectedShiftDate) : 'die dag'}</MicroLabel>
-                            {nietBeschikbareCollegas.map((u) => collegaKnop(u, redenForDate[u.id] ?? 'Niet beschikbaar'))}
-                          </div>
-                        )}
-                        {freeForDate && freeCount === 0 && (
-                          <p className="text-xs font-medium text-slate-500 text-center">Niemand is vrij op {formatDateHuman(selectedShiftDate)}, je kan wel met een collega die rijdt 1-op-1 ruilen.</p>
-                        )}
-                        <p className="text-xs font-medium text-slate-500">{citaat('Vrij')} = geen dienst en geen verlof op {selectedShiftDate ? formatDateHuman(selectedShiftDate) : 'die dag'}. Bij vrij/bv/tk/ta kan je de dienst ook zonder tegenprestatie doorgeven; met een collega die die dag rijdt, ruil je 1-op-1.</p>
-                      </>
-                    )}
-                  </>
-                )}
-
-                {/* ── Stap 3: tegenprestatie + samenvatting + indienen ── */}
-                {wizardStep === 3 && (() => {
-                  const target = users.find((u) => u.id === selectedTargetDriver);
-                  const offered = shifts.find((s) => s.id === selectedShift);
-                  // Conflict-check op dienst-niveau: alle delen van de aangeboden
-                  // dienst tellen niet mee (die geeft de aanvrager net weg), een
-                  // ándere eigen dienst op die dag wel. Zo kan een 1-op-1 ruil op
-                  // dezelfde dag ook met een gesplitste dienst. Ook eigen
-                  // goedgekeurd verlof blokkeert een tegenprestatie.
-                  const ownConflictOn = (date: string): string | undefined => {
-                    const andereDienst = eigenDienstOp(shifts, user.id, date, offered);
-                    if (andereDienst) return `dienst ${andereDienst}`;
-                    const ownLeave = leaveRequests.find(
-                      (l) => l.userId === user.id && l.status === 'approved' && l.startDate <= date && date <= l.endDate,
-                    );
-                    if (ownLeave) return 'verlof';
-                    return undefined;
-                  };
-                  const enriched = (returnOptions ?? []).map((o) => ({
-                    ...o,
-                    ownDuty: ownConflictOn(o.date),
-                  }));
-                  const pickable = enriched.filter((o) => !o.ownDuty);
-                  const conflicted = enriched.filter((o) => !!o.ownDuty);
-                  const visiblePickable = showAllReturns ? pickable : pickable.slice(0, 8);
-                  const pick = returnPick ? { date: returnPick.slice(0, returnPick.indexOf('|')), code: returnPick.slice(returnPick.indexOf('|') + 1) } : null;
-                  const voornaam = target?.name?.split(' ')[0] ?? 'de collega';
-                  // Overname kan alleen als de collega die dag vrij/bv/tk/ta
-                  // staat — de server weigert het anders alsnog.
-                  const takeoverCode = takeoverCodeFor(selectedTargetDriver);
-                  const isTakeover = swapType === 'overname';
-                  return (
-                    <>
-                      <p className="text-xs font-medium text-slate-500">
-                        Jij geeft <span className="font-bold text-slate-800">dienst {serviceNumberOf(offered)}</span>
-                        {selectedShiftDate && <span> ({fmtShort(selectedShiftDate)})</span>} aan <span className="font-bold text-slate-800">{target?.name ?? '—'}</span>.
-                      </p>
-
-                      {/* Vorm van de aanvraag: 1-op-1 of zonder tegenprestatie.
-                          Bij een fout springt de focus naar deze keuze. */}
-                      <div className="space-y-2" data-fout={wizardFouten.fouten.tegenprestatie ? '' : undefined}>
-                        {/* rauw: keuzekaart ruilvorm (icoon + titel + uitleg + radio-vinkje), eigen layout via cnCard */}
-                        <button
-                          type="button"
-                          onClick={() => { setSwapType('ruil'); wizardFouten.wisVeld('tegenprestatie'); }}
-                          className={cnCard(!isTakeover)}
-                        >
-                          <span className="min-w-0 flex items-start gap-2.5">
-                            <ArrowLeftRight size={16} className="mt-0.5 shrink-0 text-slate-500" />
-                            <span className="min-w-0">
-                              <span className="block text-sm font-bold text-slate-800">Ruilen (1-op-1)</span>
-                              <span className="block text-xs font-medium text-slate-500">Jij neemt een dienst of vrije dag van {voornaam} over</span>
-                            </span>
-                          </span>
-                          {!isTakeover ? <Check size={16} className="shrink-0 text-slate-900" /> : <span className="shrink-0 h-4 w-4 rounded-full border border-hairline-strong" />}
-                        </button>
-                        {/* rauw: keuzekaart ruilvorm (icoon + titel + uitleg + radio-vinkje), eigen layout via cnCard */}
-                        <button
-                          type="button"
-                          disabled={!takeoverCode}
-                          onClick={() => { setSwapType('overname'); setReturnPick(''); wizardFouten.wisVeld('tegenprestatie'); }}
-                          className={`${cnCard(isTakeover)} disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-surface-row-hover`}
-                        >
-                          <span className="min-w-0 flex items-start gap-2.5">
-                            <Handshake size={16} className="mt-0.5 shrink-0 text-blue-500" />
-                            <span className="min-w-0">
-                              <span className="block text-sm font-bold text-slate-800">Zonder tegenprestatie</span>
-                              <span className="block text-xs font-medium text-slate-500">
-                                {takeoverCode
-                                  ? <>{voornaam} neemt je dienst over ({takeoverCode} die dag), jij geeft niets terug.</>
-                                  : <>Kan niet: {voornaam} staat op {selectedShiftDate ? formatDateHuman(selectedShiftDate) : 'die dag'} niet op vrij/bv/tk/ta</>}
-                              </span>
-                            </span>
-                          </span>
-                          {isTakeover ? <Check size={16} className="shrink-0 text-slate-900" /> : <span className="shrink-0 h-4 w-4 rounded-full border border-hairline-strong" />}
-                        </button>
-                      </div>
-
-                      {!isTakeover && (
-                        <p className="text-xs font-medium text-slate-500 pt-1">Wat neem je van {voornaam} over?</p>
-                      )}
-                      {isTakeover ? null : returnLoading ? (
-                        <p className="text-sm font-medium text-slate-500 py-6 text-center">Diensten laden…</p>
-                      ) : pickable.length === 0 && conflicted.length === 0 ? (
-                        <p className="text-sm text-slate-500 py-4 text-center">Geen diensten of vrije dagen van {target?.name ?? 'deze collega'} gevonden in de komende 8 weken.</p>
-                      ) : (
-                        <>
-                          <div className="space-y-2">
-                            {visiblePickable.map((o) => {
-                              const val = `${o.date}|${o.code}`;
-                              const selected = returnPick === val;
-                              return (
-                                /* rauw: wizard-keuzekaart (datum + dienst/vrij + radio-vinkje), eigen layout via cnCard */
-                                <button
-                                  key={val}
-                                  type="button"
-                                  onClick={() => { setReturnPick(selected ? '' : val); wizardFouten.wisVeld('tegenprestatie'); }}
-                                  className={cnCard(selected)}
-                                >
-                                  <span className="min-w-0">
-                                    <span className="block text-sm font-bold text-slate-800">{hoofdletter(formatDateHuman(o.date))}</span>
-                                    <span className="block text-xs font-medium text-slate-500 tabular-nums">{o.isFree ? 'Vrije dag van de collega' : <>Dienst {o.code}{urenStukken(bordUren(selectedTargetDriver, o.date, o.code), true)}</>}</span>
-                                  </span>
-                                  {selected ? <Check size={16} className="shrink-0 text-slate-900" /> : <span className="shrink-0 h-4 w-4 rounded-full border border-hairline-strong" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {!showAllReturns && (pickable.length > 8 || conflicted.length > 0) && (
-                            <Button variant="ghost" size="sm" full onClick={() => setShowAllReturns(true)}>
-                              Meer tonen{pickable.length > 8 ? ` (${pickable.length - 8} extra)` : ''}
-                            </Button>
-                          )}
-                          {showAllReturns && conflicted.length > 0 && (
-                            <div className="space-y-2">
-                              <MicroLabel>Niet mogelijk, jij bent die dag al ingepland</MicroLabel>
-                              {conflicted.map((o) => (
-                                <Card key={`${o.date}|${o.code}`} tone="muted" padding="none" className="flex items-center justify-between gap-3 px-4 py-3 opacity-60">
-                                  <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-slate-500">{hoofdletter(formatDateHuman(o.date))}</span>
-                                    <span className="block text-xs font-medium text-slate-500 tabular-nums">{o.isFree ? "Vrije dag van de collega" : <>Dienst {o.code}{urenStukken(bordUren(selectedTargetDriver, o.date, o.code), true)}</>}, {o.ownDuty === "verlof" ? "jij hebt die dag verlof" : `jij rijdt al ${o.ownDuty}`}</span>
-                                  </span>
-                                </Card>
-                              ))}
-                            </div>
-                          )}
-                        </>
-                      )}
-                      <Field label="Info voor je collega (optioneel)" className="pt-1">
-                        {({ id }) => (
-                          /* onFocus: houd het veld boven het iOS-toetsenbord —
-                             zonder scroll verdween de verstuurknop erachter. */
-                          <Textarea
-                            id={id}
-                            rows={2}
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                            onFocus={(e) => setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 250)}
-                            className="h-14"
-                            placeholder="Waarom wil je ruilen?"
-                          />
-                        )}
-                      </Field>
-                      {isTakeover ? (
-                        <Card tone="accent" padding="none" className="px-4 py-3 text-sm font-medium text-slate-800">
-                          Jij geeft <strong>dienst {serviceNumberOf(offered)}</strong> ({selectedShiftDate ? fmtShort(selectedShiftDate) : '—'}) aan <strong>{target?.name}</strong>, <strong>zonder tegenprestatie</strong>.
-                        </Card>
-                      ) : pick && (
-                        <Card tone="accent" padding="none" className="px-4 py-3 text-sm font-medium text-slate-800">
-                          Jij geeft <strong>dienst {serviceNumberOf(offered)}</strong> ({selectedShiftDate ? fmtShort(selectedShiftDate) : '—'}) aan <strong>{target?.name}</strong>, jij neemt {pick.code.toLowerCase() === 'vrij' ? <>zijn <strong>vrije dag</strong></> : <>zijn <strong>dienst {pick.code}</strong></>} ({fmtShort(pick.date)}).
-                        </Card>
-                      )}
-                      <div className="space-y-2">
-                        <Button
-                          type="submit"
-                          variant="primary"
-                          size="lg"
-                          full
-                          bezig={isSubmitting}
-                          disabled={!selectedShift || !selectedTargetDriver || (isTakeover ? !takeoverCode : !returnPick)}
-                        >
-                          {isTakeover ? 'Vraag om over te nemen' : 'Ruilverzoek versturen'}
-                        </Button>
-                        {/* Reden waarom de knop nog uit staat, bij de knop —
-                            niet als toast na een klik die niets doet. */}
-                        {wizardFouten.fouten.tegenprestatie ? (
-                          <p role="alert" className="text-center text-xs font-medium text-red-700">{wizardFouten.fouten.tegenprestatie}</p>
-                        ) : !isTakeover && !returnPick && !returnLoading ? (
-                          <p className="text-center text-xs text-slate-500">Kies eerst wat je van {voornaam} overneemt.</p>
-                        ) : (
-                          <p className="text-xs font-medium text-slate-500 text-center">{voornaam} moet eerst accepteren; daarna keurt de planner goed.</p>
-                        )}
-                      </div>
-                    </>
-                  );
-                })()}
-              </Formulier>
-      </Modal>
+      <RuilAanvraagVenster
+        {...aanvraag}
+        user={user}
+        shifts={shifts}
+        users={users}
+        leaveRequests={leaveRequests}
+        isPlanner={isPlanner}
+        bordUren={bordUren}
+        urenStukken={urenStukken}
+      />
 
       {/* Beoordeling in een side panel: volledige ruil-context + dezelfde
           beslis-acties als de tabelrij, zonder paginawissel. */}
