@@ -29,7 +29,7 @@ const binnenBudget = async <T,>(lezing: Promise<T>, ms: number): Promise<T | nul
 };
 
 // Wat de planner ziet voor een Excel ingelezen wordt. Het voorbeeld schrijft niets,
-// en de import (planningRoutes.ts) rekent bij het bevestigen alles opnieuw uit.
+// en de import (planningImport.ts) rekent bij het bevestigen alles opnieuw uit.
 export const importVoorbeeld: RequestHandler = async (req, res) => {
   try {
     let rows, fileStartDate, fileEndDate, parserWaarschuwingen;

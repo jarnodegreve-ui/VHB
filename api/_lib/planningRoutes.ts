@@ -1,8 +1,8 @@
 /**
  * Planning: diensten, planningsmatrix en -codes, dienstnotities, het voorbeeld
- * van een import (zie importVoorbeeld.ts), het toewijzen van een open dienst (zie
- * dienstToewijzen.ts), het maandbord (zie maandbord.ts) en de beschikbaarheid
- * (zie beschikbaarheid.ts).
+ * van een import (zie importVoorbeeld.ts), het inlezen zelf (zie planningImport.ts),
+ * het toewijzen van een open dienst (zie dienstToewijzen.ts), het maandbord (zie
+ * maandbord.ts) en de beschikbaarheid (zie beschikbaarheid.ts).
  *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
@@ -16,20 +16,17 @@ import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { isMissingTableError } from "./deviceGate.js";
 import { laadEigenCodeDiensten } from "./eigenCodeDiensten.js";
-import { heropbouwPlanning, replayTekst } from "./planningHeropbouw.js";
-import { controleerImport } from "./importControle.js";
+import { heropbouwPlanning } from "./planningHeropbouw.js";
 import { importVoorbeeld } from "./importVoorbeeld.js";
-import { invoerStatus, parseMatrixInputMetPeriode } from "./matrixPeriode.js";
-import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
+import { planningImport } from "./planningImport.js";
 import { wijzigingenSindsImport } from "./wijzigingenSindsImport.js";
 import { beschikbaarheidPerDag } from "./beschikbaarheid.js";
 import { maandbord } from "./maandbord.js";
 import { wijsDienstToeIntern } from "./dienstToewijzen.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
-import { DAG_DMJ, PERIODE_DMJ } from "./helpers.js";
-import { bouwPlanningUitMatrix, laadOpbouwBron, getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getUsersData, logActivity, replacePlanningAndMatrix, savePlanningCodesData, savePlanningData, clearPlanningData, savePlanningMatrixHistoryEntry, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, storeImportSnapshot, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
+import { DAG_DMJ } from "./helpers.js";
+import { getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getUsersData, logActivity, savePlanningCodesData, savePlanningData, clearPlanningData, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
-import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 import { planningTijdFout } from "./planningTijden.js";
 
 /** Tot wanneer de planning in het portaal loopt (ISO-dag) — zie GET /api/planning. */
@@ -209,164 +206,7 @@ export function mountPlanningRoutes(app: express.Express) {
     }
   });
 
-  app.post("/api/planning-matrix/import", authenticate, requireRole("planner", "admin"), async (req: AuthenticatedRequest, res) => {
-    try {
-      let rows, fileStartDate, fileEndDate, parserWaarschuwingen;
-      try {
-        ({ rows, fileStartDate, fileEndDate, parserWaarschuwingen } = await parseMatrixInputMetPeriode(req.body));
-      } catch (parseErr: any) {
-        return res.status(invoerStatus(parseErr)).json({ error: parseErr.message });
-      }
-      const importedDates = rows.map((row) => row.source_date).filter(Boolean);
-      const startDate = importedDates[0] || null;
-      const endDate = importedDates[importedDates.length - 1] || null;
-
-      // Bouw eerst, schrijf pas weg na strict-mode validatie. Als er onbekende
-      // codes of niet-gematchte chauffeurs zijn, weiger de import zodat de
-      // planner eerst de oorzaak kan rechtzetten.
-      const bron = await laadOpbouwBron();
-      const generatedPlanning = bouwPlanningUitMatrix({ rows, ...bron });
-      const {
-        reapplied, dienstConflicten, matrixConflicts, replayConflicts,
-        verlofConflicts, verlofBijCodediensten, gedeeldeCodediensten, ziekteDiensten,
-      } = await controleerImport(bron, rows, generatedPlanning);
-
-      if (
-        generatedPlanning.summary.unknownCodes.length > 0 ||
-        generatedPlanning.summary.unmatchedDrivers.length > 0 ||
-        verlofConflicts.length > 0 ||
-        dienstConflicten.length > 0
-      ) {
-        const delen: string[] = [];
-        if (dienstConflicten.length) {
-          const eerste = dienstConflicten[0];
-          delen.push(`${eerste.driverName} krijgt op ${DAG_DMJ(eerste.date)} ${dienstconflictTekst(eerste)}`
-            + (dienstConflicten.length > 1 ? ` en er zijn nog ${dienstConflicten.length - 1} andere gevallen` : ""));
-        }
-        if (generatedPlanning.summary.unknownCodes.length > 0 || generatedPlanning.summary.unmatchedDrivers.length > 0) {
-          delen.push("onbekende codes of niet-gematchte chauffeurs");
-        }
-        if (matrixConflicts.length > 0) delen.push(`${matrixConflicts.length} verlof-conflict(en) in de Excel`);
-        if (replayConflicts.length > 0) {
-          delen.push(
-            `${replayConflicts.length} verlof-conflict(en) die uit een doorgevoerde dienstruil komen, die staan NIET in je Excel. `
-            + "Los ze op door de betreffende ruil te annuleren of het verlof in te trekken",
-          );
-        }
-        return res.status(400).json({
-          error: `Import geblokkeerd: ${delen.join("; ")}.`,
-          unknownCodes: generatedPlanning.summary.unknownCodes,
-          unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
-          verlofConflicts,
-          dienstConflicten,
-          matrixVerlofConflicts: matrixConflicts,
-          ruilVerlofConflicts: replayConflicts,
-          verlofBijCodediensten, gedeeldeCodediensten,
-          ziekteDiensten,
-          blocked: true,
-        });
-      }
-
-      // Herstelpunt: de volledige stand van vóór deze import naar de
-      // backups-bucket. Best-effort — een falend herstelpunt mag de import
-      // niet tegenhouden, maar zonder pad verschijnt er ook geen
-      // terugzet-knop bij deze import in de historiek.
-      // De stand van vóór de import: het herstelpunt hieronder en de push-diff
-      // na het vervangen lezen allebei dezelfde lijst.
-      const planningVoor = await getPlanningData();
-      let snapshotPath: string | null = null;
-      try {
-        const matrixVoor = await getPlanningMatrixRows();
-        snapshotPath = await storeImportSnapshot({
-          createdAt: new Date().toISOString(),
-          matrixRows: matrixVoor,
-          planning: planningVoor as any[],
-        });
-      } catch (snapErr) {
-        console.error("Herstelpunt maken mislukt (import gaat door):", snapErr);
-      }
-
-      // Atomair: matrix + planning in één transactie (geen skew als één van
-      // beide zou falen). Valt server-side terug op het oude pad zolang de
-      // RPC-migratie nog niet gedraaid is.
-      await replacePlanningAndMatrix(rows, generatedPlanning.shifts);
-      const bestandsnaam = typeof req.body?.filename === "string" ? req.body.filename.trim().slice(0, 200) : "";
-      const historiekOk = await savePlanningMatrixHistoryEntry({
-        id: `${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        importedDays: rows.length,
-        detectedDrivers: rows[0] ? Object.keys(rows[0].assignments).length : 0,
-        generatedShifts: generatedPlanning.summary.generatedShifts,
-        matchedServices: generatedPlanning.summary.matchedServices,
-        skippedAbsences: generatedPlanning.summary.skippedAbsences,
-        unknownCodes: generatedPlanning.summary.unknownCodes,
-        unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
-        filename: bestandsnaam || null,
-        importedBy: req.appUser?.name ?? null,
-        periodStart: startDate,
-        periodEnd: endDate,
-        fileStart: fileStartDate,
-        fileEnd: fileEndDate,
-        snapshotPath,
-      });
-      // Historiek niet weggeschreven (bv. migratie 2026-08-20 niet gedraaid):
-      // de import zelf is geslaagd, maar er is geen terugzet-knop voor deze
-      // import. Dat hoort de planner te zien, niet alleen de Vercel-logs
-      // (controle-ronde 27-08, bevinding 25).
-      if (!historiekOk) {
-        const melding = "Herstelpunt niet vastgelegd: de import-historiek kon niet worden opgeslagen. Terugzetten via 'Zet terug' is voor deze import niet mogelijk, meld dit aan de beheerder (schema-check in Systeemstatus).";
-        parserWaarschuwingen = [...(parserWaarschuwingen ?? []), melding];
-        await logActivity(req, "planning", "Herstelpunt niet vastgelegd", melding);
-      }
-      await logActivity(
-        req,
-        "planning",
-        "Matrix import bevestigd",
-        `${rows.length} dagen verwerkt (periode ${rows.length ? PERIODE_DMJ(String(rows[0].source_date), String(rows[rows.length - 1].source_date)) : "?"} vervangen; planning daarbuiten onaangetast${fileStartDate !== startDate || fileEndDate !== endDate ? `; selectie uit bestand ${PERIODE_DMJ(fileStartDate, fileEndDate)}` : ""}), ${generatedPlanning.summary.generatedShifts} diensten opgebouwd, ${replayTekst(reapplied)}. Onbekende codes: ${summarizeTokens(generatedPlanning.summary.unknownCodes)}. Niet-gematchte chauffeurs: ${summarizeTokens(generatedPlanning.summary.unmatchedDrivers)}.`,
-      );
-
-      // Alleen chauffeurs van wie het rooster in de geïmporteerde periode
-      // écht verschilt krijgen een seintje, met de dagen erbij (09-10, keuze
-      // Jarno: "Planning bijgewerkt" naar iedereen riep vragen op). Wie in die
-      // periode nog niets had, hoort dat zijn planning klaarstaat. De tekst
-      // noemt wat er op een gewijzigde dag nu staat: de rijen die hierboven
-      // voor de periode geschreven zijn (ronde 6, punt 11).
-      const inPeriode = (planningVoor as any[]).filter((p) => startDate && endDate && String(p.date) >= startDate && String(p.date) <= endDate);
-      const oudDagen = roosterDagAfdrukken(inPeriode);
-      await verstuurRoosterPushes(gewijzigdeDagenPerChauffeur(oudDagen, roosterDagAfdrukken(generatedPlanning.shifts)), {
-        titel: "Planning bijgewerkt",
-        rijen: generatedPlanning.shifts,
-        tekst: (id, dagen, rijen) => importPushTekst({ hadDiensten: oudDagen.has(id), dagen, van: startDate, tot: endDate, rijen }),
-      });
-
-      res.json({
-        success: true,
-        importedDays: rows.length,
-        detectedDrivers: rows[0] ? Object.keys(rows[0].assignments).length : 0,
-        generatedShifts: generatedPlanning.summary.generatedShifts,
-        matchedServices: generatedPlanning.summary.matchedServices,
-        skippedAbsences: generatedPlanning.summary.skippedAbsences,
-        unknownCodes: generatedPlanning.summary.unknownCodes,
-        unmatchedDrivers: generatedPlanning.summary.unmatchedDrivers,
-        controleMelding: generatedPlanning.summary.controleMelding,
-        servicesWithoutSegments: generatedPlanning.summary.servicesWithoutSegments,
-        perDriver: generatedPlanning.summary.perDriver,
-        verlofBijCodediensten, gedeeldeCodediensten,
-        ziekteDiensten,
-        parserWaarschuwingen,
-        // Gemiste ruilen bij naam (06-11), voor de melding na het importeren;
-        // het log hierboven draagt ze al via replayTekst.
-        ruilenNietToepasbaar: reapplied.nietToepasbaar ?? [],
-        startDate,
-        endDate,
-        fileStartDate,
-        fileEndDate,
-      });
-    } catch (err: any) {
-      console.error("Planning importeren is mislukt.", err);
-      res.status(500).json({ error: "Planning importeren is mislukt." });
-    }
-  });
+  app.post("/api/planning-matrix/import", authenticate, requireRole("planner", "admin"), planningImport);
 
   // Terugzetten naar het herstelpunt van een import: de volledige stand van
   // matrix + planning van vóór díe import komt terug. Bewust admin-only en

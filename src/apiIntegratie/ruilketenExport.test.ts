@@ -326,6 +326,15 @@ describe('17C.5 · verdeling van codediensten vóór de import', () => {
     expect(mem.planningMatrix.some(r => r.source_date === morgen)).toBe(false);
   });
 
+  it('een keuze uit het bestand: een codedienst op een dag die niet gekozen is, blijft staan en geldt niet als verdwenen', async () => {
+    const xlsxBase64 = bestand([dagrij('BUR', 'vrij'), dagrij('GAR', 'vrij', 'vrij', morgen)]);
+    await verwerk('import', xlsxBase64, morgen);
+    for (const gekozen of [morgen, dag]) {
+      const { status, json } = await api('POST', '/api/planning-matrix/preview', { token, body: { xlsxBase64, periode: { van: gekozen, tot: gekozen } } });
+      expect([gekozen, status, json.codeWijzigingen]).toEqual([gekozen, 200, []]);
+    }
+  });
+
   it('de versie op de dag zelf beslist, ook bij een dienst zonder geldige tijden', async () => {
     mem.dienstregelingen = [{ id: 'v1', geldigVanaf: '2027-01-01' }, { id: 'v2', geldigVanaf: morgen }];
     mem.services.push(
