@@ -2,17 +2,14 @@ import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { BusFront, Calendar, CalendarDays, Clock, MapPin, Plane, FileText, SlidersHorizontal, Users, Wrench } from 'lucide-react';
 import { RuilIcoon } from '../components/RuilIcoon';
-import { activeDiversions, lopendeDiversions, omleidingsPeriode, omleidingsTijdshint, sorteerOmleidingen } from '../lib/diversions';
+import { activeDiversions, lopendeDiversions, sorteerOmleidingen } from '../lib/diversions';
 import { OmleidingDetail } from '../components/OmleidingDetail';
 import { isRijdend } from '../types';
 import { telDienstdagen } from '../lib/dienstTelling';
-import { komendeDagNummers, komendeDagStukken, komendeDienstDagen } from '../lib/komendeDiensten';
-import { LijnTegel } from '../components/LijnTegel';
+import { komendeDienstDagen } from '../lib/komendeDiensten';
 import { lijnLabel } from '../../shared/lijnen';
 import type { Diversion, LeaveRequest, Shift, SwapRequest, User, View } from '../types';
-import { navigeer } from '../app/router';
 import { ruilenDieOpMijWachten } from '../lib/ruilWachtOpMij';
-import { ruilWachtRegels } from '../lib/ruilWachtRegels';
 import { getDaypartGreeting } from '../lib/interactive';
 import { cn } from '../lib/ui';
 import { formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from '../lib/format';
@@ -22,19 +19,20 @@ import { warmRitbladCache } from '../lib/ritbladCache';
 import { isOnlineNu } from '../lib/useOnline';
 import { formatDuration, hasShiftEnded, isShiftActiveAt, parseHHMM, shiftWindowMinutes } from '../lib/shiftTime';
 import { verlofBalans } from '../lib/leaveBalance';
-import { SkeletonRow } from '../components/Skeleton';
 import { DashboardSkelet, KpiTegelSkelet } from '../components/ui';
 import { SlideOver } from '../components/SlideOver';
-import { OpsPanel, OpsRow, OpsStat, QuickAction } from '../components/ops';
+import { OpsStat, QuickAction } from '../components/ops';
 import { Badge } from '../components/primitives';
 import { WatIsNieuwKaart } from '../components/WatIsNieuwKaart';
-import { ServiceChip } from '../components/ServiceChip';
 import { DienstBalk } from '../components/DienstBalk';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
 import { MededelingStrook } from '../components/MededelingStrook';
 import { kleineTegelSpan, pasVoorkeurenToe, tegelsVoorRol, useDashboardVoorkeuren } from '../lib/dashboardVoorkeuren';
 import { markeerBeeld } from '../lib/startMeting';
+import { KomendeDienstenPaneel } from '../components/dashboard/KomendeDienstenPaneel';
+import { OmleidingenPaneel } from '../components/dashboard/OmleidingenPaneel';
+import { RuilWachtPaneel } from '../components/dashboard/RuilWachtPaneel';
 
 // Techniek (13-09): de defectmelding en de gele-boek-tegel laden pas bij
 // gebruik, zodat de chauffeurschunk niets van de techniekmodule draagt.
@@ -321,93 +319,22 @@ export function DashboardView({ notes = [],
   const alleenPaneel = panelenZichtbaar.length === 1;
   const PANEEL: Record<string, ReactNode> = {
     'komende-diensten': (
-      <OpsPanel
+      <KomendeDienstenPaneel
         className={alleenPaneel ? 'lg:col-span-3' : 'lg:col-span-2'}
-        icon={<Calendar size={16} />}
-        title="Komende diensten"
         aside={thisMonthShiftCount > 0 ? `${thisMonthShiftCount} deze maand` : undefined}
-        onSeeAll={onNavigate ? () => onNavigate('rooster') : undefined}
-        seeAllLabel="Mijn rooster"
-      >
-        {komendeDagen.length === 0 ? (
-          /* Neutrale lege staat: geen groen vlak voor een rusttoestand. */
-          <div className="flex items-center gap-3 rounded-xl bg-surface-row px-4 py-3.5 ring-1 ring-hairline">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-500/12 text-slate-500">
-              <Clock size={16} />
-            </span>
-            <div>
-              <p className="text-md font-semibold text-slate-800">Geen komende diensten</p>
-              <p className="text-xs font-normal text-slate-600">Er staat op dit moment niets ingepland.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {/* Alleen de eerstvolgende dienst krijgt goud; de rest blijft
-                neutraal — hooguit twee gouden accenten per scherm (naam in de
-                groet + Vandaag-tegel), controle 05-09 nr. 20. */}
-            {/* Eén rij per dag: de uren van alle delen op de tweede regel. Past
-                die niet (twee tijdvakken zijn breder dan de rij op een telefoon
-                van 375 of 360 px), dan loopt ze om tussen de stukken in plaats
-                van de eindtijd af te kappen; een tijdvak zelf breekt nooit. */}
-            {komendeDagen.map((dag, i) => (
-              <Fragment key={dag.datum}>
-                <OpsRow
-                  tone={i === 0 ? 'oker' : 'slate'}
-                  icon={<Calendar size={16} />}
-                  primary={formatShortDay(dag.datum)}
-                  secondary={(
-                    <span className="block whitespace-normal">
-                      {komendeDagStukken(dag).map((stuk, j) => (
-                        <Fragment key={j}>{j > 0 && ' · '}<span className="whitespace-nowrap">{stuk}</span></Fragment>
-                      ))}
-                    </span>
-                  )}
-                  trailing={<ServiceChip serviceNumber={komendeDagNummers(dag)} tone={i === 0 ? 'oker' : 'slate'} />}
-                  onClick={() => onNavigate?.('rooster')}
-                />
-              </Fragment>
-            ))}
-          </div>
-        )}
-      </OpsPanel>
+        komendeDagen={komendeDagen}
+        onNavigate={onNavigate}
+      />
     ),
     'omleidingen-paneel': (
-      <OpsPanel
+      <OmleidingenPaneel
         className={alleenPaneel ? 'lg:col-span-3' : undefined}
-        icon={<MapPin size={16} />}
-        title="Omleidingen"
         aside={lopend.length > 0 ? `${lopend.length} actief` : undefined}
-        onSeeAll={onNavigate ? () => onNavigate('omleidingen') : undefined}
-      >
-        {!diversionsGeladen ? (
-          <SkeletonRow />
-        ) : newestDiversions.length === 0 ? (
-          <div className="flex items-center gap-3 rounded-xl bg-surface-row px-4 py-3.5 ring-1 ring-hairline">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-500/12 text-slate-500">
-              <MapPin size={16} />
-            </span>
-
-            <div>
-              <p className="text-md font-semibold text-slate-800">Vrije baan</p>
-              <p className="text-xs font-normal text-slate-500">Geen omleidingen op het netwerk.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {newestDiversions.map((div) => (
-              <Fragment key={div.id}>
-                <OpsRow
-                  tone="amber"
-                  badges={<LijnTegel line={div.line} size="sm" layout="rij" />}
-                  primary={[div.location, div.title].filter(Boolean).join(' · ')}
-                  secondary={[omleidingsPeriode(div), omleidingsTijdshint(div)].filter(Boolean).join(' · ')}
-                  onClick={() => setOpenDiversion(div)}
-                />
-              </Fragment>
-            ))}
-          </div>
-        )}
-      </OpsPanel>
+        newestDiversions={newestDiversions}
+        diversionsGeladen={diversionsGeladen}
+        onNavigate={onNavigate}
+        setOpenDiversion={setOpenDiversion}
+      />
     ),
   };
 
@@ -484,31 +411,7 @@ export function DashboardView({ notes = [],
           (/dienstruil/<id>), waar de knoppen staan; hier wordt niets
           geschreven, zoals op Vandaag. */}
       {wachtOpMij.length > 0 && (
-        <OpsPanel
-          icon={<RuilIcoon />}
-          title="Wacht op jouw antwoord"
-          aside={`${wachtOpMij.length} ${wachtOpMij.length === 1 ? 'ruil' : 'ruilen'}`}
-          onSeeAll={() => navigeer('ruil-verzoeken')}
-          seeAllLabel="Dienstruil"
-        >
-          <div className="space-y-1.5" data-testid="ruil-wacht-op-mij">
-            {wachtOpMij.map((item) => {
-              const regels = ruilWachtRegels(item, users);
-              return (
-                <Fragment key={item.ruil.id}>
-                  <OpsRow
-                    tone={item.soort === 'antwoord' ? 'amber' : 'slate'}
-                    icon={<RuilIcoon overname={item.ruil.swapType === 'overname'} />}
-                    primary={regels.primary}
-                    secondary={regels.secondary}
-                    trailing={item.ruil.shiftLine ? <ServiceChip serviceNumber={item.ruil.shiftLine} /> : undefined}
-                    onClick={() => navigeer('ruil-verzoeken', { params: [item.ruil.id] })}
-                  />
-                </Fragment>
-              );
-            })}
-          </div>
-        </OpsPanel>
+        <RuilWachtPaneel wachtOpMij={wachtOpMij} users={users} />
       )}
 
       {/* === Status-strip ===
