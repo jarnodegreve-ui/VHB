@@ -187,6 +187,17 @@ describe('Gebruikersbeheer · tellers boven de lijst', () => {
     expect(screen.queryByText(/niet in de planning$/)).toBeNull();
   });
 
+  it('houdt de groene stip voor alle ingelogde chauffeurs als er één ontbreekt in de planning', async () => {
+    const zonderPlanning = persoon('z', 'Zulu Proefrit', 'chauffeur', { lastLogin: login });
+    await toon({ users: [admin, einde, zonderPlanning] });
+
+    const ingelogd = screen.getByText('2 van 2 chauffeurs ooit ingelogd');
+    stip(ingelogd, 'bg-emerald-500', 'kaart');
+    const ontbrekend = screen.getByText('1 niet in de planning');
+    expect(ingelogd.nextElementSibling).toBe(ontbrekend);
+    klassen(ontbrekend, 'bg-amber-50', 'text-amber-700');
+  });
+
   it('toont tijdens het laden een plaatshouder voor meldingen en nog geen planningteller', async () => {
     await toon({ laden: true });
     const kop = screen.getByText('2 van 3 chauffeurs ooit ingelogd').parentElement!;
