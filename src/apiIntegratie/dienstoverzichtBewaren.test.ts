@@ -197,6 +197,8 @@ describe('dienstoverzicht bewaren: elke weigering', () => {
     ['een beheerder met een oud versienummer', { token: 'tok-admin', nummer: 'van-daarnet' }, 409, OUD_NUMMER],
     ['een planner die één dienst weglaat', { lijst: zonder(ANDERS, 'd-17') }, 403, GEEN_WIS],
     ['een planner die een dienst een ander id geeft', { lijst: metTijden(ANDERS, 'd-17', { id: 'd-99' }) }, 403, GEEN_WIS],
+    ['een planner die een dienst weglaat uit een andere dienstregeling', { zoek: '?versie=dr-jul', lijst: [J12] }, 403, GEEN_WIS],
+    ['een planner met het teken van een import voor een andere dienstregeling', { zoek: '?versie=dr-jul', lijst: STRAKS, teken: '1' }, 403, GEEN_IMPORT],
     ['een beheerder die meer dan de helft weglaat', { token: 'tok-admin', lijst: [D12, D14] }, 409, REM(4, 6)],
     ['een beheerder die alles weglaat', { token: 'tok-admin', lijst: [] }, 409, REM(6, 6)],
     ['een beheerder die elke dienst een ander id geeft', { token: 'tok-admin', lijst: NU.map((d) => ({ ...d, id: `x-${d.id}` })) }, 409, REM(6, 6)],
@@ -261,6 +263,17 @@ describe('dienstoverzicht bewaren: het teken van een volledige import', () => {
     expect(vanVersie('dr-sep')).toEqual([]);
   });
 
+  it('in een andere dienstregeling vervangt een beheerder die en alleen die, ook zonder rem, en de planning volgt', async () => {
+    mem.services = [...mem.services, ...['41', '42', '43', '44'].map((n) => dienst(`j-${n}`, n, {}, 'dr-jul'))]; // Met zes diensten zou een gewone bewaring op de rem botsen.
+    const lijst = [{ ...J12, id: 'e-12', startTime: '08:30' }, dienst('e-30', '30', {}, 'dr-jul')];
+    const { json } = await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', nummer: null, lijst });
+    expect([vanVersie('dr-jul'), vanVersie('dr-sep')]).toEqual([lijst, NU]);
+    expect(regels().slice(0, 9).map(([wat, , id]: any) => [wat, id])).toEqual([
+      ['Diensten opgeslagen', undefined], ...['e-12', 'e-30'].map((id) => ['Dienst toegevoegd', id]), ...['j-12', 'j-14', 'j-41', 'j-42', 'j-43', 'j-44'].map((id) => ['Dienst verwijderd', id]),
+    ]);
+    expect([json.planning.status, mem.planning]).toEqual(['bijgewerkt', [...PLANNING.slice(0, -1), { ...PLANNING.at(-1), startTime: '08:30' }]]);
+  });
+
   it.each(['0', 'true', 'ja', '11', '01', '1, 1', ''])('alleen de waarde 1 telt: met "%s" is het een gewone bewaring', async (teken) => {
     const voor = stand();
     for (const [verzoek, status, antwoord] of [[{ nummer: null }, 428, ZONDER_NUMMER], [{ lijst: EXCEL }, 409, REM(6, 6)]] as const) {
@@ -289,8 +302,9 @@ describe('dienstoverzicht bewaren: wat er bewaard wordt', () => {
     const N19 = dienst('n-19', '19', { startTime: '06:15', endTime: '14:15' });
     await gelukt({ lijst: [...ANDERS, N19] });
     expect(vanVersie('dr-sep')).toEqual([...ANDERS, N19]);
-    await gelukt({ token: 'tok-admin', lijst: zonder([...NU, N19], 'd-17') });
-    expect(vanVersie('dr-sep')).toEqual(zonder([...NU, N19], 'd-17'));
+    const drie = [...zonder([...NU, N19], 'd-17'), dienst('n-20', '20', {})]; // 12 weer gewijzigd, 17 weg en 20 erbij.
+    await gelukt({ token: 'tok-admin', lijst: drie });
+    expect(vanVersie('dr-sep')).toEqual(drie);
   });
 });
 
@@ -394,17 +408,38 @@ describe('dienstoverzicht bewaren: het logboek', () => {
     expect(regels()[1]).toEqual(['Dienst toegevoegd', `Dienst 19 ${tekst}`, 'n-19']);
   });
 
-  it('elk veld dat wijzigt geeft één regel, en wijzigt er niets, dan blijft het bij de algemene regel', async () => {
-    const velden = { serviceNumber: '12 bis', startTime: '07:59', endTime: '15:59', startTime2: '17:00', endTime2: '18:00', startTime3: '19:00', endTime3: '20:00', loopnr: '1', loopnr2: '2', loopnr3: '3', varianten: [{ dagtypes: ['21'], startTime: '08:00', endTime: '09:00' }] };
-    for (const [veld, waarde] of Object.entries(velden)) {
-      mem.activity = [];
-      mem.services = structuredClone([...NU, ...STRAKS]);
-      await gelukt({ lijst: metTijden(NU, 'd-12', { [veld]: waarde }) });
-      expect(regels().filter(([wat]: any) => /^Dienst /.test(wat)).map(([wat, , id]: any) => [wat, id]), veld).toEqual([['Dienst gewijzigd', 'd-12']]);
-    }
-    mem.services = structuredClone([...NU, ...STRAKS]);
+  const VELDEN = { serviceNumber: '12 bis', startTime: '07:59', endTime: '15:59', startTime2: '17:00', endTime2: '18:00', startTime3: '19:00', endTime3: '20:00', loopnr: '1', loopnr2: '2', loopnr3: '3', varianten: [{ dagtypes: ['21'], startTime: '08:00', endTime: '09:00' }] };
+  it.each(Object.entries(VELDEN))('wijzigt alleen %s, dan krijgt die dienst één regel', async (veld, waarde) => {
+    await gelukt({ lijst: metTijden(NU, 'd-12', { [veld]: waarde }) });
+    expect(regels().filter(([wat]: any) => /^Dienst /.test(wat)).map(([wat, , id]: any) => [wat, id])).toEqual([['Dienst gewijzigd', 'd-12']]);
+  });
+
+  it('wijzigt er niets, dan blijft het bij de algemene regel', async () => {
     expect(await algemeen({ lijst: [...NU].reverse() })).toBe('6 diensten opgeslagen. toegevoegd: geen details · verwijderd: geen details · gewijzigd: geen details.');
     expect(mem.activity).toHaveLength(1);
+  });
+
+  it.each([['een gewone bewaring', {}], ['een volledige import', { teken: '1' }]])('hoeveel diensten er ook wijzigen, elk krijgt een regel: %s', async (_wat, verzoek) => {
+    const twaalf = (van: number, velden = {}) => Array.from({ length: 12 }, (_, i) => dienst(`o-${van + i}`, String(van + i), velden, 'dr-okt'));
+    mem.services = [...mem.services, ...twaalf(100), ...twaalf(200)];
+    await gelukt({ zoek: '?versie=dr-okt', token: 'tok-admin', lijst: [...twaalf(300), ...twaalf(100, { endTime: '16:30' })], ...verzoek });
+    expect(regels().slice(0, 37).map(([wat, , id]: any) => [wat, id])).toEqual([
+      ['Diensten opgeslagen', undefined], ...twaalf(300).map((d) => ['Dienst toegevoegd', d.id]), ...twaalf(100).map((d) => ['Dienst gewijzigd', d.id]), ...twaalf(200).map((d) => ['Dienst verwijderd', d.id]),
+    ]);
+  });
+
+  it('de regels vertrekken een voor een: een volgende pas als de vorige er staat', async () => {
+    let [bezig, meest] = [0, 0];
+    const traag = (gewoon: any) => async (...args: any[]) => {
+      meest = Math.max(meest, ++bezig);
+      await new Promise((klaar) => { setTimeout(klaar, 2); });
+      await gewoon(...args);
+      bezig -= 1;
+    };
+    await volgOpslag({ bij: LOG, rond: traag });
+    await gelukt({ token: 'tok-admin', lijst: [dienst('n-19', '19', {}), dienst('n-20', '20', {}), ...zonder(NU, 'd-15', 'd-17').map((d) => ({ ...d, loopnr: '7' }))] });
+    expect(regels().slice(0, 9).map(([wat]: any) => wat)).toEqual(['Diensten opgeslagen', ...Array(2).fill('Dienst toegevoegd'), ...Array(4).fill('Dienst gewijzigd'), ...Array(2).fill('Dienst verwijderd')]);
+    expect([meest, bezig]).toEqual([1, 0]);
   });
 
   it('noemt de dienstregeling als er een gevraagd is, met haar naam of haar eerste dag, en zonder vraag niet', async () => {
@@ -443,6 +478,7 @@ describe('dienstoverzicht bewaren: de planning', () => {
   const planningMet12 = (velden: Record<string, unknown>) => ['2026-06-16-3-12-1', '2026-06-19-4-12-1'].reduce((planning, id) => vervang(planning, id, velden), PLANNING);
   const GEVALLEN: Array<[string, any[], string, any[], Verzoek?]> = [
     ['een gewone dag', metTijden(NU, 'd-12', { startTime: '08:30', loopnr: '4700' }), '', planningMet12({ startTime: '08:30', loopnr: '4700' })],
+    ['alleen een ander loopnummer', metTijden(NU, 'd-12', { loopnr: '4700' }), '', planningMet12({ loopnr: '4700' })],
     ['een dagtype met andere uren', metTijden(NU, 'd-16', { varianten: [{ dagtypes: ['23'], startTime: '09:10', endTime: '12:40', loopnr: '9' }] }), '', vervang(PLANNING, '2026-06-17-3-16-1', { startTime: '09:10', endTime: '12:40', loopnr: '9' })],
     ['een doorgevoerde ruil: de dienst blijft bij de collega', metTijden(NU, 'd-16', { endTime: '17:30' }), '', vervang(PLANNING, '2026-06-18-3-16-1', { endTime: '17:30' })],
     ['een gesplitste dienst', metTijden(NU, 'd-14', { endTime2: '18:45' }), '', vervang(PLANNING, '2026-06-16-4-14-2', { endTime: '18:45' })],
@@ -454,12 +490,12 @@ describe('dienstoverzicht bewaren: de planning', () => {
     const begin = structuredClone({ services: mem.services, planning: mem.planning, swaps: mem.swaps, leave: mem.leave });
     const { json } = await gelukt({ zoek, lijst, ...wie });
     expect(json.planning.status).toBe('bijgewerkt');
+    expect([mem.swaps, mem.leave, mem.pushesSent, mem.emailsSent]).toEqual([begin.swaps, begin.leave, [], []]);
     const [bewaard, langsHetOverzicht] = [mem.services, mem.planning];
     Object.assign(mem, structuredClone(begin), { services: bewaard });
     expect((await api('POST', '/api/planning/sync-from-matrix', { token: 'tok-admin' })).status).toBe(200);
     expect(langsHetOverzicht).toEqual(mem.planning);
     expect(langsHetOverzicht).toEqual(verwacht);
-    expect([mem.swaps, mem.leave]).toEqual([begin.swaps, begin.leave]);
   });
 
   const OPBOUW = ['getPlanningVersion', 'buildPlanningFromMatrix', 'getPlanningData', 'replacePlanningData'];
