@@ -241,6 +241,10 @@ describe('wat er aan een toestel wijzigt, geldt bij het eerstvolgende verzoek', 
     const s = await opslag();
     const lees = s.getDevice;
     vi.spyOn(s, 'getDevice').mockImplementation(async (...wie: unknown[]) => { const rij = await lees(...wie); return rij && { ...rij }; });
+    // Bij de eerste aanmelding koppelt de server het account, en dan vergeet hij
+    // alles wat hij onthield. Dat gebeurt hier vooraf voor de twee, anders
+    // verbergt het een vergeten opfrisbeurt.
+    for (const [token, device] of [['tok-admin', 'dev-admin'], ['tok-a', 'dev-ok']]) expect((await api('GET', '/api/me/toestellen', { token, device })).status).toBe(200);
   });
 
   it.each([
