@@ -7,6 +7,7 @@ const excel = async (pad: string) => {
     headers: { Authorization: 'Bearer tok-admin', 'X-Device-Token': 'dev-ok' },
   });
   expect(res.status).toBe(200);
+  expect(res.headers.get('content-disposition')).toContain('filename="vhb-laadplein-historiek-2026-06-15.xlsx"');
   const xlsx = await import('xlsx');
   const boek = xlsx.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' });
   return (naam: string) => xlsx.utils.sheet_to_json<any[]>(boek.Sheets[naam], { header: 1, raw: true });
