@@ -255,16 +255,16 @@ describe('wat geweigerd wordt, met de letterlijke tekst', () => {
 
   it('een dienst die op die dag niet in het dienstoverzicht staat, met het nummer zoals het gevraagd werd', async () => {
     // Dienst 55 bestaat alleen in de vorige dienstregeling, EEK6 alleen als planningscode.
-    for (const nummer of ['55', '999', 'eek6', 'l 14']) await geweigerd({ serviceNumber: ` ${nummer} ` }, 400, `Dienst ${nummer} staat niet in het dienstoverzicht.`);
+    for (const nummer of ['55', '999', 'eek6', 'l 14', 'L-14 B']) await geweigerd({ serviceNumber: ` ${nummer} ` }, 400, `Dienst ${nummer} staat niet in het dienstoverzicht.`);
   });
 
   it('een dienst zonder uren, met het nummer uit het dienstoverzicht', async () => {
     await geweigerd({ serviceNumber: 'zonder uren' }, 400, 'Dienst Zonder-uren heeft geen tijdsblokken in het dienstoverzicht, vul die eerst aan.');
   });
 
-  it('een dienst die intussen ingevuld is, met de naam van wie ze rijdt', async () => {
+  it('een dienst die intussen ingevuld is, met het nummer uit het dienstoverzicht en de naam van wie ze rijdt', async () => {
     mem.planning.push({ id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' });
-    await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
+    await geweigerd({ serviceNumber: 'l.14b' }, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
     mem.users = mem.users.filter((u) => u.id !== CAS);
     await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
   });
