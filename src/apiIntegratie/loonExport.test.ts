@@ -130,6 +130,7 @@ describe('Van de dagadministratie naar de loonexport', () => {
 
   it.each([
     ['gewoon', 9, 0, 0, 0.00625, 40945],
+    ['gewoon negatief', -9, 0, 0, -0.00625, 40946],
     ['nacht', 0, 27, 0, 0.01875, 40945],
     ['extra', 0, 0, 54, 0.0375, 40945],
     ['samen', 9, 27, 54, 0.0625, 40945],
