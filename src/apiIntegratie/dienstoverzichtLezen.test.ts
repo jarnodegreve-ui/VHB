@@ -82,7 +82,7 @@ beforeEach(() => {
   mem.devices.push({ userId: '5', deviceToken: 'dev-ok', name: 'Windows-pc · browser', status: 'approved', createdAt: '', lastSeenAt: '', approvedAt: '', approvedBy: 'auto' });
   invalidateUsersCache();
   mem.dienstregelingen = [...mem.dienstregelingen, { id: 'dr-jul', naam: 'Zomer', geldigVanaf: '2026-07-05', opmerking: null, createdAt: '2026-06-01T00:00:00Z', createdBy: null }];
-  mem.services = [VOLUIT, LATER, KORT, TWEE_DELEN];
+  mem.services = structuredClone([VOLUIT, LATER, KORT, TWEE_DELEN]); // Een kopie: past de server een dienst zelf aan, dan schuift de verwachting niet mee.
 });
 afterEach(() => { for (const terug of herstel) terug(); herstel = []; });
 
@@ -124,6 +124,12 @@ describe('dienstoverzicht lezen: de lijst', () => {
     expect((await lees()).tekst).toBe(JSON.stringify(mem.services));
   });
 
+  it('laat ook een tweede dienst met hetzelfde nummer staan, en een dienst zonder uren', async () => {
+    const lijst = [KORT, { ...KORT, id: 'n-11', startTime: '05:00' }, { ...KORT, id: 'n-12', serviceNumber: '4102', startTime: '', endTime: '' }];
+    mem.services = structuredClone(lijst);
+    expect((await lees()).tekst).toBe(JSON.stringify(lijst));
+  });
+
   it('is er geen enkele dienst, dan is het een lege lijst, met een versienummer', async () => {
     mem.services = [];
     const res = await lees();
@@ -136,7 +142,7 @@ describe('dienstoverzicht lezen: welke versie', () => {
     expect((await lees(zoek)).tekst).toBe(JSON.stringify(NU));
   });
 
-  it.each(['?versie=dr-jul', '?versie=%20dr-jul%20%20'])('met "%s" is het de lijst van die versie, ook al gaat ze nog in', async (zoek) => {
+  it.each(['?versie=dr-jul', '?versie=%20dr-jul%20%20', '?versie[]=dr-jul'])('met "%s" is het de lijst van die versie, ook al gaat ze nog in', async (zoek) => {
     expect((await lees(zoek)).tekst).toBe(JSON.stringify([LATER]));
   });
 
@@ -146,7 +152,7 @@ describe('dienstoverzicht lezen: welke versie', () => {
     expect((await lees('?versie=dr-sep')).tekst).toBe(JSON.stringify(NU));
   });
 
-  it.each(['?versie=bestaat-niet', '?versie=DR-SEP', '?versie=dr-%20sep', '?versie=dr-sep&versie=dr-jul'])('met "%s": een 404 met een eigen zin, zonder versienummer en zonder regel in het logboek', async (zoek) => {
+  it.each(['?versie=bestaat-niet', '?versie=DR-SEP', '?versie=dr-%20sep', '?versie=dr-sep&versie=dr-jul', '?versie[a]=dr-jul'])('met "%s": een 404 met een eigen zin, zonder versienummer en zonder regel in het logboek', async (zoek) => {
     const logboek = volgLogboek();
     const res = await ruw(zoek);
     expect([res.status, res.tekst]).toEqual([404, ONBEKEND]);
@@ -188,6 +194,26 @@ describe('dienstoverzicht lezen: het versienummer in de kop', () => {
   });
 });
 
+// Het bewaren haalt de versie op dezelfde manier uit het adres als het lezen.
+describe('dienstoverzicht bewaren: welke versie', () => {
+  it.each(['?versie=bestaat-niet', '?versie=dr-sep&versie=dr-jul'])('met "%s": dezelfde 404, en er wordt niets bewaard', async (zoek) => {
+    const { kop } = await lees();
+    const voor = JSON.stringify(mem.services);
+    const res = await bewaar(zoek, kop[REVISIE], [{ ...VOLUIT, startTime: '04:00' }, KORT, TWEE_DELEN]);
+    expect([res.status, res.tekst]).toEqual([404, ONBEKEND]);
+    expect(JSON.stringify(mem.services)).toBe(voor);
+  });
+
+  it('een dienst zonder eigen versie, zoals uit een Excel, komt in de gevraagde versie, en de lijst van vandaag blijft staan', async () => {
+    const { kop } = await lees('?versie=dr-jul');
+    const { dienstregelingId: _weg, ...zonder } = LATER;
+    const res = await bewaar('?versie=dr-jul', kop[REVISIE], [{ ...zonder, startTime: '04:00' }]);
+    expect(res.status, res.tekst).toBe(200);
+    expect(JSON.parse((await lees('?versie=dr-jul')).tekst)).toEqual([{ ...LATER, startTime: '04:00' }]);
+    expect((await lees()).tekst).toBe(JSON.stringify(NU));
+  });
+});
+
 describe('dienstoverzicht lezen: het antwoord', () => {
   it('heeft dezelfde kopregels als de omleidingen ernaast, en de browser mag het niet bewaren', async () => {
     const res = await lees();
@@ -215,6 +241,7 @@ describe('dienstoverzicht lezen: als het lezen mislukt', () => {
     ['een gewone fout', new Error('geheime oorzaak')],
     ['een fout van de database', { code: '57014', message: 'geheime oorzaak' }],
     ['een tabel die niet bestaat', { code: 'PGRST205', message: 'geheime oorzaak' }],
+    ['een fout zonder inhoud', null],
   ])('%s: een 500 met een gewone zin, en de oorzaak staat alleen in het logboek van de server', async (_wat, met) => {
     const logboek = volgLogboek();
     const verloop = await volgOpslag({ met });
