@@ -9,9 +9,10 @@
  * eerste ruil. Een ruil die er al is, wordt hier niet opnieuw nagekeken. Dit
  * leest alleen.
  *
- * Wat alleen voor een chauffeur geldt, staat in het adres, net als de vorm van
- * de velden en de status waarmee een nieuwe ruil begint. Een beslissing over
- * een ruil die er al is, volgt eigen regels (ruilBeslissing.ts en het adres).
+ * Wat alleen voor een chauffeur geldt, staat in ruilBewaarChauffeur.ts, de
+ * status waarmee een nieuwe ruil begint in ruilBewaarRegels.ts, en de vorm van de
+ * velden in het adres. Een beslissing over een ruil die er al is, volgt eigen
+ * regels (ruilBeslissing.ts en het adres).
  */
 import { laadBordVast } from "./codeDienst.js";
 import { dubbeleInplanningen, laadDagStanden } from "./dubbeleInplanning.js";
@@ -79,7 +80,7 @@ export const ruilAanvraagFout = async (
   // collega die dag géén dienst rijdt én in de planning op vrij/bv/tk/ta
   // staat. Rol-onafhankelijk: een dienst doorschuiven naar iemand die rijdt
   // (of ziek is) is voor elke rol onzin, niet enkel voor een chauffeur.
-  // Het type zelf is immutable (zie de accepteer-tak in ruilRoutes.ts), dus deze
+  // Het type zelf is immutable (zie de accepteer-tak in ruilBewaarChauffeur.ts), dus deze
   // check hoeft alleen op nieuwe records.
   {
     const newTakeovers = recordsToWrite.filter(
