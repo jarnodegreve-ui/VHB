@@ -1,7 +1,8 @@
 /**
  * Wat er vertrekt nadat POST /api/swaps een lijst dienstruilen bewaarde: de
- * regel in het logboek, de melding en de mail. Het adres staat in ruilRoutes.ts
- * en roept dit aan als de ruil zelf al geschreven is.
+ * regel in het logboek, de melding en de mail. Dit loopt pas als de ruil zelf
+ * al geschreven is: bij een nieuwe status vanuit ruilBewaarWissels.ts, bij een
+ * verwijdering of een nieuwe aanvraag vanuit het adres (ruilRoutes.ts).
  *
  * Een beslissing over één ruil (ruilBeslissing.ts) heeft haar eigen berichten.
  * Ze lijken erop en zijn bewust niet samengelegd: daar beschrijft de tekst de

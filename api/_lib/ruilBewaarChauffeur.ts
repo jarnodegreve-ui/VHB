@@ -1,10 +1,11 @@
 /**
- * Wat een chauffeur (of technieker) in zijn lijst dienstruilen mag wijzigen:
- * een eigen open aanvraag intrekken, een nieuwe indienen, en antwoorden op een
+ * Wat een chauffeur (of technieker) in de lijst dienstruilen mag wijzigen: een
+ * eigen open aanvraag intrekken, een nieuwe indienen, en antwoorden op een
  * vraag van een collega. Het adres, POST /api/swaps, staat in ruilRoutes.ts.
  *
- * Alleen wat hier in `writes` komt, wordt verder nagekeken en bewaard. Al de
- * rest van de lijst is een kopie van wat de server al had. Dit leest alleen.
+ * Alleen wat hier in `writes` komt, wordt bewaard. Al de rest van de lijst is
+ * een kopie van wat de server al had: alleen de eerste twee regels over de
+ * status (ruilBewaarRegels.ts) kijken daar nog naar. Dit leest alleen.
  */
 import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 import { magRuilOvergang } from "../../shared/ruilOvergangen.js";
@@ -16,8 +17,9 @@ import { getShiftById, getShiftsOnDate, getUsersData } from "./storage.js";
 import type { SwapRecord } from "./types.js";
 
 /** Wat er geschreven en ingetrokken wordt, of waarom iets niet mag.
- *  `vensterById` zijn de eigen ruilen die de chauffeur te zien kreeg,
- *  `previousById` alle ruilen zoals ze vóór dit verzoek waren. */
+ *  `vensterById` zijn alle ruilen in het venster, ook die van anderen: de
+ *  chauffeur kreeg daarvan alleen de eigen ruilen te zien. `previousById` zijn
+ *  alle ruilen zoals ze vóór dit verzoek waren. */
 export const chauffeurWijzigingen = async ({ selfId, newData, newById, previousById, vensterById, looptAlEenVerzoek }: {
   selfId: string;
   newData: any[];

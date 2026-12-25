@@ -41,9 +41,10 @@ export const ruilStatusFout = ({ req, newData, previousById }: {
   // (01-10, tweede lezing). De app maakt via deze route alleen aanvragen
   // aan; een wissel door de planning zelf loopt via /api/admin/shift-swap.
   // Het id van een NIEUW record heeft voor elke rol dezelfde vaste vorm
-  // (04-12; voor wie geen staf is keek het adres dat al eerder na): zonder id werd
-  // het "undefined", en een id met een komma of aanhalingsteken breekt
-  // later een filter op id. Een bestaand record houdt het id dat het heeft.
+  // (04-12; voor wie geen staf is keek ruilBewaarChauffeur.ts dat al eerder
+  // na): zonder id werd het "undefined", en een id met een komma of
+  // aanhalingsteken breekt later een filter op id. Een bestaand record houdt
+  // het id dat het heeft.
   for (const next of newData) {
     if (previousById.has(String(next.id))) continue;
     if (next.status !== "pending") {

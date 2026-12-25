@@ -10,7 +10,7 @@
  * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
  * volgorde dat gaat. Deze stappen staan apart:
  *  - ruilLopend.ts: loopt er voor een dienst al een verzoek;
- *  - ruilBewaarChauffeur.ts: wat een chauffeur in zijn lijst mag wijzigen;
+ *  - ruilBewaarChauffeur.ts: wat een chauffeur in de lijst mag wijzigen;
  *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
  *  - ruilBewaarGoedkeuren.ts: kan een goedkeuring nog;
  *  - ruilBewaarRecords.ts: het record zoals het opgeslagen wordt;
@@ -52,10 +52,11 @@ import { ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 
 /** Elk veld van een ruil in de lijst-save: vorm altijd, lengte voor wat nieuw
  *  is of wijzigt. De reden heeft verderop haar eigen grens en melding
- *  (MAX_REDEN, in ruilBewaarRecords.ts). De onderste zes zet of leest de server zelf en staan er alleen
- *  voor de vorm: zo krijgt elk veld van het record dezelfde toets, ook wat
- *  geen invoer is. `verloop` en `rust` horen er nooit bij: die leidt de server
- *  af en ze komen als lijst en object met de echo terug. */
+ *  (MAX_REDEN, in ruilBewaarRecords.ts). De onderste zes zet of leest de
+ *  server zelf en staan er alleen voor de vorm: zo krijgt elk veld van het
+ *  record dezelfde toets, ook wat geen invoer is. `verloop` en `rust` horen er
+ *  nooit bij: die leidt de server af en ze komen als lijst en object met de
+ *  echo terug. */
 const RUIL_VELD_GRENZEN: VeldGrenzen = {
   id: 64,
   shiftId: 200,

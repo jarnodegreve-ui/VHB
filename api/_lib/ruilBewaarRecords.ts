@@ -1,8 +1,9 @@
 /**
  * De records van een lijst dienstruilen zoals ze opgeslagen worden (POST
  * /api/swaps, het adres staat in ruilRoutes.ts). Wat de client stuurt is een
- * voorstel: het type, de dag en het nummer van de dienst, de momenten en, zodra
- * de collega instemde, de voorwaarden komen van de server.
+ * voorstel: de dag en het nummer van de dienst en de momenten komen van de
+ * server. Bij een ruil die er al is, geldt dat ook voor het type en, zodra ze
+ * niet meer openstaat, voor de voorwaarden.
  *
  * Dit leest alleen de aangeboden dienst van een nieuwe ruil, en schrijft niets.
  */
@@ -86,7 +87,7 @@ export const ruilRecordsVoorOpslag = async ({ recordsToWrite, previousById }: {
           // handmatige admin-wissel de attributie ("Handmatige wissel door
           // …") — herschrijfbaar laten zou een planner de zichtbare
           // uitvoerder laten wegpoetsen. Het chauffeur-pad bevroor deze
-          // velden al (immutable-lijst in de accepteer-tak).
+          // velden al (immutable-lijst in ruilBewaarChauffeur.ts).
           reason: prev.reason,
           createdAt: prev.createdAt,
         }

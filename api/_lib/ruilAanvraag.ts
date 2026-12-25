@@ -147,8 +147,8 @@ export const ruilAanvraagFout = async (
     const nieuweRuilen = recordsToWrite.filter((n: any) => !previousById.has(String(n.id)));
     for (const next of nieuweRuilen) {
       // Een ontbrekende dienst of collega: bij een overname hierboven al
-      // geweigerd, bij een chauffeur in het adres. Bij een ruil van staf kan
-      // het voorkomen: wat ontbreekt, wordt dan niet nagekeken.
+      // geweigerd, bij een chauffeur in ruilBewaarChauffeur.ts. Bij een ruil
+      // van staf kan het voorkomen: wat ontbreekt, wordt dan niet nagekeken.
       const offeredShift = await getShiftById(String(next.shiftId ?? ""));
       const fout = await ruilAfwezigheidsFout({ ...next, shiftDate: offeredShift?.date });
       if (fout) return { status: 409, error: fout };
