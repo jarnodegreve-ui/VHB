@@ -93,3 +93,24 @@ describe('GET /api/ocpi/verbruik, de laadpunten en de totalen', () => {
     expect(melding).toHaveBeenCalledWith('[ocpi] verbruik per laadpunt mislukt:', 'geheim: reden van de database');
   });
 });
+
+it('geeft vanuit het periodeoverzicht de gekozen dag en het juiste laadpunt door aan de sessielijst', async () => {
+  mem.loonRijen.ocpi_connectors = [];
+  mem.loonRijen.ocpi_sessions = [
+    beurt('CS-1', 18, { id: 'vorige', start_date_time: '2026-06-09T21:59:00+00:00' }),
+    beurt('CS-1', 7, { id: 'vroeg', start_date_time: '2026-06-09T22:00:00+00:00' }),
+    beurt('CS-1', 4, { id: 'laat' }),
+    beurt('CS-2', 13, { id: 'ander' }),
+  ];
+  const periode = 'van=2026-06-10&tot=2026-06-10';
+  const overzicht = await api('GET', '/api/ocpi/verbruik?' + periode, { token: 'tok-admin' });
+  expect(overzicht.status).toBe(200);
+  const eerste = overzicht.json.punten.find((p: { evseUid: string }) => p.evseUid === 'CS-1');
+  expect(eerste).toMatchObject({ kwh: 11, sessies: 2 });
+  const detail = await api('GET', `/api/ocpi/sessies?${periode}&evse=${eerste.evseUid}`, { token: 'tok-admin' });
+  expect(detail.status).toBe(200);
+  expect(detail.json).toMatchObject({
+    van: overzicht.json.van, tot: overzicht.json.tot, totaal: eerste.sessies,
+    sessies: [{ id: 'laat', kwh: 4 }, { id: 'vroeg', kwh: 7 }],
+  });
+});
