@@ -56,10 +56,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-const dashboard = async (invoer: Invoer, diversions: Diversion[] = []) => {
+const dashboard = async (invoer: Invoer, diversions: Diversion[] = [], diversionsGeladen = true) => {
   const { matrixHistory, ...rest } = invoer;
   const gegevens = {
-    ...rest, users: USERS, planningMatrixHistory: matrixHistory, diversions, diversionsGeladen: true, updates: [],
+    ...rest, users: USERS, planningMatrixHistory: matrixHistory, diversions, diversionsGeladen, updates: [],
     planningMatrixRows: [], planningMatrixGeladen: true, activityLog: [], activityLogGeladen: true, dekkingTot: null, isInitialLoad: false,
   } as unknown as AppData;
   render(<AppDataProvider value={gegevens}><PlannerDashboardWidgets currentUser={PLANNER} onNavigate={() => {}} /></AppDataProvider>);
@@ -102,9 +102,16 @@ describe('elke soort open taak', () => {
 
 describe('de tegel Omleidingen op het dashboard', () => {
   const omleiding = (id: string, startDate: string, endDate: string): Diversion => ({ id, line: '58', title: `Werken ${id}`, description: '', startDate, endDate });
+  const tegel = () => screen.getByRole('button', { name: /^Omleidingen/ });
 
   it('telt alleen wat vandaag loopt', async () => {
     await dashboard(NIETS, [omleiding('voorbij', '2026-12-01', '2026-12-20'), omleiding('loopt', '2026-12-20', '2026-12-31'), omleiding('komt', '2026-12-22', '2026-12-31')]);
-    expect(screen.getByRole('button', { name: /^Omleidingen/ }).textContent).toBe('Omleidingen1actieve omleiding');
+    expect(tegel().textContent).toBe('Omleidingen1actieve omleiding');
+  });
+
+  it('toont geen getal zolang de omleidingen er niet zijn', async () => {
+    await dashboard(NIETS, [], false);
+    expect(tegel().textContent).toContain('omleidingen laden');
+    expect(tegel().textContent).not.toMatch(/\d/);
   });
 });

@@ -36,6 +36,9 @@ const open = async (shifts: Shift[], leaveRequests: LeaveRequest[]) => {
   await act(async () => {});
 };
 
+/** Tikt in de maandweergave op een dag. */
+const kies = (dag: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`, ${dag}(,|$)`) }));
+
 describe('Rooster en verlof', () => {
   it('waarschuwt bij een dienst op een dag met goedgekeurd verlof, en alleen daar', async () => {
     await open(
@@ -53,11 +56,23 @@ describe('Rooster en verlof', () => {
       verlof('v1', 'pending', 'klein_verlet', '2026-12-28', '2026-12-29'),
       verlof('v2', 'approved', 'betaald_verlof', '2026-12-29'),
     ]);
-    const kies = (dag: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`, ${dag}(,|$)`) }));
     kies('maandag 28 december');
     expect(screen.getByText('Klein verlet, aangevraagd, wacht op de planner')).toBeTruthy();
     kies('dinsdag 29 december');
     expect(screen.getByText('Betaald verlof')).toBeTruthy();
     expect(screen.queryByText(/wacht op de planner/)).toBeNull();
+  });
+
+  it('toont ziekte als er op dezelfde dag ook goedgekeurd verlof is', async () => {
+    window.localStorage.setItem('vhb-rooster-weergave', 'maand');
+    await open([dienst('2026-12-22', '2101')], [
+      verlof('v1', 'approved', 'betaald_verlof', '2026-12-28', '2026-12-29'),
+      verlof('v2', 'approved', 'ziekte', '2026-12-29'),
+    ]);
+    kies('maandag 28 december');
+    expect(screen.getByText('Betaald verlof')).toBeTruthy();
+    kies('dinsdag 29 december');
+    expect(screen.getByText('Ziekte')).toBeTruthy();
+    expect(screen.queryByText('Betaald verlof')).toBeNull();
   });
 });

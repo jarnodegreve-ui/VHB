@@ -57,7 +57,7 @@ function start(inhoud: Record<string, string[]>, netwerk: (pad: string) => Respo
 /** De naam van de opslag van deze versie, zoals ze in public/sw.js staat. */
 const NIEUW = /const CACHE_NAME = '([^']+)'/.exec(readFileSync(resolve(__dirname, '../../public/sw.js'), 'utf8'))![1];
 /** Een antwoord van de eigen site: `type` is in een browser dan 'basic'. */
-const antwoord = (inhoud: string, soort: string) => Object.defineProperty(new Response(inhoud, { headers: { 'content-type': soort } }), 'type', { value: 'basic' });
+const antwoord = (inhoud: string, soort: string, status = 200) => Object.defineProperty(new Response(inhoud, { status, headers: { 'content-type': soort } }), 'type', { value: 'basic' });
 
 describe('een nieuwe versie van het portaal neemt over', () => {
   const OUD = { 'vhb-portaal-oud': ['/', '/assets/index-OUD.js'], 'vhb-ritbladen': ['/api/planning'], 'vhb-bijlagen-v1': ['/plan.pdf'] };
@@ -89,5 +89,14 @@ describe('een onderdeel van het portaal ophalen', () => {
     const sw = start({}, () => antwoord('<!doctype html>', 'text/html; charset=utf-8'));
     expect(await (await sw.haal('/assets/Scherm-B.js')).text()).toBe('<!doctype html>');
     expect(sw.paden(NIEUW)).toEqual([]);
+  });
+
+  it('bewaart geen antwoord met een fout, en vraagt het onderdeel de volgende keer opnieuw', async () => {
+    let gevonden = false;
+    const sw = start({}, () => (gevonden ? antwoord('vers', 'text/javascript') : antwoord('niet gevonden', 'text/plain', 404)));
+    expect((await sw.haal('/assets/Scherm-C.js')).status).toBe(404);
+    expect(sw.paden(NIEUW)).toEqual([]);
+    gevonden = true;
+    expect(await (await sw.haal('/assets/Scherm-C.js')).text()).toBe('vers');
   });
 });

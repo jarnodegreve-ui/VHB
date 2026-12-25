@@ -15,7 +15,7 @@ import { ActivityLogView } from './ActivityLogView';
 
 const BEHEER: User = { id: 'b1', name: 'Test Beheerder', role: 'admin', employeeId: 'b1', isActive: true, dashboardVoorkeuren: { verborgen: ['documenten'], volgorde: [] } };
 const periode = (userId: string, naam: string, van: string, tot: string): AanwezigheidSessie => ({ userId, naam, rol: 'chauffeur', van: `2026-12-21T${van}:00.000Z`, tot: `2026-12-21T${tot}:00.000Z` });
-const AANWEZIG = [periode('c1', 'Anna Voorbeeld', '07:00', '09:00'), periode('c2', 'Bert Voorbeeld', '08:00', '09:00')];
+const AANWEZIG = [periode('c1', 'Anna Voorbeeld', '07:00', '09:00'), periode('c2', 'Bert Voorbeeld', '08:00', '09:00'), periode('c3', 'Celia Voorbeeld', '08:30', '09:00')];
 
 let sessie: User;
 let bewaard: unknown[];
@@ -43,24 +43,33 @@ function App({ open }: { open: boolean }) {
 }
 const tegel = () => screen.getByRole('button', { name: /^Tijd op portaal, .* Kies wie meetelt$/ });
 const teltMee = (naam: string) => screen.getByRole<HTMLInputElement>('checkbox', { name: `${naam} telt mee` });
+const vinkjes = () => AANWEZIG.map(({ naam }) => teltMee(naam).checked);
 
 describe('Tijd op portaal: wie telt mee', () => {
-  it('telt een keuze meteen, houdt ze bij de gebruiker en toont ze nog na een ander scherm', async () => {
+  it('telt elke keuze meteen, houdt ze samen bij de gebruiker en toont ze nog na een ander scherm', async () => {
     const { rerender } = render(<App open />);
-    expect(tegel().textContent).toBe('vandaag, 2 personen');
+    expect(tegel().textContent).toBe('vandaag, 3 personen');
     fireEvent.click(tegel());
-    expect([teltMee('Anna Voorbeeld').checked, teltMee('Bert Voorbeeld').checked]).toEqual([true, true]);
+    expect(vinkjes()).toEqual([true, true, true]);
 
     fireEvent.click(teltMee('Bert Voorbeeld'));
-    expect(teltMee('Bert Voorbeeld').checked).toBe(false);
-    expect(tegel().textContent).toBe('vandaag, 1 persoon, zonder 1');
-    expect(sessie.dashboardVoorkeuren).toEqual({ verborgen: ['documenten'], volgorde: [], tijdNietMee: ['c2'] });
+    expect(vinkjes()).toEqual([true, false, true]);
+    expect(tegel().textContent).toBe('vandaag, 2 personen, zonder 1');
+    // Een tweede keuze komt bij de eerste.
+    fireEvent.click(teltMee('Celia Voorbeeld'));
+    expect(vinkjes()).toEqual([true, false, false]);
+    expect(tegel().textContent).toBe('vandaag, 1 persoon, zonder 2');
+    expect(sessie.dashboardVoorkeuren).toEqual({ verborgen: ['documenten'], volgorde: [], tijdNietMee: ['c2', 'c3'] });
 
+    // Weg van het scherm: de twee keuzes vertrekken meteen, in één keer.
+    expect(bewaard).toEqual([]);
     rerender(<App open={false} />);
+    await act(async () => {});
+    expect(bewaard).toEqual([{ tijdNietMee: ['c2', 'c3'] }]);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(bewaard).toEqual([{ tijdNietMee: ['c2'] }]);
+    expect(bewaard).toHaveLength(1);
     rerender(<App open />);
-    expect(tegel().textContent).toBe('vandaag, 1 persoon, zonder 1');
-    expect(sessie.dashboardVoorkeuren).toEqual({ verborgen: ['documenten'], volgorde: [], tijdNietMee: ['c2'] });
+    expect(tegel().textContent).toBe('vandaag, 1 persoon, zonder 2');
+    expect(sessie.dashboardVoorkeuren).toEqual({ verborgen: ['documenten'], volgorde: [], tijdNietMee: ['c2', 'c3'] });
   });
 });

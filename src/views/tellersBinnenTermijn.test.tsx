@@ -18,12 +18,12 @@ import { VoertuigenView } from './techniek/VoertuigenView';
 const DERTIG_DAGEN = '2027-01-20';
 const EENENDERTIG_DAGEN = '2027-01-21';
 const BEHEER: User = { id: 'beheer', name: 'Test Beheerder', role: 'admin', employeeId: 'beheer', isActive: true };
-const chauffeur = (id: string, name: string): User => ({ id, name, role: 'chauffeur', employeeId: id, isActive: true });
+const chauffeur = (id: string, name: string, isActive = true): User => ({ id, name, role: 'chauffeur', employeeId: id, isActive });
 let antwoorden: Record<string, unknown>;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T10:00:00Z') });
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(antwoorden[url.split('?')[0]] ?? [])));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json((await antwoorden[url.split('?')[0]]) ?? [])));
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
 });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -38,14 +38,15 @@ const klik = (knop: HTMLElement) => act(async () => { fireEvent.click(knop); });
 const rijen = (tabel: string) => within(screen.getByRole('table', { name: tabel })).getAllByRole('row').slice(1).map((rij) => rij.textContent ?? '');
 
 describe('Vervaldata, binnen 30 dagen', () => {
-  const USERS = [chauffeur('c1', 'Anna Voorbeeld'), chauffeur('c2', 'Bert Voorbeeld'), chauffeur('c3', 'Celia Voorbeeld'), chauffeur('c4', 'Dirk Voorbeeld')];
+  const USERS = [chauffeur('c1', 'Anna Voorbeeld'), chauffeur('c2', 'Bert Voorbeeld'), chauffeur('c3', 'Celia Voorbeeld'), chauffeur('c4', 'Dirk Voorbeeld'), chauffeur('c5', 'Els Voorbeeld', false)];
 
-  it('telt en toont wie binnen dertig dagen vervalt, en niemand anders', async () => {
+  it('telt en toont wie binnen dertig dagen vervalt, en niemand anders, ook niet wie uit dienst is', async () => {
     antwoorden = {
       '/api/user-expiries': [
         { userId: 'c1', soort: 'code95', validUntil: DERTIG_DAGEN },
         { userId: 'c2', soort: 'code95', validUntil: EENENDERTIG_DAGEN },
         { userId: 'c3', soort: 'code95', validUntil: '2026-12-20' },
+        { userId: 'c5', soort: 'code95', validUntil: DERTIG_DAGEN },
       ],
     };
     await toon(<VervaldataView users={USERS} />);
@@ -62,11 +63,13 @@ describe('Voertuigen, binnen 30 dagen', () => {
     status, inDienst: null, uitDienst: null, zitplaatsen: null, opmerking: null,
   });
 
-  it('telt en toont de voertuigen in dienst die binnen dertig dagen aan de beurt zijn', async () => {
+  it('telt en toont de voertuigen in dienst die binnen dertig dagen aan de beurt zijn, op hun eerste datum', async () => {
     antwoorden = {
       '/api/vehicles': [bus('b1', 1), bus('b2', 2), bus('b3', 3, 'uit_dienst')],
       '/api/vehicle-expiries': [
-        { vehicleId: 'b1', soort: 'keuring', validUntil: DERTIG_DAGEN },
+        { vehicleId: 'b1', soort: 'keuring', validUntil: '2028-06-30' },
+        { vehicleId: 'b1', soort: 'brandblussers', validUntil: DERTIG_DAGEN },
+        { vehicleId: 'b1', soort: 'tachograaf', validUntil: '2027-12-01' },
         { vehicleId: 'b2', soort: 'keuring', validUntil: EENENDERTIG_DAGEN },
         { vehicleId: 'b3', soort: 'keuring', validUntil: DERTIG_DAGEN },
       ],
@@ -85,12 +88,26 @@ describe('Gele boek, ouder dan 14 dagen', () => {
     id, vehicleId: 'b1', busnr: '900 001', kortNr: 1, werktype: 'T', omschrijving: `Melding ${id}`, status: 'open', gemeldOp: `${gemeldOp}T08:00:00Z`,
     gemeldDoor: 'c1', gemeldDoorNaam: 'Anna Voorbeeld', uitgevoerdOp: null, uitgevoerdDoor: null, uitgevoerdDoorNaam: null, uitgevoerdWerk: null, manuren: null,
   });
+  const meldingen = () => rijen('Gele boek').map((rij) => /Melding [A-D]/.exec(rij)?.[0]);
 
   it('telt een melding pas na veertien dagen als oud, in de tegel en in de lijst', async () => {
     antwoorden = { '/api/defecten': [melding('A', '2026-12-07'), melding('B', '2026-12-06'), melding('C', '2026-11-25')] };
     await toon(<GeleBoekView currentUser={BEHEER} />);
     expect(tegel('Techniek').textContent).toBe('Techniek3open, 2 ouder dan 14 dagen');
     await klik(screen.getByRole('button', { name: 'Ouder dan 14 dagen' }));
-    expect(rijen('Gele boek').map((rij) => /Melding [ABC]/.exec(rij)?.[0])).toEqual(['Melding B', 'Melding C']);
+    expect(meldingen()).toEqual(['Melding B', 'Melding C']);
+  });
+
+  it('telt wat al uitgevoerd is niet mee, ook niet vlak nadat Alles op het scherm stond', async () => {
+    const uitgevoerd = { ...melding('D', '2026-11-20'), status: 'uitgevoerd', uitgevoerdOp: '2026-12-01T08:00:00Z', uitgevoerdDoor: 'c2', uitgevoerdDoorNaam: 'Bert Voorbeeld', uitgevoerdWerk: 'Nagekeken' };
+    antwoorden = { '/api/defecten': [melding('A', '2026-12-07'), melding('B', '2026-12-06'), uitgevoerd] };
+    await toon(<GeleBoekView currentUser={BEHEER} />);
+    await klik(screen.getByRole('button', { name: 'Alles' }));
+    expect(meldingen()).toEqual(['Melding A', 'Melding B', 'Melding D']);
+    expect(tegel('Techniek').textContent).toBe('Techniek2open, 1 ouder dan 14 dagen');
+    // De server antwoordt nog niet: op het scherm staan nog altijd de meldingen van Alles.
+    antwoorden = { '/api/defecten': new Promise(() => {}) };
+    await klik(screen.getByRole('button', { name: 'Ouder dan 14 dagen' }));
+    expect(meldingen()).toEqual(['Melding B']);
   });
 });
