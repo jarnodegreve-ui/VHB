@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Voor de planning een Excel inleest, toont het portaal een voorbeeld: welke dagen vervangen
 // worden, wat er voor wie verandert, wat er opvalt en wat de import tegenhoudt. Het voorbeeld
-// bewaart niets. Lukt een onderdeel niet, dan komt de rest toch, met een regel in het logboek
-// van de server: zonder voorbeeld is er geen import.
+// bewaart niets. Lukt het verschil per chauffeur niet, dan komt de rest toch, met een regel in
+// het logboek van de server: zonder voorbeeld is er geen import.
 //
 // Elders staan de tests van het plan naast de echte import, het ingepakte bestand en de grens
 // van de planning (planning.test.ts), en die van dubbele diensten en codediensten na een ruil
@@ -17,6 +17,7 @@ const [VROEGER, MA, DI, WO, LATER] = ['2026-10-30', '2026-11-02', '2026-11-03', 
 type Rij = [dag: string, ...codes: string[]];
 const NAMEN = ['An Evens', 'Bo Evens', 'Cas Evens'];
 const RIJEN: Rij[] = [[MA, '12', '14', 'vrij'], [DI, '12', 'EEK6', '15'], [WO, 'vrij', '14', '15']];
+const ZONDER_DINSDAG = [RIJEN[0], RIJEN[2]];
 
 // Lange nummers, zoals in het echt.
 const [AN, BO, CAS, DIRK, TOON] = ['1772800000007', '1772800000006', '1772800000005', '1772800000004', '1772800000001'];
@@ -38,7 +39,7 @@ const excel = async (rijen: Rij[], namen: string[], achteraan: string[]) => {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['datum', 'dagtype', ...namen, 'aantal', ...achteraan], ...rijen.map(([dag, ...codes]) => [serial(dag), '', ...codes])]), 'praktijk');
   return (XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer).toString('base64');
 };
-/** Alles wat er bewaard of verstuurd kan zijn. */
+/** Wat een import bewaart of verstuurt, en de lijsten van de planning waar het voorbeeld mee rekent. */
 const stand = () => structuredClone({
   matrix: mem.planningMatrix, planning: mem.planning, ruilen: mem.swaps, verlof: mem.leave, diensten: mem.services, codes: mem.planningCodes, verwacht: mem.coverageExpectations,
   logboek: mem.activity, meldingen: mem.pushesSent, berichten: mem.meldingen, mails: mem.emailsSent, historiek: mem.importHistory, herstelpunten: mem.snapshots,
@@ -244,10 +245,26 @@ describe('wat er al staat', () => {
     expect(await voorbeeld({ periode: { van: DI, tot: DI } })).toMatchObject({ replacedExistingDays: 0, retainedDays: 4 });
   });
 
+  it('slaat het bestand een dag over, dan vervangt de import die mee: het voorbeeld toont wat er die dag wegvalt', async () => {
+    const uit = await voorbeeld({ rijen: ZONDER_DINSDAG });
+    expect(uit).toMatchObject({ importedDates: [MA, WO], replacedExistingDays: 1, retainedDays: 2, plan: { totaal: { chauffeurs: 3, dagen: 5, erbij: 4, weg: 1, gewijzigd: 0 } } });
+    expect(uit.plan.chauffeurs.find((c: any) => c.id === AN).dagen).toContainEqual({ dag: DI, was: ['dienst 12, 08:00 tot 16:00'], wordt: [], soort: 'weg' });
+    expect(uit.codeWijzigingen).toEqual([{ dag: DI, code: 'EEK6', nu: ['Cas Evens'], straks: [] }]);
+  });
+
   it('het verschil per chauffeur gaat over diezelfde dagen: wat er op de eerste en de laatste al zo staat, verandert niet, en wat ernaast staat telt niet mee', async () => {
     mem.planning = ['2026-11-01', MA, WO, '2026-11-05'].map((dag) => dienst(dag, BO, '14', '10:00', '18:00'));
     const { plan } = await voorbeeld({ namen: ['Bo Evens'], rijen: [[MA, '14'], [DI, '14'], [WO, '14']] });
     expect(plan.chauffeurs).toEqual([{ id: BO, naam: 'Bo Evens', dagen: [{ dag: DI, was: [], wordt: ['dienst 14, 10:00 tot 18:00'], soort: 'erbij' }] }]);
+  });
+
+  it('rijdt een dienst op andere uren op het dagtype dat de kalender voor die dag geeft, dan toont het verschil die uren', async () => {
+    mem.dagtypeKalender = [{ datum: DI, typedag: '32', maxVerlof: 1, bron: 'csv' }];
+    mem.services = mem.services.map((d: any) => (d.serviceNumber === '12' ? { ...d, varianten: [{ dagtypes: ['32'], startTime: '09:00', endTime: '15:00' }] } : d));
+    const { plan } = await voorbeeld({ namen: ['An Evens'], rijen: [[MA, '12'], [DI, '12']] });
+    expect(plan.chauffeurs).toEqual([{ id: AN, naam: 'An Evens', dagen: [
+      { dag: MA, was: [], wordt: ['dienst 12, 08:00 tot 16:00'], soort: 'erbij' }, { dag: DI, was: ['dienst 12, 08:00 tot 16:00'], wordt: ['dienst 12, 09:00 tot 15:00'], soort: 'gewijzigd' },
+    ] }]);
   });
 });
 
@@ -257,6 +274,7 @@ describe('wat de import tegenhoudt', () => {
     ['een code die niemand kent', () => {}, { rijen: [[MA, 'xyz', '14']] }, 'unknownCodes'],
     ['een chauffeur zonder account', () => {}, { namen: [...NAMEN, 'Iemand Anders'], rijen: [[MA, '12', '14', 'vrij', '15']] }, 'unmatchedDrivers'],
     ['verlof op een dag met een dienst', () => { mem.leave = [verlof(AN, MA, MA)]; }, {}, 'verlofConflicts'],
+    ['verlof op een dag met een dienst, pas na een ruil', () => { mem.leave = [verlof(CAS, MA, MA)]; mem.swaps = [ruil()]; }, {}, 'verlofConflicts'],
     ['twee diensten op één dag, na een ruil', () => { mem.swaps = [ruil({ targetDriverId: BO })]; }, {}, 'dienstConflicten'],
   ])('%s: op zich genoeg, dan is er geen verschil per chauffeur en wordt de planning van nu niet gelezen', async (_wat, zet, vraagje, lijst) => {
     zet();
@@ -313,6 +331,9 @@ describe('wie erbij komt en wie verdwijnt', () => {
     expect(await weg()).toEqual([`De Eerste Dag ${MA}`, `De Laatste Dag ${WO}`]);
     zetWeg([EENENZESTIG, 'Eenenzestig Dagen'], ['2026-11-05', 'De Dag Erna']);
     expect(await weg()).toEqual([]);
+    // Ook met een dag die het bestand overslaat: de import vervangt die mee.
+    zetWeg([DI, 'Een Dag Ertussen']);
+    expect(await weg({ rijen: ZONDER_DINSDAG })).toEqual([`Een Dag Ertussen ${DI}`]);
   });
 
   it('dezelfde naam in een andere schrijfwijze is dezelfde chauffeur', async () => {
