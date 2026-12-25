@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
-import { bouwPlanningUitMatrix, buildPlanningFromMatrix } from '../api/_lib/storage';
+import { bouwPlanningUitMatrix, buildPlanningFromMatrix, isValidHHMM } from '../api/_lib/storage';
 import { leegToegang, toegang } from './apiIntegratie/toegangDatabase';
 
 vi.mock('../api/_lib/db.js', async () => ({
@@ -13,6 +13,27 @@ const dag = (source_date: string, assignments: Record<string, string>) => ({
   id: source_date, source_date, assignments, raw_row: '', day_type: 'week',
 });
 const dienst = { id: 's1', serviceNumber: '71', startTime: '19:20', endTime: '47:59' };
+
+it('controleert ook bij rechtstreeks bewaren de uiterste uren en minuten', () => {
+  expect(isValidHHMM('47:59')).toBe(true);
+  expect(isValidHHMM('48:00')).toBe(false);
+  expect(isValidHHMM('08:60')).toBe(false);
+});
+
+it('een dienst uit het overzicht gaat voor op een gelijknamige planningscode', () => {
+  const datum = '2027-01-04';
+  const { codeStand } = bouwPlanningUitMatrix({
+    users: [chauffeur('a', 'Proef A'), chauffeur('b', 'Proef B')],
+    rows: [dag(datum, { 'Proef A': '71', 'Proef B': 'GAR' })],
+    services: [dienst],
+    planningCodes: ['71', 'GAR'].map(code => ({
+      code, category: 'service' as const, description: 'Proef', countsAsShift: true,
+      isPaidAbsence: false, isDayOff: false,
+    })),
+  });
+  expect(codeStand.isCodeDienst('71', datum)).toBe(false);
+  expect(codeStand.isCodeDienst('GAR', datum)).toBe(true);
+});
 
 it('gebruikt de bewaarde matrix alleen als er geen rijen meegegeven zijn', async () => {
   toegang.rijen.planning_matrix_rows = [dag('2027-01-03', { Oud: '71' })];

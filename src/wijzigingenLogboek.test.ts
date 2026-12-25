@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import type { AppUser } from '../api/_lib/types';
 import {
   diffDiversionChanges, diffUpdateChanges, diffUserChanges,
-  summarizeDiversionChanges, summarizeUpdateChanges, summarizeUserChanges,
+  summarizeDiversionChanges, summarizeTokens, summarizeUpdateChanges, summarizeUserChanges,
 } from '../api/_lib/storage';
 
 vi.mock('../api/_lib/db.js', () => ({ db: null, supabaseAdmin: null }));
@@ -18,6 +18,8 @@ it.each([
   [{}, { name: 'Proef C' }, 'naam: Proef A→Proef C'],
   [{}, { email: 'proef@example.invalid' }, 'email'],
   [{}, { role: 'planner' }, 'rol: chauffeur→planner'],
+  [{}, { ookTechnieker: true }, 'ook technieker: uit→aan'],
+  [{ ookTechnieker: true }, {}, 'ook technieker: aan→uit'],
   [{}, { verlofBudget: 0 }, 'verlofBudget: standaard→0'],
   [{ verlofBudget: 23 }, {}, 'verlofBudget: 23→standaard'],
   [{}, { verlofBudgetten: { 2027: 22 } }, 'verlofbudget per jaar: geen→2027: 22'],
@@ -25,6 +27,12 @@ it.each([
 ] as const)('noemt alleen het gewijzigde veld van de juiste gebruiker (%s naar %s)', (oud, nieuw, tekst) => {
   const uit = diffUserChanges([{ ...gebruiker, ...oud }, ander], [ander, { ...gebruiker, ...nieuw }]);
   expect(uit.changed.map(r => [r.user.id, r.fields])).toEqual([['a', [tekst]]]);
+});
+
+it('spaties rond het bewaarde telefoonnummer leveren geen logregel op', () => {
+  const voor = { ...gebruiker, phone: ' 000 00 00 00 ' };
+  const na = { ...gebruiker, phone: '000 00 00 00' };
+  expect(diffUserChanges([voor], [na]).changed).toEqual([]);
 });
 
 it('noemt een rolwijziging ook zonder statuswijziging', () => {
@@ -55,6 +63,11 @@ it.each([[4, ''], [5, ' +1']] as const)('toont bij %i nieuwe gebruikers maximaal
   }));
   expect(summarizeUserChanges([], nieuw)).toBe('toegevoegd: Proef A, Proef B, Proef C, Proef D' + rest
     + ' · verwijderd: geen details · rolwijzigingen: geen details · statuswijzigingen: geen details');
+});
+
+it('telt een dubbele naam maar één keer, ook bij het aantal weggelaten namen', () => {
+  expect(summarizeTokens(['Proef A', 'Proef A', 'Proef B', 'Proef C', 'Proef C'], 2))
+    .toBe('Proef A, Proef B +1');
 });
 
 const gewijzigd = (titel: string) => 'toegevoegd: geen details · verwijderd: geen details · gewijzigd: ' + titel;
