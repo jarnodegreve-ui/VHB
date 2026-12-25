@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Eén beslissing over één dienstruil, langs PATCH /api/swaps/:id: wie op een oude lijst beslist,
 // welke reden van een weigering voorgaat, wat er gebeurt als iemand anders intussen beslist,
-// wanneer de planning bekeken wordt, in welke volgorde de stappen gaan, en wat er in het
-// logboek en in het verzendlog van de mail komt. Wie wat mag, en wat een gewone goedkeuring
-// doet, staat in dienstruil.test.ts. Wat een beslissing in de planning verplaatst, staat in
-// ruilDoorvoer.test.ts.
+// wanneer de planning bekeken wordt, in welke volgorde de stappen gaan, wat er in het logboek
+// en in het verzendlog van de mail komt, en wat het antwoord aan wie laat zien. Wie wat mag, en
+// wat een gewone goedkeuring doet, staat in dienstruil.test.ts. Wat een beslissing in de
+// planning verplaatst, staat in ruilDoorvoer.test.ts.
 //
 // Dienst 12 van 8 juli is van A (3), dienst 14 van 2 juli is van B (4). In een ruil geeft A
 // dienst 12 en neemt A dienst 14.
@@ -259,6 +259,18 @@ describe('het logboek, de melding en de mail', () => {
     expect(berichten()['4']).toEqual(['Goedgekeurd: je rijdt dienst 12 op wo 08/07, je collega rijdt dienst 14 op do 02/07.']);
   });
 
+  it.each<[string, 'push' | 'unshift']>([['achteraan', 'push'], ['vooraan', 'unshift']])('begint het nummer van de ene met dat van de andere (%s in de lijst), dan noemt de melding toch de juiste naam', async (_waar, zet) => {
+    mem.users[zet]({ id: '33', name: 'Chauffeur D', email: 'd@vhb.be', role: 'chauffeur', isActive: true });
+    invalidateUsersCache();
+    mem.swaps = [ruil({ targetDriverId: '33' })];
+    zetPlanning(['3', '33']);
+    expect((await beslis('tok-planner', 'approved'))[0]).toBe(200);
+    expect(berichten()).toEqual({
+      3: ['Goedgekeurd: je rijdt dienst 14 op do 02/07, Chauffeur D rijdt dienst 12 op wo 08/07.'],
+      33: ['Goedgekeurd: je rijdt dienst 12 op wo 08/07, Chauffeur A rijdt dienst 14 op do 02/07.'],
+    });
+  });
+
   it('gaat de collega akkoord, dan krijgt alleen wie nu planner of beheerder is een seintje', async () => {
     mem.users.push(
       { id: '6', name: 'Tom Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true },
@@ -276,6 +288,45 @@ describe('het logboek, de melding en de mail', () => {
     mem.swaps = [ruil()];
     expect((await beslis(token, 'rejected'))[0]).toBe(200);
     expect(vi.mocked(sendEmail).mock.calls.map(([mail]) => [mail.to, mail.door])).toEqual([[['a@vhb.be'], naam], [['b@vhb.be'], naam]]);
+  });
+});
+
+describe('wat het antwoord laat zien', () => {
+  const antwoord = async (token: string, van: string, naar: string) => (await api('PATCH', '/api/swaps/s-d', { token, body: { status: naar, ifStatus: van } })).json.swap;
+
+  // B rijdt de avond voor dienst 12 tot 23:50. A begint de dag na dienst 14 om 06:00.
+  const RUST_VAN_B = { wie: 'collega', datum: DAG, dienst: '12', rustVoor: 340, rustNa: null, teKort: true };
+  const RUST_VAN_A = { wie: 'aanvrager', datum: TERUGDAG, dienst: '14', rustVoor: null, rustNa: 480, teKort: false };
+  it.each<[string, string, string, string, unknown]>([
+    ['de collega gaat akkoord: alleen de eigen rust', 'tok-b', 'pending', 'accepted', [RUST_VAN_B]],
+    ['de planner bewaart dat akkoord nog eens: de rust van allebei', 'tok-planner', 'accepted', 'accepted', [RUST_VAN_B, RUST_VAN_A]],
+    ['de aanvrager trekt in: niets meer na te rekenen', 'tok-a', 'pending', 'cancelled', undefined],
+    ['de planner wijst af: niets meer na te rekenen', 'tok-planner', 'accepted', 'rejected', undefined],
+  ])('%s', async (_wat, token, van, naar, rust) => {
+    mem.swaps = [ruil({ status: van })];
+    mem.planning = [
+      { id: 'sh-c', driverId: '3', date: DAG, line: '12', startTime: '05:30', endTime: '13:00' },
+      { id: 'sh-b', driverId: '4', date: TERUGDAG, line: '14', startTime: '14:00', endTime: '22:00' },
+      { id: 'sh-laat', driverId: '4', date: '2026-07-07', line: '20', startTime: '16:00', endTime: '23:50' },
+      { id: 'sh-vroeg', driverId: '3', date: '2026-07-03', line: '10', startTime: '06:00', endTime: '14:00' },
+    ];
+    const swap = await antwoord(token, van, naar);
+    expect([swap.status, swap.rust]).toEqual([naar, rust]);
+  });
+
+  // De planning wees eerst af en zette de aanvraag daarna terug.
+  const EERDER = '2026-06-13T08:00:00Z';
+  it.each<[string, string, string, Record<string, unknown>, Record<string, unknown>]>([
+    ['de collega leest dat het de planning was, zonder naam', 'tok-b', 'accepted', {}, { soort: 'geaccepteerd', door: 'collega' }],
+    ['de aanvrager ook', 'tok-a', 'cancelled', {}, { soort: 'geannuleerd', door: 'aanvrager' }],
+    ['een planner leest de naam', 'tok-planner', 'cancelled', { naam: 'Annelies Admin' }, { soort: 'geannuleerd', door: 'planner', naam: 'Pieter Planner' }],
+  ])('het verloop: %s', async (_wat, token, naar, wie, stap) => {
+    mem.swaps = [ruil({ status: 'pending' })];
+    mem.activity = [{ ...logregel('Dienstruil afgewezen', 'Chauffeur A, dienstruil (pending → rejected).', ['Annelies Admin', 'admin']), gelogdOp: EERDER }];
+    expect((await antwoord(token, 'pending', naar)).verloop).toEqual([
+      { soort: 'geweigerd', op: EERDER, door: 'planner', van: 'pending', ...wie },
+      { op: KLOK_ISO, van: 'pending', ...stap },
+    ]);
   });
 });
 
