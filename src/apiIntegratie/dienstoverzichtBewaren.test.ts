@@ -259,7 +259,7 @@ describe('dienstoverzicht bewaren: het teken van een volledige import', () => {
 
   it.each([['zonder versienummer', null], ['met een oud versienummer', 'van-daarnet']])('een beheerder vervangt er alles mee, ook %s: geen rem', async (_wat, nummer) => {
     const res = await gelukt({ token: 'tok-admin', teken: '1', nummer, lijst: EXCEL });
-    expect(res.json.count).toBe(2);
+    expect([res.json.count, res.nummer]).toEqual([2, nummerVan()]);
     expect(vanVersie('dr-sep')).toEqual(EXCEL);
     expect(vanVersie('dr-jul')).toEqual(STRAKS);
     expect(mem.activity[0].message).toBe('2 diensten opgeslagen. toegevoegd: 12, 14 · verwijderd: 12, 14, 15, 16 +2 · gewijzigd: geen details.');
