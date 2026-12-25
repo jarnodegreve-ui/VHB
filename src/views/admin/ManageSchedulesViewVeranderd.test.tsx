@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { ReactElement } from 'react';
+import type { Shift, User } from '../../types';
 
 /**
  * "Chauffeurs veranderd t.o.v. de vorige planning", in het venster dat na het kiezen van een Excel opengaat. Is er een
@@ -8,8 +9,8 @@ import type { ReactElement } from 'react';
  * en wie er nieuw is, rekent de server uit (src/apiIntegratie/planning.test.ts). Hier staat wat het scherm ermee doet,
  * via het echte scherm, met nagebootste antwoorden, een vaste klok en verzonnen namen.
  *
- * Het bestand vertrekt hier zonder compressie, zoals in een browser die dat niet kan. Op het inpakken zelf kan een test
- * met een stilstaande klok niet wachten. Dat staat in src/lib/bestandInpakken.test.ts en e2e/planning-upload.spec.ts.
+ * Het bestand vertrekt hier zonder compressie, zoals in een browser die dat niet kan: het inpakken zelf loopt buiten de
+ * vaste klok om. Dat staat in src/lib/bestandInpakken.test.ts en e2e/planning-upload.spec.ts.
  */
 const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 vi.mock('../../lib/api', async (echt) => ({ ...(await echt<typeof import('../../lib/api')>()), apiFetch: apiFetchMock }));
@@ -28,16 +29,20 @@ const RUSTIG: Antwoord = {
   unknownCodes: [], unmatchedDrivers: [], verlofConflicts: [], ziekteDiensten: [], servicesWithoutSegments: [],
   perDriver: [], parserWaarschuwingen: [], chauffeursNieuw: [], chauffeursVerdwenen: [], ziekTeRegistreren: [], verwachtingsCheck: [],
 };
-/** Vier die verdwenen en drie nieuwe. De server zet ze op naam. Hier staan ze met opzet door elkaar, niet op naam en niet op
- *  dag: zo valt het op als het scherm zelf een volgorde kiest. */
+/** Vier die verdwenen en drie nieuwe. De server zet elke lijst op naam. Hier staan ze met opzet door elkaar, niet op voornaam,
+ *  niet op familienaam en niet op dag: zo valt het op als het scherm zelf een volgorde kiest. */
 const VERDWENEN = [
   { naam: 'Noor Voorbeeld', laatste: '2026-12-31' },
-  { naam: 'Bas Voorbeeld', laatste: '2026-11-05' },
+  { naam: 'Kato-Marie Voorbeeld-Van den Proefhuis', laatste: '2026-08-05' },
   { naam: "Zoë 't Voorbeeld", laatste: '2026-12-18' },
-  { naam: 'Kato Voorbeeld-Proef', laatste: '2026-12-20' },
+  { naam: 'Bas Voorbeeld', laatste: '2026-12-20' },
 ];
-const NIEUW = ['Mila Nieuweling', 'Wout Nieuweling', 'Ada Nieuweling'];
-const VERDWENEN_REGEL = ['Niet meer in dit bestand:', 'Noor Voorbeeld · t/m 31/12/2026', 'Bas Voorbeeld · t/m 05/11/2026', "Zoë 't Voorbeeld · t/m 18/12/2026", 'Kato Voorbeeld-Proef · t/m 20/12/2026'];
+const NIEUW = ['Mila Nieuweling', 'Wout Zonet', 'Ada Nieuweling'];
+/** Sommigen hebben een account, aan of uit, en diensten in het portaal. Daar kijkt het vak niet naar: de server rekende alles uit. */
+const account = (id: string, name: string, isActive: boolean): User => ({ id, name, isActive, role: 'chauffeur', employeeId: id });
+const ACCOUNTS = [account('c1', 'Noor Voorbeeld', false), account('c2', 'Bas Voorbeeld', true), account('c3', 'Ada Nieuweling', true)];
+const ROOSTER: Shift[] = [{ id: 's1', date: '2026-12-29', startTime: '05:00', endTime: '13:00', line: '2101', busNumber: '', loopnr: '', driverId: 'c2' }];
+const VERDWENEN_REGEL = ['Niet meer in dit bestand:', 'Noor Voorbeeld · t/m 31/12/2026', 'Kato-Marie Voorbeeld-Van den Proefhuis · t/m 05/08/2026', "Zoë 't Voorbeeld · t/m 18/12/2026", 'Bas Voorbeeld · t/m 20/12/2026'];
 const NIEUW_REGEL = ['Nieuw in dit bestand:', ...NIEUW];
 const TITEL = 'Chauffeurs veranderd t.o.v. de vorige planning';
 const UITLEG = 'Klopt dit met de realiteit (vertrokken of nieuwe collega), dan is er niets aan de hand, staat hier iemand die nog gewoon rijdt, controleer dan zijn kolom in de Excel.';
@@ -80,7 +85,7 @@ afterEach(async () => {
   cleanup();
   await vi.advanceTimersByTimeAsync(1000);
   expect(fetchVal).not.toHaveBeenCalled();
-  // Ook een klacht van React valt hier op, bijvoorbeeld over een lijst waarin een naam haar eigen sleutel verliest.
+  // Ook een klacht van React valt hier op, bijvoorbeeld over een lijst zonder sleutels.
   expect(klachten.mock.calls).toEqual([]);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -88,7 +93,7 @@ afterEach(async () => {
 });
 
 const teken = async ({ beheerder = true } = {}) => {
-  render(<ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={[]} canAdminOverride={beheerder} onMatrixImported={async () => undefined} />);
+  render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride={beheerder} onMatrixImported={async () => undefined} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 };
 /** Kiest een Excel. De inhoud is de naam: zo is te zien welk bestand het scherm verstuurt. */
@@ -124,7 +129,7 @@ const isGesloten = async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(venster()).toBeNull();
 };
-/** Klassen die iets verbergen, ook als dat alleen op een telefoon of op een computer is. */
+/** De gewone klassen om iets te verbergen, ook als dat alleen op een telefoon of op een computer is. */
 const VERBERGT = /(^|:)(hidden|invisible|sr-only|opacity-0|h-0|max-h-0)$/;
 /** Niet te zien, of overgeslagen door een schermlezer. */
 const verborgen = (deel: Element | null): boolean => !!deel && deel !== venster()
@@ -177,8 +182,9 @@ describe('Import, chauffeurs veranderd: wat er in het vak staat', () => {
   it.each([
     ['alleen wie verdween', { chauffeursVerdwenen: VERDWENEN }, ['4', UITLEG, ...VERDWENEN_REGEL]],
     ['alleen wie nieuw is', { chauffeursNieuw: NIEUW }, ['3', UITLEG, ...NIEUW_REGEL]],
-    ['één die verdween', { chauffeursVerdwenen: [VERDWENEN[1]] }, ['1', UITLEG, 'Niet meer in dit bestand:', 'Bas Voorbeeld · t/m 05/11/2026']],
+    ['één die verdween', { chauffeursVerdwenen: [VERDWENEN[3]] }, ['1', UITLEG, 'Niet meer in dit bestand:', 'Bas Voorbeeld · t/m 20/12/2026']],
     ['één nieuwe', { chauffeursNieuw: ['Ada Nieuweling'] }, ['1', UITLEG, 'Nieuw in dit bestand:', 'Ada Nieuweling']],
+    ['nieuwe, naast iets dat geen lijst is', { chauffeursVerdwenen: 'Noor Voorbeeld', chauffeursNieuw: NIEUW }, ['3', UITLEG, ...NIEUW_REGEL]],
   ])('%s: dan staat alleen die regel er, en telt de teller alleen die', async (_naam, antwoord, inhoud) => {
     await teken();
     await open(antwoord);
@@ -197,15 +203,15 @@ describe('Import, chauffeurs veranderd: wat er in het vak staat', () => {
     expect(venster()!.textContent).not.toMatch(/Chauffeurs veranderd|in dit bestand|Klopt dit met de realiteit/);
   });
 
-  it('alle namen staan er, hoe lang de lijsten ook zijn', async () => {
-    const verdwenen = Array.from({ length: 40 }, (_, i) => ({ naam: `Vertrokken ${(i * 7) % 40}`, laatste: '2026-12-31' }));
-    const nieuw = Array.from({ length: 30 }, (_, i) => `Bijgekomen ${(i * 7) % 30}`);
+  it('alle namen staan er, ook als het er heel veel zijn', async () => {
+    const verdwenen = Array.from({ length: 120 }, (_, i) => ({ naam: `Vertrokken ${(i * 7) % 120}`, laatste: '2026-12-31' }));
+    const nieuw = Array.from({ length: 110 }, (_, i) => `Bijgekomen ${(i * 7) % 110}`);
     await teken();
     await open({ chauffeursVerdwenen: verdwenen, chauffeursNieuw: nieuw });
-    expect(lees()).toEqual([TITEL, '70', UITLEG, 'Niet meer in dit bestand:', ...verdwenen.map((c) => `${c.naam} · t/m 31/12/2026`), 'Nieuw in dit bestand:', ...nieuw]);
+    expect(lees()).toEqual([TITEL, '230', UITLEG, 'Niet meer in dit bestand:', ...verdwenen.map((c) => `${c.naam} · t/m 31/12/2026`), 'Nieuw in dit bestand:', ...nieuw]);
   });
 
-  it('de kleuren: amber voor wie verdween, stil groen voor wie nieuw is, en een vak zoals de andere waarschuwingen', async () => {
+  it('de etiketten zijn amber voor wie verdween en stil groen voor wie nieuw is, in een vak zoals de andere waarschuwingen', async () => {
     await teken();
     await open({
       chauffeursVerdwenen: VERDWENEN, chauffeursNieuw: NIEUW, parserWaarschuwingen: ['Kolom Z'],
@@ -226,18 +232,23 @@ describe('Import, chauffeurs veranderd: wat er in het vak staat', () => {
     kleuren('Per chauffeur').forEach((klassen, i) => expect(klassen).not.toBe(kleuren(TITEL)[i]));
   });
 
-  it('elke naam staat maar één keer in het venster, en er is niets om op te tikken behalve de titel', async () => {
+  it('elke naam staat er één keer, en alleen op de titel tikken doet iets', async () => {
     await teken();
     await open({ chauffeursVerdwenen: VERDWENEN, chauffeursNieuw: NIEUW });
+    // De rest van dit voorbeeld noemt niemand, dus telt het hele venster. Zo valt ook een naam op die ergens onzichtbaar staat.
     for (const naam of [...VERDWENEN.map((c) => c.naam), ...NIEUW]) expect(venster()!.innerHTML.split(naam)).toHaveLength(2);
     const { vak, knop } = blok(TITEL)!;
     expect([...vak.querySelectorAll('a, button, input, [role], [tabindex], [title], [aria-label]')]).toEqual([knop]);
+    for (const deel of [...vak.querySelectorAll('p, div, span')].filter((een) => !knop.contains(een))) {
+      await klik(deel);
+      expect(lees()).toEqual([TITEL, '7', UITLEG, ...VERDWENEN_REGEL, ...NIEUW_REGEL]);
+    }
   });
 });
 
 describe('Import, chauffeurs veranderd: samen met de rest van het venster', () => {
   const persoon = { driverId: 'c9', driverName: 'Lies Voorbeeld', date: '2027-01-12', serviceNumber: '2101', leaveStart: '2027-01-11', leaveEnd: '2027-01-15' };
-  /** Alle andere waarschuwingen tegelijk, zonder een die de import tegenhoudt. */
+  /** Zeven andere waarschuwingen tegelijk, zonder een die de import tegenhoudt. */
   const DE_REST: Antwoord = {
     gedeeldeCodediensten: [{ date: '2027-01-12', dienst: 'EEK', kolommen: ['Lies Voorbeeld', 'Tom Voorbeeld'], ruilen: [] }],
     verlofBijCodediensten: [{ ...persoon, serviceNumber: 'BUR' }],
@@ -264,7 +275,7 @@ describe('Import, chauffeurs veranderd: samen met de rest van het venster', () =
 
   it.each<[string, Antwoord]>([
     ['een onbekende code', { unknownCodes: ['XQ9'] }],
-    ['een naam die niet herkend is', { unmatchedDrivers: ['Lies Voorbeeld'] }],
+    ['een naam die niet herkend is', { unmatchedDrivers: ['Mila Nieuweling'] }],
     ['een dienst op goedgekeurd verlof', { verlofConflicts: [persoon] }],
     ['twee diensten op één dag', { dienstConflicten: [{ date: '2027-01-12', driverId: 'c9', driverName: 'Lies Voorbeeld', diensten: ['2101', '2102'], ruilen: [] }] }],
   ])('%s houdt de import tegen: de waarschuwing blijft staan, en de knop blijft dicht', async (_naam, blokkade) => {
@@ -305,17 +316,18 @@ describe('Import, chauffeurs veranderd: samen met de rest van het venster', () =
     await klik(importKnop());
     expect(imports).toHaveLength(1);
     expect(importKnop().textContent).toBe('Eerst fouten oplossen');
+    expect(importKnop().disabled).toBe(true);
     expect(lees()).toEqual([TITEL, '7', UITLEG, ...VERDWENEN_REGEL, ...NIEUW_REGEL]);
   });
 });
 
 describe('Import, chauffeurs veranderd: een andere periode of een ander bestand', () => {
   const JANUARI = [TITEL, '1', UITLEG, 'Nieuw in dit bestand:', 'Ada Nieuweling'];
-  const FEBRUARI = [TITEL, '2', UITLEG, 'Niet meer in dit bestand:', 'Noor Voorbeeld · t/m 31/01/2027', 'Nieuw in dit bestand:', 'Wout Nieuweling'];
+  const FEBRUARI = [TITEL, '2', UITLEG, 'Niet meer in dit bestand:', 'Noor Voorbeeld · t/m 31/01/2027', 'Nieuw in dit bestand:', 'Wout Zonet'];
   const inJanuari = { chauffeursNieuw: ['Ada Nieuweling'] };
-  const inFebruari = { chauffeursVerdwenen: [{ naam: 'Noor Voorbeeld', laatste: '2027-01-31' }], chauffeursNieuw: ['Wout Nieuweling'] };
+  const inFebruari = { chauffeursVerdwenen: [{ naam: 'Noor Voorbeeld', laatste: '2027-01-31' }], chauffeursNieuw: ['Wout Zonet'] };
 
-  it('volgt het antwoord op elke periode: andere namen, een andere teller, geen vak, en weer een vak', async () => {
+  it('volgt het antwoord op elke periode: andere namen, een andere laatste dag, een andere teller, geen vak, en weer een vak', async () => {
     await teken();
     await open({ chauffeursVerdwenen: VERDWENEN, chauffeursNieuw: NIEUW });
     const januari = await kiesPeriode('01/01/2027', '31/01/2027');
@@ -325,6 +337,11 @@ describe('Import, chauffeurs veranderd: een andere periode of een ander bestand'
     expect(lees()).toEqual(JANUARI);
     await (await kiesPeriode('01/02/2027', '28/02/2027')).geef(inFebruari);
     expect(lees()).toEqual(FEBRUARI);
+    // Even lange lijsten met andere namen, en daarna dezelfde namen met een andere laatste dag, eerst voor en dan in de periode.
+    for (const [van, laatste, dag] of [['08/02/2027', '2027-02-05', '05/02/2027'], ['15/02/2027', '2027-02-19', '19/02/2027']]) {
+      await (await kiesPeriode(van, '28/02/2027')).geef({ chauffeursVerdwenen: [{ naam: 'Bas Voorbeeld', laatste }], chauffeursNieuw: ['Mila Nieuweling'] });
+      expect(lees()).toEqual([TITEL, '2', UITLEG, 'Niet meer in dit bestand:', `Bas Voorbeeld · t/m ${dag}`, 'Nieuw in dit bestand:', 'Mila Nieuweling']);
+    }
     await (await kiesPeriode('01/03/2027', '31/03/2027')).geef({});
     expect(lees()).toBeNull();
     await (await kiesPeriode('15/03/2027', '31/03/2027')).geef(inJanuari);
@@ -362,7 +379,7 @@ describe('Import, chauffeurs veranderd: een andere periode of een ander bestand'
     expect(lees()).toEqual(FEBRUARI);
   });
 
-  it('wie het vak dichtklapt, houdt het dicht bij een andere periode, met de nieuwe inhoud erin', async () => {
+  it('wie het vak dichtklapt, houdt het dicht bij een andere periode die er ook een heeft, met de nieuwe inhoud erin', async () => {
     await teken();
     await open({ chauffeursVerdwenen: VERDWENEN, chauffeursNieuw: NIEUW });
     await klik(blok(TITEL)!.knop);
@@ -375,19 +392,22 @@ describe('Import, chauffeurs veranderd: een andere periode of een ander bestand'
     expect(lees()).toEqual(FEBRUARI);
   });
 
-  it('een ander bestand toont zijn eigen namen, en een laat antwoord over het vorige verandert niets', async () => {
+  it.each<[string, () => Promise<void>]>([
+    ['Annuleren', () => klikOp('Annuleren')],
+    ['Escape', () => act(async () => { fireEvent.keyDown(window, { key: 'Escape' }); })],
+  ])('een ander bestand na %s toont zijn eigen namen, en een laat antwoord over het vorige verandert niets', async (_naam, sluit) => {
     await teken();
     await open({ chauffeursVerdwenen: VERDWENEN, chauffeursNieuw: NIEUW }, 'eerste.xlsx');
     await klik(blok(TITEL)!.knop);
     const nogOnderweg = await kiesPeriode('01/01/2027', '31/01/2027');
-    await klikOp('Annuleren');
+    await sluit();
     await isGesloten();
     await open(inFebruari, 'tweede.xlsx');
     // Een nieuw voorbeeld begint weer open, ook als het vorige dichtgeklapt was.
     expect(lees()).toEqual(FEBRUARI);
     await nogOnderweg.geef(inJanuari);
     expect(lees()).toEqual(FEBRUARI);
-    await klikOp('Annuleren');
+    await sluit();
     await isGesloten();
     await open({}, 'derde.xlsx');
     expect(lees()).toBeNull();

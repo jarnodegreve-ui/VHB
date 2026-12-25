@@ -1,7 +1,7 @@
 import { formatDatumDMJ } from '../lib/format';
 import { Badge } from './primitives';
 
-/** Wie wel in de planning van vlak ervoor staat en niet in deze Excel, en wie er nieuw in is. De server vergelijkt. */
+/** Wie volgens de server niet meer in het bestand staat, met de laatste dag, en wie er nieuw in is. */
 export function ImportChauffeursVeranderd({ verdwenen, nieuw }: { verdwenen: Array<{ naam: string; laatste: string }>; nieuw: string[] }) {
   return (
     <>
