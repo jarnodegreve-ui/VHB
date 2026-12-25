@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bug, Gauge, DownloadCloud, FlaskConical, Mail, Plus, Trash2, UploadCloud } from 'lucide-react';
+import { Gauge, DownloadCloud, FlaskConical, Mail, Plus, Trash2, UploadCloud } from 'lucide-react';
 import type { Service, Shift, User } from '../../types';
 import { cn, downloadBlob, notify } from '../../lib/ui';
 import { Foutkaart, PageHeader, PageShell, VersheidRegel } from '../../components/ui';
@@ -9,20 +9,19 @@ import { Badge, Button, Chip } from '../../components/primitives';
 import { Card, CardHeader } from '../../components/Card';
 import { InfoTip } from '../../components/InfoTip';
 import { ActieMenu } from '../../components/ActieMenu';
-import { FoutRijen } from '../../components/systeemstatus/FoutRijen';
-import type { FoutGroep, FoutStatus } from '../../components/systeemstatus/foutGroep';
-import { SchemaStatusRijen, StatusRij } from '../../components/systeemstatus/StatusRijen';
 import type { SchemaStatus } from '../../components/systeemstatus/schemaStatus';
-import { BUILD_INFO, RELEASE, getServiceWorkerVersion } from '../../lib/appVersion';
+import { getServiceWorkerVersion } from '../../lib/appVersion';
 import { isoDate } from '../../lib/availability';
-import { formatDatumDMJ, formatMomentDMJ } from '../../lib/format';
+import { formatDatumDMJ } from '../../lib/format';
 import { OcpiCard } from './OcpiCard';
 import { HerstelPlanModal } from '../../components/HerstelPlanModal';
 import type { HerstelPlan } from '../../../shared/herstelPlan';
 import { herstelVerzending, type HerstelBestand } from '../../lib/herstelBestand';
 import { meldSchrijffout, schrijffout } from '../../lib/fouten';
-import { TableShell, Th } from '../../components/TabelBasis';
 import { vandaagBrussel } from '../../lib/brussel';
+import { FoutenSectie, type PlatteFout } from '../../components/systeemstatus/FoutenSectie';
+import { VersieKaart } from '../../components/systeemstatus/VersieKaart';
+import { SysteemKaarten } from '../../components/systeemstatus/SysteemKaarten';
 
 const COLLECTION_LABELS: Record<string, string> = {
   users: 'Gebruikers',
@@ -51,11 +50,6 @@ const leesSchemaStatus = async (): Promise<SchemaStatus> => {
     return { fout: 'geen antwoord' };
   }
 };
-
-// --- Fouten: gegroepeerd per oorzaak (GET /api/client-errors?groepeer=1) ---
-
-type FoutenAntwoord = { groepen: FoutGroep[]; statusBeschikbaar: boolean };
-type PlatteFout = { id: string | number; createdAt: string; message: string; source?: string; url?: string; userId?: string };
 
 // --- Laadtijd bij gebruikers (ronde 3, 19-09) ---
 // De prestatiebewaking (src/lib/monitoring.ts) meldt een sessie alleen als ze
@@ -122,120 +116,6 @@ function PrestatieTrend() {
         {traagste > 0 ? `, traagste start ${(traagste / 1000).toLocaleString('nl-BE', { maximumFractionDigits: 1 })} s` : ''}.
         {!dektAlles && ' De lijst bevat de laatste 100 rapporten en dekt daardoor niet alle 14 dagen.'}
       </p>
-    </Card>
-  );
-}
-
-function FoutenSectie() {
-  const [data, setData] = useState<FoutenAntwoord | null>(null);
-  const [plat, setPlat] = useState<PlatteFout[] | null>(null);
-  const [beschikbaar, setBeschikbaar] = useState(true);
-  const [open, setOpen] = useState<string | null>(null);
-  const [bezig, setBezig] = useState<string | null>(null);
-
-  const laad = async () => {
-    try {
-      const res = await apiFetch('/api/client-errors?groepeer=1');
-      if (!res.ok) { setBeschikbaar(false); return; }
-      const json = await res.json();
-      if (json && Array.isArray(json.groepen)) {
-        setData(json);
-      } else if (Array.isArray(json)) {
-        // Oudere server zonder groepering: de platte lijst als terugval.
-        setPlat(json);
-      }
-    } catch {
-      setBeschikbaar(false);
-    }
-  };
-  useEffect(() => { void laad(); }, []);
-
-  const zetStatus = async (groep: FoutGroep, status: FoutStatus) => {
-    setBezig(groep.fingerprint);
-    try {
-      await apiJson('/api/client-errors/status', { method: 'POST', body: JSON.stringify({ fingerprint: groep.fingerprint, status, release: RELEASE }) });
-      notify(status === 'opgelost' ? 'Gemarkeerd als opgelost, komt hij in een nieuwere release terug, dan heropent hij vanzelf.' : status === 'genegeerd' ? 'Genegeerd, blijft ook uit de weekmail.' : 'Heropend.', 'success');
-      await laad();
-    } catch (err) {
-      meldSchrijffout('Status opslaan', err, () => void zetStatus(groep, status));
-    } finally {
-      setBezig(null);
-    }
-  };
-
-  const groepen = data?.groepen ?? [];
-  const openGroepen = groepen.filter((g) => g.status === 'open').length;
-
-  return (
-    <Card padding="lg">
-      <CardHeader
-        icon={<Bug size={16} />}
-        title="Fouten"
-        description="Gegroepeerd per oorzaak: dezelfde fout met andere getallen of id's is één rij. De gouden code is de referentie die de gebruiker op het foutscherm ziet."
-        aside={(
-          <>
-            {groepen.length > 0 && <Badge tone={openGroepen > 0 ? 'amber' : 'emerald'} stil>{openGroepen} open</Badge>}
-            <InfoTip label="Uitleg bij fouten" align="right">
-              <p>Fouten die bij gebruikers in de browser optraden (crashes én fout-toasts) worden automatisch gerapporteerd, met release, scherm en de laatste tien stappen ervoor.</p>
-              <p className="mt-2"><strong>Opgelost</strong> onthoudt de release; komt de fout in een nieuwere release terug, dan staat hij vanzelf weer open. <strong>Negeren</strong> haalt hem ook uit de weekmail.</p>
-            </InfoTip>
-          </>
-        )}
-      />
-      <div className="mt-4 min-w-0">
-        {!beschikbaar || (data === null && plat === null) ? (
-          <p className="text-sm font-medium text-slate-500">Niet beschikbaar.</p>
-        ) : plat !== null ? (
-          plat.length === 0 ? (
-            <p className="text-sm font-medium text-emerald-700">Geen fouten gerapporteerd.</p>
-          ) : (
-            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-              {plat.slice(0, 25).map((e) => (
-                <Card key={e.id} tone="muted" padding="sm" className="rounded-xl">
-                  <div className="flex items-center justify-between gap-3">
-                    <Badge tone="red" dot>{e.source || 'onbekend'}</Badge>
-                    <span className="shrink-0 text-xs text-slate-500 tabular-nums">{formatMomentDMJ(e.createdAt)}</span>
-                  </div>
-                  <p className="mt-1.5 break-words text-xs font-medium text-slate-700">{e.message}</p>
-                </Card>
-              ))}
-            </div>
-          )
-        ) : groepen.length === 0 ? (
-          <p className="text-sm font-medium text-emerald-700">Geen fouten gerapporteerd.</p>
-        ) : (
-          <>
-            {!data?.statusBeschikbaar && (
-              <p className="mb-3 text-body-sm font-medium text-slate-500">
-                Statussen bewaren vraagt de migratie <Chip>supabase/2026-09-06_client_errors_groepen.sql</Chip>; tot dan staat alles op Open.
-              </p>
-            )}
-            <TableShell>
-              <table className="w-full min-w-[46rem]">
-                <thead className="[&_th]:border-b [&_th]:border-hairline">
-                  <tr>
-                    <Th className="w-8" />
-                    <Th>Fout</Th>
-                    <Th className="text-right">Aantal</Th>
-                    <Th>Laatste</Th>
-                    <Th>Releases</Th>
-                    <Th>Status</Th>
-                    <Th className="w-12" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-hairline">
-                  {groepen.map((g) => {
-                    const uit = open === g.fingerprint;
-                    return (
-                      <FoutRijen key={g.fingerprint} groep={g} uit={uit} onToggle={() => setOpen(uit ? null : g.fingerprint)} bezig={bezig === g.fingerprint} statusBeschikbaar={Boolean(data?.statusBeschikbaar)} onStatus={(st) => { void zetStatus(g, st); }} />
-                    );
-                  })}
-                </tbody>
-              </table>
-            </TableShell>
-          </>
-        )}
-      </div>
     </Card>
   );
 }
@@ -494,135 +374,31 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts }: { cur
         </Card>
       )}
 
-      <Card>
-        <CardHeader title="Versie" />
-        <div className="mt-4 space-y-3">
-          <StatusRij label="App-versie">
-            <span className="text-sm font-semibold text-slate-800 tabular-nums">v{BUILD_INFO.version}</span>
-          </StatusRij>
-          <StatusRij label="Build (commit)">
-            {BUILD_INFO.sha ? (
-              <a
-                href={`https://github.com/jarnodegreve-ui/VHB/commit/${BUILD_INFO.sha}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-mono text-oker-700 tabular-nums"
-              >
-                {BUILD_INFO.sha}
-              </a>
-            ) : (
-              <span className="text-xs text-slate-500">lokaal</span>
-            )}
-          </StatusRij>
-          <StatusRij label="Gebouwd op">
-            <span className="text-xs text-slate-500 tabular-nums">{formatMomentDMJ(BUILD_INFO.builtAt)}</span>
-          </StatusRij>
-          <StatusRij label="Service worker">
-            {swVersion ? (
-              <Badge tone="emerald" stil>{swVersion}</Badge>
-            ) : (
-              <span className="text-xs text-slate-500">niet actief</span>
-            )}
-          </StatusRij>
-        </div>
-      </Card>
+      <VersieKaart swVersion={swVersion} />
 
       {zlHealth.fout && (
         <Foutkaart compact={!!healthData} boodschap={zlHealth.fout} offline={!zlHealth.online} onOpnieuw={zlHealth.opnieuw} bezig={zlHealth.laden} />
       )}
       {healthData && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <Card>
-              <CardHeader title="Supabase" />
-              <div className="mt-4 space-y-3">
-                <StatusRij label="Configuratie">
-                  <Badge tone={healthData.supabase === 'configured' ? 'emerald' : 'red'} dot stil={healthData.supabase === 'configured'}>
-                    {healthData.supabase === 'configured' ? 'geconfigureerd' : 'niet geconfigureerd'}
-                  </Badge>
-                </StatusRij>
-                <StatusRij label="Omgeving">
-                  <span className="text-sm font-semibold text-slate-800">{healthData.env}</span>
-                </StatusRij>
-                <StatusRij label="Servertijd">
-                  <span className="text-xs text-slate-500 tabular-nums">{formatMomentDMJ(healthData.time)}</span>
-                </StatusRij>
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader
-                title="E-mail"
-                aside={(
-                  <InfoTip label="Uitleg bij e-mail" align="right">
-                    Zonder SMTP_USER/SMTP_PASS worden mails alleen gelogd, niet verstuurd, verlofbeslissingen en updates komen dan nergens aan. Een testmail is de enige echte bevestiging dat de SMTP-gegevens kloppen.
-                  </InfoTip>
-                )}
-              />
-              <div className="mt-4 space-y-3">
-                <StatusRij label="SMTP">
-                  <Badge tone={healthData.smtp?.status === 'configured' ? 'emerald' : 'red'} dot stil={healthData.smtp?.status === 'configured'}>
-                    {healthData.smtp?.status === 'configured' ? 'geconfigureerd' : 'niet geconfigureerd'}
-                  </Badge>
-                </StatusRij>
-                {healthData.smtp?.status === 'configured' ? (
-                  <>
-                    <StatusRij label="Afzender">
-                      <span className="min-w-0 truncate text-xs font-mono text-slate-500">{healthData.smtp.from}</span>
-                    </StatusRij>
-                    <StatusRij label="Server">
-                      <span className="min-w-0 truncate text-xs font-mono text-slate-500">{healthData.smtp.host}</span>
-                    </StatusRij>
-                  </>
-                ) : null}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="w-full sm:w-auto"
-                  onClick={sendTestEmail}
-                  disabled={isMailTesting}
-                  icon={<Mail size={14} />}
-                >
-                  {isMailTesting ? 'Versturen…' : 'Stuur testmail naar mezelf'}
-                </Button>
-                {mailTest && (
-                  <Card tone={mailTest.ok ? 'success' : 'danger'} padding="sm" role="status">
-                    <p className={cn('break-words text-xs font-medium', mailTest.ok ? 'text-emerald-700' : 'text-red-700')}>{mailTest.message}</p>
-                  </Card>
-                )}
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader
-                title="Tabellen en migraties"
-                aside={(
-                  <InfoTip label="Hulp bij problemen" align="right">
-                    Staat een tabel op "Fout", dan bestaat ze waarschijnlijk nog niet in Supabase of staan de rechten niet goed. Het volledige verwachte schema staat in <Chip>supabase/</Chip> in de repo (setup + migraties). Een migratie die hier "nog te draaien" staat, draai je in de SQL Editor van deze omgeving; ze schrijft zichzelf in het register.
-                  </InfoTip>
-                )}
-              />
-              <div className="mt-4 space-y-3">
-                {Object.entries(healthData.tables || {}).map(([name, status]: [string, any]) => (
-                  <div key={name} className="flex flex-col gap-1">
-                    <StatusRij label={name}>
-                      <Badge tone={status === 'OK' ? 'emerald' : 'red'} dot stil={status === 'OK'}>
-                        {status === 'OK' ? 'OK' : 'Fout'}
-                      </Badge>
-                    </StatusRij>
-                    {status !== 'OK' && <p className="mt-1 break-all rounded-lg bg-red-50 p-2 font-mono text-xs text-red-700">{status}</p>}
-                  </div>
-                ))}
-                {schemaStatus && <SchemaStatusRijen status={schemaStatus} />}
-              </div>
-            </Card>
-
-            <Card>
-              <CardHeader title="Ruwe health-data" description="Het volledige antwoord van de health check." />
-              <pre className="mt-4 max-h-64 overflow-auto rounded-2xl bg-ink p-4 font-mono text-xs text-white/75">{JSON.stringify(healthData, null, 2)}</pre>
-            </Card>
-          </div>
-        </div>
+        <SysteemKaarten healthData={healthData} schemaStatus={schemaStatus}>
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full sm:w-auto"
+              onClick={sendTestEmail}
+              disabled={isMailTesting}
+              icon={<Mail size={14} />}
+            >
+              {isMailTesting ? 'Versturen…' : 'Stuur testmail naar mezelf'}
+            </Button>
+            {mailTest && (
+              <Card tone={mailTest.ok ? 'success' : 'danger'} padding="sm" role="status">
+                <p className={cn('break-words text-xs font-medium', mailTest.ok ? 'text-emerald-700' : 'text-red-700')}>{mailTest.message}</p>
+              </Card>
+            )}
+          </>
+        </SysteemKaarten>
       )}
 
       <OcpiCard />
