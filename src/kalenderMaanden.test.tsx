@@ -56,7 +56,10 @@ it.each(['2024-02', '2026-12', '2024-13'])('rooster en verlofkalender verwerken 
   const rit = { id: 'rit', driverId: user.id, date: '2026-12-23', startTime: '08:00', endTime: '09:00', line: 'T', busNumber: '', loopnr: '' };
   const rooster = render(<ScheduleView user={user} users={[user]} shifts={[rit]} />);
   expect((await screen.findAllByText(titel)).length).toBeGreaterThan(0);
+  if (keuze) expect(adres.vervang).not.toHaveBeenCalled();
+  else expect(adres.vervang).toHaveBeenCalledWith(null);
   rooster.unmount();
+  adres.vervang.mockClear();
 
   vi.mocked(apiJson).mockResolvedValueOnce([]);
   render(<VerlofKalenderView users={[]} leaveRequests={[]} />);
