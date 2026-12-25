@@ -1,30 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { metRetry } from '../lib/lazyRetry';
-import { isOnlineNu } from '../lib/useOnline';
-import type { InstellenActies, InstellenStaat } from '../components/dekking/InstellenPaneel';
 import { AllesToewijzenVenster } from '../components/dekking/AllesToewijzenVenster';
-import { DagType } from '../components/dekking/DagType';
 import { DienstToewijzenVenster } from '../components/dekking/DienstToewijzenVenster';
+import { InstellenPlek, laadInstellenPaneel } from '../components/dekking/InstellenPlek';
+import { OpenDienstenLijst } from '../components/dekking/OpenDienstenLijst';
 import { useAllesToewijzen } from '../components/dekking/useAllesToewijzen';
 import { useDienstToewijzen } from '../components/dekking/useDienstToewijzen';
 import { useVeldfouten, useVerlaatWaarschuwing, useVuil } from '../lib/formulier';
 import { focusEersteFout } from '../components/Formulier';
 import { kiesOpNaam, naamVanKeuze, onvolledigeRijen, rijSleutel, volgNieuweLijst, type LijstKeuze } from '../lib/dekkingRijen';
 import { meldSchrijffout } from '../lib/fouten';
-import { Settings2, AlertTriangle, Check, ListChecks } from 'lucide-react';
+import { Settings2, AlertTriangle, Check } from 'lucide-react';
 import { useOptioneleAppData } from '../app/AppDataContext';
 import { cn, notify } from '../lib/ui';
 import { isoDate } from '../lib/datum';
-import { Skeleton, SkeletonTile } from '../components/Skeleton';
+import { SkeletonTile } from '../components/Skeleton';
 import { EmptyState, Foutkaart, PageHeader, PageShell, VersheidRegel } from '../components/ui';
 import { useZelfLadend } from '../lib/zelfLadend';
 import { apiFetch } from '../lib/api';
-import { Badge, Button, FilterChip, MicroLabel } from '../components/primitives';
-import { Tabel, TableShell, Td, Th } from '../components/TabelBasis';
-import { StickyThead } from '../components/Table';
+import { Button, FilterChip, MicroLabel } from '../components/primitives';
 import { MaandNavigatie } from '../components/MaandNavigatie';
 import { Card } from '../components/Card';
-import { aantal, formatDateHuman, formatDatumDMJ, formatShortDay, hoofdletter, MONTH_NAMES } from '../lib/format';
+import { aantal, formatDateHuman, formatDatumDMJ, MONTH_NAMES } from '../lib/format';
 import { Zijvak, ZijvakLayout, ZijvakRij } from '../components/Zijvak';
 import {
   fetchCoverageConfig,
@@ -41,84 +37,6 @@ import { isUitDienstReden, normalizeCode, type VerwachtingAfwijking, type Verwac
 import { VerwachtingAfwijkingLijst } from '../components/planningSignalen';
 import { bouwKalenderUitzonderingen } from '../lib/schoolkalender';
 import { useRecordParam, useRouteParam } from '../app/router';
-
-// Het paneel Instellen is een eigen chunk (14-12): zo zit het niet in de
-// warmup van de staf. Het scherm haalt het op zodra het zelf openstaat
-// (`laadInstellenPaneel` in een effect); is de module er, dan staat het
-// paneel er bij de klik zelf, zonder skelet.
-let geladenPaneel: typeof import('../components/dekking/InstellenPaneel') | null = null;
-/** Staat er zodra het vangnet voor dit paneel herlaadde, en gaat weg als het
- *  paneel binnen is. De vlag van het vangnet zelf volstaat hier niet: elke
- *  geslaagde import wist die, dus ook dit scherm na de herlaad, en dan zou
- *  elke klik op Instellen opnieuw herladen zolang de chunk wegblijft. */
-const PANEEL_HERLADEN = 'vhb-dekking-paneel-herladen';
-const laadInstellenPaneel = () =>
-  import('../components/dekking/InstellenPaneel').then((m) => {
-    geladenPaneel = m;
-    try { sessionStorage.removeItem(PANEEL_HERLADEN); } catch { /* geen opslag: niets te wissen */ }
-    return m;
-  });
-/** Mag het vangnet herladen? Alleen met bereik (zonder bereik neemt een
- *  herlaad de hele app weg: de shell-cache gaat eerst weg) en hoogstens één
- *  keer zolang het paneel niet binnen is. Zonder werkende opslag nooit, want
- *  dan is er geen rem. */
-function magPaneelHerladen(): boolean {
-  if (!isOnlineNu()) return false;
-  try {
-    if (sessionStorage.getItem(PANEEL_HERLADEN) !== null) return false;
-    sessionStorage.setItem(PANEEL_HERLADEN, '1');
-    return true;
-  } catch {
-    return false;
-  }
-}
-// Ophalen na een klik, met het vangnet van de luie schermen: één stille
-// herkansing, en zit deze shell op een oudere versie waarvan de chunk niet
-// meer bestaat, dan de verse shell en herladen. Mag dat niet of hielp het
-// niet, dan toont de plaats van het paneel haar eigen foutkaart.
-const haalInstellenPaneel = metRetry(laadInstellenPaneel, { magHerladen: magPaneelHerladen });
-
-/** Wat er staat zolang het paneel nog onderweg is. Lager dan het paneel zelf
- *  (de kop met Opslaan ontbreekt): het skelet staat er alleen als iemand op
- *  Instellen tikt vóór de chunk binnen is. */
-const instellenSkelet = (
-  <Card padding="md" aria-busy="true">
-    <div className="space-y-2.5">
-      <Skeleton className="h-9 w-full" rounded="2xl" />
-      <Skeleton className="h-9 w-4/5" rounded="2xl" />
-      <Skeleton className="h-9 w-3/5" rounded="2xl" />
-    </div>
-  </Card>
-);
-
-/**
- * De plaats van het paneel: het paneel zelf zodra de module er is, het skelet
- * zolang ze onderweg is, en een foutkaart als ze niet binnenkomt. Bewust geen
- * React.lazy: die onthoudt een mislukte import voor altijd, terwijl hier
- * "Opnieuw proberen" en elke nieuwe opening een verse poging doen. Chromium
- * vraagt de chunk bij zo'n poging opnieuw op. De WebKit van Playwright doet
- * dat niet meer zodra de modulepreload-link van Vite voor die chunk mislukte,
- * ook niet na een herlaad (gemeten 14-12; echte Safari is niet nagekeken):
- * daar blijft de foutkaart staan. De rest van het scherm blijft staan; een
- * fout in het paneel zelf valt zoals vroeger op de foutgrens van het scherm.
- */
-function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat; acties: InstellenActies; online: boolean }) {
-  const [fout, setFout] = useState(false);
-  const [, herteken] = useState(0);
-  const haal = () => haalInstellenPaneel().then(
-    () => { setFout(false); herteken((n) => n + 1); },
-    () => setFout(true),
-  );
-  useEffect(() => { if (!geladenPaneel) void haal(); }, []);
-  const Paneel = geladenPaneel?.InstellenPaneel;
-  if (Paneel) return <Paneel staat={staat} acties={acties} />;
-  if (!fout) return instellenSkelet;
-  return (
-    <Card padding="md">
-      <Foutkaart compact titel="Dit kon niet laden" boodschap="De dekkingsinstellingen konden niet laden." offline={!online} onOpnieuw={haal} />
-    </Card>
-  );
-}
 
 /** Lokale rijsleutel voor de bewerkbare lijsten (nooit opgeslagen). */
 let sleutelTeller = 0;
@@ -578,8 +496,6 @@ export function CoverageView() {
     }
   };
 
-  const dayLabel = formatShortDay; // gedeelde compacte dag-vorm (datum-consolidatie)
-
   const totalMissing = useMemo(() => gaps.reduce((sum, d) => sum + d.missing.length, 0), [gaps]);
   // Oorzaak-uitsplitsing voor de teller: een gat mét uitval-info komt door een
   // gemelde afwezigheid (één zieke collega kan de hele teller kleuren); een
@@ -632,10 +548,6 @@ export function CoverageView() {
       rij?.focus({ preventScroll: true });
     });
   }, [dagParam, dagInLijst]);
-  /** De rij van de dag uit het adres: neutrale selectie (geen goud) en het doel voor de focus. */
-  const dagRij = (datum: string) => (datum === dagParam
-    ? { 'data-record': datum, tabIndex: -1, 'aria-current': 'true' as const }
-    : { 'data-record': datum });
   const dagenMetGaten = useMemo(() => gaps.filter((d) => d.missing.length > 0).length, [gaps]);
   // Hoeveel dagen een opmerking dragen: niet elk daarvan staat in de lijst
   // zolang "Alleen dagen met gaten" aan staat, het zijvak zegt dat ze er zijn.
@@ -661,84 +573,6 @@ export function CoverageView() {
       <ZijvakRij label="Laatste import" waarde={laatsteImport ? formatDateHuman(laatsteImport) : '—'} />
     </Zijvak>
   );
-
-  // Bouwstenen van één dag, gedeeld door de tabel (desktop) en de lijst
-  // (telefoon), zodat beide precies hetzelfde tonen en doen.
-
-  /** Het dag-type met zijn uitleg: één dag tegelijk staat open. */
-  const dagTypeVan = (d: DayGap) => (
-    <DagType
-      dag={d}
-      open={bronOpenDate === d.date}
-      onToggle={() => setBronOpenDate((cur) => (cur === d.date ? null : d.date))}
-    />
-  );
-
-  /** Gedekt = stille chip; een gat blijft rood (afwerking 04-09, nr. 6). */
-  const dekkingVan = (d: DayGap) => {
-    const ok = d.missing.length === 0;
-    return <Badge tone={ok ? 'emerald' : 'red'} stil={ok} dot={!ok}>{d.covered}/{d.expected} gedekt</Badge>;
-  };
-
-  /** De open diensten als klikbare chips (kandidaten), plus de batchknop bij meer dan één gat. */
-  const gatenVan = (d: DayGap) => (d.missing.length === 0 ? (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500"><Check size={14} className="text-emerald-700" /> volledig gedekt</span>
-  ) : (
-    <>
-      <div className="flex flex-wrap gap-2">
-        {d.missing.map((svc) => {
-          // Gat door een gemelde afwezigheid: toon wie uitviel en
-          // waarom ("4407 · Pascal Dumoulin · ziek"). Een dienst
-          // die nooit toegewezen was, blijft een kale chip.
-          // Vorm: min-h 36px + gap-2 — de oude 20px-chips met
-          // 6px ertussen waren op een telefoon niet raakbaar.
-          // De NAAM truncate't, de REDEN nooit (shrink-0): de
-          // reden was juist de toevoeging. Redenkleur volgt de
-          // statuskleurtaal app-breed: ziek rose, verlof
-          // emerald, klein verlet blue (zelfde als dashboard-
-          // aftelling) — rood blijft van het gat zelf, niet
-          // van de persoon.
-          const info = d.uitval?.[normalizeCode(svc)];
-          const redenKleur = info?.reason === 'ziek'
-            ? 'text-rose-700'
-            : info?.reason === 'verlof'
-              ? 'text-emerald-700'
-              : info?.reason === 'klein verlet'
-                ? 'text-blue-700'
-                : info && isUitDienstReden(info.reason)
-                  ? 'text-amber-700'
-                  : 'text-slate-600';
-          return (
-            // rauw: dienst-chip met samengestelde inhoud (code · naam · reden) in de
-            // rode gat-toon — Chip is niet klikbaar en FilterChip kent geen inhoud-slots
-            <button
-              key={svc}
-              type="button"
-              onClick={() => dienstToewijzen.setPick({ date: d.date, code: svc })}
-              title="Bekijk wie vrij is"
-              className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg bg-red-100 text-red-800 px-2 py-1 text-xs font-semibold ring-1 ring-red-200 hover:bg-red-200 hover:ring-red-300 transition-colors cursor-pointer"
-            >
-              <span className="font-mono">{svc}</span>
-              {info && (
-                <span className="flex min-w-0 items-baseline gap-1 font-medium">
-                  <span className="min-w-0 truncate text-red-700/90">· {info.name}</span>
-                  <span className={cn('shrink-0', redenKleur)}>· {info.reason}</span>
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      {/* Meerdere gaten op één dag: in één keer voorinvullen en toewijzen. */}
-      {d.missing.length > 1 && (
-        <div className="mt-2">
-          <Button variant="secondary" size="sm" icon={<ListChecks size={14} />} onClick={() => void allesToewijzen.openBatch(d)}>
-            Vul alle gaten van deze dag voor
-          </Button>
-        </div>
-      )}
-    </>
-  ));
 
   return (
     <PageShell breed>
@@ -857,53 +691,7 @@ export function CoverageView() {
         // Loopt de maand voorbij de grens, dan zegt "niets open" alleen iets over de dagen tot die dag.
         <EmptyState variant="klaar" title={`Geen openstaande diensten ${naGrens ? `t/m ${formatDatumDMJ(planningTot!)}` : `in ${MONTH_NAMES[monthIndex].toLowerCase()} ${year}`}.`} message={naGrens ? `Alle verwachte diensten t/m ${formatDatumDMJ(planningTot!)} zijn ingevuld.` : 'Alle verwachte diensten zijn ingevuld.'} />
       ) : (
-        // Breed: een echte tabel, Dag · Dekking · Openstaande diensten, met
-        // de dag als rijkop. Past in haar kader (de laatste kolom breekt af),
-        // dus `past` en een plakkende kop over een maand van dertig rijen.
-        // Smal: dezelfde dagen als lijst, zelfde chips en knoppen.
-        // Wissel via een container query i.p.v. md: naast zijbalk en zijvak
-        // is deze kolom op 1024 px maar ±340 px breed, de tabel vraagt er
-        // ±520 (e2e planning-tabellen). Een dag met een gat heeft geen getint
-        // vlak meer: de rode dekkingspil en de rode chips zijn het signaal.
-        <TableShell past className="@container" label={`Openstaande diensten ${MONTH_NAMES[monthIndex].toLowerCase()} ${year}`}>
-          <div className="hidden @[36rem]:block">
-            <Tabel>
-              <StickyThead>
-                <tr>
-                  <Th className="w-44">Dag</Th>
-                  <Th className="w-32">Dekking</Th>
-                  <Th>Openstaande diensten</Th>
-                </tr>
-              </StickyThead>
-              <tbody>
-                {visibleDays.map((d) => (
-                  <tr key={d.date} {...dagRij(d.date)} className={cn('focus-stil border-b border-hairline-subtle align-top last:border-b-0', d.date === dagParam && 'bg-slate-100/60')}>
-                    <Th scope="row" className="whitespace-normal py-3 text-sm font-semibold text-slate-800">
-                      <span className="block whitespace-nowrap">{hoofdletter(dayLabel(d.date))}</span>
-                      <span className="mt-1 block font-normal">{dagTypeVan(d)}</span>
-                    </Th>
-                    <Td nowrap>{dekkingVan(d)}</Td>
-                    <Td>{gatenVan(d)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Tabel>
-          </div>
-          <ul className="divide-y divide-hairline-subtle @[36rem]:hidden" aria-label={`Openstaande diensten ${MONTH_NAMES[monthIndex].toLowerCase()} ${year}`}>
-            {visibleDays.map((d) => (
-              <li key={d.date} {...dagRij(d.date)} className={cn('focus-stil space-y-2 px-4 py-3', d.date === dagParam && 'bg-slate-100/60')}>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-md font-semibold text-slate-800">{hoofdletter(dayLabel(d.date))}</p>
-                    <div className="mt-1">{dagTypeVan(d)}</div>
-                  </div>
-                  <div className="shrink-0">{dekkingVan(d)}</div>
-                </div>
-                {gatenVan(d)}
-              </li>
-            ))}
-          </ul>
-        </TableShell>
+        <OpenDienstenLijst visibleDays={visibleDays} dagParam={dagParam} year={year} monthIndex={monthIndex} bronOpenDate={bronOpenDate} setBronOpenDate={setBronOpenDate} setPick={dienstToewijzen.setPick} openBatch={allesToewijzen.openBatch} />
       )}
       </ZijvakLayout>
 

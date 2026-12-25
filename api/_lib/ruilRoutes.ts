@@ -7,6 +7,16 @@
  * ruilDoorvoer.ts, en wat de collega laat weten (gezien, bekeken) in
  * ruilOntvangst.ts.
  *
+ * POST /api/swaps bewaart een hele lijst. Het adres hieronder zegt in welke
+ * volgorde dat gaat. Deze stappen staan apart:
+ *  - ruilLopend.ts: loopt er voor een dienst al een verzoek;
+ *  - ruilBewaarChauffeur.ts: wat een chauffeur in de lijst mag wijzigen;
+ *  - ruilBewaarRegels.ts: welke status een lijst mag dragen;
+ *  - ruilBewaarGoedkeuren.ts: kan een goedkeuring nog;
+ *  - ruilBewaarRecords.ts: het record zoals het opgeslagen wordt;
+ *  - ruilBewaarWissels.ts: de statuswissels, met de planning;
+ *  - ruilBewaarBerichten.ts: het logboek, de melding en de mail erna.
+ *
  * Verhuisd uit api/index.ts (21-09, verbeterronde 4, G1): dat bestand was
  * 6.344 regels en elke wijziging raakte dezelfde importkop. De code is
  * verplaatst, niet herschreven; api/index.ts bouwt de app op en mount de
@@ -15,42 +25,38 @@
 
 import express from "express";
 import { handmatigeDienstwissel } from "./handmatigeDienstwissel.js";
-import { sendPushToUsers } from "./push.js";
-import { sendEmail } from "./email.js";
-import { bouwRuilaanvraagMail } from "./mailTeksten.js";
-import { mailRuilBeslissing, ruilMailFeiten } from "./ruilBeslisMail.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { isStafRol, authenticate, requireRole } from "./middleware.js";
 import { uitgevoerdeDienstwissels } from "./uitgevoerdeDienstwissels.js";
 import { ruilArchief, ruilDetail, ruilLijst } from "./ruilLezen.js";
 import { ruilBekeken, ruilGezien } from "./ruilOntvangst.js";
 import { ruilAanvraagFout } from "./ruilAanvraag.js";
+import { logVerwijderdeRuilen, meldNieuweAanvragen } from "./ruilBewaarBerichten.js";
+import { chauffeurWijzigingen } from "./ruilBewaarChauffeur.js";
+import { goedkeurControle } from "./ruilBewaarGoedkeuren.js";
+import { ruilRecordsVoorOpslag } from "./ruilBewaarRecords.js";
+import { ruilStatusFout } from "./ruilBewaarRegels.js";
+import { schrijfStatusWissels } from "./ruilBewaarWissels.js";
+import { LOOPT_AL_FOUT, lopendeRuilen } from "./ruilLopend.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
-import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
+import { zelfdeWisselInPlanning } from "./ruilDoorvoer.js";
 import { metRuilRust, metRuilVerloop } from "./ruilWeergave.js";
-import { toLookupToken, normalizeSwapType, isActieveStaf, brusselsDay } from "./helpers.js";
-import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
+import { brusselsDay } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
-import { recordUrl } from "./meldingen.js";
+import { getSwapsVenster, getSwapsData, getUsersData, getShiftById, saveSwapsData, voegSwapsToe } from "./storage.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
-import { meldingenPerTekst, naamVoorMelding, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
-import { COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
-import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import { COLLECTION_REVISION_HEADER, type VeldGrenzen, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
+import { TERMINAL_SWAP_STATES, dubbeleDienstInRijen } from "./ruilRegels.js";
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
-import { STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
-import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
+import { ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 
-/** Verwijdert de snake_case-databasealiassen uit een client-swaprecord, zodat
- *  alleen de camelCase-API-velden overblijven (zie toPublicSwap in helpers). */
-/** Bovengrens van de vrije reden bij een ruilverzoek (zoals de toelichting bij verlof). */
-const MAX_REDEN = 1000;
 /** Elk veld van een ruil in de lijst-save: vorm altijd, lengte voor wat nieuw
  *  is of wijzigt. De reden heeft verderop haar eigen grens en melding
- *  (MAX_REDEN). De onderste zes zet of leest de server zelf en staan er alleen
- *  voor de vorm: zo krijgt elk veld van het record dezelfde toets, ook wat
- *  geen invoer is. `verloop` en `rust` horen er nooit bij: die leidt de server
- *  af en ze komen als lijst en object met de echo terug. */
+ *  (MAX_REDEN, in ruilBewaarRecords.ts). De onderste zes zet of leest de
+ *  server zelf en staan er alleen voor de vorm: zo krijgt elk veld van het
+ *  record dezelfde toets, ook wat geen invoer is. `verloop` en `rust` horen er
+ *  nooit bij: die leidt de server af en ze komen als lijst en object met de
+ *  echo terug. */
 const RUIL_VELD_GRENZEN: VeldGrenzen = {
   id: 64,
   shiftId: 200,
@@ -66,19 +72,6 @@ const RUIL_VELD_GRENZEN: VeldGrenzen = {
   shiftDate: Infinity,
   shiftLine: Infinity,
   targetSeenAt: Infinity,
-};
-const SWAP_DB_ALIASSEN = ["shiftid", "requesterid", "targetdriverid", "createdat", "decidedat", "return_date", "return_code", "swap_type", "shift_date", "shift_line", "target_seen_at"] as const;
-
-const stripSwapAliassen = (record: any): any => {
-  if (!record || typeof record !== "object") return record;
-  const schoon: Record<string, unknown> = { ...record };
-  for (const alias of SWAP_DB_ALIASSEN) delete schoon[alias];
-  // `verloop` is door GET /api/swaps afgeleid uit het activiteitenlog en komt
-  // met de array-save gewoon terug van de client: het is nooit invoer.
-  delete schoon.verloop;
-  // Idem voor `rust`: door de server nagerekend, nooit invoer.
-  delete schoon.rust;
-  return schoon;
 };
 
 /** Het venster van de dienstruilen (shared/ruilVenster.ts): de grens van
@@ -147,47 +140,8 @@ export function mountRuilRoutes(app: express.Express) {
       const lengteFout = recordLengteFout(newData, previousById, RUIL_VELD_GRENZEN);
       if (lengteFout) return res.status(400).json({ error: lengteFout });
       const swapIdsToDelete: string[] = [];
-      // Eén lopende ruil per dienst — voorkomt dat twee gelijktijdige verzoeken
-      // voor dezelfde shift allebei blijven lopen of goedgekeurd raken.
-      //
-      // BEWUST zonder 'approved': sinds de planning-doorvoer (#289) verhuist een
-      // goedgekeurde ruil de dienst écht naar de collega, maar de rij-id blijft
-      // de oorspronkelijke chauffeur bevatten. Stond 'approved' er nog in, dan
-      // blokkeerde die afgehandelde ruil voor eeuwig élk nieuw verzoek voor
-      // dezelfde shiftId — de nieuwe eigenaar kon de dienst dus nooit doorgeven
-      // of terugruilen (409). Dat een dienst niet twee keer tegelijk weggegeven
-      // wordt, bewaakt de eigendomscheck hieronder al: alleen de húidige
-      // eigenaar kan hem aanbieden.
-      const OPEN_SWAP_STATES = new Set(["pending", "accepted"]);
-      // Exclusiviteit geldt per VOLLEDIGE dienst (datum + dienstnummer), niet per
-      // planning-rij: een gesplitste dienst staat als meerdere rijen in de
-      // planning, dus een check op shiftId sloot alleen dát deel af en op het
-      // tweede deel kon een tweede verzoek starten — terwijl de doorvoer altijd
-      // de hele dienst verplaatst. Jarno 18-09: meerdere wissels ná elkaar op
-      // dezelfde dienst mogen, twee tegelijk op delen van één dienst niet.
-      const dienstSleutelVan = (date: unknown, line: unknown) => {
-        const dag = String(date ?? "").trim();
-        const nummer = toLookupToken(String(line ?? ""));
-        return dag && nummer ? `${dag}__${nummer}` : "";
-      };
-      const openDienstSleutels = new Set<string>();
-      const openShiftIds = new Set<string>();
-      for (const s of previousSwaps) {
-        if (!OPEN_SWAP_STATES.has(String(s.status))) continue;
-        const sleutel = dienstSleutelVan(s.shiftDate, s.shiftLine);
-        if (sleutel) openDienstSleutels.add(sleutel);
-        // Vangnet voor records van vóór de shift_info-migratie: die dragen geen
-        // datum/dienstnummer, daar blijft de rij-id het enige aanknopingspunt.
-        openShiftIds.add(String(s.shiftId));
-      }
-      /** Loopt er al een verzoek voor deze dienst? `shift` komt van de server
-       *  (getShiftById), nooit uit de payload: anders ontwijkt een verzonnen
-       *  shiftDate de controle. */
-      const looptAlEenVerzoek = (shiftId: unknown, shift: { date: string; line: string } | null) => {
-        const sleutel = dienstSleutelVan(shift?.date, shift?.line);
-        return (!!sleutel && openDienstSleutels.has(sleutel)) || openShiftIds.has(String(shiftId ?? ""));
-      };
-      const LOOPT_AL_FOUT = "Voor deze dienst loopt al een ruilverzoek, ook als dat over een ander deel van dezelfde dienst gaat. Trek dat eerst in of wacht de beslissing af.";
+      const looptAlEenVerzoek = lopendeRuilen(previousSwaps);
+
       // Wat er werkelijk weggeschreven wordt. Planner/admin schrijven de hele
       // payload (vertrouwde rol); voor een chauffeur bouwen we de set op uit
       // enkel de records die hij/zij legitiem toevoegt of beantwoordt — zo
@@ -211,199 +165,15 @@ export function mountRuilRoutes(app: express.Express) {
 
       if (!isStafRol(req.appUser!.role)) {
         const selfId = String(req.appUser!.id);
-        const writes: any[] = [];
-
-        // Verwijderingen: alleen eigen pending-aanvragen mogen weg, en alleen
-        // binnen het venster (het archief krijgt de client nooit).
-        for (const [id, prev] of vensterById) {
-          if (!newById.has(id)) {
-            // GET /api/swaps is voor chauffeurs gescoped op ruilen waar ze
-            // zélf bij betrokken zijn — andermans ruilen ontbreken dus altijd
-            // in hun payload en zijn géén intrekking.
-            const involved = String(prev.requesterId) === selfId || String(prev.targetDriverId ?? "") === selfId;
-            if (!involved) continue;
-            if (String(prev.requesterId) !== selfId || prev.status !== "pending") {
-              return res.status(403).json({ error: "Niet toegestaan: je kan alleen je eigen openstaande wisselverzoeken intrekken." });
-            }
-            swapIdsToDelete.push(String(id));
-          }
-        }
-
-        // Toevoegingen + wijzigingen. Users éénmalig vooraf: dit stond eerst
-        // per nieuw record ín de loop (volledige gepagineerde users-fetch per
-        // ruilverzoek).
-        const allUsersForSwapChecks = await getUsersData();
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (!prev) {
-            if (String(next.requesterId) !== selfId) {
-              return res.status(403).json({ error: "Niet toegestaan: je kan alleen voor jezelf een wisselverzoek indienen." });
-            }
-            if (next.status !== "pending") {
-              return res.status(403).json({ error: "Niet toegestaan: nieuwe wisselverzoeken starten als 'pending'." });
-            }
-            if (!next.targetDriverId || String(next.targetDriverId).trim() === "") {
-              return res.status(400).json({ error: "Selecteer een collega aan wie je de dienstruil aanvraagt." });
-            }
-            if (String(next.targetDriverId) === selfId) {
-              return res.status(400).json({ error: "Je kan geen dienstruil aan jezelf aanvragen." });
-            }
-            if (!RECORD_ID_RE.test(String(next.id ?? ""))) {
-              return res.status(400).json({ error: "Ongeldig aanvraag-id." });
-            }
-            // Bij een overname (ruil zonder tegenprestatie) is er bewust géén
-            // terugruil; de eigenlijke voorwaarde — de collega staat die dag op
-            // vrij/bv/tk/ta — wordt rol-onafhankelijk verderop gecontroleerd.
-            if (normalizeSwapType(next.swapType) === "ruil"
-              && (!next.returnCode || String(next.returnCode).trim() === "" || !next.returnDate || String(next.returnDate).trim() === "")) {
-              return res.status(400).json({ error: "Kies wat je in ruil neemt (een dienst of een vrije dag van de collega)." });
-            }
-
-            if (next.decidedAt) {
-              return res.status(403).json({ error: "Niet toegestaan: nieuwe aanvraag mag geen beslismoment hebben." });
-            }
-            // Eigendom: de aangeboden dienst moet van de aanvrager zelf zijn
-            // (anders kan je andermans dienst te ruil zetten) en de collega
-            // moet een bestaande, actieve gebruiker zijn.
-            const offeredShift = await getShiftById(String(next.shiftId ?? ""));
-            if (!offeredShift || String(offeredShift.driverId) !== selfId) {
-              return res.status(403).json({ error: "Niet toegestaan: je kan alleen je eigen dienst te ruil aanbieden." });
-            }
-            // Een gereden dienst (laatste deel voorbij, Brusselse klok) is niet
-            // meer te ruilen: dezelfde regel als de ruilknop in het rooster
-            // (shared/dienstGereden.ts, J 24-09). De delen van een gesplitste
-            // dienst delen datum en dienstnummer; het laatste einde telt.
-            const delenVanDienst = (await getShiftsOnDate(offeredShift.date)).filter((s) => String(s.driverId) === selfId && s.line === offeredShift.line);
-            if (dienstGereden({ date: offeredShift.date, delen: delenVanDienst.length ? delenVanDienst : [offeredShift] }, brusselsDay(new Date().toISOString()), brusselseMinuten())) {
-              return res.status(400).json({ error: "Deze dienst is al gereden en kan niet meer geruild worden." });
-            }
-            // Exclusiviteit per dienst, dus ook over de delen van een
-            // gesplitste dienst heen (offeredShift komt van de server).
-            if (looptAlEenVerzoek(next.shiftId, offeredShift)) {
-              return res.status(409).json({ error: LOOPT_AL_FOUT });
-            }
-            const targetUser = allUsersForSwapChecks.find((u: any) => String(u.id) === String(next.targetDriverId));
-            if (!targetUser || targetUser.isActive === false) {
-              return res.status(400).json({ error: "De gekozen collega bestaat niet (meer) of is inactief." });
-            }
-            writes.push(next);
-          } else {
-            // De aangeduide collega mag een aan hem/haar gerichte, openstaande
-            // ruil accepteren (pending → accepted) of weigeren (pending → rejected).
-            // Definitieve goedkeuring blijft bij planner/admin (rij-/rusttijden).
-            const selfIsTarget = String(prev.targetDriverId ?? "") === selfId;
-            const selfIsRequester = String(prev.requesterId) === selfId;
-            const isColleagueResponse =
-              selfIsTarget && !selfIsRequester &&
-              magRuilOvergang("collega", prev.status, next.status);
-
-            if (isColleagueResponse) {
-              // Enkel status (+ decidedAt bij weigeren) mag wijzigen; de rest niet.
-              const immutable = ["shiftId", "requesterId", "targetDriverId", "createdAt", "reason", "returnDate", "returnCode"] as const;
-              for (const f of immutable) {
-                if (String((next as any)[f] ?? "") !== String((prev as any)[f] ?? "")) {
-                  return res.status(403).json({ error: "Niet toegestaan: je mag een aanvraag alleen accepteren of weigeren." });
-                }
-              }
-              // Het ruiltype is eveneens onveranderlijk, maar tolerant voor een
-              // oudere client uit de PWA-cache die het veld nog niet kent:
-              // ontbreekt het, dan is dat géén wijziging — en we schrijven altijd
-              // het opgeslagen type terug, zodat een overname niet stil naar een
-              // 1-op-1 ruil degradeert.
-              if (next.swapType !== undefined && normalizeSwapType(next.swapType) !== normalizeSwapType(prev.swapType)) {
-                return res.status(403).json({ error: "Niet toegestaan: je mag een aanvraag alleen accepteren of weigeren." });
-              }
-              // decidedAt is server-gezaghebbend: 'accepted' is een tussenstap
-              // (geen beslismoment, behoud wat er stond), 'rejected' krijgt het
-              // servertijdstip. Nooit de client-waarde vertrouwen — reapplyApproved
-              // Swaps sorteert kettingen op decidedAt.
-              //
-              // Van het antwoord van de collega telt alleen de status (04-12):
-              // al de rest komt uit het opgeslagen record, niet uit het verzoek.
-              // De vergelijking hierboven zegt dat de velden gelijk lezen, niet
-              // dat ze dezelfde waarde zijn.
-              writes.push({
-                ...prev,
-                status: next.status,
-                swapType: normalizeSwapType(prev.swapType),
-                decidedAt: next.status === "rejected" ? new Date().toISOString() : prev.decidedAt,
-              });
-            }
-            // Anders: ongewijzigde echo of een gelijktijdig door een ander
-            // gewijzigd record → bewust NIET wegschrijven (geen 403, geen
-            // overschrijving van de verse serverstaat).
-          }
-        }
-        recordsToWrite = writes;
+        const wijzigingen = await chauffeurWijzigingen({ selfId, newData, newById, previousById, vensterById, looptAlEenVerzoek });
+        if ("fout" in wijzigingen) return res.status(wijzigingen.fout.status).json({ error: wijzigingen.fout.error });
+        swapIdsToDelete.push(...wijzigingen.swapIdsToDelete);
+        recordsToWrite = wijzigingen.writes;
       }
 
-      // Beleid: een ruil rechtstreeks goedkeuren vanuit 'pending' (dus zonder
-      // bevestiging van de collega) mag enkel een admin. Planners keuren pas
-      // goed nadat de collega accepteerde ('accepted' → 'approved'). Zo wordt de
-      // UI-keuze ook server-side afgedwongen, niet enkel via verborgen knoppen.
-      if (req.appUser?.role !== "admin") {
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (prev && prev.status === "pending" && next.status === "approved") {
-            return res.status(403).json({ error: "Niet toegestaan: een ruil zonder bevestiging van de collega kan alleen een admin rechtstreeks goedkeuren." });
-          }
-        }
-      }
-      // Nieuwe records starten altijd als 'pending', voor elke rol. Eerst gold
-      // dit alleen voor wie geen admin is (het bypass-gat: een planner stuurde
-      // het pending-record onder een NIEUW id met status 'approved' in). Een
-      // admin kon zo nog een record meteen als 'approved' aanmaken: dat werd
-      // opgeslagen zonder doorvoer in de planning, en een planner kon het
-      // daarna afhandelen, de laatste weg naar 'completed' zonder doorvoer
-      // (01-10, tweede lezing). De app maakt via deze route alleen aanvragen
-      // aan; een wissel door de planning zelf loopt via /api/admin/shift-swap.
-      // Het id van een NIEUW record heeft voor elke rol dezelfde vaste vorm
-      // (04-12; voor wie geen staf is stond dat hierboven al): zonder id werd
-      // het "undefined", en een id met een komma of aanhalingsteken breekt
-      // later een filter op id. Een bestaand record houdt het id dat het heeft.
-      for (const next of newData) {
-        if (previousById.has(String(next.id))) continue;
-        if (next.status !== "pending") {
-          return res.status(403).json({ error: "Niet toegestaan: nieuwe wisselverzoeken starten als 'pending'." });
-        }
-        if (!RECORD_ID_RE.test(String(next.id ?? ""))) {
-          return res.status(400).json({ error: "Ongeldig aanvraag-id." });
-        }
-      }
-
-      // 'accepted' ís de instemming van de aangezochte collega — geen enkele
-      // stafrol mag hem schrijven, ook een admin niet. De regel hierboven
-      // blokkeerde alleen de sprong pending → approved; via pending → accepted
-      // → approved was instemming alsnog te vervalsen (zelfde gat als in
-      // PATCH /api/swaps/:id). Een admin keurt zonder bevestiging goed via de
-      // directe pending → approved-weg.
-      if (isStafRol(req.appUser!.role)) {
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (String(next.status) === "accepted" && String(prev?.status ?? "") !== "accepted") {
-            return res.status(403).json({ error: "Niet toegestaan: alleen de aangezochte collega kan een ruil accepteren." });
-          }
-        }
-      }
-
-      // Statuswissels door de planning: dezelfde tabel als PATCH /api/swaps/:id
-      // (shared/ruilOvergangen.ts). Nieuw sinds 01-10: afhandelen ('completed')
-      // kan een planner alleen vanuit 'approved'; een admin mag een open ruil
-      // rechtstreeks afhandelen, en dat loopt hieronder als een goedkeuring
-      // (controles, doorvoer, beslismoment, log en melding).
-      //
-      // Bewust NIET door de tabel: een record dat van status wisselt naar iets
-      // wat geen beslissing is (terug naar 'pending', of een onbekende status).
-      // Deze route liet dat altijd toe en PATCH niet; dat verschil blijft staan.
-      if (isStafRol(req.appUser!.role)) {
-        const partij = req.appUser!.role === "admin" ? "admin" : "planner";
-        for (const next of newData) {
-          const prev = previousById.get(String(next.id));
-          if (!prev || String(prev.status) === String(next.status) || !STAF_BESLIS_STATUSSEN.includes(String(next.status))) continue;
-          const oordeel = beoordeelStafOvergang(partij, prev.status, next.status);
-          if (!oordeel.ok) return res.status(oordeel.status).json({ error: oordeel.error });
-        }
-      }
+      // Welke status mag: vier regels, voor elke rol in dezelfde volgorde.
+      const statusFout = ruilStatusFout({ req, newData, previousById });
+      if (statusFout) return res.status(statusFout.status).json({ error: statusFout.error });
 
       if (isStafRol(req.appUser!.role)) {
         for (const [id, prev] of vensterById) {
@@ -421,42 +191,10 @@ export function mountRuilRoutes(app: express.Express) {
         }
       }
 
-      // Exclusiviteit bij goedkeuren: de aanvrager moet de dienst op dat moment
-      // nog écht hebben (zie staleApprovalError). Over recordsToWrite (niet
-      // newData): een stale echo die niet weggeschreven wordt mag geen vals 409
-      // op een ongerelateerde nieuwe aanvraag veroorzaken.
-      // Halve doorvoer herkennen (zie beslisRuilIntern): staat de wissel al in
-      // de planning, controleer dan nog of de dienst bij beiden staat.
-      // Bij een geldige herhaling wordt alleen de status alsnog opgeslagen.
-      //
-      // "Goedgekeurd" is hier elke overgang die de wissel in de planning zet
-      // (ruilVoertDoor): goedkeuren, en het rechtstreeks afhandelen van een
-      // open ruil door een admin. Die tweede weg loopt dezelfde controles af.
-      const alDoorgevoerdIds = new Set<string>();
-      const wordtGoedgekeurd = (next: any) => ruilVoertDoor(previousById.get(String(next.id))?.status, next.status);
-      // Gebruikers, dienstoverzicht en planningscodes voor de bordcontrole:
-      // één keer vóór de lus, en alleen als er iets goed te keuren valt. Per
-      // ruil blijft dan alleen de matrixrij van zijn dag te lezen.
-      const bordVast = recordsToWrite.some(wordtGoedgekeurd) ? await laadBordVast() : undefined;
-      for (const next of recordsToWrite) {
-        const prev = previousById.get(String(next.id));
-        if (!wordtGoedgekeurd(next)) continue;
-        if (prev && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-          const dubbelFout = await dubbeleDienstInRijen(prev);
-          if (dubbelFout) return res.status(409).json({ error: dubbelFout });
-          alDoorgevoerdIds.add(String(next.id));
-          continue;
-        }
-        const stale = await staleApprovalError(next, previousSwaps);
-        if (stale) return res.status(409).json({ error: stale });
-        // Tussen indienen en goedkeuren kan iemand ziek gemeld zijn — bij het
-        // goedkeuren opnieuw toetsen, op de ópgeslagen voorwaarden.
-        const afwFout = await ruilAfwezigheidsFout(prev ?? next);
-        if (afwFout) return res.status(409).json({ error: afwFout });
-        // …en de collega kan intussen een dienst gekregen hebben.
-        const dubbelFout = await dubbeleInplanningFout(prev ?? next, { swaps: previousSwaps, vast: bordVast });
-        if (dubbelFout) return res.status(409).json({ error: dubbelFout });
-      }
+      // Kan elke goedkeuring nog? Alleen over wat echt geschreven wordt.
+      const goedkeuring = await goedkeurControle({ recordsToWrite, previousSwaps, previousById });
+      if ("fout" in goedkeuring) return res.status(goedkeuring.fout.status).json({ error: goedkeuring.fout.error });
+      const { alDoorgevoerdIds, bordVast } = goedkeuring;
 
       // State-machine: een afgehandelde ruil (geweigerd/geannuleerd/voltooid) kan
       // niet meer van status veranderen — ook niet door een planner via een
@@ -472,85 +210,10 @@ export function mountRuilRoutes(app: express.Express) {
       const aanvraagFout = await ruilAanvraagFout(recordsToWrite, previousSwaps, previousById);
       if (aanvraagFout) return res.status(aanvraagFout.status).json({ error: aanvraagFout.error });
 
-      // Het ruiltype ligt vast bij het indienen. Bestaande records erven dus
-      // altijd het opgeslagen type: een client die het veld niet meestuurt
-      // (oudere bundel uit de PWA-cache) mag een overname niet stil naar een
-      // 1-op-1 ruil omzetten. shift_date/shift_line komen NOOIT van de client:
-      // nieuw = server-side uit de planning-rij, bestaand = opgeslagen waarde —
-      // dit is de sleutel voor de automatische planning-doorvoer hieronder.
-      const finalRecords: any[] = [];
-      const nu = new Date().toISOString();
-      for (const rauw of recordsToWrite) {
-        // Alleen de bekende camelCase-velden gaan door. saveSwapsData haalt de
-        // records door toPublicSwap, en die valt voor élk veld terug op de
-        // snake_case-databasekolom (target_seen_at, decidedat, ...). Een client
-        // die zo'n alias meestuurde omzeilde daarmee de server-overrides
-        // hieronder: targetSeenAt werd wel op prev gezet, maar target_seen_at
-        // bleef in de spread staan en werd alsnog de Gezien-bevestiging
-        // (security-audit 07-09, bevinding 4).
-        const n = stripSwapAliassen(rauw);
-        const prev = previousById.get(String(n.id));
-        // Vrije tekst begrensd (05-11): de reden komt in mails, pushes en het log.
-        if ((!prev || String(prev.reason ?? "") !== String(n.reason ?? "")) && String(n.reason ?? "").length > MAX_REDEN) {
-          return res.status(400).json({ error: `De reden is te lang (maximaal ${MAX_REDEN} tekens).` });
-        }
-        let shiftDate = prev?.shiftDate;
-        let shiftLine = prev?.shiftLine;
-        if (!prev) {
-          const offeredShift = await getShiftById(String(n.shiftId ?? ""));
-          shiftDate = offeredShift?.date || undefined;
-          shiftLine = offeredShift?.line || undefined;
-        }
-        // Zodra de collega heeft ingestemd (status niet meer 'pending') liggen
-        // de vóórwaarden van de ruil vast — alleen status en beslismoment mogen
-        // daarna nog wijzigen.
-        //
-        // Zonder deze bevriezing kon een planner een geaccepteerde ruil eerst
-        // inhoudelijk herschrijven (andere collega, andere tegenprestatie) en
-        // hem dan goedkeuren. Geen enkele guard hield dat tegen — er wordt geen
-        // 'accepted' geschreven en er is geen pending → approved-sprong —
-        // terwijl de doorvoer wél de gewijzigde voorwaarden uitvoert en de log
-        // "Dienstruil goedgekeurd" noteert alsof de collega daarmee instemde.
-        const bevroren = prev && String(prev.status) !== "pending"
-          ? {
-              shiftId: prev.shiftId,
-              requesterId: prev.requesterId,
-              targetDriverId: prev.targetDriverId,
-              returnDate: prev.returnDate,
-              returnCode: prev.returnCode,
-              // Ook reason en createdAt liggen vast: de reden draagt bij een
-              // handmatige admin-wissel de attributie ("Handmatige wissel door
-              // …") — herschrijfbaar laten zou een planner de zichtbare
-              // uitvoerder laten wegpoetsen. Het chauffeur-pad bevroor deze
-              // velden al (immutable-lijst in de accepteer-tak).
-              reason: prev.reason,
-              createdAt: prev.createdAt,
-            }
-          : {};
-        // decidedAt server-gezaghebbend (spiegel van de PATCH-route): een reeds
-        // besliste ruil behoudt zijn oorspronkelijke tijdstip (niet herschrijfbaar
-        // via een latere array-save), een verse beslissing krijgt het servertijd-
-        // stip, en 'accepted'/ongewijzigd 'pending' hebben geen beslismoment.
-        const wasBeslist = prev && String(prev.status) !== "pending" && String(prev.status) !== "accepted";
-        const wordtBeslist = String(n.status) !== "pending" && String(n.status) !== "accepted";
-        const decidedAtDef = wasBeslist
-          ? prev!.decidedAt
-          : (wordtBeslist ? new Date().toISOString() : (prev?.decidedAt ?? undefined));
-        finalRecords.push({
-          ...n,
-          ...bevroren,
-          swapType: normalizeSwapType(prev ? prev.swapType : n.swapType),
-          shiftDate,
-          shiftLine,
-          // createdAt is van de server (05-11): nieuw = nu, bestaand = de
-          // opgeslagen waarde (voor een niet-open ruil bevroor dat al).
-          createdAt: prev ? (prev.createdAt ?? nu) : nu,
-          decidedAt: decidedAtDef,
-          // Gezien-bevestiging is nooit client-schrijfbaar via deze route: de
-          // opgeslagen waarde wint altijd (nieuw record = nog niet bevestigd).
-          targetSeenAt: prev?.targetSeenAt,
-        });
-      }
+      // Het record zoals het opgeslagen wordt, met wat de server zelf bepaalt.
+      const opslag = await ruilRecordsVoorOpslag({ recordsToWrite, previousById });
+      if ("fout" in opslag) return res.status(opslag.fout.status).json({ error: opslag.fout.error });
+      const { finalRecords } = opslag;
 
       // De controles hierboven gebruiken de opgeslagen aanvraag. Alleen bij
       // een nog open aanvraag kan de beheerder in dezelfde beslissing een
@@ -607,123 +270,8 @@ export function mountRuilRoutes(app: express.Express) {
       const actorId = String(req.appUser?.id ?? "");
       const usersForLog = await getUsersData();
       const userName = (id: string) => usersForLog.find((u) => String(u.id) === String(id))?.name || `Onbekende gebruiker (${id})`;
-      const ACTIE_PER_STATUS: Record<string, string> = {
-        accepted: "Dienstruil geaccepteerd",
-        approved: "Dienstruil goedgekeurd",
-        rejected: "Dienstruil afgewezen",
-        cancelled: "Dienstruil geannuleerd",
-        completed: "Dienstruil voltooid",
-      };
-      /** Log en meldingen van één geschreven statuswissel. Rechtstreeks
-       *  afhandelen zet twee stappen (goedkeuring, daarna afhandeling), zie
-       *  ruilLogStappen; de doorvoer hoort bij de eerste. `planning`: wat de
-       *  wissel aantoonbaar in de planning zette, alleen voor de tekst van de
-       *  melding (planningVoorMelding). */
-      const logStatusWissel = async (prev: any, next: any, carry?: string, planning: RuilPlanningStand | null = null) => {
-        if (next.status === "pending") return;
-        // De tekst beschrijft het record zoals het geschreven en doorgevoerd
-        // is (`next`); de ontvangers komen zoals altijd uit `prev`. Wie in
-        // `next` aanvrager noch collega is, krijgt de neutrale zin.
-        const meldingNamen = { aanvrager: naamVoorMelding(usersForLog, next.requesterId), collega: naamVoorMelding(usersForLog, next.targetDriverId) };
-        for (const [i, stap] of ruilLogStappen(String(prev.status), String(next.status)).entries()) {
-          // Alleen een gekende status krijgt een logregel (eigen sleutels: de
-          // status komt uit de payload).
-          if (!Object.hasOwn(ACTIE_PER_STATUS, stap.naar)) continue;
-          const action = ACTIE_PER_STATUS[stap.naar];
-          await logActivity(req, "swaps", action, `${userName(next.requesterId)}, dienstruil (${stap.van} → ${stap.naar}).${carry && i === 0 ? ` ${carry}` : ""}`, { type: "swap", id: next.id });
-          // Push naar de betrokkenen, behalve degene die de actie deed. Een
-          // afhandeling ('completed') is boekhouding van de planning en gaat
-          // stil, zie de delta-route.
-          const betrokkenen = stap.naar === "completed" ? [] : [String(prev.requesterId), String(prev.targetDriverId ?? "")]
-            .filter((id) => id && id !== actorId);
-          // Dezelfde ontvangers, elk met zijn eigen tekst (meldingTeksten.ts);
-          // twee teksten vertrekken samen, niet na elkaar (zie de delta-route).
-          const perTekst = meldingenPerTekst(betrokkenen, (uid) => ruilBeslisMelding(
-            { ruil: next, namen: meldingNamen, van: stap.van, naar: stap.naar, doorStaf: staf, planning: i === 0 ? planning : null },
-            uid,
-          ));
-          await Promise.all(perTekst.map((melding) => sendPushToUsers(melding.userIds, {
-            title: melding.titel,
-            soort: "ruil",
-            body: melding.body,
-            url: recordUrl("ruil-verzoeken", next.id),
-          })));
-          // De mail bij een beslissing van de planning, zoals in de delta-route
-          // (api/_lib/ruilBeslisMail.ts): zelfde record, namen en stand als de push.
-          await mailRuilBeslissing({
-            ruil: next, namen: meldingNamen, van: stap.van, naar: stap.naar, doorStaf: staf,
-            planning: i === 0 ? planning : null, actorId, door: userName(actorId), users: usersForLog,
-          });
-          // Geaccepteerd = er wacht een validatie op de planner, die kreeg
-          // hier tot nu toe geen seintje van. Beslissers pushen (behalve de
-          // actor zelf, als die toevallig planner/admin is).
-          if (stap.naar === "accepted") {
-            const beslissers = usersForLog
-              .filter((u) => isActieveStaf(u) && String(u.id) !== actorId)
-              .map((u) => String(u.id));
-            const validatie = ruilValidatieMelding(next, meldingNamen);
-            await sendPushToUsers(beslissers, {
-              title: validatie.titel,
-              soort: "ruil",
-              body: validatie.body,
-              url: recordUrl("ruil-verzoeken", next.id),
-            });
-          }
-        }
-      };
 
-      // Gebruikers, dienstoverzicht en planningscodes voor het bord: hoogstens
-      // één keer, ook als meer dan één afwijzing het bord nodig heeft.
-      let vastLui: Promise<BordVast> | undefined = bordVast ? Promise.resolve(bordVast) : undefined;
-      const laadVast = () => (vastLui ??= laadBordVast());
-
-      // Eén statuswissel die niet doorgaat stopt de rest: wat ervóór kwam is
-      // volledig geschreven en gelogd, wat erna komt is niet aangeraakt, en
-      // het antwoord is nooit "gelukt".
-      let afgebroken: RuilFout | null = null;
-      for (const next of finalRecords) {
-        const prev = previousById.get(String(next.id));
-        if (!prev || prev.status === next.status) continue;
-        let carry: string | undefined;
-        let beweging: PlanningBeweging | null = null;
-        if (staf && ruilVoertDoor(prev.status, next.status)) {
-          if (alDoorgevoerdIds.has(String(next.id))) {
-            carry = "wissel stond al in de planning (herstel na een eerdere halve doorvoer)";
-          } else {
-            const { r, aangebodenNietGevonden } = await voerRuilDoor(next);
-            // Concurrency-vangnet: 0 verplaatste rijen mét dienst-info betekent
-            // dat de planning tussen de hercheck en de doorvoer nog wijzigde
-            // (bv. een gelijktijdige admin-wissel). Dan NIET half goedkeuren met
-            // enkel een logwaarschuwing: weigeren, zodat de planner met verse
-            // data opnieuw beoordeelt. De terugdienst is dan niet aangeraakt
-            // (voerRuilDoor). r === null (legacy zonder dienst-info) houdt het
-            // oude waarschuw-gedrag.
-            if (aangebodenNietGevonden) {
-              afgebroken = { status: 409, error: "De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw." };
-              break;
-            }
-            carry = describeSwapCarry(next, r, "doorgevoerd", await bordBenenVan(next, r));
-            beweging = bewegingVan("doorgevoerd", r);
-          }
-        } else if (staf && (next.status === "cancelled" || next.status === "rejected")) {
-          if (prev.status === "approved") {
-            const r = await revertSwapFromPlanning(next);
-            carry = describeSwapCarry(next, r, "teruggedraaid", await bordBenenVan(next, r));
-            beweging = bewegingVan("teruggedraaid", r);
-          } else if (next.status === "rejected" && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-            // Afwijzen van een ruil die nooit goedgekeurd raakte maar al in de
-            // rijen staat: alleen wat het bord niet zelf zo toont gaat terug.
-            ({ carry, beweging } = await draaiHalveDoorvoerTerug(next, { swaps: previousSwaps, vast: await laadVast() }));
-          }
-        }
-        if (!(await schrijfSwapAlsStatus(next, String(prev.status)))) {
-          afgebroken = await naVerlorenStatuswissel({ swap: next, beweging, logReq: req });
-          break;
-        }
-        // "Stond al in de planning" is vastgesteld op `prev`; de tekst mag dat
-        // alleen overnemen als `next` dezelfde wissel beschrijft.
-        await logStatusWissel(prev, next, carry, planningVoorMelding(alDoorgevoerdIds.has(String(next.id)) && zelfdeWisselInPlanning(prev, next), beweging));
-      }
+      const afgebroken = await schrijfStatusWissels({ req, finalRecords, previousSwaps, previousById, alDoorgevoerdIds, bordVast, staf, actorId, usersForLog, userName });
       if (afgebroken) {
         return res.status(afgebroken.status).json({ error: afgebroken.error, ...(afgebroken.currentStatus ? { currentStatus: afgebroken.currentStatus } : {}) });
       }
@@ -745,68 +293,8 @@ export function mountRuilRoutes(app: express.Express) {
       // (chauffeur-pad): de rij gaat alleen weg als ze nog 'pending' is.
       await saveSwapsData([], swapIdsToDelete, { alleenPending: !staf });
 
-      // Verwijderde ruilen laten anders geen enkel spoor na: een intrekking door
-      // de aanvrager is legitiem, maar een staflid dat een geaccepteerde aanvraag
-      // stil weggooit hoort zichtbaar te zijn (verlof logt dit al wél).
-      for (const id of swapIdsToDelete) {
-        const weg = previousById.get(String(id));
-        if (!weg) continue;
-        await logActivity(
-          req,
-          "swaps",
-          "Dienstruil verwijderd",
-          `${userName(String(weg.requesterId))}, dienstruil verwijderd (status ${weg.status}).`,
-          { type: "swap", id: String(id) },
-        );
-      }
-      for (const next of nieuweRecords) {
-        const isTakeover = normalizeSwapType(next.swapType) === "overname";
-        await logActivity(
-          req,
-          "swaps",
-          "Dienstruil aangevraagd",
-          isTakeover
-            ? `${userName(next.requesterId)} bood een dienst aan ter overname (zonder tegenprestatie).`
-            : `${userName(next.requesterId)} bood een dienst aan voor ruil.`,
-          { type: "swap", id: next.id },
-        );
-        // De aangezochte collega krijgt direct een seintje, met wat hij krijgt
-        // en wat de aanvrager ervoor neemt (meldingTeksten.ts).
-        if (next.targetDriverId) {
-          const aanvraag = ruilAanvraagMelding(next, { aanvrager: naamVoorMelding(usersForLog, next.requesterId), collega: naamVoorMelding(usersForLog, next.targetDriverId) });
-          await sendPushToUsers([String(next.targetDriverId)], {
-            title: aanvraag.titel,
-            soort: "ruil",
-            body: aanvraag.body,
-            url: recordUrl("ruil-verzoeken", next.id),
-          });
-        }
-        // De admins krijgen per aanvraag een mail (13-10, vraag Jarno), elk
-        // apart; uit te zetten in Beheer › Mails (soort ruilaanvraag). Best-
-        // effort: de aanvraag staat al, een mailfout mag geen 500 worden.
-        try {
-          const admins = usersForLog.filter((u) => u.role === "admin" && u.isActive !== false && u.email).map((u) => u.email as string);
-          if (admins.length > 0) {
-            // Dienst en tegenprestatie: dezelfde bron als de mail bij de
-            // beslissing (ruilMailFeiten in api/_lib/ruilBeslisMail.ts).
-            const feiten = await ruilMailFeiten(next);
-            const { onderwerp, html, text } = bouwRuilaanvraagMail({
-              aanvrager: userName(next.requesterId),
-              collega: next.targetDriverId ? userName(String(next.targetDriverId)) : null,
-              dienst: feiten.dienst,
-              tegenprestatie: feiten.tegenprestatie,
-              reden: String(next.reason ?? "").trim(),
-              overname: feiten.overname,
-              doelPad: recordUrl("ruil-verzoeken", next.id),
-            });
-            for (const adres of admins) {
-              await sendEmail({ to: [adres], context: `swap:${next.id}`, soort: "ruilaanvraag", door: userName(next.requesterId), subject: onderwerp, text, html });
-            }
-          }
-        } catch (mailErr) {
-          console.error("Mail over de nieuwe dienstruil versturen mislukt.", mailErr);
-        }
-      }
+      await logVerwijderdeRuilen({ req, swapIdsToDelete, previousById, userName });
+      await meldNieuweAanvragen({ req, nieuweRecords, usersForLog, userName });
 
       // Verse revisie zodat een direct volgende save van dezelfde sessie geen
       // vals 409 krijgt ("gewijzigd door iemand anders" = je eigen save).

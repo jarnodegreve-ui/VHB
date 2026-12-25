@@ -10,8 +10,8 @@
  * stond.
  *
  * Het paneel is een eigen chunk die pas laadt als het scherm openstaat
- * (`laadInstellenPaneel` in de view), zodat het niet meer in de warmup van de
- * staf zit. **Importeer hier niets wat alleen in de chunk van het scherm
+ * (`laadInstellenPaneel` in `InstellenPlek.tsx`), zodat het niet meer in de
+ * warmup van de staf zit. **Importeer hier niets wat alleen in de chunk van het scherm
  * leeft** (`src/lib/dekkingRijen.ts`, `schoolkalender.ts`, `advisor.ts`,
  * `shared/coverageGaps.ts` als waarde): dan leest het paneel uit de chunk van
  * het scherm, verliest dat scherm zijn plaats in de chunk-kaart van de warmup

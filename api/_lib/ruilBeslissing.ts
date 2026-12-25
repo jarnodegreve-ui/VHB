@@ -9,7 +9,7 @@
  * en mail komen als laatste.
  *
  * POST /api/swaps bewaart een hele lijst en beslist daarbij op een eigen
- * manier, in ruilRoutes.ts.
+ * manier, in ruilRoutes.ts, ruilBewaarGoedkeuren.ts en ruilBewaarWissels.ts.
  */
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan } from "./codeDienst.js";

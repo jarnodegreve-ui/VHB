@@ -9,9 +9,10 @@
  * eerste ruil. Een ruil die er al is, wordt hier niet opnieuw nagekeken. Dit
  * leest alleen.
  *
- * Wat alleen voor een chauffeur geldt, staat in het adres, net als de vorm van
- * de velden en de status waarmee een nieuwe ruil begint. Een beslissing over
- * een ruil die er al is, volgt eigen regels (ruilBeslissing.ts en het adres).
+ * Wat alleen voor een chauffeur geldt, staat in ruilBewaarChauffeur.ts, de
+ * status waarmee een nieuwe ruil begint in ruilBewaarRegels.ts, en de vorm van de
+ * velden in het adres. Een beslissing over een ruil die er al is, volgt eigen
+ * regels (ruilBeslissing.ts en ruilBewaarGoedkeuren.ts).
  */
 import { laadBordVast } from "./codeDienst.js";
 import { dubbeleInplanningen, laadDagStanden } from "./dubbeleInplanning.js";
@@ -79,7 +80,7 @@ export const ruilAanvraagFout = async (
   // collega die dag géén dienst rijdt én in de planning op vrij/bv/tk/ta
   // staat. Rol-onafhankelijk: een dienst doorschuiven naar iemand die rijdt
   // (of ziek is) is voor elke rol onzin, niet enkel voor een chauffeur.
-  // Het type zelf is immutable (zie de accepteer-tak in ruilRoutes.ts), dus deze
+  // Het type zelf is immutable (zie de accepteer-tak in ruilBewaarChauffeur.ts), dus deze
   // check hoeft alleen op nieuwe records.
   {
     const newTakeovers = recordsToWrite.filter(
@@ -146,8 +147,8 @@ export const ruilAanvraagFout = async (
     const nieuweRuilen = recordsToWrite.filter((n: any) => !previousById.has(String(n.id)));
     for (const next of nieuweRuilen) {
       // Een ontbrekende dienst of collega: bij een overname hierboven al
-      // geweigerd, bij een chauffeur in het adres. Bij een ruil van staf kan
-      // het voorkomen: wat ontbreekt, wordt dan niet nagekeken.
+      // geweigerd, bij een chauffeur in ruilBewaarChauffeur.ts. Bij een ruil
+      // van staf kan het voorkomen: wat ontbreekt, wordt dan niet nagekeken.
       const offeredShift = await getShiftById(String(next.shiftId ?? ""));
       const fout = await ruilAfwezigheidsFout({ ...next, shiftDate: offeredShift?.date });
       if (fout) return { status: 409, error: fout };
