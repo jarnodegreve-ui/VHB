@@ -7,7 +7,8 @@ import { DienstregelingOnbekend, MigratieOntbreektError } from '../../api/_lib/s
 
 // Het bewaren van het dienstoverzicht. Het scherm stuurt de hele lijst van één
 // dienstregeling. De server weigert ze of bewaart ze, leest wat er dan staat, schrijft
-// het logboek, en bouwt de planning opnieuw op als er een uur wijzigde.
+// het logboek, en bouwt de planning opnieuw op als er iets wijzigde wat ook in de planning
+// staat: een uur, een deel, een loopnummer of een dienstnummer.
 //
 // Hier ligt vast: elke weigering met haar tekst, welke weigering eerst komt, wat er
 // daarna in welke volgorde gebeurt, en wat er staat als een stap mislukt. Wat de opbouw
@@ -131,6 +132,8 @@ const volgLogboek = () => {
 const KUIST_OP = { bij: BEWAREN, rond: (gewoon: any) => (lijst: any[], keuze: unknown) => gewoon(lijst.map(toPublicService), keuze) };
 /** De regels in het logboek van *Activiteit*, als [wat, tekst, over welke dienst]. */
 const regels = () => mem.activity.map((r: any) => [r.action, r.message, r.entityId]);
+/** Alleen die over de diensten, zonder die over de planning. */
+const dienstRegels = () => regels().filter(([wat]: any) => /^Dienst/.test(wat));
 
 beforeEach(async () => {
   mem.users = [
@@ -155,7 +158,7 @@ beforeEach(async () => {
   mem.swaps = [{ id: 'r-1', shiftId: '2026-06-18-3-16-1', requesterId: '3', targetDriverId: '4', status: 'approved', reason: '', createdAt: '2026-06-10T08:00:00Z', decidedAt: '2026-06-11T08:00:00Z', swapType: 'overname', shiftDate: '2026-06-18', shiftLine: '16' }];
   mem.planning = structuredClone(PLANNING);
 });
-afterEach(() => { for (const terug of herstel) terug(); herstel = []; });
+afterEach(() => { for (const terug of herstel.reverse()) terug(); herstel = []; }); // De laatste omweg gaat er eerst af.
 
 /* ---------- Wat geweigerd wordt ---------- */
 
@@ -220,7 +223,8 @@ describe('dienstoverzicht bewaren: elke weigering', () => {
     expect(stand()).not.toBe(voor);
   });
 
-  const PAREN = REDENEN.flatMap((eerste, i) => REDENEN.slice(i + 1).map((tweede) => [eerste, tweede] as const));
+  // Geen lijst en een lijst die te kort is, dat kan niet samen: dat paar valt weg.
+  const PAREN = REDENEN.flatMap((eerste, i) => REDENEN.slice(i + 1).filter((tweede) => !(eerste[1].lijst && tweede[1].lijst)).map((tweede) => [eerste, tweede] as const));
   it.each(PAREN.map(([eerste, tweede]) => [eerste[0], tweede[0], eerste, tweede] as const))('zijn er twee redenen, dan telt de eerste: %s, en ook %s', async (_a, _b, eerste, tweede) => {
     const voor = stand();
     const res = await bewaar({ lijst: ANDERS, ...tweede[1], ...eerste[1] });
@@ -228,7 +232,7 @@ describe('dienstoverzicht bewaren: elke weigering', () => {
     expect(stand()).toBe(voor);
   });
 
-  it('ook bij een beheerder telt een ontbrekend of oud versienummer voor het verwijderen', async () => {
+  it('ook bij een beheerder telt een ontbrekend of oud versienummer vóór het verwijderen', async () => {
     for (const [nummer, status, antwoord] of [[null, 428, ZONDER_NUMMER], ['van-daarnet', 409, OUD_NUMMER]] as const) {
       const res = await bewaar({ token: 'tok-admin', lijst: [D12], nummer });
       expect([res.status, res.tekst]).toEqual([status, JSON.stringify(antwoord)]);
@@ -259,16 +263,16 @@ describe('dienstoverzicht bewaren: het teken van een volledige import', () => {
     expect(vanVersie('dr-sep')).toEqual(EXCEL);
     expect(vanVersie('dr-jul')).toEqual(STRAKS);
     expect(mem.activity[0].message).toBe('2 diensten opgeslagen. toegevoegd: 12, 14 · verwijderd: 12, 14, 15, 16 +2 · gewijzigd: geen details.');
-    await gelukt({ token: 'tok-admin', teken: '1', nummer, lijst: [] });
+    await gelukt({ token: 'tok-admin', teken: '1', nummer, lijst: [] }); // Het scherm houdt een bestand zonder diensten zelf tegen, de server niet.
     expect(vanVersie('dr-sep')).toEqual([]);
   });
 
   it('in een andere dienstregeling vervangt een beheerder die en alleen die, ook zonder rem, en de planning volgt', async () => {
     mem.services = [...mem.services, ...['41', '42', '43', '44'].map((n) => dienst(`j-${n}`, n, {}, 'dr-jul'))]; // Met zes diensten zou een gewone bewaring op de rem botsen.
     const lijst = [{ ...J12, id: 'e-12', startTime: '08:30' }, dienst('e-30', '30', {}, 'dr-jul')];
-    const { json } = await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', nummer: null, lijst });
-    expect([vanVersie('dr-jul'), vanVersie('dr-sep')]).toEqual([lijst, NU]);
-    expect(regels().slice(0, 9).map(([wat, , id]: any) => [wat, id])).toEqual([
+    const { json, nummer } = await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', nummer: null, lijst });
+    expect([vanVersie('dr-jul'), vanVersie('dr-sep'), nummer]).toEqual([lijst, NU, nummerVan('dr-jul')]);
+    expect(dienstRegels().map(([wat, , id]: any) => [wat, id])).toEqual([
       ['Diensten opgeslagen', undefined], ...['e-12', 'e-30'].map((id) => ['Dienst toegevoegd', id]), ...['j-12', 'j-14', 'j-41', 'j-42', 'j-43', 'j-44'].map((id) => ['Dienst verwijderd', id]),
     ]);
     expect([json.planning.status, mem.planning]).toEqual(['bijgewerkt', [...PLANNING.slice(0, -1), { ...PLANNING.at(-1), startTime: '08:30' }]]);
@@ -379,7 +383,7 @@ describe('dienstoverzicht bewaren: het logboek', () => {
     const [n21, n20] = [dienst('n-21', '21', { startTime: '06:00', endTime: '10:00' }), dienst('n-20', '20', { startTime: '12:00', endTime: '20:00' })];
     const lijst = [n21, ...zonder(NU, 'd-17', 'd-15').map((d) => (d.id === 'd-18' || d.id === 'd-12' ? { ...d, endTime: '19:30' } : d)).reverse(), n20];
     await gelukt({ token: 'tok-admin', lijst });
-    expect(regels().slice(0, 7)).toEqual([
+    expect(dienstRegels()).toEqual([
       ['Diensten opgeslagen', '6 diensten opgeslagen. toegevoegd: 21, 20 · verwijderd: 15, 17 · gewijzigd: 18, 12.', undefined],
       ['Dienst toegevoegd', 'Dienst 21 (06:00–10:00).', 'n-21'],
       ['Dienst toegevoegd', 'Dienst 20 (12:00–20:00).', 'n-20'],
@@ -411,7 +415,7 @@ describe('dienstoverzicht bewaren: het logboek', () => {
   const VELDEN = { serviceNumber: '12 bis', startTime: '07:59', endTime: '15:59', startTime2: '17:00', endTime2: '18:00', startTime3: '19:00', endTime3: '20:00', loopnr: '1', loopnr2: '2', loopnr3: '3', varianten: [{ dagtypes: ['21'], startTime: '08:00', endTime: '09:00' }] };
   it.each(Object.entries(VELDEN))('wijzigt alleen %s, dan krijgt die dienst één regel', async (veld, waarde) => {
     await gelukt({ lijst: metTijden(NU, 'd-12', { [veld]: waarde }) });
-    expect(regels().filter(([wat]: any) => /^Dienst /.test(wat)).map(([wat, , id]: any) => [wat, id])).toEqual([['Dienst gewijzigd', 'd-12']]);
+    expect(dienstRegels().map(([wat, , id]: any) => [wat, id])).toEqual([['Diensten opgeslagen', undefined], ['Dienst gewijzigd', 'd-12']]);
   });
 
   it('wijzigt er niets, dan blijft het bij de algemene regel', async () => {
@@ -420,11 +424,11 @@ describe('dienstoverzicht bewaren: het logboek', () => {
   });
 
   it.each([['een gewone bewaring', {}], ['een volledige import', { teken: '1' }]])('hoeveel diensten er ook wijzigen, elk krijgt een regel: %s', async (_wat, verzoek) => {
-    const twaalf = (van: number, velden = {}) => Array.from({ length: 12 }, (_, i) => dienst(`o-${van + i}`, String(van + i), velden, 'dr-okt'));
-    mem.services = [...mem.services, ...twaalf(100), ...twaalf(200)];
-    await gelukt({ zoek: '?versie=dr-okt', token: 'tok-admin', lijst: [...twaalf(300), ...twaalf(100, { endTime: '16:30' })], ...verzoek });
-    expect(regels().slice(0, 37).map(([wat, , id]: any) => [wat, id])).toEqual([
-      ['Diensten opgeslagen', undefined], ...twaalf(300).map((d) => ['Dienst toegevoegd', d.id]), ...twaalf(100).map((d) => ['Dienst gewijzigd', d.id]), ...twaalf(200).map((d) => ['Dienst verwijderd', d.id]),
+    const veel = (van: number, velden = {}) => Array.from({ length: 150 }, (_, i) => dienst(`o-${van + i}`, String(van + i), velden, 'dr-okt'));
+    mem.services = [...mem.services, ...veel(1000), ...veel(2000)];
+    await gelukt({ zoek: '?versie=dr-okt', token: 'tok-admin', lijst: [...veel(3000), ...veel(1000, { endTime: '16:30' })], ...verzoek });
+    expect(dienstRegels().map(([wat, , id]: any) => [wat, id])).toEqual([
+      ['Diensten opgeslagen', undefined], ...veel(3000).map((d) => ['Dienst toegevoegd', d.id]), ...veel(1000).map((d) => ['Dienst gewijzigd', d.id]), ...veel(2000).map((d) => ['Dienst verwijderd', d.id]),
     ]);
   });
 
@@ -438,7 +442,7 @@ describe('dienstoverzicht bewaren: het logboek', () => {
     };
     await volgOpslag({ bij: LOG, rond: traag });
     await gelukt({ token: 'tok-admin', lijst: [dienst('n-19', '19', {}), dienst('n-20', '20', {}), ...zonder(NU, 'd-15', 'd-17').map((d) => ({ ...d, loopnr: '7' }))] });
-    expect(regels().slice(0, 9).map(([wat]: any) => wat)).toEqual(['Diensten opgeslagen', ...Array(2).fill('Dienst toegevoegd'), ...Array(4).fill('Dienst gewijzigd'), ...Array(2).fill('Dienst verwijderd')]);
+    expect(dienstRegels().map(([wat]: any) => wat)).toEqual(['Diensten opgeslagen', ...Array(2).fill('Dienst toegevoegd'), ...Array(4).fill('Dienst gewijzigd'), ...Array(2).fill('Dienst verwijderd')]);
     expect([meest, bezig]).toEqual([1, 0]);
   });
 
@@ -457,7 +461,7 @@ describe('dienstoverzicht bewaren: het logboek', () => {
     const lijst = metTijden(STRAKS, 'j-12', { startTime: '08:30' });
     const { json } = await gelukt({ zoek: '?versie=dr-jul', lijst });
     expect(vanVersie('dr-jul')).toEqual(lijst);
-    expect(regels().slice(0, 2)).toEqual([['Diensten opgeslagen', '2 diensten opgeslagen. toegevoegd: geen details · verwijderd: geen details · gewijzigd: 12.', undefined], ['Dienst gewijzigd', 'Dienst 12 (08:30–16:10).', 'j-12']]);
+    expect(dienstRegels()).toEqual([['Diensten opgeslagen', '2 diensten opgeslagen. toegevoegd: geen details · verwijderd: geen details · gewijzigd: 12.', undefined], ['Dienst gewijzigd', 'Dienst 12 (08:30–16:10).', 'j-12']]);
     expect(json.planning.status).toBe('bijgewerkt');
     expect(logboek).toEqual([]);
   });
@@ -504,7 +508,7 @@ describe('dienstoverzicht bewaren: de planning', () => {
     ['dezelfde lijst in een andere volgorde', { lijst: [...NU].reverse() }],
     ['een import met andere ids', { token: 'tok-admin', teken: '1', lijst: NU.map((d) => ({ ...d, id: `e-${d.id}` })) }],
     ['een lijst die de opslag eerst opkuist', { lijst: NU.map(({ startTime, serviceNumber, ...d }) => ({ ...d, starttime: startTime, servicenumber: serviceNumber })) }, KUIST_OP],
-  ])('wijzigt er geen uur, dan wordt er niets opgebouwd: %s', async (_wat, verzoek, ingreep) => {
+  ])('wijzigt er niets wat in de planning staat, dan wordt er niets opgebouwd: %s', async (_wat, verzoek, ingreep) => {
     const verloop = await volgOpslag(ingreep);
     const voor = mem.planning;
     const { json } = await gelukt(verzoek);
