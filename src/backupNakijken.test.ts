@@ -9,7 +9,7 @@ import { checkBackupIntegrity } from '../api/_lib/storage.js';
 vi.mock('../api/_lib/db.js', () => ({ db: null, supabase: null, supabaseAdmin: null }));
 
 const volledig: Record<string, unknown> = {
-  users: [{ id: '1', role: 'admin' }], planning: [], services: [], diversions: [], updates: [], leave: [], swaps: [],
+  users: [{ id: '1', role: 'admin' }, { id: '3', role: 'chauffeur' }], planning: [], services: [], diversions: [], updates: [], leave: [], swaps: [],
   planningCodes: [], planningMatrixRows: [], activityLog: [], coverageExpectations: {},
 };
 const nakijken = (anders: Record<string, unknown> = {}) => checkBackupIntegrity({ collections: { ...volledig, ...anders } });
@@ -25,6 +25,12 @@ describe('een back-up nakijken', () => {
       expect(ok).toBe(false);
       expect(issues[0]).toContain(`'${naam}'`);
     }
+  });
+
+  it('noemt elk deel waar iets aan scheelt, niet alleen het eerste', () => {
+    const { ok, issues } = nakijken({ services: undefined, swaps: {}, coverageExpectations: [] });
+    expect(ok).toBe(false);
+    expect(issues).toEqual(['services', 'swaps', 'coverageExpectations'].map((deel) => expect.stringContaining(`'${deel}'`)));
   });
 
   it('merkt het als er geen gebruikers of geen beheerder in staan', () => {
