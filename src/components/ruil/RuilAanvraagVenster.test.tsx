@@ -83,6 +83,11 @@ describe('Een dienstruil aanvragen: scherm, hook en venster', () => {
     await klik(within(screen.getByRole('dialog', { name: 'Wijzigingen niet bewaren?' })).getByRole('button', { name: 'Niet bewaren' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
+    // De nieuwe aanvraag is nog niet aangeraakt, dus sluiten vraagt weer niets.
+    await aanvragen();
+    await klik(knop('Sluiten'));
+    expect(screen.queryByRole('dialog', { name: 'Wijzigingen niet bewaren?' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await aanvragen();
     expect(venster().getByText('Stap 1 van 3')).toBeTruthy();
     expect(knop('Meer tonen (2 extra)')).toBeTruthy();

@@ -9,9 +9,9 @@
  *  3. de toelichting, de datums en de soort: `verlofInhoudFout`;
  *  4. de velden die de server zelf zet: `metServervelden`.
  *
- * Elke controle loopt over alle records voor de volgende begint. Zijn er twee
- * redenen om te weigeren, dan geldt dus de eerste controle, niet het eerste
- * record. Niets hier leest of schrijft in de database.
+ * Elke stap loopt over alle records voor de volgende begint. Binnen één stap
+ * geldt het eerste record met een fout. Niets hier leest of schrijft in de
+ * database.
  */
 import { isIsoDag } from "../../shared/rapporten/periode.js";
 import { verlofGrensFout } from "../../shared/verlofGrens.js";

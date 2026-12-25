@@ -47,6 +47,8 @@ describe('een lijst dienstruilen bewaren: wat elke stap te zien krijgt', () => {
   it.each(ROLLEN)('%s stuurt oude ruilen uit het archief mee: ze tellen niet als nieuw en blijven zoals ze waren', async (_wie, token) => {
     voegVensterRuilenToe();
     mem.swaps.push({ ...AFGEHANDELD });
+    // De dienst van toen staat nog in de planning, bij de collega: wie de oude ruil als een nieuwe goedkeuring leest, weigert ze.
+    mem.planning.push({ id: 'sh-z', driverId: '4', date: '2025-11-10', line: '12' });
     const lijst = await venster(token);
     expect(lijst.map((s) => s.id)).not.toContain('s-af');
     const ervoor = stand();
@@ -98,10 +100,15 @@ describe('een oude ruil die nog open staat: ook de ruilen in het archief tellen 
     return bewaar('tok-admin', lijst.map((s) => ({ ...s, status: nieuw })));
   };
 
-  it('goedkeuren kan, want de collega gaf de eigen dienst van die dag al door', async () => {
-    begin({}, { 'Chauffeur A': '12', 'Chauffeur B': '14', 'Chauffeur C': 'vrij' }, [['sh-f', '3', '12'], ['sh-g', '5', '14']]);
+  it.each<[string, string, Array<[string, string, string]>]>([
+    ['een dienst met uren', '14', [['sh-g', '5', '14']]],
+    // Een schoolrit heeft geen uren en staat alleen op het bord. Dat de collega ze niet meer heeft, zegt dan enkel de oude ruil.
+    ['een schoolrit', 'EEK5', []],
+  ])('goedkeuren kan, want de collega gaf de eigen dienst van die dag al door: %s', async (_soort, dienst, rijen) => {
+    mem.planningCodes = [{ code: 'eek5', category: 'service', description: 'Schoolrit' }];
+    begin({ shiftLine: dienst }, { 'Chauffeur A': '12', 'Chauffeur B': dienst, 'Chauffeur C': 'vrij' }, [['sh-f', '3', '12'], ...rijen]);
     expect(await beslis('approved')).toEqual(GELUKT);
-    expect(mem.planning.map((r: any) => [r.id, r.driverId])).toEqual([['sh-f', '4'], ['sh-g', '5']]);
+    expect(mem.planning.map((r: any) => [r.id, r.driverId])).toEqual([['sh-f', '4'], ...rijen.map(([id, wie]) => [id, wie])]);
   });
 
   it('afwijzen laat de planning staan, want een andere ruil zette de dienst al bij de collega', async () => {

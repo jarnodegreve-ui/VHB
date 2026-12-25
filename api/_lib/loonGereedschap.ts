@@ -3,8 +3,8 @@ import { isMissingTableError } from "./deviceGate.js";
 import { isIsoDag } from "../../shared/rapporten/periode.js";
 import { LOON_MIGRATIE } from "./loonStorage.js";
 
-// Gedeeld door de vier stukken van loonRoutes.ts: de foutantwoorden en de
-// controle op een dag of een maand in het adres.
+// Gereedschap van de stukken van loonRoutes.ts: de foutantwoorden (alle vier)
+// en de controle op een dag of een maand in het adres (dagafsluiting en export).
 
 const migratieOntbreekt = (res: express.Response) =>
   res.status(503).json({ error: `De loon-tabellen bestaan nog niet: draai ${LOON_MIGRATIE} in de SQL Editor.` });

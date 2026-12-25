@@ -58,7 +58,7 @@ describe('De deur van de loonroutes', () => {
 });
 
 describe('De onderdelen samen', () => {
-  it('van een looncode tot het bestand voor Easypay, en na heropenen weer geweigerd', async () => {
+  it('van een looncode tot de prestatie voor Easypay, en na heropenen weer geweigerd', async () => {
     const vraag = async (methode: string, pad: string, body?: object, token = planner) => {
       const res = await api(methode, pad, { token, ...(body ? { body } : {}) });
       return { status: res.status, json: res.json as any };
@@ -96,12 +96,31 @@ describe('De onderdelen samen', () => {
     ]);
   });
 
+  it('een dag of een maand die niet bestaat krijgt overal dezelfde zin, en er wordt niets bewaard', async () => {
+    const geenDag = '/api/dagafsluiting/2026-02-30';
+    const uit: string[] = [];
+    for (const [methode, pad, body] of [
+      ['GET', geenDag], ['POST', geenDag + '/openen'], ['PUT', geenDag + '/rijen/a', { overmin: 5 }], ['POST', geenDag + '/rijen', { userId: '71' }],
+      ['DELETE', geenDag + '/rijen/a'], ['POST', geenDag + '/planning-overnemen'], ['POST', geenDag + '/afsluiten'], ['POST', geenDag + '/heropenen', { reden: 'Proef' }],
+      ['GET', '/api/dagafsluiting?maand=2026-13'], ['GET', '/api/loon/export/controle?maand=2026-13'], ['GET', '/api/loon/export?maand=2026-13'],
+    ] as Array<[string, string, object?]>) {
+      const res = await api(methode, pad, { token: beheerder, ...(body ? { body } : {}) });
+      uit.push(`${res.status} ${(res.json as { error: string }).error}`);
+    }
+    expect(uit).toEqual([...Array(8).fill('400 Geef een geldige datum (YYYY-MM-DD).'), ...Array(3).fill('400 Geef een geldige maand (YYYY-MM).')]);
+    expect(mem.loonRijen.dag_afsluitingen).toEqual([]);
+    expect(mem.loonRijen.dag_prestaties).toEqual([]);
+    expect(mem.activity).toEqual([]);
+  });
+
   it.each([['2024-02', 29], ['2025-02', 28], ['2025-11', 30], ['2025-12', 31]])('rekent de maand %s tot en met dag %i, in het overzicht en in de export', async (maand, laatste) => {
     const binnen = [`${maand}-01`, `${maand}-${laatste}`];
     const erna = new Date(Date.UTC(Number(maand.slice(0, 4)), Number(maand.slice(5)), 1)).toISOString().slice(0, 10);
     const ervoor = new Date(Date.UTC(Number(maand.slice(0, 4)), Number(maand.slice(5)) - 1, 0)).toISOString().slice(0, 10);
+    // De nagebootste opslag vergelijkt tekst: een verzonnen dag vlak na de laatste toont dat de maand echt daar stopt.
+    const bestaatNiet = `${maand}-${laatste + 1}`;
     mem.planningMatrix = [];
-    mem.loonRijen.dag_afsluitingen = [ervoor, ...binnen, erna].map((d) => ({ datum: d, status: 'open', geopend_op: KLOK_ISO, geopend_door: '2' }));
+    mem.loonRijen.dag_afsluitingen = [ervoor, ...binnen, bestaatNiet, erna].map((d) => ({ datum: d, status: 'open', geopend_op: KLOK_ISO, geopend_door: '2' }));
     const overzicht = await api('GET', '/api/dagafsluiting?maand=' + maand, { token: planner });
     expect((overzicht.json as { dagen: Array<{ datum: string }> }).dagen.map((d) => d.datum)).toEqual(binnen);
     const controle = await api('GET', '/api/loon/export/controle?maand=' + maand, { token: planner });
