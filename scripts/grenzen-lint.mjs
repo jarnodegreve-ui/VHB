@@ -11,8 +11,8 @@
  *  4. De opslaglaag (api/_lib/opslag/) is alleen bereikbaar via api/_lib/storage.ts.
  *     De integratietests bootsen dat ene bestand na; een route die een
  *     domeinbestand rechtstreeks importeert, valt daar stil buiten.
- *  5. Alleen api/index.ts importeert HTTP-routemodules. Bestaande uitzonderingen
- *     staan per bron en doel in route-imports.mjs.
+ *  5. Alleen api/index.ts importeert HTTP-routemodules. Een uitzondering zou per
+ *     bron en doel in route-imports.mjs staan, sinds ronde 18C is er geen enkele.
  *  6. Gewone imports en heruitvoer mogen geen nieuwe kring sluiten.
  *     De bestaande verbindingen staan per richting in kringverwijzingen.mjs.
  */

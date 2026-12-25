@@ -2,7 +2,7 @@ import type express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { db } from "./db.js";
 import { authenticate, requireRole, isCronAuthorized } from "./middleware.js";
-import { logCronHeartbeat } from "./storage.js";
+import { getOcpiRegistration, logCronHeartbeat, type OcpiRegistration } from "./storage.js";
 import {
   brusselseDag, huidigeBrusselseDag, huidigeBrusselseMaand, isGeldigeDag, leesPeriode, maandTekst, periodeTekst,
   periodeVenster, vorigePeriode,
@@ -127,28 +127,7 @@ const ocpiError = (status_code: number, status_message: string) => ({
 
 const randomToken = () => randomBytes(32).toString("base64url");
 
-type OcpiRegistration = {
-  our_token_b: string | null;
-  cpo_token_c: string | null;
-  cpo_party_id: string | null;
-  cpo_country_code: string | null;
-  cpo_endpoints: Array<{ identifier: string; role?: string; url: string }> | null;
-  ocpi_version: string | null;
-  registered_at: string | null;
-};
-
 // ---- Opslag (service-role; ocpi_registration heeft RLS dicht) ----
-export const getOcpiRegistration = async (): Promise<OcpiRegistration | null> => {
-  if (!db) return null;
-  try {
-    const { data, error } = await db.from("ocpi_registration").select("*").eq("id", "default").maybeSingle();
-    if (error) return null;
-    return (data as OcpiRegistration) ?? null;
-  } catch {
-    return null;
-  }
-};
-
 const saveOcpiRegistration = async (reg: Partial<OcpiRegistration>) => {
   if (!db) throw new Error("Database niet geconfigureerd.");
   const { error } = await db.from("ocpi_registration").upsert({ id: "default", ...reg, updated_at: nowIso() });

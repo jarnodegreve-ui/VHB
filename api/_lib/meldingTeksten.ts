@@ -60,11 +60,18 @@ export type RuilVoorMelding = {
 /** Namen van de twee chauffeurs van de ruil; leeg of onbekend mag. */
 export type RuilNamen = { aanvrager?: string | null; collega?: string | null };
 
+/** Naam bij een gebruikers-id voor de tekst van een melding; onbekend blijft
+ *  leeg, zodat de zin op "je collega" terugvalt en geen id toont. */
+export const naamVoorMelding = (users: ReadonlyArray<{ id: unknown; name?: unknown }>, id: unknown): string | undefined => {
+  const naam = users.find((u) => String(u.id) === String(id ?? ""))?.name;
+  return typeof naam === "string" && naam.trim() ? naam : undefined;
+};
+
 /**
  * Wat een beslissing aantoonbaar in de planning zette: de richting, en per
  * been of de dienst nu staat waar die richting hem zet (`aangeboden` = de
  * dienst van de aanvrager, `terug` = de dienst die hij ervoor terugkrijgt).
- * Dezelfde vorm als de `PlanningBeweging` van de ruilroutes.
+ * Dezelfde vorm als de `PlanningBeweging` in ruilDoorvoer.ts.
  */
 export type RuilPlanningStand = {
   richting: "doorgevoerd" | "teruggedraaid";
