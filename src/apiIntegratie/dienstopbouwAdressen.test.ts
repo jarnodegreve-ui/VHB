@@ -234,7 +234,7 @@ describe('Dienstopbouw · inlezen', () => {
   });
 
   it.each([1, 2])('verwijdert alleen de nieuwe import bij opslagfout in groep %i', async keer => {
-    mem.loonRijen[IMPORTS] = [invoer('oud', true)];
+    mem.loonRijen[IMPORTS] = [invoer('oud', true), invoer('reserve')];
     mem.loonRijen[DELEN] = [{ ...ritRij, import_id: 'oud' }];
     const { groepen } = await volgOpslag({ tabel: DELEN, keer, code: '08006' });
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -243,7 +243,7 @@ describe('Dienstopbouw · inlezen', () => {
     expect(res.status).toBe(500);
     expect(res.json).toEqual({ error: 'Kon de import niet bewaren.' });
     expect(groepen).toEqual(keer === 1 ? [500] : [500, 1]);
-    expect(mem.loonRijen[IMPORTS]).toEqual([invoer('oud', true)]);
+    expect(mem.loonRijen[IMPORTS]).toEqual([invoer('oud', true), invoer('reserve')]);
     // Het harnas doet geen ON DELETE CASCADE. Alleen de echte database ruimt
     // ook de al geschreven groep op via de verwijzing naar de verwijderde kop.
     expect(mem.loonRijen[DELEN].filter(r => r.import_id === 'oud')).toEqual([{ ...ritRij, import_id: 'oud' }]);
@@ -278,6 +278,15 @@ describe('Dienstopbouw · activeren en verwijderen', () => {
       expect(mem.activity).toEqual([]);
     },
   );
+
+  it('blokkeert ook precies één fout voor een planner met forceer=1', async () => {
+    mem.loonRijen[IMPORTS] = [invoer('oud', true), invoer('proef', false, [gat])];
+    const res = await plaats(activeer + '?forceer=1', PLANNER);
+    expect(res.status).toBe(409);
+    expect(res.json).toEqual({ error: 'Deze import heeft 1 fouten (gaten, overlap of einde vóór start). Los ze op in het bronbestand of forceer als beheerder.' });
+    expect(mem.loonRijen[IMPORTS]).toEqual([invoer('oud', true), invoer('proef', false, [gat])]);
+    expect(mem.activity).toEqual([]);
+  });
 
   it('een beheerder kan met forceer=1 doorzetten en het log noemt bij gebrek aan een naam het nummer', async () => {
     mem.loonRijen[IMPORTS] = [invoer('oud', true), { ...invoer('proef', false, [gat]), filename: null }];
@@ -345,6 +354,18 @@ describe('Dienstopbouw · lezen', () => {
     const onbekend = await lees('/segmenten?importId=onbekend');
     expect(onbekend.status).toBe(200);
     expect(onbekend.json).toEqual({ import: null, segmenten: [] });
+  });
+
+  it('filtert onafhankelijk op alleen dagtype of alleen dienstnummer', async () => {
+    mem.loonRijen[IMPORTS] = [invoer('proef', true)];
+    mem.loonRijen[DELEN] = [
+      deel('X71', 1, 'RIT', 360, 375), deel('X71', 1, 'LED', 360, 375, 'Z'), deel('X72', 1, 'RIT', 300, 330, 'Z'),
+    ];
+    for (const [vraag, ids] of [['dagtype=Z', ['X71-Z-1', 'X72-Z-1']], ['serviceNumber=X71', ['X71-W-1', 'X71-Z-1']]] as const) {
+      const res = await lees('/segmenten?importId=proef&' + vraag);
+      expect(res.status).toBe(200);
+      expect(res.json.segmenten.map((s: { id: string }) => s.id)).toEqual(ids);
+    }
   });
 
   it('sorteert ritdelen op dagtype, dienst, volgorde en bij gelijke volgorde op id', async () => {
