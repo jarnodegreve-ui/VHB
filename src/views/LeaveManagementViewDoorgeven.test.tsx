@@ -116,6 +116,7 @@ const dag = (nummer: number) => document.querySelector(`[data-verlofmaand] butto
 const klikDag = async (nummer: number) => { await act(async () => { fireEvent.click(dag(nummer)); }); await wacht(); };
 /** Het raster met de dagen in het aanvraagvenster. */
 const raster = () => vensters()[0].querySelector('[role="grid"]')!;
+const inRaster = (datum: string) => raster().querySelector<HTMLButtonElement>(`[data-iso="${datum}"]`)!;
 /** Welke maand toont de kalender, en welke het raster in het venster? De vorige maand schuift eerst uit beeld. */
 const maanden = async () => {
   await wacht(500);
@@ -135,6 +136,8 @@ describe('Verlof: het aanvraagvenster', () => {
     await teken(PLANNER, [verlof('v1', ANNA, '2026-02-02', '2026-02-03'), verlof('v2', BERT, '2026-04-07'), verlof('ziek', ANNA, '2026-03-04', '2026-03-04', { type: 'ziekte' })]);
     await klik('Verlof registreren');
     expect([titels(), ingevuld()]).toEqual([['Verlof registreren'], LEEG]);
+    // Ook voor de chauffeur gekozen is, zijn de voorbije dagen te kiezen.
+    expect(inRaster('2026-11-02').disabled).toBe(false);
     await vul('Chauffeur', 'c1');
     // Wat er al vastligt: alleen van deze chauffeur, en een ziekmelding staat er niet bij.
     expect([...vensters()[0].querySelectorAll('li')].map((rij) => rij.textContent)).toEqual(['ma 2 feb tot di 3 feb(2 dagen)Betaald verlof']);
@@ -167,9 +170,12 @@ describe('Verlof: het aanvraagvenster', () => {
     await teken(ANNA, [verlof('v1', ANNA, '2026-02-02'), verlof('ziek', ANNA, '2026-03-04', '2026-03-04', { type: 'ziekte' })]);
     await klik('Verlof aanvragen');
     expect([titels(), ingevuld()]).toEqual([['Verlof aanvragen'], { ...LEEG, wie: undefined }]);
-    // Gisteren kan niet: het veld weigert de dag.
+    // Gisteren kan niet, en na volgend jaar ook niet: het veld weigert de dag, het raster zet hem uit.
     await vul('Van', '04/11/2026');
     expect(vensters()[0].textContent).toContain('Je kan geen verlof aanvragen in het verleden.');
+    expect([inRaster('2026-11-04').disabled, inRaster('2026-11-05').disabled]).toEqual([true, false]);
+    await vul('Van', '03/01/2028');
+    expect(vensters()[0].textContent).toContain('Verlof aanvragen kan tot en met 31/12/2027.');
     await kiesPeriode('10/11/2026', '12/11/2026');
     await vul('Opmerking', 'Familiefeest');
     await klik('Aanvraag indienen');
@@ -250,7 +256,7 @@ describe('Verlof: de kalender en het venster delen de maand en de periode', () =
     expect(dagkaart()).toBeNull();
     // De bezetting van de server staat in allebei.
     expect(dag(13).getAttribute('aria-label')).toBe('13: volzet, 2 van 2 afwezig');
-    expect(raster().querySelector('[data-iso="2027-01-13"]')!.getAttribute('aria-label')).toContain('volzet, 2 van 2 afwezig');
+    expect(inRaster('2027-01-13').getAttribute('aria-label')).toContain('volzet, 2 van 2 afwezig');
   });
 
   it('een chauffeur vraagt aan vanaf een dag in de kalender, en die start blijft niet hangen', async () => {
@@ -286,17 +292,27 @@ describe('Verlof: de kalender en het venster delen de maand en de periode', () =
     await klik('Annuleren', 2);
     expect(beslist).toEqual([['v1', 'cancelled']]);
     expect(titels()).toEqual([]);
+    await wacht(500); // De vraag klapt eerst dicht, anders staat ze straks nog onder het paneel in de pagina.
     await act(async () => { fireEvent.click(dagkaart()!.querySelector('button.group')!); });
     await wacht();
     expect([window.location.pathname, titels()]).toEqual(['/verlof/v1', ['Anna Voorbeeld']]);
     await klik('Wijzigingsgeschiedenis');
     expect([window.location.pathname, titels()]).toEqual(['/verlof/v1', ['Anna Voorbeeld', 'Wijzigingsgeschiedenis']]);
     expect(server.gevraagd).toEqual(['GET /api/activity/leave/v1']);
+    // In het paneel zelf: annuleren vraagt dezelfde bevestiging, sluiten gaat terug naar de lijst.
+    await klik('Sluiten');
+    await klik('Verlof annuleren');
+    expect(titels()).toEqual(['Anna Voorbeeld', 'Verlof annuleren']);
+    await klik('Annuleren', 2);
+    expect(beslist).toEqual([['v1', 'cancelled'], ['v1', 'cancelled']]);
+    await klik('Sluiten');
+    expect([window.location.pathname, titels()]).toEqual(['/verlof', []]);
   });
 });
 
 describe('Verlof: beslissen en instellen', () => {
-  const wachtend = [verlof('v1', ANNA, '2026-11-16', '2026-11-17', { status: 'pending' }), verlof('v2', BERT, '2026-11-18', '2026-11-18', { status: 'pending' })];
+  // Een ziekmelding staat er nooit bij, ook niet als ze nog zou wachten.
+  const wachtend = [verlof('v1', ANNA, '2026-11-16', '2026-11-17', { status: 'pending' }), verlof('v2', BERT, '2026-11-18', '2026-11-18', { status: 'pending' }), verlof('ziek', TIM, '2026-11-19', '2026-11-19', { type: 'ziekte', status: 'pending' })];
   it.each([
     { knop: 'Goedkeuren', titel: 'Aanvragen goedkeuren', status: 'approved', reden: undefined },
     { knop: 'Afwijzen', titel: 'Aanvragen afwijzen', status: 'rejected', reden: 'Er zijn er al te veel vrij' },
