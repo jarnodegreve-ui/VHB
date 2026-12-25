@@ -8,14 +8,13 @@ import { Modal, SluitKnop } from '../components/Modal';
 import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { ConfirmationModal, ModalHeader, PageHeader, PageShell } from '../components/ui';
-import { Button, IconButton, MicroLabel, microLabelClass, Pressable, StatusBadge, Badge } from '../components/primitives';
+import { Button, IconButton, MicroLabel, microLabelClass, Pressable, Badge } from '../components/primitives';
 import { RecordOnbekend } from '../components/RecordOnbekend';
 import { useRecordLink } from '../app/useRecordLink';
 import { Card } from '../components/Card';
 import { Avatar } from '../components/Avatar';
 import { ActieMenu } from '../components/ActieMenu';
 import { AanwezigOpScherm } from '../components/AanwezigOpScherm';
-import { Checkbox } from '../components/Table';
 import { DateInput, Field, Select, Textarea } from '../components/Field';
 import { VerlofBereikRaster } from '../components/VerlofBereikRaster';
 import { MaandNavigatie, MaandWissel } from '../components/MaandNavigatie';
@@ -25,6 +24,7 @@ import { VerlofFeestdagenModal } from '../components/VerlofFeestdagenModal';
 import { VerlofSaldoModal } from '../components/VerlofSaldoModal';
 import { MyLeaveSection } from '../components/verlof/MyLeaveSection';
 import { TeamHistoriek } from '../components/verlof/TeamHistoriek';
+import { WachtendeAanvraagRij } from '../components/verlof/WachtendeAanvraagRij';
 import type { ExtraFeestdag } from '../../shared/feestdagen';
 import { LeaveBalanceCard } from '../components/LeaveBalanceCard';
 import { shiftsConflictingWithLeave } from '../lib/conflicts';
@@ -1143,67 +1143,22 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
                     laatste vastgehouden rij de lijst verliet. */}
                 <div ref={beslist.lijstRef} tabIndex={-1} className="space-y-1.5 focus-stil">
                   <LijstAnimatie aantal={beslist.getoond.length}>
-                  {beslist.getoond.map(({ record: req, vast }) => {
-                    const requester = users.find((u) => u.id === req.userId);
-                    const naam = requester?.name ?? 'Onbekend';
-                    const conflictShifts = shiftsConflictingWithLeave(shifts, req);
-                    const naamEnPeriode = (
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="truncate text-md font-semibold text-slate-800">{naam}</span>
-                          {conflictShifts.length > 0 && (
-                            <span title={`${conflictShifts.length} ingeplande dienst(en) in deze periode`} aria-label={`${conflictShifts.length} ingeplande dienst(en) in deze periode`}>
-                              <AlertTriangle size={14} className="shrink-0 text-red-500" />
-                            </span>
-                          )}
-                        </span>
-                        <span className="mt-px block truncate text-xs font-normal text-slate-500 tabular-nums">
-                          {formatPeriodeDMJ(req.startDate, req.endDate)} · {formatLeaveType(req.type)}
-                        </span>
-                      </span>
-                    );
-                    if (vast) {
-                      return (
-                        <LijstRij as="div" key={req.id} {...beslist.vak(req.id, true)}>
-                          <div className="flex items-center gap-3 rounded-xl bg-surface-row ring-1 ring-hairline px-3.5 py-2.5">
-                            {/* De plaats van het keuzevakje (zelfde maat): de naam schuift niet. */}
-                            <span aria-hidden="true" className="inline-flex min-h-11 min-w-11 shrink-0 sm:pointer-fine:min-h-6 sm:pointer-fine:min-w-6" />
-                            <Avatar naam={naam} size="md" />
-                            {naamEnPeriode}
-                            <StatusBadge status={req.status} className="shrink-0" />
-                          </div>
-                        </LijstRij>
-                      );
-                    }
-                    const isSelected = selectedPendingIds.has(req.id);
-                    return (
-                      <LijstRij as="div" key={req.id} {...beslist.vak(req.id, false)}>
-                      <div
-                        className={cn(
-                          'group flex items-center gap-3 rounded-xl bg-surface-row ring-1 ring-hairline px-3.5 py-2.5 transition-[background-color,box-shadow] hover:bg-surface-row-hover hover:ring-hairline-strong hover:elev-1',
-                          isSelected && 'bg-slate-100/60 ring-hairline-strong',
-                        )}
-                      >
-                        <Checkbox
-                          checked={isSelected}
-                          onChange={() => togglePendingSelection(req.id)}
-                          label={`Selecteer ${requester?.name}`}
-                          className="shrink-0"
-                        />
-                        {/* rauw: rij-inhoud (naam + periode + chevron) als knop naast de checkbox — geen knopvorm */}
-                        <button
-                          type="button"
-                          onClick={() => setReviewLeave(req)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          <Avatar naam={naam} size="md" />
-                          {naamEnPeriode}
-                          <ChevronRightSmall size={14} className="shrink-0 text-slate-300 transition-colors group-hover:text-slate-600" />
-                        </button>
-                      </div>
-                      </LijstRij>
-                    );
-                  })}
+                  {beslist.getoond.map(({ record: req, vast }) => (
+                    <LijstRij as="div" key={req.id} {...beslist.vak(req.id, vast)}>
+                      <WachtendeAanvraagRij
+                        aanvrager={users.find((u) => u.id === req.userId)?.name}
+                        van={req.startDate}
+                        tot={req.endDate}
+                        soort={req.type}
+                        status={req.status}
+                        diensten={shiftsConflictingWithLeave(shifts, req).length}
+                        vast={vast}
+                        gekozen={selectedPendingIds.has(req.id)}
+                        onKies={() => togglePendingSelection(req.id)}
+                        onOpen={() => setReviewLeave(req)}
+                      />
+                    </LijstRij>
+                  ))}
                   </LijstAnimatie>
                   {beslist.getoond.length === 0 && (
                     <Card tone="success" padding="none" className="px-4 py-3.5">
