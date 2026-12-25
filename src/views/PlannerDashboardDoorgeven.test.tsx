@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AppDataProvider } from '../app/AppDataContext';
 import type { AppData } from '../app/useAppData';
+import { stripKlassen } from '../lib/dashboardVoorkeuren';
 import type { LeaveRequest, Shift, SwapRequest, User } from '../types';
 import { PlannerDashboardWidgets } from './PlannerDashboardWidgets';
 
@@ -258,6 +259,11 @@ describe('Dashboard van de staf, de tegels', () => {
       await tik('Sluiten', venster());
       expect(vensters()).toEqual([]);
     }
+    // Escape sluit het venster ook, en laat de rest staan.
+    await tik(/^Beschikbaar/);
+    expect(vensters()).toHaveLength(1);
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    expect(vensters()).toEqual([]);
     expect(onNavigate).not.toHaveBeenCalled();
     await tik(/^Omleidingen/);
     expect(onNavigate.mock.calls).toEqual([['omleidingen']]);
@@ -283,12 +289,46 @@ describe('Dashboard van de staf, de tegels', () => {
     expect(onNavigate.mock.calls).toEqual([['verlof-kalender']]);
   });
 
+  it('met Morgen tonen ook de vensters de gekozen dag', async () => {
+    await teken(gegevens);
+    await tik('Morgen');
+    const open: [RegExp, string, string][] = [
+      [/^Eerste start morgen/, 'Morgen ingepland', 'di 22 dec · 1 chauffeur'], [/^Morgen ingepland/, 'Morgen ingepland', 'di 22 dec · 1 chauffeur'],
+      [/^Beschikbaar/, 'Beschikbare chauffeurs', 'di 22 dec · 3 chauffeurs'], [/^Morgen afwezig/, 'Morgen afwezig', 'di 22 dec · 1 collega'],
+    ];
+    for (const [tegel, naam, dag] of open) {
+      await tik(tegel);
+      expect([titel(), venster().textContent!.includes(dag)]).toEqual([naam, true]);
+      await tik('Sluiten', venster());
+    }
+  });
+
+  it('zonder planning of zonder chauffeurs staat er wat de volgende stap is, anders niet', async () => {
+    const stappen = () => ['Nog geen planning geladen', 'Nog geen chauffeurs'].filter((tekst) => document.body.textContent!.includes(tekst));
+    await teken();
+    expect(stappen()).toEqual([]);
+    cleanup();
+    let onNavigate = await teken({ shifts: [] });
+    expect(stappen()).toEqual(['Nog geen planning geladen']);
+    await tik('Planning importeren');
+    expect(onNavigate.mock.calls).toEqual([['beheer-roosters']]);
+    cleanup();
+    onNavigate = await teken({ users: [BAAS] });
+    expect(stappen()).toEqual(['Nog geen chauffeurs']);
+    await tik('Naar Gebruikers');
+    expect(onNavigate.mock.calls).toEqual([['gebruikers']]);
+  });
+
   it('volgt de eigen volgorde en laat weg wat iemand verborg', async () => {
     const dashboardVoorkeuren = { verborgen: ['omleidingen', 'beschikbaar', 'deze-week'], volgorde: ['afwezig', 'ingepland', 'chauffeurs-actief'] };
     window.localStorage.setItem('vhb-dashboard-voorkeuren-kijker', JSON.stringify(dashboardVoorkeuren));
     await teken(gegevens, { dashboardVoorkeuren } as Partial<User>);
     expect(tegels().map((tekst) => /^\D+/.exec(tekst!)?.[0])).toEqual(['Vandaag afwezig', 'Vandaag ingepland', 'Chauffeurs actief']);
     expect(screen.queryByRole('heading', { name: 'Deze week' })).toBeNull();
+    // Drie tegels verdelen de rij anders dan vijf, zonder gat.
+    const klassen = stripKlassen(3);
+    expect(document.querySelector('.kpi-raster')!.className).toBe(klassen.raster);
+    expect([...document.querySelectorAll('.kpi-tegel')].map((tegel, i) => tegel.className.endsWith(klassen.tegels[i]))).toEqual([true, true, true]);
   });
 
   it('zolang de omleidingen nog laden, staat er geen cijfer', async () => {
@@ -338,6 +378,9 @@ describe('Dashboard van de staf, de panelen', () => {
     expect(within(paneel('Open taken')).getAllByRole('button')).toHaveLength(5);
     expect(within(paneel('Open taken')).getByRole('button', { name: 'Alle 5 bekijken' })).toBeTruthy();
     cleanup();
+    await teken({ pendingDevices: ['c1', 'c2', 'c3', 'c4'].map((userId) => ({ userId, name: 'Telefoon', createdAt: '2026-12-21T09:00:00.000Z' })) });
+    expect(within(paneel('Open taken')).getAllByRole('button').map((knop) => knop.textContent!.slice(0, 7))).toEqual(['Toestel', 'Toestel', 'Toestel', 'Alle 4 ']);
+    cleanup();
     await teken();
     expect(paneel('Open taken').textContent).toBe('Open takenAlles okGeen open taken of openstaande diensten.');
   });
@@ -352,6 +395,10 @@ describe('Dashboard van de staf, de panelen', () => {
     expect(paneel('Deze week').textContent).toContain('2 open');
     await tik('Openstaande diensten', paneel('Deze week'));
     expect(onNavigate.mock.calls).toEqual([['dekking']]);
+    // De schakelaar Morgen kijkt vooruit voor de tegels, de week begint altijd vandaag.
+    await tik('Morgen');
+    const dagen2 = within(paneel('Deze week')).getAllByRole('listitem').map((dag) => dag.title);
+    expect([dagen2.length, dagen2[0], dagen2.at(-1)]).toEqual([7, 'vandaag (ma 21 dec) · gedekt', 'zo 27 dec · geen planning']);
   });
 
   it('Deze week: laden, en nog niets ingesteld', async () => {

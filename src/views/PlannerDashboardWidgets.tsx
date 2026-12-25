@@ -4,27 +4,20 @@ import {
   SlidersHorizontal,
   AlertTriangle,
   Bell,
-  Bus,
-  CalendarClock,
   CalendarCog,
   CalendarDays,
   Mail,
-  MapPin,
-  Phone,
   Plus,
   CheckCircle2,
-  UserCheck,
-  Users,
 } from 'lucide-react';
 import { formatDatumDMJ, formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from '../lib/format';
-import type { LeaveRequest, Shift, User, View } from '../types';
+import type { LeaveRequest, User, View } from '../types';
 import { useAppDataContext } from '../app/AppDataContext';
 import { getDaypartGreeting } from '../lib/interactive';
 import { addDays, isoDate, openstaandeDienstenVanAfwezigen, type OpenstaandeDienst } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
 import { kandidaatLabel, nietBeschikbaarUitMatrix, rangschikKandidaten, vrijOpDatum, werkdagenUitShifts } from '../lib/vervangers';
-import { lopendeDiversions as lopendeDiversionsOf } from '../lib/diversions';
-import { formatRemaining, formatStartsIn, isShiftActiveAt, isValidBusvakTime, minutesUntilShiftEnd, minutesUntilShiftStart } from '../lib/shiftTime';
+import { isShiftActiveAt } from '../lib/shiftTime';
 import { fetchMonthPlanning } from '../lib/monthPlanning';
 import { useBordCellen } from '../lib/bordCellen';
 import { apiFetch } from '../lib/api';
@@ -33,25 +26,25 @@ import { Modal } from '../components/Modal';
 import { Formulier } from '../components/Formulier';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { EmptyState, KpiTegelSkelet, ModalHeader } from '../components/ui';
-import { DriverShiftRows, type AftelTone } from '../components/dashboard/DriverShiftRows';
-import { OpsPanel, OpsRow, OpsStat } from '../components/ops';
-import { Button, Chip, microLabelClass, Segmented } from '../components/primitives';
+import { OpsPanel, OpsRow } from '../components/ops';
+import { Button, microLabelClass, Segmented } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
-import { DashboardListModal } from '../components/dashboard/DashboardListModal';
+import { berekenBezetting } from '../components/dashboard/bezetting';
+import { BezettingVensters } from '../components/dashboard/BezettingVensters';
 import { DezeWeekPaneel } from '../components/dashboard/DezeWeekPaneel';
 import { LiveActiviteit } from '../components/dashboard/LiveActiviteit';
 import { OpenTakenPaneel } from '../components/dashboard/OpenTakenPaneel';
+import { StatusStrip } from '../components/dashboard/StatusStrip';
 import { PLANNER_TEGELS, pasVoorkeurenToe, stripKlassen, useDashboardVoorkeuren } from '../lib/dashboardVoorkeuren';
 import { Card } from '../components/Card';
 import { markeerBeeld } from '../lib/startMeting';
 import { DateInput, Field, Select, Textarea } from '../components/Field';
-import { cn, telHref } from '../lib/ui';
+import { cn } from '../lib/ui';
 import { navigeer } from '../app/router';
 import { adminMailto, maandplanningParams, ziekmeldMailTekst } from '../lib/uitweg';
 import { meldSchrijffout } from '../lib/fouten';
 import { adviesSleutel, haalBatchAdvies, vulVervangersVoor, type BatchAdvies } from '../lib/herverdeel';
-import { formatTelefoon } from '../../shared/tekst';
 
 /**
  * Operations Center — het planner/admin-dashboard als operationele cockpit.
@@ -76,7 +69,7 @@ export function PlannerDashboardWidgets({
   // hier i.p.v. in de verlofview, zie de toelichting bij LeaveManagementView)
   // en de fetchers om na een dienstwissel te verversen.
   const {
-    users, shifts, diversions, diversionsGeladen, updates, leaveRequests, swaps,
+    users, shifts, updates, leaveRequests, swaps,
     planningMatrixRows, planningMatrixGeladen, planningMatrixHistory: matrixHistory, activityLog, activityLogGeladen, coverageDays, vervaldata, pendingDevices,
     isInitialLoad, reportSick: onSickReport,
     fetchPlanning, fetchSwaps, refreshCoverageGaps,
@@ -125,7 +118,6 @@ export function PlannerDashboardWidgets({
     absent: { name: string; label: string; isSick: boolean }[];
     busyNames: string[];
   }>({ absent: [], busyNames: [] });
-  const matrixAbsent = matrix.absent;
   // Popups bij de tegels: wie is er vandaag vrij ("Beschikbaar"), wie is
   // er ingepland met welke dienst ("Vandaag ingepland") en wie rijdt er
   // op dit moment ("Chauffeurs actief").
@@ -292,60 +284,13 @@ export function PlannerDashboardWidgets({
   const firstName = currentUser.name.split(' ')[0];
   const greeting = getDaypartGreeting(now);
   const isAdmin = currentUser.role === 'admin';
+  const userNameById = (id: string) =>
+    users.find((u) => String(u.id) === String(id))?.name || 'Onbekend';
 
-  // Goedgekeurde afwezigheid, getoetst per DIENSTDAG (niet per kalender-
-  // vandaag): wie om 01:30 nog de nachtdienst van gisteren rijdt maar pas
-  // vanaf vandaag ziek gemeld is, rijdt op dat moment gewoon — de dienstdag
-  // (gisteren) valt buiten de ziekteperiode. Ziekte wint bij overlappende
-  // records (verlof mag een ziekmelding nooit maskeren); kapotte of
-  // omgekeerde datums tellen niet mee. Zelfde regels als afwezigOp op de
-  // server. Stuurt het label in "Vandaag ingepland", het wegfilteren uit
-  // "Chauffeurs actief" en de afwezig-tegel verderop.
-  const ABSENCE_LABEL: Record<string, string> = { betaald_verlof: 'Verlof', klein_verlet: 'Klein verlet', ziekte: 'Ziek' };
-  const ABSENCE_TONE: Record<string, AftelTone> = { ziekte: 'ziek', betaald_verlof: 'verlof', klein_verlet: 'verlet' };
-  const isoDagRe = /^\d{4}-\d{2}-\d{2}$/;
-  const afwezigOpDag = (driverId: string, date: string): { label: string; tone: AftelTone; isSick: boolean } | null => {
-    let gevonden: { label: string; tone: AftelTone; isSick: boolean } | null = null;
-    // Alleen de goedgekeurde, geldige aanvragen van déze chauffeur (index (d)).
-    for (const l of afwezigheidPerChauffeur.get(driverId) ?? []) {
-      if (l.startDate <= date && date <= l.endDate) {
-        const kandidaat = { label: ABSENCE_LABEL[l.type] ?? l.type, tone: ABSENCE_TONE[l.type] ?? ('verlof' as AftelTone), isSick: l.type === 'ziekte' };
-        if (kandidaat.isSick) return kandidaat;
-        gevonden = kandidaat;
-      }
-    }
-    return gevonden;
-  };
-
-  // === Operationele kerncijfers (alles uit echte data; de bezetting volgt
-  // de Vandaag|Morgen-peildag, live cijfers blijven op nu) ===
-  const ingeplandeIds = new Set(todayShifts.map((s) => String(s.driverId)));
-  const driversActiveToday = ingeplandeIds.size;
-  // Hoeveel van de ingeplanden zijn intussen afwezig gemeld? De tegel telt ze
-  // bewust mee in het hoofdcijfer (ze stáán ingepland; de popup labelt ze),
-  // maar de sub-regel maakt het gat meteen zichtbaar — anders las "30 / 45"
-  // alsof er niets aan de hand was terwijl er drie ziek thuis zitten.
-  const ingeplandAfwezig = [...ingeplandeIds].filter((id) => afwezigOpDag(id, peilDag)).length;
-  // Wie zit er nú effectief op de bus? Actuele tijd vs. de segmenttijden
-  // (incl. nachtdiensten van gisteren die nog lopen); de 60s-klok hierboven
-  // houdt dit cijfer live. Gesplitste diensten: pauze telt niet mee, en wie
-  // vandaag afwezig gemeld is telt níét als rijdend.
-  const driversDrivingNow = new Set(
-    actieveShifts
-      .filter((s) => !afwezigOpDag(String(s.driverId), s.date))
-      .map((s) => String(s.driverId)),
-  ).size;
-  // Noemer van "Vandaag ingepland X / N": alleen inzetbare chauffeurs, zelfde
-  // afbakening als /api/availability en de Beschikbaar-tegel — anders telt
-  // "ingepland + beschikbaar" zichtbaar niet op tot N.
-  const isRealDriver = (u: User) =>
-    u.role === 'chauffeur' && u.isActive !== false && u.name.trim().toLowerCase() !== 'beheerder';
-  const totalDrivers = users.filter(isRealDriver).length;
-
-  // Verlopen én nog niet gestarte omleidingen tellen niet mee: de tegel
-  // zegt "actieve omleidingen" en moet dat dan ook zijn (gedeelde helper,
-  // het chauffeursdashboard gebruikt dezelfde).
-  const activeDiversions = lopendeDiversionsOf(diversions).length;
+  // Het rekenwerk achter de tegels en hun vensters (src/components/dashboard/bezetting.ts).
+  const bezetting = berekenBezetting({ users, leaveRequests, now, peilDag, dagOffset, todayShifts, actieveShifts, afwezigheidPerChauffeur, matrix, userNameById });
+  const { totalDrivers } = bezetting;
+  const tegelVensters = { showAvailable, setShowAvailable, showAbsent, setShowAbsent, showScheduled, setShowScheduled, showDriving, setShowDriving };
 
   /** Dienst uit de ziekmeld-vervolgstap overzetten naar de gekozen collega. */
   const zetDienstOver = async (d: OpenstaandeDienst) => {
@@ -398,167 +343,6 @@ export function PlannerDashboardWidgets({
     }
   };
 
-  const userNameById = (id: string) =>
-    users.find((u) => String(u.id) === String(id))?.name || 'Onbekend';
-
-  // Wie is er vandaag afwezig? Twee bronnen: goedgekeurde aanvragen uit de
-  // verlof-module + de afwezigheidscodes uit de geïmporteerde matrix
-  // (gededuped op naam — module-aanvraag wint, die heeft het rijkere label).
-  // Zelfde regels als afwezigOpDag: kapotte/omgekeerde datums tellen niet
-  // mee, en per collega wint ziekte — de popup ernaast deed dat al, deze
-  // tegel liep nog op de oude losse filter.
-  const moduleAbsentByUser = new Map<string, { id: string; name: string; label: string; isSick: boolean }>();
-  for (const l of leaveRequests) {
-    if (l.status !== 'approved') continue;
-    if (!isoDagRe.test(l.startDate) || !isoDagRe.test(l.endDate) || l.startDate > l.endDate) continue;
-    if (!(l.startDate <= peilDag && peilDag <= l.endDate)) continue;
-    const kandidaat = { id: l.id, name: userNameById(l.userId), label: ABSENCE_LABEL[l.type] ?? l.type, isSick: l.type === 'ziekte' };
-    const bestaand = moduleAbsentByUser.get(String(l.userId));
-    if (!bestaand || (kandidaat.isSick && !bestaand.isSick)) moduleAbsentByUser.set(String(l.userId), kandidaat);
-  }
-  const moduleAbsent = [...moduleAbsentByUser.values()];
-  const seenNames = new Set(moduleAbsent.map((a) => a.name.trim().toLowerCase()));
-  const todayAbsent = [
-    ...moduleAbsent,
-    ...matrixAbsent
-      .filter((m) => !seenNames.has(m.name.trim().toLowerCase()))
-      .map((m, i) => ({ id: `matrix-${i}`, ...m })),
-  ].sort((a, b) => {
-    // Eerst op soort afwezigheid (ziek bovenaan — daar moet de planner op
-    // reageren; daarna de overige soorten alfabetisch), binnen elke soort
-    // op naam (verzoek Jarno 30/07).
-    if (a.isSick !== b.isSick) return a.isSick ? -1 : 1;
-    const byLabel = a.label.localeCompare(b.label, 'nl');
-    if (byLabel !== 0) return byLabel;
-    return a.name.localeCompare(b.name, 'nl');
-  });
-
-  // Wie is er vandaag beschikbaar (vrij en inzetbaar als vervanging)?
-  // Actieve chauffeurs die vandaag géén dienst hebben, niet afwezig zijn,
-  // in de matrix geen bezette cel hebben (opleiding, dienst zonder tijden,
-  // onbekende code) én niet op dit moment nog een dienst van gisteren
-  // rijden. Matrix-namen matchen op naam (de matrix kent geen user-ids).
-  const nameKey = (n: string) => n.trim().toLowerCase();
-  const busyNameKeys = new Set([
-    ...todayAbsent.map((a) => nameKey(a.name)),
-    ...matrix.busyNames.map(nameKey),
-  ]);
-  // Eerste dienst van de peildag (voor de morgen-variant van de actief-tegel):
-  // vroegste starttijd, afwezig gemelde chauffeurs uitgesloten.
-  const eersteStartMorgen = (() => {
-    // timeMin staat verderop (const) — eigen mini-parser i.p.v. TDZ.
-    const minuten = (t: string) => { const [h, m] = String(t).split(':'); return (Number(h) || 0) * 60 + (Number(m) || 0); };
-    const kandidaten = todayShifts
-      .filter((s) => isValidBusvakTime(String(s.startTime ?? '')) && !afwezigOpDag(String(s.driverId), s.date))
-      .sort((a, b) => minuten(a.startTime) - minuten(b.startTime));
-    const eerste = kandidaten[0];
-    return eerste ? { tijd: eerste.startTime, naam: userNameById(String(eerste.driverId)), dienst: String(eerste.line || '—') } : null;
-  })();
-  const workingTodayIds = new Set(todayShifts.map((s) => String(s.driverId)));
-  // Ook wie nú nog op de bus zit met een dienst van gisteren is niet vrij.
-  const drivingNowIds = new Set(
-    actieveShifts.map((s) => String(s.driverId)),
-  );
-
-  // Popups "Vandaag ingepland" + "Chauffeurs actief": per chauffeur de
-  // dienst(en) met tijden. Segmenten van een gesplitste dienst zijn aparte
-  // planning-rijen → groepeer per chauffeur, dienstnummers gededuped,
-  // segmenten op starttijd. Eindtijden kunnen busvak-notatie zijn
-  // ("26:16" = 02:16) — bewust zo getoond, dat is de notatie die de
-  // planning zelf hanteert. Gesorteerd op dienstnummer oplopend (Jarno:
-  // overzichtelijker dan op naam).
-  const timeMin = (t: string) => {
-    const [h, m] = String(t).split(':');
-    return (Number(h) || 0) * 60 + (Number(m) || 0);
-  };
-  const lineNum = (lines: string) => Number((/\d+/.exec(lines) || ['0'])[0]);
-  // Busvak-notatie mag: "26:16" is een geldige eindtijd (= 02:16 de nacht
-  // erna). Zelfde grens als parseHHMM (t/m 47:59) — een eigen, lossere regex
-  // liet "50:00" door en toonde dan "afgelopen" waar niets tonen de afspraak is.
-  const tijdGeldig = (t: string) => isValidBusvakTime(String(t ?? ''));
-  // Beide popups tellen af, maar "Vandaag ingepland" staat vol chauffeurs die
-  // nog moeten beginnen of al klaar zijn. Vandaar drie toestanden per chauffeur
-  // i.p.v. één: bezig → "nog 2u 36min", nog niet begonnen → "over 1u 20min",
-  // klaar → "afgelopen". In "Chauffeurs actief" is per definitie iedereen
-  // bezig, dus daar levert dezelfde berekening gewoon overal "nog …".
-  const groupShiftsByDriver = (list: Shift[]) => {
-    const byDriver = [...list]
-      .sort((a, b) => timeMin(a.startTime) - timeMin(b.startTime))
-      .reduce((acc, s) => {
-        const id = String(s.driverId);
-        let entry = acc.get(id);
-        if (!entry) {
-          entry = {
-            id, name: userNameById(id), lineSet: new Set<string>(), segs: [] as string[],
-            restMin: null as number | null, startMin: null as number | null, geldig: false,
-          };
-          acc.set(id, entry);
-        }
-        if (s.line) entry.lineSet.add(String(s.line));
-        if (s.startTime && s.endTime) entry.segs.push(`${s.startTime}–${s.endTime}`);
-        // Resterende rijtijd van het segment dat nú loopt. Bij een gesplitste
-        // dienst is dat er hooguit één; de langste wint zodat een randgeval
-        // (twee overlappende rijen) niet te vroeg afloopt.
-        const rest = minutesUntilShiftEnd(s, now);
-        if (rest !== null && (entry.restMin === null || rest > entry.restMin)) entry.restMin = rest;
-        // Het eerstvolgende segment dat nog moet beginnen. Bij een gesplitste
-        // dienst telt in de pauze dus af naar het tweede deel — precies wat je
-        // op dat moment wil weten.
-        const tot = minutesUntilShiftStart(s, now);
-        if (tot !== null && (entry.startMin === null || tot < entry.startMin)) entry.startMin = tot;
-        // "afgelopen" zeggen we alleen als er minstens één leesbaar tijdvak is;
-        // bij rommel in de tijden weten we het niet en tonen we niets.
-        if (tijdGeldig(s.startTime) && tijdGeldig(s.endTime)) entry.geldig = true;
-        return acc;
-      }, new Map<string, { id: string; name: string; lineSet: Set<string>; segs: string[]; restMin: number | null; startMin: number | null; geldig: boolean }>());
-    return [...byDriver.values()]
-      .map((d) => {
-        const aftelling: { remaining: string; remainingTone: AftelTone } | undefined =
-          d.restMin !== null ? { remaining: formatRemaining(d.restMin), remainingTone: 'bezig' }
-          : d.startMin !== null ? { remaining: formatStartsIn(d.startMin), remainingTone: 'straks' }
-          : d.geldig ? { remaining: 'afgelopen', remainingTone: 'klaar' }
-          : undefined;
-        return {
-          id: d.id,
-          name: d.name,
-          phone: users.find((u) => String(u.id) === d.id)?.phone || undefined,
-          lines: [...d.lineSet].join(' / ') || '•',
-          // De losse blokken, niet één samengevoegde string: bij een dienst van
-          // drie delen liep die tot tegen de dienstchip aan en las hij als één
-          // grijze sliert. De rij zet ze nu apart met een scheidingsstip.
-          segs: d.segs,
-          ...aftelling,
-        };
-      })
-      .sort((a, b) => lineNum(a.lines) - lineNum(b.lines) || a.lines.localeCompare(b.lines));
-  };
-  // Wie ná de import afwezig gemeld is, staat in de matrix (en dus in de
-  // planning) nog op zijn dienst. De aftelling zou dan doodleuk "nog 2u"
-  // tonen voor iemand die ziek thuis zit — vervang die door het afwezig-label.
-  const scheduledToday = groupShiftsByDriver(todayShifts).map((d) => {
-    // Morgen: geen live-aftelling — die telt vanaf "nu" en zou voor morgen
-    // onzinnige uren tonen. Het afwezig-label blijft wél (dat is per dag).
-    const basis = dagOffset === 1 ? { ...d, remaining: undefined, remainingTone: undefined } : d;
-    const afwezig = afwezigOpDag(d.id, peilDag);
-    if (!afwezig) return basis;
-    return { ...basis, remaining: afwezig.label.toLowerCase(), remainingTone: afwezig.tone };
-  });
-  // Wie rijdt er nú? Zelfde filter als de teller op de tegel — over álle
-  // shifts, want een nachtdienst van gisteren kan nu nog bezig zijn. De
-  // tijden tonen alleen de segmenten die op dit moment lopen.
-  const drivingNow = groupShiftsByDriver(
-    actieveShifts.filter((s) => !afwezigOpDag(String(s.driverId), s.date)),
-  );
-  const availableToday = users
-    .filter(isRealDriver)
-    .filter((u) =>
-      !workingTodayIds.has(String(u.id)) &&
-      // "Zit nú nog op de bus" telt alleen voor vandaag — morgen zegt de
-      // actuele rit niets over beschikbaarheid.
-      (dagOffset === 1 || !drivingNowIds.has(String(u.id))) &&
-      !busyNameKeys.has(nameKey(u.name)))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
   // Alleen de "vandaag (…)"-wrapper is eigen; het label zelf komt uit de
   // gedeelde formatShortDay (was hier woordelijk herbouwd).
   const formatDay = (iso: string) => {
@@ -585,85 +369,6 @@ export function PlannerDashboardWidgets({
           }
         : null;
 
-  // Status-strip: elke tegel als functie van zijn rasterklassen, zodat de
-  // gat-vrije verdeling (stripKlassen, hierboven) per aantal zichtbare tegels klopt.
-  const STRIP_TEGEL: Record<string, (className: string) => ReactNode> = {
-    'chauffeurs-actief': (className) => dagOffset === 1 ? (
-      // Morgen: "nu aan het rijden" is een vandaag-cijfer — het bleef staan
-      // en las als "morgen zijn er al mensen actief" (melding Jarno 03-09).
-      // Toon in plaats daarvan de eerste start van morgen.
-      <OpsStat
-        className={className}
-        icon={<Bus size={16} />}
-        tone="slate"
-        label="Eerste start morgen"
-        text={eersteStartMorgen ? eersteStartMorgen.tijd : '—'}
-        mono={!!eersteStartMorgen}
-        sub={eersteStartMorgen ? `${eersteStartMorgen.naam} · dienst ${eersteStartMorgen.dienst}` : 'nog geen diensten ingepland'}
-        onClick={() => setShowScheduled(true)}
-      />
-    ) : (
-      <OpsStat
-        className={className}
-        icon={<Bus size={16} />}
-        // Oker = er rijdt nú iemand (het enige merk-accent in de strip);
-        // een lege ochtend is rusttoestand en blijft slate.
-        tone={driversDrivingNow > 0 ? 'oker' : 'slate'}
-        label="Chauffeurs actief"
-        value={driversDrivingNow}
-        sub="nu aan het rijden"
-        onClick={() => setShowDriving(true)}
-      />
-    ),
-    ingepland: (className) => (
-      <OpsStat
-        className={className}
-        icon={<Users size={16} />}
-        tone="slate"
-        label={`${peilLabel} ingepland`}
-        value={driversActiveToday}
-        suffix={totalDrivers > 0 ? ` / ${totalDrivers}` : undefined}
-        sub={ingeplandAfwezig > 0 ? `waarvan ${ingeplandAfwezig} afwezig gemeld` : 'chauffeurs met dienst'}
-        onClick={() => setShowScheduled(true)}
-      />
-    ),
-    beschikbaar: (className) => (
-      <OpsStat
-        className={className}
-        icon={<UserCheck size={16} />}
-        tone="slate"
-        label="Beschikbaar"
-        value={availableToday.length}
-        sub={`vrij en inzetbaar ${peilLabel.toLowerCase()}`}
-        onClick={() => setShowAvailable(true)}
-      />
-    ),
-    afwezig: (className) => (
-      <OpsStat
-        className={className}
-        icon={<CalendarClock size={16} />}
-        tone={todayAbsent.some((a) => a.isSick) ? 'rose' : 'slate'}
-        label={`${peilLabel} afwezig`}
-        value={todayAbsent.length}
-        sub={todayAbsent.length === 0
-          ? 'iedereen inzetbaar'
-          : `${todayAbsent.filter((a) => a.isSick).length} ziek · ${todayAbsent.filter((a) => !a.isSick).length} verlof`}
-        onClick={() => setShowAbsent(true)}
-      />
-    ),
-    omleidingen: (className) => (
-      <OpsStat
-        className={className}
-        icon={<MapPin size={16} />}
-        tone="slate"
-        label="Omleidingen"
-        value={diversionsGeladen ? activeDiversions : undefined}
-        text={diversionsGeladen ? undefined : '–'}
-        sub={!diversionsGeladen ? 'omleidingen laden' : activeDiversions === 1 ? 'actieve omleiding' : 'actieve omleidingen'}
-        onClick={() => onNavigate('omleidingen')}
-      />
-    ),
-  };
   // Operations Center: het eerste zichtbare paneel staat links, de rest
   // stapelt rechts (zoals de vaste indeling Open taken | activiteit + week).
   const paneelOpenTaken = (
@@ -809,13 +514,7 @@ export function PlannerDashboardWidgets({
       )}
       {/* Raster en tegelklassen uit `stripKlassen` (src/lib/dashboardVoorkeuren.ts),
           dezelfde als het laadskelet hierboven. */}
-      <div className={strip.raster}>
-        {stripZichtbaar.map((t, i) => (
-          <Fragment key={t.id}>
-            {STRIP_TEGEL[t.id]?.(strip.tegels[i])}
-          </Fragment>
-        ))}
-      </div>
+      <StatusStrip {...bezetting} {...tegelVensters} strip={strip} stripZichtbaar={stripZichtbaar} dagOffset={dagOffset} peilLabel={peilLabel} onNavigate={onNavigate} />
 
       {/* === Operations Center ===
           Geen items-start meer: beide kolommen rekken tot dezelfde hoogte,
@@ -837,106 +536,7 @@ export function PlannerDashboardWidgets({
         )}
       </div>
 
-      {/* === Popup: wie is er vandaag beschikbaar === */}
-      <DashboardListModal
-        open={showAvailable}
-        onClose={() => setShowAvailable(false)}
-        icon={<UserCheck size={16} />}
-        iconClassName="bg-surface-muted text-slate-600"
-        title="Beschikbare chauffeurs"
-        subtitle={`${formatDay(peilDag)} · ${availableToday.length} ${availableToday.length === 1 ? 'chauffeur' : 'chauffeurs'}`}
-      >
-        {availableToday.length === 0 ? (
-          <p className="px-3 py-6 text-center text-body-sm font-medium text-slate-500">
-            Niemand beschikbaar {peilLabel.toLowerCase()}, iedereen rijdt of is afwezig.
-          </p>
-        ) : (
-          <ul className="space-y-0.5">
-            {availableToday.map((u) => {
-              // Naam + nummer als tel:-link: op iPhone opent dit meteen het
-              // belscherm — beschikbare vervanger in één tik aan de lijn.
-              const href = telHref(u.phone);
-              const inner = (
-                <>
-                  <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-md font-semibold text-slate-800">{u.name}</span>
-                    <span className="block text-xs font-mono font-medium text-slate-500 tabular-nums">
-                      {u.phone ? formatTelefoon(u.phone) : 'geen nummer bekend'}
-                    </span>
-                  </span>
-                  {href && <Phone size={16} className="shrink-0 text-emerald-700" />}
-                </>
-              );
-              return (
-                <li key={u.id}>
-                  {href ? (
-                    <a
-                      href={href}
-                      aria-label={`Bel ${u.name}`}
-                      className="ios-pressable flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-surface-soft-hover active:bg-slate-100"
-                    >
-                      {inner}
-                    </a>
-                  ) : (
-                    <span className="flex items-center gap-3 rounded-xl px-3 py-2.5">{inner}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </DashboardListModal>
-
-      {/* === Popup: wie is er vandaag afwezig (ziek/verlof) === */}
-      <DashboardListModal
-        open={showAbsent}
-        onClose={() => setShowAbsent(false)}
-        icon={<CalendarClock size={16} />}
-        iconClassName="bg-surface-muted text-slate-600"
-        title={`${peilLabel} afwezig`}
-        subtitle={`${formatDay(peilDag)} · ${todayAbsent.length} ${todayAbsent.length === 1 ? 'collega' : "collega's"}`}
-      >
-        {todayAbsent.length === 0 ? (
-          <p className="px-3 py-6 text-center text-body-sm font-medium text-slate-500">Iedereen inzetbaar {peilLabel.toLowerCase()}.</p>
-        ) : (
-          <ul className="space-y-0.5">
-            {todayAbsent.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5">
-                <span className="min-w-0 truncate text-md font-semibold text-slate-800">{a.name}</span>
-                <Chip mono={false} tone={a.isSick ? 'rose' : 'slate'}>{a.label}</Chip>
-              </li>
-            ))}
-          </ul>
-        )}
-        <Button variant="secondary" size="md" full className="mt-2" onClick={() => { setShowAbsent(false); onNavigate('verlof-kalender'); }}>
-          Volledige kalender openen
-        </Button>
-      </DashboardListModal>
-
-      {/* === Popup: wie is er vandaag ingepland, met hun dienst(en) === */}
-      <DashboardListModal
-        open={showScheduled}
-        onClose={() => setShowScheduled(false)}
-        icon={<Users size={16} />}
-        iconClassName="bg-surface-muted text-slate-600"
-        title={`${peilLabel} ingepland`}
-        subtitle={`${formatDay(peilDag)} · ${scheduledToday.length} ${scheduledToday.length === 1 ? 'chauffeur' : 'chauffeurs'}`}
-      >
-        <DriverShiftRows items={scheduledToday} emptyText={`Niemand ingepland ${peilLabel.toLowerCase()}.`} />
-      </DashboardListModal>
-
-      {/* === Popup: wie rijdt er op dit moment === */}
-      <DashboardListModal
-        open={showDriving}
-        onClose={() => setShowDriving(false)}
-        icon={<Bus size={16} />}
-        iconClassName="bg-surface-muted text-slate-600"
-        title="Chauffeurs actief"
-        subtitle={`nu aan het rijden · ${drivingNow.length} ${drivingNow.length === 1 ? 'chauffeur' : 'chauffeurs'}`}
-      >
-        <DriverShiftRows items={drivingNow} emptyText="Niemand aan het rijden op dit moment." />
-      </DashboardListModal>
+      <BezettingVensters {...bezetting} {...tegelVensters} peilDag={peilDag} peilLabel={peilLabel} formatDay={formatDay} onNavigate={onNavigate} />
 
       {/* Ziekmelding registreren — chauffeur + periode. Formulier-modal, dus
           niet via DashboardListModal (die is voor lijsten). */}
