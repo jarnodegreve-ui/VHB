@@ -173,12 +173,20 @@ describe('een open dienst toewijzen: wat er bewaard wordt', () => {
     expect(mem.pushesSent).toEqual([{ userIds: [BO], payload: expect.objectContaining({ body: expect.stringContaining('dienst L-14b') }) }]);
   });
 
+  it('staat een nummer twee keer in het dienstoverzicht, dan telt de eerste', async () => {
+    mem.services.push({ id: 'n7', dienstregelingId: 'dr-nieuw', serviceNumber: 'l 14B', startTime: '11:00', endTime: '12:00' });
+    expect(await wijsToe()).toEqual(GELUKT(2));
+    expect([cellen()['Bo Evens'], delen('L-14b')]).toEqual(['L-14b', ['06:45-10:00 (7)', '15:45-19:35 (8)']]);
+  });
+
   it('de nummers van dienst en chauffeur mogen ook als getal komen, in de vraag en in de lijsten: bewaard wordt tekst', async () => {
     mem.users.push(account(77 as any, 'Getal Evens'));
     mem.services.push({ id: 'n6', dienstregelingId: 'dr-nieuw', serviceNumber: 18 as any, startTime: '07:00', endTime: '15:00' });
     expect(await wijsToe({ serviceNumber: 18, driverId: 77 })).toEqual(GELUKT(1));
     expect(mem.planning.slice(3)).toEqual([{ id: `${DAG}-77-18-1`, date: DAG, startTime: '07:00', endTime: '15:00', line: '18', busNumber: '', loopnr: '', driverId: '77' }]);
     expect([cellen()['Getal Evens'], mem.pushesSent[0].userIds]).toEqual(['18', ['77']]);
+    // Een tweede vraag vindt die chauffeur terug.
+    await geweigerd({ serviceNumber: 18 }, 409, 'Dienst 18 is op 2026-11-04 intussen al ingevuld door Getal Evens, vernieuw de pagina.');
   });
 });
 
@@ -263,7 +271,8 @@ describe('wat geweigerd wordt, met de letterlijke tekst', () => {
   });
 
   it('een dienst die intussen ingevuld is, met het nummer uit het dienstoverzicht en de naam van wie ze rijdt', async () => {
-    mem.planning.push({ id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' });
+    // Rijden er twee, dan noemt de tekst de eerste.
+    mem.planning.push({ id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' }, { id: 'p-dirk', driverId: DIRK, date: DAG, line: 'L-14b', startTime: '15:45', endTime: '19:35' });
     await geweigerd({ serviceNumber: 'l.14b' }, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
     mem.users = mem.users.filter((u) => u.id !== CAS);
     await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
