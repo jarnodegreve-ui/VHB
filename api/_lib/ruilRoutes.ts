@@ -30,7 +30,7 @@ import { brusselseMinuten, dienstGereden } from "../../shared/dienstGereden.js";
 import { revertSwapFromPlanning, swapToestandInPlanning, getSwapsVenster, getPlanningData, getSwapsData, getUsersData, logActivity, getShiftById, getShiftsOnDate, saveSwapsData, schrijfSwapAlsStatus, voegSwapsToe } from "./storage.js";
 import { recordUrl } from "./meldingen.js";
 import { ruilAanvraagRateLimit } from "./rateLimit.js";
-import { meldingenPerTekst, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
+import { meldingenPerTekst, naamVoorMelding, ruilAanvraagMelding, ruilBeslisMelding, ruilValidatieMelding, type RuilPlanningStand } from "./meldingTeksten.js";
 import { type BeslisActor, COLLECTION_REVISION_HEADER, RECORD_ID_RE, type VeldGrenzen, actorReq, detectMassDelete, massDeleteResponse, recordLengteFout, recordVormFout, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
 import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
 import { ruilInVenster, ruilVensterGrens } from "../../shared/ruilVenster.js";
@@ -76,13 +76,6 @@ const stripSwapAliassen = (record: any): any => {
   // Idem voor `rust`: door de server nagerekend, nooit invoer.
   delete schoon.rust;
   return schoon;
-};
-
-/** Naam bij een gebruikers-id voor de tekst van een melding; onbekend blijft
- *  leeg, zodat de zin op "je collega" terugvalt en geen id toont. */
-const naamVoorMelding = (users: ReadonlyArray<{ id: unknown; name?: unknown }>, id: unknown): string | undefined => {
-  const naam = users.find((u) => String(u.id) === String(id ?? ""))?.name;
-  return typeof naam === "string" && naam.trim() ? naam : undefined;
 };
 
 // Delta-endpoint voor beslissingen: één record, met optimistic-concurrency
