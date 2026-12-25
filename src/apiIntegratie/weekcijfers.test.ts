@@ -116,9 +116,10 @@ describe('de weekcijfers in het weekoverzicht', () => {
         sessie('2', GRENS, { role: 'planner' }),
         // Begonnen vóór de zeven dagen en daarna nog gezien: telt mee.
         sessie('4', DEZE_WEEK, { started_at: LANG_GELEDEN }),
+        sessie('5', DEZE_WEEK, { role: 'technieker' }), sessie('6', DEZE_WEEK, { role: 'admin' }),
         sessie('1', NET_TE_OUD, { role: 'admin' }),
       ];
-      expect(await regelVan('Actieve gebruikers')).toBe('Actieve gebruikers: 3');
+      expect(await regelVan('Actieve gebruikers')).toBe('Actieve gebruikers: 5');
     });
 
     it('is nul zolang de tabel nog niet bestaat, en de rest klopt', async () => {
@@ -146,6 +147,11 @@ describe('de weekcijfers in het weekoverzicht', () => {
       expect(await regelVan('Verlof')).toBe(`Verlof: ${verwacht}`);
     });
 
+    it('is nieuw en beslist in elke stand, ook geweigerd of ingetrokken', async () => {
+      mem.leave = ['pending', 'approved', 'rejected', 'cancelled'].map((status) => verlof({ status, createdAt: DEZE_WEEK, decidedAt: DEZE_WEEK }));
+      expect(await regelVan('Verlof')).toBe('Verlof: 4 nieuw, 4 beslist, 1 open');
+    });
+
     it('telt elk soort afwezigheid', async () => {
       mem.leave = ['betaald_verlof', 'klein_verlet', 'ziekte'].flatMap((type) => [verlof({ type, createdAt: DEZE_WEEK, decidedAt: DEZE_WEEK }), verlof({ type, status: 'pending' })]);
       expect(await regelVan('Verlof')).toBe('Verlof: 3 nieuw, 3 beslist, 3 open');
@@ -168,6 +174,14 @@ describe('de weekcijfers in het weekoverzicht', () => {
     ])('%s', async (_naam, velden, verwacht) => {
       mem.swaps = [ruil(velden)];
       expect(await regelVan('Dienstruil')).toBe(`Dienstruil: ${verwacht}`);
+    });
+
+    it('is nieuw in elke stand, ook een overname en een wissel door de planning', async () => {
+      mem.swaps = [
+        ...['pending', 'accepted', 'approved', 'rejected', 'completed', 'cancelled'].map((status) => ruil({ status, createdAt: DEZE_WEEK })),
+        ruil({ swapType: 'overname', createdAt: DEZE_WEEK }), ruil({ status: 'approved', reason: 'Handmatige wissel door de planning', createdAt: DEZE_WEEK }),
+      ];
+      expect(await regelVan('Dienstruil')).toBe('Dienstruil: 8 nieuw, 0 uitgevoerd, 2 open');
     });
 
     it('uitgevoerd komt uit het logboek: een goedkeuring en de twee wissels door de planning', async () => {
@@ -215,6 +229,19 @@ describe('de weekcijfers in het weekoverzicht', () => {
       expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
     });
 
+    it('heeft voor verlof en ruilen geen einde: een datum later dan nu telt mee', async () => {
+      const straks = '2026-06-15T10:00:01.000Z';
+      mem.leave = [verlof({ createdAt: straks, decidedAt: straks })];
+      mem.swaps = [ruil({ createdAt: straks })];
+      expect(await blok()).toEqual(['Actieve gebruikers: 0', 'Verlof: 1 nieuw, 1 beslist, 0 open', 'Dienstruil: 1 nieuw, 0 uitgevoerd, 0 open', TWEEDE_STAP]);
+    });
+
+    it('vergelijkt de datum van verlof en ruilen als tekst, zoals ze bewaard is', async () => {
+      // Allebei zijn ze van een half uur vóór de grens, anders geschreven dan het portaal zelf doet.
+      mem.leave = ['2026-06-08T11:30:00.000+02:00', '2026-06-08 09:30:00+00'].map((createdAt) => verlof({ createdAt }));
+      expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
+    });
+
     it('schuift mee met elke keer dat de taak draait', async () => {
       mem.leave = [verlof({ createdAt: DEZE_WEEK })];
       expect(await regelVan('Verlof')).toBe('Verlof: 1 nieuw, 0 beslist, 0 open');
@@ -244,6 +271,8 @@ describe('de weekcijfers in het weekoverzicht', () => {
       expect(vragen).toEqual({ getAanwezigheid: [GRENS], getLeaveData: [], getSwapsData: [], getSwapExecutions: [GRENS, NU, UITGEVOERD] });
       // Alle vier beginnen ze voor er één klaar is.
       expect(verloop.slice(-8, -4)).toEqual(LEZERS.map((lezer) => `${lezer} begint`));
+      // De twee lijsten die alleen de weekcijfers lezen, leest de taak één keer.
+      expect(verloop.filter((stap) => /^get(Aanwezigheid|SwapExecutions) begint$/.test(stap))).toHaveLength(2);
     });
 
     it.each([
