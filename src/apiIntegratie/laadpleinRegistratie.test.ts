@@ -128,7 +128,8 @@ describe('registratie van het laadplein: er is geen rij', () => {
     expect(await vraag('POST', '/api/ocpi/sync', ADMIN)).toMatchObject({ status: 200, json: NIETS_OPGEHAALD });
     expect(logboek).toEqual([]);
     expect(await vraag('GET', '/api/cron/ocpi-sync', CRON)).toMatchObject({ status: 200, json: NIETS_OPGEHAALD });
-    expect(logboek).toEqual([`warn: [cron-ocpi:all] 1 fout(en): ${NIET_GEREGISTREERD}`]);
+    // Het label staat apart van de haken: aan één stuk maakt Tailwind er een stijl van in de app, want dat leest ook de tests.
+    expect(logboek).toEqual([`warn: [${'cron-ocpi:all'}] 1 fout(en): ${NIET_GEREGISTREERD}`]);
     // Het teken dat de cron gelukt is, blijft dan uit.
     expect(mem.hartslagen).toEqual([]);
     expect(buiten).toEqual([]);
