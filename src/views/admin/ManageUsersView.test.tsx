@@ -383,6 +383,17 @@ describe('Gebruikers: meldingen en toestellen pas tonen als de lijsten binnen zi
     expect(within(kaart).getByText('2')).toBeTruthy();
   });
 
+  it('houdt het aantal toestellen zichtbaar als alleen de meldingen mislukken', async () => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/push/subscribers') return new Response('{}', { status: 500 });
+      if (url === '/api/devices') return Response.json([{ userId: CHAUFFEUR.id, status: 'approved' }]);
+      return Response.json([]);
+    });
+    render(<ManageUsersView currentUser={ADMIN} />);
+    await screen.findByText('Meldingen niet geladen');
+    await waitFor(() => expect(toestellenKaarten().sort()).toEqual(['0', '0', '0', '1']));
+  });
+
   it('mislukt het laden: onbekend, niet Uit en niet 0', async () => {
     apiFetchMock.mockImplementation(async (url: string) => ((url === '/api/push/subscribers' || url === '/api/devices') ? new Response('{}', { status: 500 }) : new Response('[]', { status: 200 })));
     render(<ManageUsersView currentUser={ADMIN} />);
@@ -439,5 +450,38 @@ describe('Gebruikers: waarschuwing over toekomstige diensten op naam', () => {
     await waitFor(() => expect(saveUser()).toHaveBeenCalled());
     expect(saveUser().mock.calls[0][0]).toMatchObject({ id: '2', isActive: false });
     expect(screen.queryByRole('button', { name: 'Toch pauzeren' })).toBeNull();
+  });
+});
+
+describe('Gebruikers: actie voor de gekozen medewerker', () => {
+  it('toont het beheeraccount in rij en kaart alleen aan de gebruiker zelf', async () => {
+    const beheerder = { ...ADMIN, name: 'Beheerder', id: 'proefbeheer' };
+    Object.assign(dataCtx, { users: [beheerder, ADMIN, PLANNER] });
+    const { rerender } = render(<ManageUsersView currentUser={ADMIN} />);
+    const acties = () => screen.queryAllByRole('button', { name: 'Meer acties voor Beheerder' });
+    expect(acties()).toHaveLength(0);
+    await act(async () => { rerender(<ManageUsersView currentUser={beheerder} />); });
+    expect(acties()).toHaveLength(2);
+  });
+
+  it.each([0, 1])('geeft de medewerker en de reden door vanuit rij of kaart (%i)', async (index) => {
+    const doel = index === 0 ? PLANNER : CHAUFFEUR;
+    render(<ManageUsersView currentUser={ADMIN} />);
+    const knop = screen.getAllByRole('button', { name: `Meer acties voor ${doel.name}` })[index];
+    await act(async () => { fireEvent.click(knop); });
+    const menu = document.getElementById(knop.getAttribute('aria-controls')!)!;
+    await act(async () => { fireEvent.click(within(menu).getByText('Uit dienst')); });
+
+    const venster = within(await screen.findByRole('dialog', { name: 'Uit dienst' }));
+    expect(venster.getByText(`${doel.name} gaat uit dienst. Dit gebeurt in één keer:`)).toBeTruthy();
+    const reden = venster.getByLabelText<HTMLInputElement>(/Reden/);
+    fireEvent.change(reden, { target: { value: '  einde proef  ' } });
+    expect(reden.value).toBe('  einde proef  ');
+    expect(apiFetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+    await act(async () => { fireEvent.click(venster.getByRole('button', { name: 'Uit dienst zetten' })); });
+    expect(apiFetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([
+      [`/api/users/${doel.id}/uitdienst`, { method: 'POST', body: JSON.stringify({ reden: 'einde proef' }) }],
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Uit dienst' })).toBeNull());
   });
 });
