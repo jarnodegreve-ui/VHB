@@ -15,6 +15,7 @@ import { DienstregelingOnbekend } from '../../api/_lib/storage';
 // Hier ligt vast wie de lijst krijgt en wat er over de lijn gaat.
 const PAD = '/api/services';
 const LEZING = 'getServicesData';
+const PER_VERSIE = 'getServicesPerVersie';
 const REVISIE = 'x-collection-revision';
 const FOUT = '{"error":"Gegevens laden is mislukt."}';
 const ONBEKEND = '{"error":"Deze versie van de dienstregeling bestaat niet (meer)."}';
@@ -43,7 +44,7 @@ const lees = async (zoek = '', token = 'tok-planner') => {
   return res;
 };
 const bewaar = (zoek: string, revisie: string, lijst: unknown[]) =>
-  ruw(zoek, 'tok-planner', { method: 'POST', headers: { 'Content-Type': 'application/json', [REVISIE]: revisie }, body: JSON.stringify(lijst) });
+  ruw(zoek, 'tok-planner', { method: 'POST', headers: { 'Content-Type': 'application/json', [REVISIE]: revisie, ...(zoek ? {} : { 'x-dienstregeling': 'dr-sep' }) }, body: JSON.stringify(lijst) });
 
 let herstel: Array<() => void> = [];
 /** Noteert elke aanroep van de opslag, met wat ze meekrijgt. `faalt` laat het lezen van
@@ -58,7 +59,7 @@ const volgOpslag = async (faalt?: { met: unknown }) => {
     const vervang = (value: unknown) => { Object.defineProperty(laag, functie, { value, configurable: true, enumerable: true, writable: true }); };
     vervang((...args: any[]) => {
       verloop.push([functie, ...args]);
-      return functie === LEZING && faalt ? Promise.reject(faalt.met) : gewoon(...args);
+      return (functie === LEZING || functie === PER_VERSIE) && faalt ? Promise.reject(faalt.met) : gewoon(...args);
     });
     herstel.push(() => vervang(gewoon));
   }
@@ -97,12 +98,12 @@ describe('dienstoverzicht lezen: wie de lijst krijgt', () => {
 
   it.each(ANDEREN)('een %s krijgt niets te zien, ook niet of een versie bestaat, en de diensten worden niet gelezen', async (_rol, token) => {
     const verloop = await volgOpslag();
-    for (const zoek of ['', '?versie=dr-jul', '?versie=bestaat-niet']) {
+    for (const zoek of ['', '?versie=dr-jul', '?versie=bestaat-niet', '?van=2026-07-01&tot=2026-07-09']) {
       const res = await ruw(zoek, token);
       expect([res.status, res.tekst], zoek).toEqual([403, '{"error":"Onvoldoende rechten."}']);
       expect(res.kop, zoek).not.toHaveProperty(REVISIE);
     }
-    expect(verloop.filter(([functie]) => functie === LEZING)).toEqual([]);
+    expect(verloop.filter(([functie]) => functie === LEZING || functie === PER_VERSIE)).toEqual([]);
   });
 
   it.each([['zonder aanmelding', null, 'Niet aangemeld.'], ['met een sessie die niet meer telt', 'tok-nep', 'Ongeldige sessie.']])('%s: een 401, en de diensten worden niet gelezen', async (_wat, token, zin) => {
@@ -159,6 +160,56 @@ describe('dienstoverzicht lezen: welke versie', () => {
     expect(res.kop).not.toHaveProperty(REVISIE);
     expect(logboek).toEqual([]);
   });
+});
+
+// Wie dagen van meer dan één dienstregeling naast elkaar toont (Planningsoverzicht), vraagt ze in één keer, met de eerste en de laatste dag.
+describe('dienstoverzicht lezen: welke diensten op welke dag', () => {
+  const periodes = async (van: string, tot: string) => (JSON.parse((await lees(`?van=${van}&tot=${tot}`)).tekst).periodes as any[]).map((een) => [een.van, een.tot, een.services.map((d: any) => d.id)]);
+  const NU_IDS = NU.map((d) => d.id);
+
+  it('verdeelt de dagen: tot en met de dag ervoor geldt de oude dienstregeling, vanaf de eerste dag de nieuwe', async () => {
+    expect(await periodes('2026-07-01', '2026-07-31')).toEqual([['2026-07-01', '2026-07-04', NU_IDS], ['2026-07-05', '2026-07-31', ['n-05']]]);
+    expect(await periodes('2026-07-04', '2026-07-05')).toEqual([['2026-07-04', '2026-07-04', NU_IDS], ['2026-07-05', '2026-07-05', ['n-05']]]);
+  });
+
+  it.each([
+    ['één dag', '2026-07-04', '2026-07-04', NU_IDS], ['één dag, de eerste van de nieuwe', '2026-07-05', '2026-07-05', ['n-05']],
+    ['alles voor de nieuwe', '2026-06-01', '2026-07-04', NU_IDS], ['alles in de nieuwe', '2026-07-05', '2027-01-31', ['n-05']],
+    ['alles van voor de eerste dienstregeling', '2020-01-01', '2020-01-02', NU_IDS],
+  ])('%s: één periode, welke dag het vandaag ook is', async (_wat, van, tot, ids) => {
+    for (const vandaag of ['2026-06-15', '2026-07-05']) {
+      vi.setSystemTime(new Date(`${vandaag}T10:00:00Z`));
+      expect(await periodes(van, tot), vandaag).toEqual([[van, tot, ids]]);
+    }
+  });
+
+  it('geeft elke dienst met al haar velden, en geen versienummer: dit is geen lijst om te bewaren', async () => {
+    const res = await lees('?van=2026-06-15&tot=2026-06-15');
+    expect(JSON.parse(res.tekst)).toEqual({ periodes: [{ van: '2026-06-15', tot: '2026-06-15', services: NU }] });
+    expect(res.kop).not.toHaveProperty(REVISIE);
+    expect(res.kop).toMatchObject({ 'cache-control': 'no-store' });
+  });
+
+  it('zonder dienstregelingen gelden alle diensten elke dag', async () => {
+    mem.dienstregelingen = [];
+    expect(await periodes('2026-07-01', '2026-07-31')).toEqual([['2026-07-01', '2026-07-31', mem.services.map((d: any) => d.id)]]);
+  });
+
+  it('leest de diensten één keer en verder niets', async () => {
+    await lees();
+    const verloop = await volgOpslag();
+    await lees('?van=2026-07-01&tot=2026-07-31');
+    expect(verloop).toEqual([[PER_VERSIE]]);
+  });
+
+  it.each(['?van=2026-07-01', '?tot=2026-07-01', '?van=&tot=2026-07-01', '?van=2026-07-02&tot=2026-07-01', '?van=1/7/2026&tot=2026-07-02', '?van=2026-07-01&tot=morgen', '?van[]=2026-07-01&van[]=2026-07-02&tot=2026-07-03'])(
+    'met "%s": een 400 met een gewone zin, en de diensten worden niet gelezen', async (zoek) => {
+      await lees(); // De eerste vraag van een aanmelding noteert ook de aanwezigheid.
+      const verloop = await volgOpslag();
+      const res = await ruw(zoek);
+      expect([res.status, res.tekst]).toEqual([400, '{"error":"Geef een geldige eerste en laatste dag."}']);
+      expect(verloop).toEqual([]);
+    });
 });
 
 describe('dienstoverzicht lezen: het versienummer in de kop', () => {
@@ -245,13 +296,13 @@ describe('dienstoverzicht lezen: als het lezen mislukt', () => {
   ])('%s: een 500 met een gewone zin, en de oorzaak staat alleen in het logboek van de server', async (_wat, met) => {
     const logboek = volgLogboek();
     const verloop = await volgOpslag({ met });
-    for (const [i, zoek] of ['', '?versie=dr-jul'].entries()) {
+    for (const [i, zoek] of ['', '?versie=dr-jul', '?van=2026-07-01&tot=2026-07-31'].entries()) {
       const res = await ruw(zoek);
       expect([res.status, res.tekst], zoek).toEqual([500, FOUT]);
       expect(res.kop, zoek).not.toHaveProperty(REVISIE);
       expect(logboek.slice(i), zoek).toEqual([['error', 'Error reading services data:', met]]);
     }
-    expect(verloop.filter(([functie]) => functie === LEZING), 'één poging per vraag').toHaveLength(2);
+    expect(verloop.filter(([functie]) => functie === LEZING || functie === PER_VERSIE), 'één poging per vraag').toHaveLength(3);
   });
 
   it('is de versie weg, dan is dat geen fout van de server: een 404, en geen regel in het logboek', async () => {

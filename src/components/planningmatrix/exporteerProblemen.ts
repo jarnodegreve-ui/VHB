@@ -11,7 +11,7 @@ export function exporteerProblemen(deferredRows: MatrixRij[], derived: MatrixCon
     const unknownRows = (Object.entries(row.assignments || {}) as Array<[string, string]>)
       .filter(([, code]) => {
         const normalizedCode = normalizePlanningToken(code);
-        return normalizedCode.length > 0 && !derived.serviceCodeLookup.has(normalizedCode) && !derived.planningCodeLookup.has(normalizedCode);
+        return normalizedCode.length > 0 && !derived.opDag(row.source_date)?.nummers.has(normalizedCode) && !derived.planningCodeLookup.has(normalizedCode);
       })
       .map(([driver, code]) => ({
         date: formattedDate,

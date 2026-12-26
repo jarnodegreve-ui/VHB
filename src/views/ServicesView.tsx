@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, History, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import type { Service } from '../types';
 import { AanwezigOpScherm } from '../components/AanwezigOpScherm';
@@ -23,7 +23,7 @@ import { useVersieBeheer } from '../components/dienstoverzicht/useVersieBeheer';
 import { VersieBalk } from '../components/dienstoverzicht/VersieBalk';
 import { VersieVensters } from '../components/dienstoverzicht/VersieVensters';
 
-type Opslaan = (s: Service[], opts?: { bulkReplace?: boolean; actie?: string; versie?: { id: string; revisie: string | null } }) => Promise<boolean> | boolean | void;
+type Opslaan = (s: Service[], opts?: { bulkReplace?: boolean; actie?: string; voorVersie?: string; versie?: { id: string; revisie: string | null } }) => Promise<boolean> | boolean | void;
 
 /**
  * Het Dienstoverzicht (3D, 23-09): één scherm voor planner en admin, op
@@ -56,7 +56,8 @@ export function ServicesView({ services: huidigeServices, onSave, canAdminOverri
   const alleenLezen = gekozenVersie?.status === 'verlopen';
   const opslaan = async (lijstNieuw: Service[], opts?: Parameters<Opslaan>[1]): Promise<boolean | void> => {
     if (alleenLezen) { notify('Deze versie is verlopen en alleen te lezen.', 'error'); return false; }
-    if (!andereVersie) return onSave(lijstNieuw, opts);
+    // De versie die in beeld staat, ook als er sinds het openen een nieuwe begon: dan weigert de server.
+    if (!andereVersie) return onSave(lijstNieuw, { ...opts, voorVersie: gekozenVersie?.id });
     const ok = await onSave(lijstNieuw, { ...opts, versie: { id: andereVersie.id, revisie: versies.versieDiensten?.revisie ?? null } });
     // Hoe het ook afliep: de versie vers ophalen (na een conflict staat er iets anders).
     await Promise.all([versies.herlaadDiensten(), versies.laadVersies()]);
@@ -72,6 +73,14 @@ export function ServicesView({ services: huidigeServices, onSave, canAdminOverri
   // laad is een Foutkaart met retry, nooit "Nog geen diensten" met een knop
   // Nieuwe dienst; dat lokte dubbele diensten uit.
   const laad = useCollectieStaat('services');
+  // Gaat er een andere dienstregeling in terwijl het scherm openstaat (een nieuwe versie met de datum van vandaag), dan hoort daar ook
+  // een andere lijst bij. Zonder die weigert de server de eerste bewaring.
+  const { opnieuw } = laad, huidigId = versies.huidig?.id, lijstVan = useRef(huidigId);
+  useEffect(() => {
+    if (!huidigId) return;
+    if (lijstVan.current && lijstVan.current !== huidigId) void opnieuw();
+    lijstVan.current = huidigId;
+  }, [huidigId, opnieuw]);
   const formulier = useDienstFormulier({ services, link, opslaan });
   const { bewerkte, openDienst, openNieuw, sluitPaneel } = formulier;
 

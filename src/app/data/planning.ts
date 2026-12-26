@@ -135,18 +135,22 @@ export function usePlanningData(ctx: DataCtx) {
   // opslaan. Die lijst is geen collectie van de app (het scherm laadt ze
   // apart, mét haar revisie), dus de app-state blijft hier onaangeroerd en
   // het scherm laadt de versie na afloop opnieuw.
-  const saveServices = async (newServices: Service[], opts?: { bulkReplace?: boolean; actie?: string; versie?: { id: string; revisie: string | null } }): Promise<boolean> => {
+  // `voorVersie` (26-12): de versie die het scherm bij de lijst van vandaag toont.
+  // Geldt er intussen een andere, dan weigert de server en zegt hij waarom.
+  const saveServices = async (newServices: Service[], opts?: { bulkReplace?: boolean; actie?: string; voorVersie?: string; versie?: { id: string; revisie: string | null } }): Promise<boolean> => {
     const versie = opts?.versie;
     if (!versie && !ctx.guardCollectionLoaded('services', 'Het dienstoverzicht is')) return false;
     try {
       const response = await apiFetch(versie ? `/api/services?versie=${encodeURIComponent(versie.id)}` : '/api/services', {
         method: 'POST',
         // Import vervangt legitiem de hele collectie; de header laat de
-        // server z'n bulk-wipe-vangrail voor deze save overslaan. Bij een
-        // gewone bewerking sturen we de revisie mee voor conflictdetectie.
-        headers: opts?.bulkReplace
-          ? { 'x-bulk-replace': '1' }
-          : versie ? (versie.revisie ? { 'x-collection-revision': versie.revisie } : {}) : ctx.revisionHeader('services'),
+        // server z'n bulk-wipe-vangrail voor deze save overslaan. De revisie
+        // gaat altijd mee: ook een import bouwt voort op de lijst op het scherm.
+        headers: {
+          ...(opts?.bulkReplace && { 'x-bulk-replace': '1' }),
+          ...(versie ? versie.revisie && { 'x-collection-revision': versie.revisie } : ctx.revisionHeader('services')),
+          ...(opts?.voorVersie && { 'x-dienstregeling': opts.voorVersie }),
+        } as Record<string, string>,
         body: JSON.stringify(newServices),
       });
       if (response.ok) {
