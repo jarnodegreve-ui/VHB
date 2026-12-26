@@ -486,6 +486,59 @@ describe('Alleen de dagen van die import', () => {
     expect(logregel()).toContain(zin);
   });
 
+  // De klok staat op 15 juni 2026. B had dienst 11 op 8 juni, en de ruil zegt dat A die aan B gaf.
+  describe('een goedgekeurde ruil van vorige week die niet meer past', () => {
+    const [MA, DI] = ['2026-06-08', '2026-06-09'];
+    const JUNI = { [MA]: ['vrij', 'vrij', '11'], [DI]: ['vrij', '14', 'vrij'] } as typeof NIEUW;
+    const NAAM = 'Chauffeur A naar Chauffeur B, dienst 11 op 08/06/2026';
+    const vorigeWeek = () => ruil({ shiftDate: MA, shiftLine: '11', createdAt: '2026-06-05T10:00:00Z', decidedAt: '2026-06-05T10:00:00Z' });
+    const uitgegaan = () => structuredClone([mem.pushesSent, mem.meldingen, mem.emailsSent]);
+    beforeEach(() => {
+      zet({ matrixRows: [rij(MA, 'vrij', 'vrij', '11'), rij(DI, 'vrij', '14', 'vrij')], planning: [dienst(MA, '7', '11'), dienst(DI, '4', '14')] });
+      mem.swaps = [vorigeWeek()];
+    });
+
+    it('noemt Zet terug bij naam, na de ruilen die nog moeten komen, en er vertrekt niets', async () => {
+      const id = await importeer('juni', { ...JUNI, ...NIEUW });
+      mem.swaps = [vorigeWeek(), ruil({ id: 'r-9', shiftDate: NOV2, shiftLine: '11', targetDriverId: '7' })];
+      const voor = uitgegaan();
+      const r = await terug(id);
+      const komend = 'Chauffeur A naar Chauffeur C, dienst 11 op 03/11/2026: komt bij niemand te staan, niet bij Chauffeur C';
+      const voorbij = `${NAAM}: komt bij Chauffeur C te staan, niet bij Chauffeur B`;
+      expect([r.status, r.json.letOp]).toEqual([200, `Let op. Ruil die niet meer past: ${komend}; ${voorbij}.`]);
+      expect(logregel()).toContain(`(2 niet toepasbaar). Let op, ruilen die de planning nu tegenspreekt: ${komend}; ${voorbij}.`);
+      expect(uitgegaan()).toEqual(voor);
+    });
+
+    it('blijft bij het voorbeeld, de import en het opnieuw opbouwen alleen een aantal', async () => {
+      const TELLING = '0 goedgekeurde ruil(en) opnieuw doorgevoerd (1 niet toepasbaar)';
+      const x = await import('xlsx');
+      const boek = x.utils.book_new();
+      x.utils.book_append_sheet(boek, x.utils.aoa_to_sheet([
+        ['datum', 'dagtype', 'Chauffeur A', 'Chauffeur B', C, 'aantal'],
+        ...[MA, DI].map(d => [Date.parse(d) / 86_400_000 + 25569, '', ...JUNI[d], 0]),
+      ]), 'praktijk');
+      const body = { filename: 'juni.xlsx', xlsxBase64: (x.write(boek, { type: 'buffer', bookType: 'xlsx' }) as Buffer).toString('base64'), periode: { van: MA, tot: DI } };
+      const vraag = async (pad: string, token: string, inhoud: object = {}) => {
+        const log = mem.activity.length;
+        const r = await api('POST', pad, { token, body: inhoud });
+        expect(r.status).toBe(200);
+        expect(JSON.stringify([r.json, mem.activity.slice(log)])).not.toContain('Chauffeur A naar');
+        return { json: r.json, log: mem.activity.slice(log).map(a => String(a.message)).join(' ') };
+      };
+      const voorbeeld = await vraag('/api/planning-matrix/preview', 'tok-planner', body);
+      expect([voorbeeld.json.ruilenNietToepasbaar, voorbeeld.json.plan.ruilen]).toEqual([[], { toegepast: 0, nietToepasbaar: 1, lijst: [] }]);
+      const droog = await vraag('/api/planning/sync-from-matrix?droog=1', 'tok-admin');
+      expect(droog.json.plan.ruilen).toEqual({ toegepast: 0, nietToepasbaar: 1, lijst: [] });
+      const ingelezen = await vraag('/api/planning-matrix/import', 'tok-planner', body);
+      expect(ingelezen.json.ruilenNietToepasbaar).toEqual([]);
+      expect(ingelezen.log).toContain(`${TELLING}. Onbekende codes`);
+      const heropgebouwd = await vraag('/api/planning/sync-from-matrix', 'tok-admin');
+      expect(heropgebouwd.log).toContain(TELLING);
+      expect(heropgebouwd.log).not.toContain('Let op, ruilen');
+    });
+  });
+
   it('een ruil buiten de dagen van die import wordt niet meegeteld en niet genoemd', async () => {
     const id = await importeer('november', NIEUW);
     mem.swaps = [ruil({ shiftDate: DEC, shiftLine: '10', targetDriverId: '7' })];

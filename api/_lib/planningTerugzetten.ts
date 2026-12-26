@@ -138,7 +138,7 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
       const bron = await laadOpbouwBron();
       const opbouw = bouwPlanningUitMatrix({ rows: alleDagen, ...bron });
       opbouw.shifts = opbouw.shifts.filter((dienst) => metPlanning.has(dienst.date));
-      const { reapplied, dienstConflicten, verlofConflicts, verlofBijCodediensten, ziekteDiensten, gedeeldeCodediensten } = await controleerImport(bron, alleDagen, opbouw);
+      const { reapplied, dienstConflicten, verlofConflicts, verlofBijCodediensten, ziekteDiensten, gedeeldeCodediensten } = await controleerImport(bron, alleDagen, opbouw, true);
 
       const reden = nietHerkend(rows, bron) ?? (dienstConflicten.length ? weiger(
         `${dienstConflicten[0].driverName} krijgt op ${DAG_DMJ(dienstConflicten[0].date)} ${dienstconflictTekst(dienstConflicten[0])}.`,
