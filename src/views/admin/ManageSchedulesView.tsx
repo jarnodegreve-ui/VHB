@@ -1,17 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { formatDatumDMJ } from '../../lib/format';
 import { AanwezigOpScherm } from '../../components/AanwezigOpScherm';
 import type { PlanningMatrixImportHistory, Shift, User } from '../../types';
 import { notify } from '../../lib/ui';
 import { PageHeader, PageShell } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
-import { matrixVerzoek, pakBestandIn, teGrootFout, type IngepaktBestand } from '../../lib/bestandInpakken';
+import { pakBestandIn, type IngepaktBestand } from '../../lib/bestandInpakken';
 import { useToonMeer } from '../../components/ToonMeer';
-import { leesCodeWijzigingen } from '../../components/ImportCodeWijzigingen';
-import type { ImportPlan } from '../../components/ImportPlanChauffeurs';
-import type { GedeeldeCodedienst } from '../../../shared/importDienstconflict';
 import type { HeropbouwPlanChauffeur } from '../../../shared/heropbouwPlan';
-import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from '../../../shared/ruilNietToepasbaar';
 import { ziekteReeksSleutel, type ZiekteReeks } from '../../components/planningSignalen';
 import { meldSchrijffout } from '../../lib/fouten';
 import { ActievePlanning } from '../../components/planningbeheer/ActievePlanning';
@@ -21,36 +16,12 @@ import { ImportGeschiedenis } from '../../components/planningbeheer/ImportGeschi
 import { ImportVoorbeeldVenster } from '../../components/planningbeheer/ImportVoorbeeldVenster';
 import { PrintMaandrooster } from '../../components/planningbeheer/PrintMaandrooster';
 import type { WijzigingenSinds } from '../../components/planningbeheer/WijzigingenSindsImport';
+import { berekenOverschrijving, previewToState } from '../../components/planningbeheer/leesMatrixVoorbeeld';
 import type { ImportVoorbeeld, MatrixVoorbeeld } from '../../components/planningbeheer/matrixVoorbeeld';
+import { meldImport } from '../../components/planningbeheer/meldImport';
+import { fetchMatrixPreview, verstuurMatrix } from '../../components/planningbeheer/verstuurMatrix';
 
 const GEEN_CHAUFFEURS: HeropbouwPlanChauffeur[] = [];
-const ISO_DAG = /^\d{4}-\d{2}-\d{2}$/;
-const isTekstLijst = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');
-
-/**
- * Het plan uit het antwoord van het voorbeeld, of null. Niets raden: ontbreekt
- * het plan (oudere server, geblokkeerd, niet te berekenen) of heeft het een
- * onverwachte vorm, dan is er geen plan en zegt het scherm dat. De totalen
- * van de server moeten bij zijn lijst passen (aantal chauffeurs, dagen, en
- * per soort): "geen wijzigingen" staat er alleen als de server dat echt zei.
- */
-function leesImportPlan(ruw: any): ImportPlan | null {
-  const totaal = ruw?.totaal;
-  const chauffeurs = ruw?.chauffeurs;
-  if (!totaal || !Array.isArray(chauffeurs)) return null;
-  const tel: Record<string, number> = { erbij: 0, weg: 0, gewijzigd: 0 };
-  let dagen = 0;
-  for (const c of chauffeurs) {
-    if (typeof c?.id !== 'string' || typeof c.naam !== 'string' || !Array.isArray(c.dagen) || c.dagen.length === 0) return null;
-    for (const d of c.dagen) {
-      if (typeof d?.dag !== 'string' || !ISO_DAG.test(d.dag) || !isTekstLijst(d.was) || !isTekstLijst(d.wordt) || typeof tel[d.soort] !== 'number') return null;
-      tel[d.soort] += 1;
-      dagen += 1;
-    }
-  }
-  if (totaal.chauffeurs !== chauffeurs.length || totaal.dagen !== dagen || Object.keys(tel).some((soort) => totaal[soort] !== tel[soort])) return null;
-  return { totaal, chauffeurs };
-}
 
 export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOverride, onMatrixImported }: { shifts: Shift[], onSave: (s: Shift[]) => void | boolean | Promise<void | boolean>, users: User[], history: PlanningMatrixImportHistory[], canAdminOverride: boolean, onMatrixImported: () => Promise<void> }) {
   const [isMatrixImporting, setIsMatrixImporting] = useState(false);
@@ -95,95 +66,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
   useEffect(() => {
     fetchChangesSince();
   }, []);
-  const matrixOverwriteSummary = useMemo(() => {
-    if (!matrixPreview) return null;
-
-    const { startDate, endDate, existingStart, existingEnd } = matrixPreview;
-    // Een import vervangt alléén zijn eigen datumbereik: regels binnen het
-    // bereik worden vervangen, alles daarbuiten blijft staan.
-    const inSpan = (date: string) => Boolean(startDate && endDate && date >= startDate && date <= endDate);
-    const affectedExistingShifts = shifts.filter((shift) => shift.date && inSpan(shift.date)).length;
-
-    // Gat tussen de bestaande matrix en dit bestand. Server-bereik gebruiken,
-    // niet shifts: dagen met enkel afwezigheidscodes tellen daar wél mee.
-    const dayMs = 24 * 60 * 60 * 1000;
-    const gapDagen = (van: string, tot: string) => Math.round((Date.parse(tot) - Date.parse(van)) / dayMs) - 1;
-    let gap: { van: string; tot: string; dagen: number } | null = null;
-    if (startDate && endDate && existingStart && existingEnd) {
-      if (startDate > existingEnd && gapDagen(existingEnd, startDate) > 0) {
-        gap = { van: existingEnd, tot: startDate, dagen: gapDagen(existingEnd, startDate) };
-      } else if (endDate < existingStart && gapDagen(endDate, existingStart) > 0) {
-        gap = { van: endDate, tot: existingStart, dagen: gapDagen(endDate, existingStart) };
-      }
-    }
-
-    return {
-      currentShiftCount: shifts.length,
-      affectedExistingShifts,
-      retainedExistingShifts: shifts.length - affectedExistingShifts,
-      incomingShiftCount: matrixPreview.generatedShifts,
-      currentStartDate: existingStart,
-      currentEndDate: existingEnd,
-      gap,
-    };
-  }, [matrixPreview, shifts]);
-
-
-  // Eén weg naar voorbeeld en import: dezelfde ingepakte body, eerst langs de
-  // controle op de platformgrens (matrixVerzoek). Een 413 zonder JSON komt
-  // van het platform zelf en krijgt dezelfde uitleg met de grens, niet alleen
-  // "Maak het bestand kleiner".
-  const verstuurMatrix = async (pad: string, bestand: IngepaktBestand, extra?: Record<string, unknown>) => {
-    const response = await apiFetch(pad, { method: 'POST', body: matrixVerzoek(bestand, extra) });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      if (response.status === 413 && !data.error) throw teGrootFout(bestand);
-      throw Object.assign(new Error(data.details || data.error || ''), {
-        status: response.status, dienstConflicten: data.blocked ? data.dienstConflicten : undefined,
-        gedeeldeCodediensten: data.gedeeldeCodediensten,
-      });
-    }
-    return data;
-  };
-
-  const fetchMatrixPreview = (bestand: IngepaktBestand, periode?: { van: string; tot: string }) =>
-    verstuurMatrix('/api/planning-matrix/preview', bestand, periode ? { periode } : undefined);
-
-  const previewToState = (data: any, periode: { van: string; tot: string }) => ({
-    dienstConflicten: Array.isArray(data.dienstConflicten) ? data.dienstConflicten : [],
-    gedeeldeCodediensten: Array.isArray(data.gedeeldeCodediensten) ? data.gedeeldeCodediensten : [],
-    importedDays: data.importedDays || 0,
-    detectedDrivers: data.detectedDrivers || 0,
-    generatedShifts: data.generatedShifts || 0,
-    matchedServices: data.matchedServices || 0,
-    skippedAbsences: data.skippedAbsences || 0,
-    startDate: data.startDate || null,
-    endDate: data.endDate || null,
-    fileStartDate: data.fileStartDate || null,
-    fileEndDate: data.fileEndDate || null,
-    importedDates: Array.isArray(data.importedDates) ? data.importedDates : [],
-    existingStart: data.existingStart || null,
-    existingEnd: data.existingEnd || null,
-    replacedExistingDays: data.replacedExistingDays || 0,
-    retainedDays: data.retainedDays || 0,
-    unknownCodes: Array.isArray(data.unknownCodes) ? data.unknownCodes : [],
-    unmatchedDrivers: Array.isArray(data.unmatchedDrivers) ? data.unmatchedDrivers : [],
-    verlofBijCodediensten: Array.isArray(data.verlofBijCodediensten) ? data.verlofBijCodediensten : [],
-    verlofConflicts: Array.isArray(data.verlofConflicts) ? data.verlofConflicts : [],
-    ziekteDiensten: Array.isArray(data.ziekteDiensten) ? data.ziekteDiensten : [],
-    controleMelding: typeof data.controleMelding === 'string' ? data.controleMelding : undefined,
-    servicesWithoutSegments: Array.isArray(data.servicesWithoutSegments) ? data.servicesWithoutSegments : [],
-    perDriver: Array.isArray(data.perDriver) ? data.perDriver : [],
-    parserWaarschuwingen: Array.isArray(data.parserWaarschuwingen) ? data.parserWaarschuwingen : [],
-    chauffeursNieuw: Array.isArray(data.chauffeursNieuw) ? data.chauffeursNieuw : [],
-    chauffeursVerdwenen: Array.isArray(data.chauffeursVerdwenen) ? data.chauffeursVerdwenen : [],
-    ziekTeRegistreren: Array.isArray(data.ziekTeRegistreren) ? data.ziekTeRegistreren : [],
-    verwachtingsCheck: Array.isArray(data.verwachtingsCheck) ? data.verwachtingsCheck : [],
-    ruilenNietToepasbaar: Array.isArray(data.ruilenNietToepasbaar) ? data.ruilenNietToepasbaar : [],
-    plan: leesImportPlan(data.plan),
-    codeWijzigingen: leesCodeWijzigingen(data.codeWijzigingen, periode.van, periode.tot),
-    planPeriode: periode,
-  });
+  const matrixOverwriteSummary = useMemo(() => berekenOverschrijving(matrixPreview, shifts), [matrixPreview, shifts]);
 
   // Het plan hoort bij één bestand en één periode. Het staat alleen in beeld
   // als het voorbeeld berekend is voor de periode die nu in de velden staat
@@ -301,7 +184,6 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
     }
   };
 
-
   const confirmMatrixImport = async () => {
     if (matrixPreviewHasIssues || isPreviewVerversen || isMatrixImporting) return;
     if (!pendingMatrixBestand) {
@@ -326,43 +208,7 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
         // en vervangt alleen de geselecteerde dagen.
         periode: { van: periodeVan, tot: periodeTot },
       });
-
-      const syncNotes: string[] = [];
-      if (Array.isArray(data.unknownCodes) && data.unknownCodes.length > 0) {
-        syncNotes.push(`${data.unknownCodes.length} onbekende code${data.unknownCodes.length === 1 ? '' : 's'}`);
-      }
-      if (Array.isArray(data.unmatchedDrivers) && data.unmatchedDrivers.length > 0) {
-        syncNotes.push(`${data.unmatchedDrivers.length} niet-gematchte chauffeur${data.unmatchedDrivers.length === 1 ? '' : 's'}`);
-      }
-
-      const periode = data.startDate && data.endDate
-        ? ` (${formatDatumDMJ(data.startDate)} t/m ${formatDatumDMJ(data.endDate)} vervangen)`
-        : '';
-      notify(
-        `Matrixplanning geïmporteerd: ${data.importedDays || 0} dagen${periode}, ${data.generatedShifts || 0} roosterregels opgebouwd${syncNotes.length ? `, ${syncNotes.join(', ')}` : ''}.`,
-        data.controleMelding || data.ruilenNietToepasbaar?.length || data.verlofBijCodediensten?.length || data.gedeeldeCodediensten?.length ? 'info' : 'success'
-      );
-      if (data.controleMelding) notify(data.controleMelding, 'info');
-      if (data.gedeeldeCodediensten?.length) {
-        const [eerste, ...rest]: GedeeldeCodedienst[] = data.gedeeldeCodediensten;
-        notify(`Controleer na de ruil wie ${eerste.dienst} uitvoert op ${formatDatumDMJ(eerste.date)}. In Excel bij ${eerste.kolommen.join(', ')}.${rest.length ? ` Nog ${rest.length} te controleren.` : ''}`, 'info');
-      }
-      if (data.verlofBijCodediensten?.length) {
-        const eerste = data.verlofBijCodediensten[0];
-        const meer = data.verlofBijCodediensten.length - 1;
-        notify(`Gepland verlof bij ${eerste.driverName} op ${formatDatumDMJ(eerste.date)} voor ${eerste.serviceNumber}.${meer ? ` Nog ${meer} te controleren.` : ''} Controleer de verdeling.`, 'info');
-      }
-      // De gemiste ruilen nog eens bij naam na het importeren: het voorbeeld
-      // toonde ze al, het log draagt ze ook, maar wie doorklikte ziet zo
-      // meteen wie vandaag een dienst van de verkeerde persoon heeft (06-11).
-      const gemist: RuilNietToepasbaar[] = Array.isArray(data.ruilenNietToepasbaar) ? data.ruilenNietToepasbaar : [];
-      if (gemist.length > 0) {
-        notify(
-          `Let op: ${gemist.length === 1 ? 'een doorgevoerde ruil past' : `${gemist.length} doorgevoerde ruilen passen`} niet in deze Excel. ${gemist.slice(0, 3).map((r) => beschrijfRuilNietToepasbaar(r, formatDatumDMJ)).join('; ')}${gemist.length > 3 ? `; en nog ${gemist.length - 3}` : ''}.`,
-          'info',
-          { opties: { duurMs: 20_000 } },
-        );
-      }
+      meldImport(data);
       setMatrixPreviewOpen(false);
       setPendingMatrixBestand(null);
       setPendingMatrixFilename('');
@@ -388,7 +234,6 @@ export function ManageSchedulesView({ shifts, onSave, users, history, canAdminOv
       setIsMatrixImporting(false);
     }
   };
-
 
   const annuleerImport = () => {
     // Een herberekening die nog onderweg is hoort bij het

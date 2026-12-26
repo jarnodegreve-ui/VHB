@@ -99,7 +99,7 @@ const bevestig = () => beurt(() => { fireEvent.click(knop('Vervang deze periode'
 describe('Een planning inlezen: wat er naar de server gaat', () => {
   it('eerst twee keer een voorbeeld, dan één import met hetzelfde bestand, en pas na het antwoord ververst de app', async () => {
     let ververst: () => void = () => undefined;
-    await klaarVoorImport(() => { verloop.push('app ververst'); return new Promise<void>((klaar) => { ververst = klaar; }); });
+    await klaarVoorImport(() => { verloop.push(`app ververst na ${meldingen.length} melding`); return new Promise<void>((klaar) => { ververst = klaar; }); });
     expect(verloop).toEqual([SINDS, voorbeeld(), voorbeeld(PERIODE)]);
     const vervang = knop('Vervang deze periode');
     await beurt(() => { fireEvent.click(vervang); });
@@ -111,9 +111,9 @@ describe('Een planning inlezen: wat er naar de server gaat', () => {
     await wacht(1000);
     // Het venster is dicht, maar het scherm blijft bezig tot de app haar gegevens heeft.
     expect([venster(), uploadknop(), document.body.textContent!.includes('Geladen:')]).toEqual([null, 'Importeren…', false]);
-    expect(verloop.slice(4)).toEqual(['app ververst']);
+    expect(verloop.slice(4)).toEqual(['app ververst na 1 melding']);
     await beurt(() => ververst());
-    expect(verloop.slice(4)).toEqual(['app ververst', SINDS]);
+    expect(verloop.slice(4)).toEqual(['app ververst na 1 melding', SINDS]);
     expect(uploadknop()).toBe('Excel-matrix uploaden');
   });
 
@@ -149,6 +149,20 @@ describe('Een planning inlezen: wat er naar de server gaat', () => {
     await laatste().geef(JANUARI);
     await bevestig();
     expect(verloop.slice(3)).toEqual([voorbeeld('', 'BAUG'), voorbeeld(PERIODE, 'BAUG'), `POST /api/planning-matrix/import {"xlsxBase64":"BAUG","filename":"nieuw.xlsx"${PERIODE}}`]);
+  });
+
+  it('kan de browser het bestand inpakken, dan vertrekt het zo, bij elk voorbeeld en bij de import', async () => {
+    vi.stubGlobal('CompressionStream', class {});
+    await toon();
+    await beurt(() => {
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [{ name: 'planning.xlsx', size: 3, stream: () => ({ pipeThrough: () => new Uint8Array([1, 2, 3]) }) }] } });
+    });
+    await laatste().geef(VOORBEELD);
+    await typ('tot', '31/01/2027');
+    await typ('van', '01/01/2027');
+    await laatste().geef(JANUARI);
+    await bevestig();
+    expect(verloop.slice(1)).toEqual([voorbeeld(), voorbeeld(PERIODE), IMPORT].map((een) => een.replace('xlsxBase64', 'xlsxGzipBase64')));
   });
 
   it('Opnieuw proberen in de melding rekent dezelfde periode opnieuw, tot er een andere gekozen is', async () => {
@@ -208,6 +222,8 @@ describe('Een planning inlezen: wat het scherm zegt als het gelukt is', () => {
   it.each<[string, Antwoord, unknown[]]>([
     ['niets na te kijken', GELUKT, [{ message: `${BASIS}.`, tone: 'success' }]],
     ['een antwoord zonder cijfers', { success: true }, [{ message: 'Matrixplanning geïmporteerd: 0 dagen, 0 roosterregels opgebouwd.', tone: 'success' }]],
+    ['een antwoord zonder eerste dag', { ...GELUKT, startDate: null }, [{ message: 'Matrixplanning geïmporteerd: 31 dagen, 208 roosterregels opgebouwd.', tone: 'success' }]],
+    ['een antwoord zonder laatste dag', { ...GELUKT, endDate: null }, [{ message: 'Matrixplanning geïmporteerd: 31 dagen, 208 roosterregels opgebouwd.', tone: 'success' }]],
     ['één code en twee namen', { ...GELUKT, unknownCodes: ['XX1'], unmatchedDrivers: ['Leo Onbekend', 'Mia Onbekend'] }, [{ message: `${BASIS}, 1 onbekende code, 2 niet-gematchte chauffeurs.`, tone: 'success' }]],
     ['twee codes en één naam', { ...GELUKT, unknownCodes: ['XX1', 'XX2'], unmatchedDrivers: ['Leo Onbekend'] }, [{ message: `${BASIS}, 2 onbekende codes, 1 niet-gematchte chauffeur.`, tone: 'success' }]],
     ['iets na te kijken', { ...GELUKT, controleMelding: CONTROLE }, [info(`${BASIS}.`), info(CONTROLE)]],
@@ -216,6 +232,7 @@ describe('Een planning inlezen: wat het scherm zegt als het gelukt is', () => {
     ['verlof bij een codedienst', { ...GELUKT, verlofBijCodediensten: [VERLOF] }, [info(`${BASIS}.`), info('Gepland verlof bij Cis Bureau op 06/01/2027 voor BUR. Controleer de verdeling.')]],
     ['twee keer verlof bij een codedienst', { ...GELUKT, verlofBijCodediensten: [VERLOF, VERLOF] }, [info(`${BASIS}.`), info('Gepland verlof bij Cis Bureau op 06/01/2027 voor BUR. Nog 1 te controleren. Controleer de verdeling.')]],
     ['een ruil die niet past', { ...GELUKT, ruilenNietToepasbaar: [RUIL(1)] }, [info(`${BASIS}.`), lang(`Let op: een doorgevoerde ruil past niet in deze Excel. ${NAGAAN(1)}.`)]],
+    ['drie ruilen die niet passen', { ...GELUKT, ruilenNietToepasbaar: [RUIL(1), RUIL(2), RUIL(3)] }, [info(`${BASIS}.`), lang(`Let op: 3 doorgevoerde ruilen passen niet in deze Excel. ${[1, 2, 3].map(NAGAAN).join('; ')}.`)]],
     ['vier ruilen die niet passen', { ...GELUKT, ruilenNietToepasbaar: [RUIL(1), RUIL(2), RUIL(3), RUIL(4)] }, [info(`${BASIS}.`), lang(`Let op: 4 doorgevoerde ruilen passen niet in deze Excel. ${[1, 2, 3].map(NAGAAN).join('; ')}; en nog 1.`)]],
     ['alles tegelijk', { ...GELUKT, ruilenNietToepasbaar: [RUIL(1)], verlofBijCodediensten: [VERLOF], gedeeldeCodediensten: [CODE], controleMelding: CONTROLE },
       [info(`${BASIS}.`), info(CONTROLE), info(CODES), info('Gepland verlof bij Cis Bureau op 06/01/2027 voor BUR. Controleer de verdeling.'), lang(`Let op: een doorgevoerde ruil past niet in deze Excel. ${NAGAAN(1)}.`)]],
@@ -260,14 +277,15 @@ describe('Een planning inlezen: als het niet lukt', () => {
   });
 
   it('een dubbele dienst zonder blokkade verandert het voorbeeld niet, met blokkade wel', async () => {
-    const dubbel = { dienstConflicten: [{ date: '2027-01-15', driverId: 'd1', driverName: 'Noor Dubbel', diensten: ['2103', '2104'], ruilen: [] }] };
+    const dubbel = { dienstConflicten: [{ date: '2027-01-15', driverId: 'd1', driverName: 'Noor Dubbel', diensten: ['2103', '2104'], ruilen: [] }], gedeeldeCodediensten: [{ dienst: 'GAR', kolommen: ['Ada Garage', 'Bas Garage'], date: '2027-01-05', ruilen: [] }] };
     await klaarVoorImport();
     await bevestig();
     await laatste().geef({ error: 'Nu even niet.', ...dubbel }, 409);
     expect(cijfers()).toContain('Klaar voor import');
+    expect(cijfers()).not.toContain('Dezelfde code bij een ruil');
     await bevestig();
     await laatste().geef({ error: 'Nu even niet.', blocked: true, ...dubbel }, 409);
-    expect(cijfers()).toMatch(/^Import geblokkeerd.*Noor Dubbel · 15\/01\/2027/);
+    expect(cijfers()).toMatch(/^Import geblokkeerd.*Noor Dubbel · 15\/01\/2027.*Dezelfde code bij een ruil.*GAR.*Ada Garage.*Bas Garage/);
   });
 });
 
@@ -284,10 +302,15 @@ describe('Een planning inlezen: een antwoord dat niet klopt', () => {
     ['een ander aantal dagen', plan({ dagen: 2 }, [DAG]), NIET],
     ['een ander aantal van een soort', plan({ weg: 0, erbij: 1 }, [DAG]), NIET],
     ['een chauffeur zonder dagen', plan({ dagen: 0, weg: 0 }, []), NIET],
+    ['een plan zonder totalen', { chauffeurs: [] }, NIET],
+    ['een plan zonder chauffeurs', { totaal: TOTAAL }, NIET],
+    ['een chauffeur zonder lijst van dagen', plan({}, undefined), NIET],
+    ['een chauffeur zonder id', plan({}, [DAG], { naam: 'Test Chauffeur' }), NIET],
     ['een chauffeur zonder naam', plan({}, [DAG], { id: 'c1' }), NIET],
     ['een dag in een andere vorm', plan({}, [{ ...DAG, dag: '5 januari' }]), NIET],
     ['een onbekende soort', plan({}, [{ ...DAG, soort: 'anders' }]), NIET],
-    ['een dienst die geen tekst is', plan({}, [{ ...DAG, was: [2101] }]), NIET],
+    ['een dienst van nu die geen tekst is', plan({}, [{ ...DAG, was: [2101] }]), NIET],
+    ['een dienst na de import die geen tekst is', plan({}, [{ ...DAG, wordt: [2102] }]), NIET],
   ])('%s', async (_wat, ruw, zin) => {
     await toon();
     await kies();
