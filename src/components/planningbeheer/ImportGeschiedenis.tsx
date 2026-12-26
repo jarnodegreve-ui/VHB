@@ -16,7 +16,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
   onMatrixImported: () => Promise<void>;
 }) {
   // Terugzetten naar het herstelpunt van een import (admin-only): knop in de
-  // historiek + expliciete bevestigmodal — dit vervangt de volledige planning.
+  // historiek + expliciete bevestigmodal. Alleen de dagen van die import gaan terug.
   const [restoreEntry, setRestoreEntry] = useState<PlanningMatrixImportHistory | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
 
@@ -30,7 +30,9 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw Object.assign(new Error(data.error || ''), { status: response.status });
-      notify(`Planning teruggezet naar de stand van vóór de import van ${formatTijdstip(restoreEntry.createdAt)}.`, 'success');
+      notify(`Planning teruggezet naar de stand van vóór ${deImport}.`, 'success');
+      // Diensten op een verlofdag en ruilen die niet meer passen: de zin komt van de server.
+      if (data.letOp) notify(data.letOp, 'info', { opties: { duurMs: 20_000 } });
       setRestoreEntry(null);
       await onMatrixImported();
     } catch (error) {
@@ -39,6 +41,8 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
       setIsRestoring(false);
     }
   };
+
+  const deImport = `de import van ${formatTijdstip(restoreEntry?.createdAt)}`;
 
   return (
     <>
@@ -72,7 +76,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
         onClose={() => { if (!isRestoring) setRestoreEntry(null); }}
         onConfirm={() => { if (!isRestoring) void restoreImportSnapshot(); }}
         title="Planning terugzetten?"
-        message={restoreEntry ? `De volledige planning en matrix gaan terug naar de stand van vóór de import van ${formatTijdstip(restoreEntry.createdAt)}${restoreEntry.filename ? ` (${restoreEntry.filename})` : ''}. Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.` : undefined}
+        message={restoreEntry ? `Het gaat om ${deImport}${restoreEntry.filename ? ` (${restoreEntry.filename})` : ''}. ${restoreEntry.terugzetUitleg ?? ''}` : undefined}
         confirmText={isRestoring ? 'Bezig…' : 'Zet terug'}
         variant="warning"
       />

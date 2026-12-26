@@ -1,6 +1,7 @@
 /**
  * Planning: diensten, planningsmatrix en -codes, dienstnotities, het voorbeeld
  * van een import (zie importVoorbeeld.ts), het inlezen zelf (zie planningImport.ts),
+ * een import terugzetten (zie planningTerugzetten.ts),
  * het toewijzen van een open dienst (zie dienstToewijzen.ts), het maandbord (zie
  * maandbord.ts) en de beschikbaarheid (zie beschikbaarheid.ts).
  *
@@ -19,13 +20,14 @@ import { laadEigenCodeDiensten } from "./eigenCodeDiensten.js";
 import { heropbouwPlanning } from "./planningHeropbouw.js";
 import { importVoorbeeld } from "./importVoorbeeld.js";
 import { planningImport } from "./planningImport.js";
+import { metTerugzetUitleg, planningTerugzetten } from "./planningTerugzetten.js";
 import { wijzigingenSindsImport } from "./wijzigingenSindsImport.js";
 import { beschikbaarheidPerDag } from "./beschikbaarheid.js";
 import { maandbord } from "./maandbord.js";
 import { wijsDienstToeIntern } from "./dienstToewijzen.js";
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
 import { DAG_DMJ } from "./helpers.js";
-import { getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getUsersData, logActivity, savePlanningCodesData, savePlanningData, clearPlanningData, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote, getImportSnapshot, restorePlanningAndMatrixSnapshot } from "./storage.js";
+import { getPlanningCodesData, getPlanningData, getPlanningHorizon, getPlanningMatrixHistory, getPlanningMatrixRows, getUsersData, logActivity, savePlanningCodesData, savePlanningData, clearPlanningData, summarizePlanningCodeChanges, diffPlanningCodeChanges, summarizeTokens, getPlanningNotes, upsertPlanningNote, deletePlanningNote } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse, viewUrl } from "./collectie.js";
 import { planningTijdFout } from "./planningTijden.js";
 
@@ -198,8 +200,7 @@ export function mountPlanningRoutes(app: express.Express) {
 
   app.get("/api/planning-matrix/history", authenticate, requireRole("planner", "admin"), async (_req, res) => {
     try {
-      const history = await getPlanningMatrixHistory();
-      res.json(history);
+      res.json(metTerugzetUitleg(await getPlanningMatrixHistory()));
     } catch (err: any) {
       console.error("Import-geschiedenis laden is mislukt.", err);
       res.status(500).json({ error: "Import-geschiedenis laden is mislukt." });
@@ -208,45 +209,10 @@ export function mountPlanningRoutes(app: express.Express) {
 
   app.post("/api/planning-matrix/import", authenticate, requireRole("planner", "admin"), planningImport);
 
-  // Terugzetten naar het herstelpunt van een import: de volledige stand van
-  // matrix + planning van vóór díe import komt terug. Bewust admin-only en
-  // integraal — dit is een noodrem, geen bewerkingsknop. De
+  // Zet terug: alleen de dagen van die import, zie planningTerugzetten.ts.
+  // Bewust admin-only: dit is een noodrem, geen bewerkingsknop. De
   // planning_version-trigger verwittigt clients vanzelf.
-  app.post("/api/planning-matrix/restore", authenticate, requireRole("admin"), async (req: AuthenticatedRequest, res) => {
-    try {
-      const historyId = String(req.body?.historyId ?? "").trim();
-      if (!historyId) {
-        return res.status(400).json({ error: "Geef de import mee waarvan je het herstelpunt wilt terugzetten (historyId)." });
-      }
-      const history = await getPlanningMatrixHistory();
-      const entry = history.find((h) => String(h.id) === historyId);
-      if (!entry) {
-        return res.status(404).json({ error: "Deze import staat niet (meer) in de historiek." });
-      }
-      if (!entry.snapshotPath) {
-        return res.status(400).json({ error: "Voor deze import bestaat geen herstelpunt, die worden pas sinds eind augustus aangemaakt." });
-      }
-      const snapshot = await getImportSnapshot(entry.snapshotPath);
-      if (!snapshot) {
-        return res.status(404).json({ error: "Het herstelpunt is niet meer beschikbaar (alleen de laatste vijf blijven bewaard)." });
-      }
-      if (snapshot.matrixRows.length === 0) {
-        return res.status(400).json({ error: "Dit herstelpunt is leeg (stand van vóór de allereerste import), er valt niets terug te zetten." });
-      }
-      await restorePlanningAndMatrixSnapshot(snapshot);
-      const importMoment = new Date(entry.createdAt).toLocaleString("nl-BE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Brussels" });
-      await logActivity(
-        req,
-        "planning",
-        "Planning teruggezet naar herstelpunt",
-        `Stand van vóór de import van ${importMoment}${entry.filename ? ` (${entry.filename})` : ""} teruggezet: ${snapshot.matrixRows.length} matrixdagen, ${snapshot.planning.length} roosterregels.`,
-      );
-      res.json({ success: true, matrixDagen: snapshot.matrixRows.length, roosterregels: snapshot.planning.length });
-    } catch (err: any) {
-      console.error("Herstelpunt terugzetten mislukt:", err);
-      res.status(500).json({ error: "Terugzetten is mislukt, de planning is mogelijk deels teruggezet. Controleer de maandplanning en probeer opnieuw." });
-    }
-  });
+  app.post("/api/planning-matrix/restore", authenticate, requireRole("admin"), planningTerugzetten);
 
   app.post("/api/planning-matrix/preview", authenticate, requireRole("planner", "admin"), importVoorbeeld);
 

@@ -198,7 +198,7 @@ describe('Beheer planning, recente matriximports: de lijst', () => {
     expect(rijen()[2]).toBe(rijA);
     expect(document.activeElement).toBe(knopA);
     fireEvent.click(knopA);
-    expect(screen.getByRole('dialog').textContent).toContain('vóór de import van za 19 dec, 10:00 (planning.xlsx)');
+    expect(screen.getByRole('dialog').textContent).toContain('Het gaat om de import van za 19 dec, 10:00 (planning.xlsx)');
   });
 
   it('wijzigt een rij bij het verversen, dan staat de nieuwe inhoud er', async () => {
@@ -252,7 +252,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
   const venster = () => screen.getByRole('dialog');
   /** De vragen die echt openstaan. Een vraag die dichtgaat, staat er nog even met haar oude tekst en knoppen, maar dan op slot. */
   const openVragen = () => screen.queryAllByRole('dialog').filter((v) => !v.closest('[inert]'));
-  const drie = () => [invoer('maart', { createdAt: '2026-12-20T09:00:00Z' }), invoer('februari', { createdAt: '2026-12-12T23:20:00Z' }), invoer('januari', { filename: null, createdAt: '2026-12-01T08:05:00Z' })];
+  const drie = () => [invoer('maart', { createdAt: '2026-12-20T09:00:00Z' }), invoer('februari', { createdAt: '2026-12-12T23:20:00Z', terugzetUitleg: 'Alleen februari gaat terug.' }), invoer('januari', { filename: null, createdAt: '2026-12-01T08:05:00Z' })];
   const tik = async (knop: HTMLElement, toetsen = {}) => { await act(async () => { fireEvent.click(knop, toetsen); }); };
   const annuleer = () => tik(within(venster()).getByRole('button', { name: 'Annuleren' }));
   const bevestig = () => tik(within(venster()).getByRole('button', { name: 'Zet terug' }));
@@ -269,7 +269,8 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     const bijHetOpenen = verzoeken.length;
     await tik(knoppen()[1]);
     expect(within(venster()).getByRole('heading').textContent).toBe('Planning terugzetten?');
-    expect(venster().textContent).toContain('De volledige planning en matrix gaan terug naar de stand van vóór de import van zo 13 dec, 00:20 (februari.xlsx). Alles wat je ná die import wijzigde (latere imports, toewijzingen, geregistreerde ziektes) verdwijnt uit de planning.');
+    // Welke dagen teruggaan en wat er verdwijnt, zegt de server per import.
+    expect(venster().textContent).toContain('Het gaat om de import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
     // Ze blijft staan tot er een antwoord komt.
     await wachtEenMinuut();
     expect(openVragen()).toHaveLength(1);
@@ -298,7 +299,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
   it('zonder bestandsnaam noemt de bevestiging alleen het tijdstip', async () => {
     await teken(drie());
     await tik(knoppen()[2]);
-    expect(venster().textContent).toContain('vóór de import van di 1 dec, 09:05. Alles wat je');
+    expect(venster().textContent).toContain('Het gaat om de import van di 1 dec, 09:05. ');
   });
 
   it.each([
@@ -342,7 +343,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     // Eerst schuift ze een rij op, dan staat ze er niet meer bij.
     for (const lijst of [[invoer('april'), ...drie()], [invoer('april')]]) {
       await ververs(lijst);
-      expect(venster().textContent).toContain('vóór de import van zo 13 dec, 00:20 (februari.xlsx)');
+      expect(venster().textContent).toContain('de import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
       expect(openVragen()).toHaveLength(1);
     }
     await bevestig();
@@ -386,6 +387,18 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(herstelVerzoeken()).toHaveLength(1);
     await bevestig();
     expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'februari' }, { historyId: 'maart' }]);
+  });
+
+  it('zegt de server dat er iets na te kijken is, dan staat dat in een tweede melding die lang genoeg blijft staan', async () => {
+    const letOp = 'Let op, er staat een dienst op een dag met goedgekeurd verlof: A. Voorbeeld op 03/02/2027 (dienst 12).';
+    herstel = async () => new Response(JSON.stringify({ success: true, letOp }));
+    await teken(drie());
+    await tik(knoppen()[1]);
+    await bevestig();
+    expect(meldingen).toEqual([
+      { message: 'Planning teruggezet naar de stand van vóór de import van zo 13 dec, 00:20.', tone: 'success' },
+      { message: letOp, tone: 'info', opties: { duurMs: 20_000 } },
+    ]);
   });
 
   it.each([
