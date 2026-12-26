@@ -1145,6 +1145,18 @@ test.describe('pwa: onderweg zonder bereik', () => {
     expect(await zelfdePagina()).toBe(true);
   });
 
+  // Dit venster laadt pas na de klik. Het staat op het toestel omdat het dashboard van de planning het meebrengt.
+  test('Dashboard aanpassen opent zonder bereik, ook als het op dit toestel nog nooit open was', async ({ page, context }) => {
+    await openZuinig(context, page, CHAUFFEUR, 'dashboard');
+    await page.evaluate(() => { (window as unknown as { __zelfde: boolean }).__zelfde = true; });
+    await zonderBereik(context);
+    await page.getByRole('button', { name: 'Meer acties', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Dashboard aanpassen' }).click();
+    await expect(page.getByRole('dialog', { name: 'Dashboard aanpassen' })).toBeVisible({ timeout: 15_000 });
+    expect(await page.evaluate(() => (window as unknown as { __zelfde?: boolean }).__zelfde === true), 'het portaal herlaadt zichzelf niet').toBe(true);
+    await context.setOffline(false);
+  });
+
   test('het ritblad van vandaag opent zonder bereik, ook als het op dit toestel nog nooit open was', async ({ page, context }) => {
     const pdf = await maakPdf('Ritblad dienst 2101', 1);
     const bundel = { url: `${OPSLAG}/storage/v1/object/sign/ritblaadjes/bundel.pdf?token=e2e`, filename: 'bundel.pdf', uploadedAt: '2026-12-01T08:00:00Z' };
