@@ -17,7 +17,7 @@ const laadModule = async () => {
 
 const draaiFactory = async (metVangnet: unknown): Promise<unknown> => (metVangnet as () => Promise<unknown>)();
 
-const opzet = (opts: { waiting?: boolean } = {}) => {
+const opzet = (opts: { waiting?: boolean; bereik?: boolean } = {}) => {
   const gewist: string[] = [];
   const geposte: unknown[] = [];
   const herlaad = vi.fn();
@@ -36,7 +36,10 @@ const opzet = (opts: { waiting?: boolean } = {}) => {
   });
   Object.defineProperty(window, 'location', { value: { reload: herlaad }, writable: true });
   sessionStorage.clear();
-  return { gewist, geposte, herlaad, update };
+  // Het vangnet vraagt eerst aan de server of er echt bereik is (pingBereik).
+  const vraag = vi.fn(async () => { if (opts.bereik === false) throw new TypeError('Failed to fetch'); return new Response(''); });
+  vi.stubGlobal('fetch', vraag);
+  return { gewist, geposte, herlaad, update, vraag };
 };
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -64,6 +67,25 @@ describe('lazyWithRetry', () => {
     expect(uit).toBe(comp);
   });
 
+  it('vraagt wat vooraf gevraagd werd eerst nog eens gewoon op (Safari onthoudt anders de mislukking)', async () => {
+    const { vraag } = opzet();
+    const lazyWithRetry = await laadModule();
+    const link = document.head.appendChild(document.createElement('link'));
+    link.rel = 'modulepreload';
+    link.href = '/assets/ContactsView-abc123.js';
+    const comp = { default: () => null } as never;
+    const gevraagdBij: number[] = [];
+    const uit = await draaiFactory(lazyWithRetry(async () => {
+      gevraagdBij.push(vraag.mock.calls.length);
+      if (gevraagdBij.length === 1) throw new TypeError('Importing a module script failed.');
+      return comp;
+    }));
+    link.remove();
+    expect(uit).toBe(comp);
+    expect(gevraagdBij, 'de vraag vertrekt na de eerste poging en vóór de tweede').toEqual([0, 1]);
+    expect(vraag).toHaveBeenCalledWith(link.href);
+  });
+
   it('activeert de wachtende versie, wist alleen de shell-cache en herlaadt', async () => {
     const { gewist, geposte, herlaad, update } = opzet();
     const lazyWithRetry = await laadModule();
@@ -78,6 +100,28 @@ describe('lazyWithRetry', () => {
     expect(gewist).toEqual(['vhb-portaal-abc123']);
     expect(opgelost).toBe(false);
     expect(sessionStorage.getItem('vhb-chunk-reload')).toBe('1');
+  });
+
+  it('gooit zonder bereik niets weg en herlaadt niet: gewoon de fout, en later met bereik wel', async () => {
+    const zonder = opzet({ bereik: false });
+    const metRetry = await laadModule();
+    const toasts: CustomEvent[] = [];
+    window.addEventListener('vhb-toast', (e) => toasts.push(e as CustomEvent));
+    const haal = metRetry(async () => { throw new Error('stuk'); });
+    await expect(draaiFactory(haal)).rejects.toThrow('stuk');
+    // Eén vraag aan de server, geen bewaarde versie weg, geen melding over een oudere versie.
+    expect(zonder.vraag).toHaveBeenCalledTimes(1);
+    expect(zonder.vraag).toHaveBeenCalledWith('/api/health', expect.objectContaining({ method: 'HEAD' }));
+    expect(zonder.gewist).toEqual([]);
+    expect(zonder.geposte).toEqual([]);
+    expect(zonder.herlaad).not.toHaveBeenCalled();
+    expect(toasts).toHaveLength(0);
+    // De rem tegen een lus is niet opgebruikt: met bereik mag het vangnet nog altijd één keer.
+    expect(sessionStorage.getItem('vhb-chunk-reload')).toBeNull();
+    const met = opzet();
+    void draaiFactory(haal);
+    await vi.waitFor(() => expect(met.herlaad).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(met.gewist).toEqual(['vhb-portaal-abc123']);
   });
 
   it('herlaadt niet als de aanroeper dat verbiedt (pdf-lezer zonder bereik): gewoon de fout', async () => {

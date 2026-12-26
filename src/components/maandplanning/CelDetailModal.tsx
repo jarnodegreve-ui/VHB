@@ -40,7 +40,7 @@ type Props = {
 };
 
 export function CelDetailModal({ cel, wissel }: Props) {
-  const { selected, sluit: onClose, vuil, canEditNotes, dagtype, notes, noteDraft, setNoteDraft, isSavingNote, saveNote } = cel;
+  const { selected, sluit: onClose, vuil, canEditNotes, dagtype, notes, notesFout, noteDraft, setNoteDraft, isSavingNote, saveNote } = cel;
   const {
     isAdmin, terugdraaien, setTerugdraaien, isTerugdraaien, uitvoerenTerugdraai,
     wisselDienst, wisselNaAfwezigheid, wisselNaar, setWisselNaar, wisselReden, setWisselReden,
@@ -108,20 +108,21 @@ export function CelDetailModal({ cel, wissel }: Props) {
             {(notes.has(noteKey(selected.driverId, selected.iso)) || canEditNotes) && (
               <div className="mt-5 space-y-2">
                 {canEditNotes ? (
-                  <Field label="Notitie voor de chauffeur">
+                  <Field label="Notitie voor de chauffeur" error={notesFout && 'De notities zijn niet geladen.'}>
                     {({ id }) => (
                       <>
                         <Textarea
                           id={id}
                           value={noteDraft}
                           onChange={(e) => setNoteDraft(e.target.value)}
+                          disabled={notesFout}
                           maxLength={280}
                           placeholder="bv. Neem bus 412, eerst tanken."
                           className="h-20"
                         />
                         {/* Secundair: de ene gouden knop van dit venster is
                             "Dienst overzetten…" (afwerking 04-09, nr. 5). */}
-                        <Button variant="secondary" size="sm" full className="mt-2" disabled={isSavingNote} onClick={() => void saveNote()}>
+                        <Button variant="secondary" size="sm" full className="mt-2" disabled={isSavingNote || notesFout} onClick={() => void saveNote()}>
 
                           {isSavingNote ? 'Opslaan…' : noteDraft.trim() ? 'Notitie opslaan' : notes.has(noteKey(selected.driverId, selected.iso)) ? 'Notitie verwijderen' : 'Notitie opslaan'}
                         </Button>

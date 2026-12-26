@@ -1,3 +1,6 @@
+import { apiJson } from './api';
+import { addDagen, isoDate } from './datum';
+import { ritbladMetaPad } from './ritblad';
 import { haalRitbladen } from './ritbladenApi';
 
 /**
@@ -52,6 +55,10 @@ export async function warmRitbladCache(opts: { force?: boolean } = {}): Promise<
       .map((r) => r.bundel?.url)
       .filter((url): url is string => Boolean(url));
     if (urls.length > 0) meldRitbladenAanSw(urls);
+    // De viewer vraagt per dag welk blad geldt. Zonder dat antwoord staat de
+    // PDF er zonder bereik wel, maar weet hij niet welke hij moet openen.
+    const vandaag = isoDate(new Date());
+    await Promise.all([vandaag, addDagen(vandaag, 1)].map((dag) => apiJson(ritbladMetaPad(dag), { cache: 'no-store' })));
   } catch {
     // offline of geen bundel — de volgende online opening probeert opnieuw
     laatstGewarmd = 0;

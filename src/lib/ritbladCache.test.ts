@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mem = vi.hoisted(() => ({ bundels: [] as Array<{ versie: { status: string } | null; bundel: { url?: string } | null }>, faalt: false }));
+const mem = vi.hoisted(() => ({ bundels: [] as Array<{ versie: { status: string } | null; bundel: { url?: string } | null }>, faalt: false, gevraagd: [] as string[], dagFaalt: null as string | null }));
 vi.mock('./ritbladenApi', () => ({
   haalRitbladen: vi.fn(async () => {
     if (mem.faalt) throw new Error('offline');
     return { bundels: mem.bundels };
+  }),
+}));
+
+// De vraag per dag ("welk blad geldt er?") gaat rechtstreeks langs de API.
+vi.mock('./api', () => ({
+  apiJson: vi.fn(async (pad: string) => {
+    mem.gevraagd.push(pad);
+    if (mem.dagFaalt && pad.endsWith(mem.dagFaalt)) throw new Error('offline');
+    return null;
   }),
 }));
 
@@ -26,6 +35,8 @@ describe('ritbladCache (client → service worker)', () => {
       { versie: { status: 'toekomstig' }, bundel: null },
     ];
     mem.faalt = false;
+    mem.dagFaalt = null;
+    mem.gevraagd.length = 0;
     _resetRitbladWarm();
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
@@ -63,6 +74,35 @@ describe('ritbladCache (client → service worker)', () => {
     // @ts-expect-error geen controller
     navigator.serviceWorker.controller = null;
     expect(meldRitbladenAanSw([PDF])).toBe(false);
+  });
+
+  // De PDF stond al op het toestel, maar zonder dit antwoord wist de
+  // viewer zonder bereik niet welke PDF bij de dag hoort. Hij vraagt het per
+  // dag, op precies deze adressen (haalRitbladMeta in ritbladPaginas.ts).
+  it('vraagt ook welk blad er vandaag en morgen geldt, over de jaarwisseling heen, en niet vaker dan de lijst', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-31T23:30:00'), toFake: ['Date'] });
+    await warmRitbladCache();
+    expect(mem.gevraagd).toEqual(['/api/ritblaadje?datum=2026-12-31', '/api/ritblaadje?datum=2027-01-01']);
+    await warmRitbladCache();
+    expect(mem.gevraagd).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it('valt het bereik weg tijdens die vraag, dan is de PDF toch al gemeld en vraagt de volgende opening opnieuw', async () => {
+    mem.dagFaalt = new Date().toLocaleDateString('en-CA');
+    await warmRitbladCache();
+    expect(berichten).toHaveLength(1);
+    expect(mem.gevraagd).toHaveLength(2);
+    mem.dagFaalt = null;
+    await warmRitbladCache();
+    expect(mem.gevraagd).toHaveLength(4);
+  });
+
+  it('vraagt niets zonder actieve SW: dan bewaart niemand het antwoord', async () => {
+    // @ts-expect-error geen controller
+    navigator.serviceWorker.controller = null;
+    await warmRitbladCache({ force: true });
+    expect(mem.gevraagd).toEqual([]);
   });
 
   it('verwijderRitbladUitCache haalt het exemplaar op de query-loze sleutel weg en zegt of er iets stond', async () => {

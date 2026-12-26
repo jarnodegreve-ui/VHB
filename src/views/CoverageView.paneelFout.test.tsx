@@ -33,6 +33,8 @@ vi.mock('../lib/useOnline', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/useOnline')>()),
   isOnlineNu: () => stand.online,
   useOnline: () => stand.online,
+  // Het vangnet vraagt voor het herladen aan de server of er bereik is.
+  pingBereik: async () => stand.online,
 }));
 vi.mock('../lib/coverage', () => ({
   fetchCoverageConfig: vi.fn().mockResolvedValue({
