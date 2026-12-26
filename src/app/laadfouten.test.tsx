@@ -296,11 +296,15 @@ describe('een mislukte lezing is geen lege lijst', () => {
       expect(staat(sleutel)).toEqual({ geslaagd: true, mislukt: false });
     });
 
-    it('notities zonder bereik blijven zoals vroeger: geen fout', async () => {
-      zet('/api/planning-notes', 'geenBereik');
-      await start('chauffeur');
+    // Deze twee staan niet of niet altijd op het toestel, en een dashboard zonder bereik is geen laadfout.
+    it.each([
+      { sleutel: 'notities', pad: '/api/planning-notes', rol: 'chauffeur' as const },
+      { sleutel: 'importHistoriek', pad: '/api/planning-matrix/history', rol: 'planner' as const },
+    ])('$sleutel zonder bereik blijft zoals vroeger: geen fout', async ({ sleutel, pad, rol }) => {
+      zet(pad, 'geenBereik');
+      await start(rol);
       await laad();
-      expect(staat('notities')).toBeUndefined();
+      expect(staat(sleutel)).toBeUndefined();
     });
 
     it('een fout bij de aanwezigheid wist de melding over de migratie niet', async () => {

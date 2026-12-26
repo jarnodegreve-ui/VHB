@@ -1120,6 +1120,8 @@ test.describe('pwa: onderweg zonder bereik', () => {
         later.on('requestfailed', (r) => { const deel = new URL(r.url()).pathname; if (deel.startsWith('/assets/')) ontbrak.push(deel); });
         await later.goto(pad);
         await schermStaatEr(later, pad);
+        // Wat uit het geheugen van het toestel komt is geen laadfout.
+        await expect(later.getByText('Dit kon niet laden'), pad).toHaveCount(0);
         expect(ontbrak, `${pad}: elk onderdeel stond op het toestel`).toEqual([]);
         await later.close();
       }

@@ -105,8 +105,8 @@ export function PlannerDashboardWidgets({
   const [showDriving, setShowDriving] = useState(false);
   // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
   const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
-  // Lag de server plat, dan is ook het bord niet gekomen: na een geslaagde herkansing vragen we het opnieuw.
-  const ietsMist = kaart !== null;
+  // Lag de server plat, dan is ook het bord niet gekomen: komt er een lijst terug, dan vragen we het opnieuw.
+  const watMist = kaart?.props.boodschap;
   useEffect(() => {
     let cancelled = false;
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
@@ -139,7 +139,7 @@ export function PlannerDashboardWidgets({
         if (!cancelled) setMatrix((m) => (m.dag === peilDag ? m : GEEN_BORD));
       });
     return () => { cancelled = true; };
-  }, [peilDag, ietsMist]);
+  }, [peilDag, watMist]);
 
   // De ziekmelding: toestand en schrijfacties in de hook, het venster staat onderaan.
   const ziekmelding = useZiekmelding(todayKey, userNameById);

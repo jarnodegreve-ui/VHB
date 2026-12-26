@@ -326,6 +326,17 @@ describe('Dashboard van de staf', () => {
       expect(borden()).toBe(1);
     });
 
+    it('komt maar een deel terug, dan wacht het bord niet op de rest', async () => {
+      bord(() => new Response('{}', { status: 403 }));
+      const { rerender } = toon(cockpit('planner'), { planning: NOOIT, leave: NOOIT, swaps: NOOIT });
+      await act(async () => {});
+      bord(GOED_BORD);
+      rerender(omhul(cockpit('planner'), { swaps: NOOIT }, { shifts: [dienst] }));
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      expect(kaart()?.textContent ?? '').toContain('De dienstruilen konden niet laden.');
+      expect(borden()).toBe(1);
+    });
+
     it('staat het er al, dan wist een fout in een andere lijst het niet, en het wordt hoogstens één keer opnieuw gevraagd', async () => {
       bord(GOED_BORD);
       const { rerender } = toon(cockpit('planner'), {}, { shifts: [dienst] });

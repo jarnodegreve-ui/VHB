@@ -225,7 +225,8 @@ export function usePlanningData(ctx: DataCtx) {
         ctx.noteerCollectie('importHistoriek', true);
       }
     } catch (error) {
-      ctx.noteerLaadfout('importHistoriek', error);
+      // Zonder bereik blijft het stil, zoals bij de notities: deze lijst staat niet op het toestel.
+      if ((error as { status?: number }).status) ctx.noteerLaadfout('importHistoriek', error);
     }
   };
 
