@@ -104,6 +104,10 @@ export function PlannerDashboardWidgets({
   const [showAbsent, setShowAbsent] = useState(false);
   const [showScheduled, setShowScheduled] = useState(false);
   const [showDriving, setShowDriving] = useState(false);
+  // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
+  const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
+  // Lag de server plat, dan is ook het bord niet gekomen: na een geslaagde herkansing vragen we het opnieuw.
+  const ietsMist = kaart !== null;
   useEffect(() => {
     let cancelled = false;
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
@@ -135,7 +139,7 @@ export function PlannerDashboardWidgets({
         if (!cancelled) setMatrix({ absent: [], busyNames: [] });
       });
     return () => { cancelled = true; };
-  }, [peilDag]);
+  }, [peilDag, ietsMist]);
 
   // De ziekmelding: toestand en schrijfacties in de hook, het venster staat onderaan.
   const ziekmelding = useZiekmelding(todayKey, userNameById);
@@ -188,11 +192,10 @@ export function PlannerDashboardWidgets({
   // tegels met dezelfde klassen (`stripKlassen`), zodat elk skeletvak op
   // de plek van zijn tegel staat (ronde 6, punt 3).
   const zichtbareTegels = pasVoorkeurenToe(PLANNER_TEGELS, dashboardVoorkeuren);
-  // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
-  const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek');
   const telbaar = (id: string) => isInitialLoad
     || !(mist('planning') && ['chauffeurs-actief', 'ingepland', 'beschikbaar'].includes(id))
-    && !(mist('leave') && ['beschikbaar', 'afwezig'].includes(id));
+    && !(mist('leave') && ['beschikbaar', 'afwezig'].includes(id))
+    && !(mist('users') && id === 'beschikbaar');
   const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels' && telbaar(t.id));
   const strip = stripKlassen(stripZichtbaar.length);
 

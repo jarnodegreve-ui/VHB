@@ -212,7 +212,7 @@ export function DashboardView({ notes = [],
   // bestaan voor hem niet.
   const tegelCatalogus = tegelsVoorRol(user.role);
   const zichtbareTegels = pasVoorkeurenToe(tegelCatalogus, voorkeuren)
-    .filter((t) => !(mist('planning') && UIT_PLANNING.includes(t.id)) && !(mist('leave') && t.id === 'verlofsaldo'));
+    .filter((t) => !(mist('planning') && UIT_PLANNING.includes(t.id)) && !(mist('leave') && (t.id === 'verlofsaldo' || t.id === 'vandaag' && !todaysShift)));
   const toon = (id: string) => zichtbareTegels.some((t) => t.id === id);
   const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels');
   const GROOT = new Set(['vandaag', 'volgende-dienst']);
@@ -397,7 +397,7 @@ export function DashboardView({ notes = [],
         <div className="ml-auto hidden items-center gap-2 md:flex">
           {/* "Vrij/Dienst vandaag" gaat over rijden; voor een technieker
               blijft alleen de verlofstatus over (Jarno 09-09). */}
-          {(needsAttention || (isRijdend(user.role) && !mist('planning'))) && (
+          {(needsAttention || (isRijdend(user.role) && !mist('planning') && (todaysShift || !mist('leave')))) && (
             <Badge tone={needsAttention ? 'amber' : 'emerald'} stil className="w-fit tabular-nums">
               {needsAttention
                 ? `${pendingLeaveMine.length} aanvraag${pendingLeaveMine.length === 1 ? '' : 'en'} in behandeling`

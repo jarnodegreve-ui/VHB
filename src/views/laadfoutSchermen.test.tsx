@@ -39,15 +39,16 @@ const dienst: Shift = { id: 'd1', driverId: 'ik', line: '4101', date: VANDAAG, s
 const verlof: LeaveRequest = { id: 'v1', userId: 'ik', type: 'betaald_verlof', startDate: '2027-01-04', endDate: '2027-01-05', status: 'pending', createdAt: '2026-12-01T08:00:00.000Z' };
 
 const herlaad = vi.fn(async (_sleutel: string) => {});
-function toon(scherm: ReactElement, staat: Record<string, Staat>, extra: Partial<AppData> = {}) {
+function omhul(scherm: ReactElement, staat: Record<string, Staat>, extra: Partial<AppData> = {}) {
   const data = {
     users: [wie('chauffeur')], shifts: [], updates: [], leaveRequests: [], swaps: [], planningMatrixHistory: [], activityLog: [], activityLogGeladen: true,
     coverageDays: [], dekkingTot: null, vervaldata: [], pendingDevices: [], diversions: [], diversionsGeladen: true, isInitialLoad: false,
     swapsGeladen: true, usersGeladen: true, planningTot: '2027-01-31', lastSyncedAt: null, meldingen: [], updatesGeladen: true,
     collectieStaat: { planning: GOED, leave: GOED, notities: GOED, ...staat }, herlaadCollectie: herlaad, ...extra,
   } as unknown as AppData;
-  return render(<AppDataProvider value={data}>{scherm}</AppDataProvider>);
+  return <AppDataProvider value={data}>{scherm}</AppDataProvider>;
 }
+const toon = (...deel: Parameters<typeof omhul>) => render(omhul(...deel));
 const tekst = () => document.body.textContent ?? '';
 const kaart = () => screen.queryByRole('alert');
 
@@ -148,7 +149,7 @@ describe('Rooster', () => {
     expect(herlaad.mock.calls).toEqual([['planning']]);
   });
 
-  it('verlof nooit geladen: de maandkalender noemt geen dag vrij', () => {
+  it('verlof nooit geladen: de maandkalender noemt geen dag vrij en zegt niet "geen dienst gepland"', () => {
     window.localStorage.setItem('vhb-rooster-weergave', 'maand');
     const morgen = { ...dienst, date: '2026-12-23' };
     toon(rooster([morgen]), {});
@@ -156,7 +157,8 @@ describe('Rooster', () => {
     cleanup();
     toon(rooster([morgen]), { leave: NOOIT });
     expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
-    expect(screen.queryByText('Geen dienst gepland.')).toBeNull();
+    expect(tekst()).not.toMatch(/\bvrij\b|geen dienst gepland/i);
+    expect(screen.queryAllByLabelText(/\bvrij\b/i)).toHaveLength(0);
   });
 
   it('een verversing die mislukt: het rooster en zijn tijdstip blijven', () => {
@@ -194,6 +196,14 @@ describe('Dashboard van chauffeur en technieker', () => {
     expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
     expect(tekst()).not.toContain('dagen vrij aan te vragen');
     if (role === 'chauffeur') expect(tekst()).toContain('4101');
+  });
+
+  it('verlof nooit geladen: een dag zonder dienst heet ook hier niet "vrij"', () => {
+    toon(dashboard('chauffeur', [{ ...dienst, date: '2026-12-23' }]), { leave: NOOIT });
+    expect(kaart()).toBeTruthy();
+    expect(tekst()).not.toMatch(/\bvrij\b|geen dienst/i);
+    // Wat uit de planning komt en niets over het verlof zegt, blijft.
+    expect(tekst()).toContain('4101');
   });
 
   it('een technieker heeft geen diensten: een fout in de planning zegt hem niets', () => {
@@ -234,7 +244,7 @@ describe('Verlof', () => {
     expect(screen.getByText('Geen openstaande aanvragen.')).toBeTruthy();
   });
 
-  it('planning nooit geladen: planner en chauffeur zien dat botsende diensten niet gekend zijn', () => {
+  it('planning nooit geladen: planner en chauffeur zien bovenaan dat de planning ontbreekt, een technieker niet', () => {
     toon(verlofScherm('planner', [verlof]), { planning: NOOIT });
     expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
     expect(screen.getByRole('button', { name: 'Verlof registreren' })).toBeTruthy();
@@ -270,10 +280,43 @@ describe('Dashboard van de staf', () => {
   });
 
   it('importhistoriek niet geladen: het scherm zegt het en noemt niet "alles ok"', () => {
-    toon(cockpit('planner'), { importHistoriek: NOOIT }, { shifts: [dienst] });
+    const rustig = { shifts: [dienst, { ...dienst, id: 'd2', date: '2027-01-31' }] };
+    toon(cockpit('planner'), {}, rustig);
+    expect(tekst()).toMatch(/alles ok/i);
+    cleanup();
+    toon(cockpit('planner'), { importHistoriek: NOOIT }, rustig);
     expect(kaart()?.textContent ?? '').toContain('De importgeschiedenis kon niet laden.');
     expect(tekst()).not.toMatch(/alles ok/i);
     expect(tekst()).toContain('Beschikbaar');
+  });
+
+  it('gebruikers nooit geladen: geen "nog geen chauffeurs" met een knop om ze aan te maken, en niemand telt als beschikbaar', () => {
+    toon(cockpit('admin'), { users: NOOIT }, { users: [], shifts: [dienst] });
+    expect(kaart()?.textContent ?? '').toContain('De gebruikerslijst kon niet laden.');
+    expect(screen.queryByText('Nog geen chauffeurs')).toBeNull();
+    expect(tekst()).not.toMatch(/beschikbaar/i);
+  });
+
+  it('dienstruilen nooit geladen: geen "alles ok"', () => {
+    toon(cockpit('planner'), { swaps: NOOIT }, { shifts: [dienst, { ...dienst, id: 'd2', date: '2027-01-31' }] });
+    expect(kaart()?.textContent ?? '').toContain('De dienstruilen konden niet laden.');
+    expect(tekst()).not.toMatch(/alles ok/i);
+  });
+
+  it('na een geslaagde herkansing komt ook het maandbord opnieuw mee', async () => {
+    const vraag = vi.mocked(fetch);
+    const borden = () => vraag.mock.calls.filter(([url]) => String(url).includes('/api/month-planning')).length;
+    const { rerender } = toon(cockpit('planner'), { planning: NOOIT }, { shifts: [] });
+    await act(async () => {});
+    const voor = borden();
+    expect(voor).toBeGreaterThan(0);
+    rerender(omhul(cockpit('planner'), {}, { shifts: [dienst] }));
+    await act(async () => {});
+    expect(borden()).toBe(voor + 1);
+    // Een gewone verversing vraagt het bord niet opnieuw.
+    rerender(omhul(cockpit('planner'), {}, { shifts: [dienst, { ...dienst, id: 'd2', date: '2026-12-23' }] }));
+    await act(async () => {});
+    expect(borden()).toBe(voor + 1);
   });
 
   it('een verversing die mislukt laat de cijfers staan; echt leeg zegt wat de volgende stap is', () => {
