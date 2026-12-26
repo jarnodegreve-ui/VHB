@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LeaveRequest } from '../../types';
 import type { VerlofOpdracht } from '../../lib/verlofOpdracht';
-import { apiFetch, apiJson, apiLijst } from '../../lib/api';
+import { apiFetch, apiJson, apiLijst, foutUitAntwoord } from '../../lib/api';
 import { stelExtraFeestdagenIn } from '../../lib/leaveBalance';
 // Zod-vrij (shared/feestdagen.ts): deze hook zit in de startbundel.
 import { parseExtraFeestdagenLos, type ExtraFeestdag } from '../../../shared/feestdagen';
@@ -27,7 +27,7 @@ function nieuweKruising() {
  * een gat dat meteen in de cockpit moet staan.
  */
 export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promise<void> }) {
-  const { session, currentUser, showToast, meldLaadfout, fetchActivityLog, refreshCoverageGaps } = ctx;
+  const { session, currentUser, showToast, fetchActivityLog, refreshCoverageGaps } = ctx;
   const [collectie, setVerlof, zetVerlofUitAntwoord] = useCollectieState<{ lijst: LeaveRequest[]; samengesteld: boolean }>({ lijst: [], samengesteld: false });
   const leaveRequests = collectie.lijst;
   const [lastSeenLeaveDecisionAt, setLastSeenLeaveDecisionAt] = useState<string | null>(null);
@@ -59,9 +59,10 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
     try {
       const response = await apiFetch('/api/leave', { accessToken });
       uitCache = antwoordUitCache(response);
-      if (!isActueel() || !response.ok) return;
-      const data: unknown = await response.json();
-      if (!isActueel() || !Array.isArray(data) || data.some((rij) => !rij || typeof rij.id !== 'string' || typeof rij.status !== 'string')) return;
+      const data: unknown = response.ok ? await response.json() : null;
+      if (!isActueel()) return;
+      // Een fout van de server is geen lege lijst (26-12): naar de catch.
+      if (!Array.isArray(data) || data.some((rij) => !rij || typeof rij.id !== 'string' || typeof rij.status !== 'string')) throw await foutUitAntwoord(response);
       // De eigen beslissingen van na het vertrek, in volgorde over de rij
       // gevouwen (goedkeuren en daarna annuleren geeft dus geannuleerd).
       const later = k.recent.filter((b) => b.nr > stand);
@@ -80,10 +81,10 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
         zetVerlofUitAntwoord(response, data, { lijst, samengesteld: false });
       }
       ctx.markCollectionLoaded('leave');
+      ctx.noteerCollectie('leave', true);
     } catch (error) {
       if (!isActueel()) return;
-      console.error('Error fetching leave:', error);
-      meldLaadfout('de verlofaanvragen', error);
+      ctx.noteerLaadfout('leave', error, 'de verlofaanvragen');
     } finally {
       k.lopend.delete(lezing);
       // Wat geen lopende lezing meer kan kruisen, hoeft niet onthouden.

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { ActivityLogEntry, User, View } from '../../types';
 import type { AanwezigheidSessie } from '../../lib/aanwezigheid';
-import { apiFetch, apiLijst } from '../../lib/api';
+import { apiLijst } from '../../lib/api';
 import { useCollectieState } from './kern';
 
 /**
@@ -31,16 +31,21 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
   /** Idem voor de plaats van aanmelden (kolommen land, regio, stad). */
   const [aanwezigheidLocatieMigratie, setAanwezigheidLocatieMigratie] = useState<string | null>(null);
 
+  /** Een mislukte GET: in de laadstaat, geen melding bovenaan. */
+  const mislukt = (sleutel: string, fout: unknown) => {
+    console.error(sleutel, fout);
+    noteerCollectie(sleutel, false);
+  };
+
   const fetchActivityLog = async (accessToken = session?.access_token) => {
     try {
       const { response, data } = await apiLijst('/api/activity', { accessToken });
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetLogUitAntwoord(response, data, data);
         noteerCollectie('activityLog', true);
       }
     } catch (error) {
-      console.error('Error fetching activity log:', error);
-      noteerCollectie('activityLog', false);
+      mislukt('activityLog', error);
     } finally {
       setActivityLogGeladen(true);
     }
@@ -48,13 +53,13 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
 
   const fetchLoginActivity = async (accessToken = session?.access_token) => {
     try {
-      const response = await apiFetch('/api/activity/logins', { accessToken });
-      const data = await response.json();
-      if (data && Array.isArray(data.logins)) {
+      const { response, data } = await apiLijst<{ logins?: ActivityLogEntry[] }>('/api/activity/logins', { accessToken });
+      if (Array.isArray(data.logins)) {
         zetLoginsUitAntwoord(response, data.logins, data.logins);
+        noteerCollectie('logins', true);
       }
     } catch (error) {
-      console.error('Error fetching login activity:', error);
+      mislukt('logins', error);
     }
   };
 
@@ -65,13 +70,15 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
    */
   const fetchAanwezigheid = async (accessToken = session?.access_token) => {
     try {
-      const response = await apiFetch('/api/activity/presence', { accessToken });
-      const data = await response.json();
-      if (data && Array.isArray(data.sessies)) zetAanwezigheidUitAntwoord(response, data.sessies, data.sessies);
-      setAanwezigheidMigratie(typeof data?.migratie === 'string' ? data.migratie : null);
-      setAanwezigheidLocatieMigratie(typeof data?.locatieMigratie === 'string' ? data.locatieMigratie : null);
+      const { response, data } = await apiLijst<{ sessies?: AanwezigheidSessie[]; migratie?: string; locatieMigratie?: string }>('/api/activity/presence', { accessToken });
+      if (Array.isArray(data.sessies)) {
+        zetAanwezigheidUitAntwoord(response, data.sessies, data.sessies);
+        noteerCollectie('aanwezigheid', true);
+      }
+      setAanwezigheidMigratie(data.migratie ?? null);
+      setAanwezigheidLocatieMigratie(data.locatieMigratie ?? null);
     } catch (error) {
-      console.error('Error fetching aanwezigheid:', error);
+      mislukt('aanwezigheid', error);
     }
   };
 

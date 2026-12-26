@@ -9,7 +9,7 @@ import { useRuilData } from './data/ruil';
 import { useMensenData } from './data/mensen';
 import { useCommunicatieData } from './data/communicatie';
 import { useMeldingenData } from './data/meldingen';
-import { UITGESTELD_PER_VIEW, uitgesteldVoor, type Uitgesteld } from './data/poort';
+import { UITGESTELD_PER_VIEW, uitgesteldVoor, type Collectie, type Uitgesteld } from './data/poort';
 import { markeerGegevens } from '../lib/startMeting';
 
 /**
@@ -89,7 +89,7 @@ export function useAppData({
   // laadbeurt van deze sessie al begonnen is (pas dan mag een schermwissel
   // een uitgestelde collectie naar voren halen: vóór de 2FA-poort zou de
   // server ze weigeren).
-  const uitgesteldBezigRef = useRef(new Map<Uitgesteld, Promise<void>>());
+  const uitgesteldBezigRef = useRef(new Map<Collectie, Promise<void>>());
   // Het token in de beurt dient alleen om in loadAppData dezelfde beurt te
   // herkennen; een latere herkansing (Foutkaart, schermwissel) vertrekt
   // zonder expliciet token, zodat de fetcher de live sessie neemt. Met het
@@ -97,25 +97,41 @@ export function useAppData({
   // een 401 (05-11).
   const laadbeurtRef = useRef<{ rol: User['role']; userId: string; accessToken: string } | null>(null);
 
+  /** Chauffeur: enkel eigen shifts ophalen (50× minder data op mobile).
+   *  Planner/admin: alle shifts (nodig voor beheer-views). */
+  const haalPlanning = (accessToken?: string) => {
+    const beurt = laadbeurtRef.current;
+    return planning.fetchPlanning(accessToken, beurt?.rol === 'chauffeur' ? { driverId: String(beurt.userId) } : undefined);
+  };
+
   /** Eén uitgestelde collectie ophalen; een tweede vraag terwijl ze loopt
    *  krijgt dezelfde belofte (boot-start en schermwissel botsen zo niet).
    *  `accessToken` alleen voor de laadbeurt zelf (vlak na het inloggen is de
    *  sessie-state nog niet bijgewerkt). */
-  const haalCollectie = (sleutel: Uitgesteld, userId: string, accessToken?: string): Promise<void> => {
-    switch (sleutel) {
-      case 'services': return planning.fetchServices(accessToken);
-      case 'planningCodes': return planning.fetchPlanningCodes(accessToken);
-      case 'planningMatrix': return planning.fetchPlanningMatrix(accessToken);
-      case 'activityLog': return activiteit.fetchActivityLog(accessToken);
-      case 'users': return mensen.fetchUsers(accessToken);
-      case 'swaps': return ruil.fetchSwaps(accessToken);
-      case 'documenten': return mensen.fetchUnseenDocuments(userId, accessToken);
-      case 'diversions': return communicatie.fetchDiversions(accessToken);
-      case 'updates': return communicatie.fetchUpdates(accessToken);
-      case 'meldingen': return meldingenData.fetchMeldingen(accessToken);
-    }
+  const haalCollectie = (sleutel: Collectie, userId: string, accessToken?: string): Promise<void> => {
+    const laders: Record<Collectie, (accessToken?: string) => Promise<void>> = {
+      services: planning.fetchServices,
+      planningCodes: planning.fetchPlanningCodes,
+      planningMatrix: planning.fetchPlanningMatrix,
+      activityLog: activiteit.fetchActivityLog,
+      users: mensen.fetchUsers,
+      swaps: ruil.fetchSwaps,
+      documenten: (token) => mensen.fetchUnseenDocuments(userId, token),
+      diversions: communicatie.fetchDiversions,
+      updates: communicatie.fetchUpdates,
+      meldingen: meldingenData.fetchMeldingen,
+      // Alleen vanuit een Foutkaart (26-12). De planning telt als een eigen
+      // ronde: lukt ze, dan is "Bijgewerkt om" van nu.
+      planning: (token) => boekSync(() => haalPlanning(token)),
+      leave: verlof.fetchLeave,
+      importHistoriek: planning.fetchPlanningMatrixHistory,
+      notities: planning.fetchMyNotes,
+      logins: activiteit.fetchLoginActivity,
+      aanwezigheid: activiteit.fetchAanwezigheid,
+    };
+    return laders[sleutel](accessToken);
   };
-  const laadUitgesteld = (sleutel: Uitgesteld, accessToken?: string): Promise<void> => {
+  const laadUitgesteld = (sleutel: Collectie, accessToken?: string): Promise<void> => {
     const beurt = laadbeurtRef.current;
     if (!beurt) return Promise.resolve();
     const bezig = uitgesteldBezigRef.current.get(sleutel);
@@ -158,12 +174,9 @@ export function useAppData({
     // poort ging niet dicht (src/lib/startMeting.ts).
     let poortUitCache: boolean | null = null;
     try {
-      // Chauffeur: enkel eigen shifts ophalen (50× minder data op mobile).
-      // Planner/admin: alle shifts (nodig voor beheer-views).
-      const planningFilter = appUser.role === 'chauffeur' ? { driverId: String(appUser.id) } : undefined;
-      ctx.beginBronMeting();
+      ctx.beginBronMeting(true);
       await Promise.all([
-        planning.fetchPlanning(accessToken, planningFilter),
+        haalPlanning(accessToken),
         verlof.fetchLeave(accessToken),
         // Staf: de cockpit en de werkvoorraad rekenen op gebruikers, ruilen,
         // importgeschiedenis, dekking, updates ("x van y bevestigd") en de
@@ -320,10 +333,12 @@ export function useAppData({
  * De synctijd na een laadronde, uit de herkomstmeting van de kern: alles vers
  * = nu; ook maar één antwoord uit de SW-cache (offline of buiten bereik) = de
  * datum van het oudste gecachte antwoord, nooit later dan wat er stond; geen
- * enkel antwoord (alles mislukt) = de vorige waarde blijft staan.
+ * enkel antwoord (alles mislukt) = de vorige waarde blijft staan. Mislukte de
+ * planning of het verlof, dan ook (26-12): een antwoord op iets anders maakt
+ * het rooster niet vers.
  */
 export function syncTijdNa(bron: BronMeting, vorige: number | null, nu: number): number | null {
-  if (bron.vers === 0 && bron.uitCache === 0) return vorige;
+  if (bron.uitCache === 0 && (bron.vers === 0 || bron.mislukt)) return vorige;
   if (bron.uitCache === 0) return nu;
   if (bron.oudste === null) return vorige;
   return vorige === null ? bron.oudste : Math.min(vorige, bron.oudste);

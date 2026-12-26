@@ -153,7 +153,8 @@ export function useCollectieState<T>(initieel: T | (() => T)) {
   return [waarde, zet, zetUitAntwoord] as const;
 }
 
-export type BronMeting = { uitCache: number; vers: number; oudste: number | null };
+/** `mislukt`: de planning of het verlof kwam in deze ronde niet binnen. */
+export type BronMeting = { uitCache: number; vers: number; oudste: number | null; mislukt?: boolean };
 
 /**
  * Stabiele functie-identiteiten voor de acties van de datalaag (punt 19,
@@ -187,8 +188,10 @@ export type DataCtx = DataBasis & {
   /** Herkomst van een GET-antwoord bijhouden (vers of uit de SW-cache), voor
    *  de versheid van de lopende dataload. */
   noteerAntwoord: (response: Response) => void;
-  /** Meting van de herkomst starten (telt vanaf nu). */
-  beginBronMeting: () => void;
+  /** Meting van de herkomst starten (telt vanaf nu). `zelf`: iemand start
+   *  deze ronde zelf (openen, opnieuw proberen, omlaag trekken), dus een
+   *  storing die blijft duren mag dan opnieuw gemeld worden. */
+  beginBronMeting: (zelf?: boolean) => void;
   /** Meting afsluiten: aantallen + het oudste gecachte antwoord. */
   sluitBronMeting: () => BronMeting;
   /** false (+ fout-toast) zolang de collectie nooit geladen is — opslaan
@@ -202,6 +205,11 @@ export type DataCtx = DataBasis & {
   /** Uitkomst van een GET melden: geslaagd of mislukt. De tekst van de
    *  melding hoort bij de view (useCollectieStaat), niet in de startbundel. */
   noteerCollectie: (key: string, geslaagd: boolean) => void;
+  /** Een mislukte GET (26-12): `noteerCollectie(key, false)`, en met een
+   *  `bron` (planning, verlof) ook de toast, maar alleen de eerste keer. De
+   *  app ververst vaak uit zichzelf, en dezelfde storing hoort niet telkens
+   *  opnieuw in beeld. */
+  noteerLaadfout: (key: string, fout: unknown, bron?: string) => void;
   /** Collectie-revisie uit de responsheader bewaren, zonder respons wissen. */
   captureRevision: (key: string, response?: Response) => void;
   /** Header met de laatst geladen collectie-revisie (leeg als onbekend). */
@@ -238,7 +246,7 @@ export const replaceById = <T extends { id: string }>(prev: T[], record: T): T[]
 export const withoutId = <T extends { id: string }>(prev: T[], id: string): T[] => prev.filter((r) => r.id !== id);
 
 export function useDataKern(basis: DataBasis): DataCtx {
-  const { showToast, currentUser, fetchActivityLog } = basis;
+  const { showToast, currentUser, fetchActivityLog, meldLaadfout } = basis;
 
   // Vangrail tegen dataverlies: het write-model POST telkens de volledige
   // collectie — opslaan vanuit een nooit-geladen staat zou de server alle
@@ -258,7 +266,9 @@ export function useDataKern(basis: DataBasis): DataCtx {
   // schrijven, deze staat stuurt wat de view toont (Foutkaart + retry, of
   // Opslaan uit). Eén object per collectie, alleen vervangen bij een wissel.
   const [collectieStaat, setCollectieStaat] = useState<Record<string, CollectieStaat>>({});
+  const gemeldRef = useRef(new Set<string>());
   const noteerCollectie = useCallback((key: string, geslaagd: boolean) => {
+    if (geslaagd) gemeldRef.current.delete(key);
     setCollectieStaat((vorige) => {
       const oud = vorige[key] ?? COLLECTIE_ONBEKEND;
       const g = geslaagd || oud.geslaagd;
@@ -267,6 +277,7 @@ export function useDataKern(basis: DataBasis): DataCtx {
   }, []);
   const clearLoadedCollections = () => {
     loadedCollectionsRef.current.clear();
+    gemeldRef.current.clear();
     setCollectieStaat({});
   };
 
@@ -281,7 +292,18 @@ export function useDataKern(basis: DataBasis): DataCtx {
     const t = antwoordDatum(response);
     if (t !== null && (b.oudste === null || t < b.oudste)) b.oudste = t;
   };
-  const beginBronMeting = () => { bronRef.current = { uitCache: 0, vers: 0, oudste: null }; };
+  const noteerLaadfout = (key: string, fout: unknown, bron?: string) => {
+    console.error(key, fout);
+    noteerCollectie(key, false);
+    if (!bron) return;
+    bronRef.current.mislukt = true;
+    if (!gemeldRef.current.has(key)) meldLaadfout(bron, fout);
+    gemeldRef.current.add(key);
+  };
+  const beginBronMeting = (zelf?: boolean) => {
+    if (zelf) gemeldRef.current.clear();
+    bronRef.current = { uitCache: 0, vers: 0, oudste: null };
+  };
   const sluitBronMeting = (): BronMeting => {
     const uit = bronRef.current;
     bronRef.current = { uitCache: 0, vers: 0, oudste: null };
@@ -461,6 +483,7 @@ export function useDataKern(basis: DataBasis): DataCtx {
     guardCollectionLoaded,
     collectieStaat,
     noteerCollectie,
+    noteerLaadfout,
     captureRevision,
     revisionHeader,
     stripRecordRevisions,
