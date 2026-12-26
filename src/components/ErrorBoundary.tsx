@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { telFoutGetoond } from '../lib/lazyRetry';
 import { reportBoundaryError } from '../lib/monitoring';
 
 interface Props {
@@ -32,6 +33,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    telFoutGetoond();
     reportBoundaryError(error, info.componentStack ?? undefined);
   }
 

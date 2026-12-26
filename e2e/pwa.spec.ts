@@ -1,6 +1,6 @@
 import { test, expect, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { CHAUFFEUR, SESSION_KEY, USERS, apiFixtures, dayOffset, PLANNING, sessieInitScript } from '../scripts/audit-fixtures.mjs';
+import { ADMIN, CHAUFFEUR, SESSION_KEY, TECHNIEKER, USERS, apiFixtures, dayOffset, PLANNING, sessieInitScript } from '../scripts/audit-fixtures.mjs';
 import { begrensMaandbord, eersteZichtbareDag } from '../shared/maandplanningTerugblik';
 
 /**
@@ -31,6 +31,9 @@ import { begrensMaandbord, eersteZichtbareDag } from '../shared/maandplanningTer
  *  2c. persoonlijke documenten (29-09, onderaan): openen in de app zonder
  *     spoor in Cache Storage, localStorage, sessionStorage of IndexedDB, met
  *     no-store opgehaald; zonder bereik de foutstaat, de viewer uit de precache;
+ *  2d. onderweg zonder bereik (12-2026, onderaan): na een nieuwe versie opent
+ *     het portaal zonder bereik, voor elke rol, en een tik op een scherm dat
+ *     er nog niet staat neemt het portaal niet weg;
  *  3. update-flow: een nieuwe worker (dezelfde sw.js onder een andere
  *     script-URL, want een nieuwe build is hier niet te maken) installeert,
  *     blijft wachten, de app toont de "Vernieuw"-toast, de klik stuurt
@@ -39,9 +42,9 @@ import { begrensMaandbord, eersteZichtbareDag } from '../shared/maandplanningTer
  *
  * Wat NIET e2e te testen is (en waarom):
  *  - een échte nieuwe build (andere cache-naam + andere asset-hashes): de
- *    webServer serveert één dist; het opruimen van de vórige app-cache in
- *    activate en het kopiëren van de pdf-chunks uit een oudere cache
- *    (PRECACHE_EXTRA) blijven handmatige PWA-check + src/lib/swRitbladen.test.ts;
+ *    webServer serveert één dist. Het opruimen van de vórige app-cache in
+ *    activate en het kopiëren uit een oudere cache staan daarom in
+ *    src/lib/swPrecache.test.ts; de opening zonder bereik erna staat hier (2d);
  *  - de ritblad-PDF (cross-origin storage-URL, cache-first + cors-fallback):
  *    geen Supabase-storage in e2e; de sleutel-/snoeilogica zit in
  *    swRitbladen.test.ts;
@@ -1060,5 +1063,83 @@ test.describe('pwa: afmelden op een gedeeld toestel', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
     await expect(page.getByText(CHAUFFEUR.name)).toHaveCount(0);
     await context.setOffline(false);
+  });
+});
+
+/**
+ * Onderweg zonder bereik (12-2026): na een nieuwe versie blijft het portaal
+ * openen, en een tik op een scherm dat er nog niet staat neemt het portaal
+ * niet weg.
+ * Met databesparing aan doet de stille warmup niets: zo staat er alleen wat
+ * een nieuwe versie zelf klaarzet, zoals op een telefoon die net bijwerkte.
+ */
+test.describe('pwa: onderweg zonder bereik', () => {
+  test.describe.configure({ timeout: 90_000 });
+
+  /** Het portaal openen op een toestel met databesparing, tot de service worker de controle heeft. */
+  async function openZuinig(context: BrowserContext, page: Page, gebruiker: typeof CHAUFFEUR | typeof ADMIN | typeof TECHNIEKER, view: string) {
+    await context.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true, addEventListener: () => {}, removeEventListener: () => {} } }));
+    await context.addInitScript(sessieInitScript, { key: SESSION_KEY, user: gebruiker, view, thema: 'light' });
+    await context.route('**/api/**', apiFixtures(gebruiker));
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+    await wachtOpControle(page);
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+  }
+  /** Het scherm staat er echt. De titel alleen zegt dat niet: die staat ook op het laadskelet. */
+  async function schermStaatEr(page: Page, wat: string) {
+    await expect(page.getByRole('heading', { level: 1 }), wat).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[aria-label="Scherm wordt geladen"], [aria-label="Mijn dag wordt geladen"]'), wat).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByText(/Er ging iets mis|Dit scherm kon niet geladen worden/), wat).toHaveCount(0);
+  }
+
+  for (const [rol, gebruiker] of [['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER], ['admin', ADMIN]] as const) {
+    test(`een nieuwe versie kwam binnen terwijl het portaal openstond: de volgende opening zonder bereik lukt (${rol})`, async ({ page, context }) => {
+      await openZuinig(context, page, gebruiker, 'dashboard');
+      // Een nieuwe versie begint met een lege opslag en zet daar haar schil en
+      // haar lijst in. Dezelfde sw.js onder een andere script-URL doet dat ook.
+      await page.evaluate(async () => {
+        for (const naam of await caches.keys()) if (naam.startsWith('vhb-portaal-')) await caches.delete(naam);
+        await navigator.serviceWorker.register('/sw.js?versie=e2e-nieuw', { updateViaCache: 'none' });
+      });
+      await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.scriptURL ?? null), { timeout: 20_000 })
+        .toContain('versie=e2e-nieuw');
+      await page.close();
+      await zonderBereik(context);
+
+      // Telkens een verse pagina, zoals wie het portaal opnieuw opent. In deze
+      // opstelling (nagebootste antwoorden) installeert Chromium de worker bij
+      // elke navigatie nog eens, en een pagina die openstaat herlaadt daarop.
+      for (const pad of ['/', '/mijn-dag', '/rooster']) {
+        const later = await context.newPage();
+        // Ook een onderdeel dat pas na een paar pogingen een fout toont, zoals een knop in de bovenbalk.
+        const ontbrak: string[] = [];
+        later.on('requestfailed', (r) => { const deel = new URL(r.url()).pathname; if (deel.startsWith('/assets/')) ontbrak.push(deel); });
+        await later.goto(pad);
+        await schermStaatEr(later, pad);
+        expect(ontbrak, `${pad}: elk onderdeel stond op het toestel`).toEqual([]);
+        await later.close();
+      }
+      await context.setOffline(false);
+    });
+  }
+
+  test('een tik zonder bereik op een scherm dat er nog niet staat: het portaal blijft staan, en met bereik opent het scherm', async ({ page, context }) => {
+    await openZuinig(context, page, CHAUFFEUR, 'mijn-dag');
+    await page.evaluate(() => { (window as unknown as { __zelfde: boolean }).__zelfde = true; });
+    const zelfdePagina = () => page.evaluate(() => (window as unknown as { __zelfde?: boolean }).__zelfde === true).catch(() => false);
+    await zonderBereik(context);
+
+    await page.getByRole('button', { name: 'Meer', exact: true }).click();
+    await page.getByRole('button', { name: 'Contacten', exact: true }).click();
+    await expect(page.getByText('Dit scherm kon niet geladen worden')).toBeVisible({ timeout: 15_000 });
+    expect(await zelfdePagina(), 'het portaal herlaadt zichzelf niet').toBe(true);
+
+    await metBereik(context);
+    await page.getByRole('button', { name: 'Opnieuw proberen' }).click();
+    await expect(page.getByPlaceholder('Zoek op naam of nummer…')).toBeVisible({ timeout: 15_000 });
+    await schermStaatEr(page, 'Contacten');
+    expect(await zelfdePagina()).toBe(true);
   });
 });

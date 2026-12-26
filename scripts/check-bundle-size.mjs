@@ -786,7 +786,12 @@ if (!kaartMatch) {
 // de mislukte import eindigt in de herlaad van lazyRetry. De e2e zonder
 // service worker merkt dat niet; op 01-10 stond het scherm Filmnummers zo
 // buiten de precache.
-const IN_PRECACHE = ['src/components/BijlageViewer.tsx', 'src/views/FilmnummersView.tsx'];
+const IN_PRECACHE = [
+  'src/components/BijlageViewer.tsx', 'src/views/FilmnummersView.tsx',
+  // Wat bij het openen vanzelf in beeld komt (12-2026), per rol.
+  'src/views/DashboardView.tsx', 'src/views/PlannerDashboardWidgets.tsx', 'src/views/MijnDagView.tsx', 'src/views/ScheduleView.tsx',
+  'src/components/AanwezigheidStack.tsx', 'src/components/WerkvoorraadMenu.tsx', 'src/components/GeleBoekTegel.tsx', 'src/components/MeldingenPaneel.tsx',
+];
 if (!fs.existsSync('dist/sw.js')) {
   fouten.push('dist/sw.js ontbreekt; de precache van de service worker is niet te controleren.');
 } else {

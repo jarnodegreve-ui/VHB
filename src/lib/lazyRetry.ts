@@ -1,4 +1,5 @@
 import { createElement, lazy, useState, type ComponentProps, type ComponentType, type ReactElement } from 'react';
+import { pingBereik } from './useOnline';
 
 const RELOAD_FLAG = 'vhb-chunk-reload';
 
@@ -105,12 +106,18 @@ export function metRetry<M>(
       return mod;
     } catch (err) {
       try {
+        // Safari (gezien op iOS 27.2) vraagt een onderdeel dat vooraf gevraagd
+        // werd en mislukte nooit meer op, ook niet na een herlaad. Eén gewone
+        // vraag ernaar verhelpt dat.
+        document.querySelectorAll<HTMLLinkElement>('link[rel=modulepreload]').forEach((l) => { fetch(l.href).catch(() => {}); });
         await new Promise((resolve) => setTimeout(resolve, 800));
         const mod = await factory();
         vlag.wis();
         return mod;
       } catch {
-        if (opties.magHerladen && !opties.magHerladen()) throw err;
+        // Zonder bereik nooit: de bewaarde versie gaat eerst weg, en dan is
+        // het hele portaal weg tot er weer bereik is.
+        if (!(await pingBereik()) || (opties.magHerladen && !opties.magHerladen())) throw err;
         if (!vlag.staat() && vlag.zet()) {
           await forceerVerseShell();
           window.location.reload();
@@ -127,6 +134,10 @@ export function metRetry<M>(
   };
 }
 
+/** Hoe vaak een foutgrens al een fout toonde (ErrorBoundary telt mee). */
+let foutenGetoond = 0;
+export const telFoutGetoond = (): void => { foutenGetoond += 1; };
+
 // `ComponentType<any>`, zoals React.lazy zelf: props zijn contravariant, dus
 // onder `strict` past geen enkele component met eigen props in
 // `ComponentType<unknown>` (dat gaf 89 van de 130 strict-fouten, 21-09).
@@ -139,14 +150,24 @@ export function lazyWithRetry<T extends ComponentType<any>>(
    *  De schermen geven hier hun geladen module door, zie src/app/lazyViews.tsx. */
   direct?: () => T | null,
 ): (props: ComponentProps<T>) => ReactElement {
-  const Lui = lazy(metRetry(factory));
+  const laad = metRetry(factory);
+  // React.lazy onthoudt een mislukking voor altijd. Pas als een foutgrens ze
+  // toonde, begint de volgende opening met een verse. Vroeger wisselen kan
+  // niet: React bouwt het scherm na de mislukking zelf nog eens op en zou dan
+  // eindeloos opnieuw laden, zonder ooit een fout te tonen.
+  let misluktBij = -1;
+  const maak = () => lazy(() => laad().catch((err) => { misluktBij = foutenGetoond; throw err; }));
+  let Lui = maak();
   // De tak wordt één keer per mount gekozen (useState-initialisatie). Beide
   // takken renderen dezelfde component, maar als elementtype zijn ze voor
   // React verschillend: wisselt de tak bij een latere render (de module is
   // intussen geladen), dan zou React het hele scherm unmounten en opnieuw
   // mounten, met verlies van state en een flits.
   return function Scherm(props: ComponentProps<T>) {
-    const [Gekozen] = useState<ComponentType<ComponentProps<T>>>(() => ((direct?.() ?? Lui) as ComponentType<ComponentProps<T>>));
+    const [Gekozen] = useState<ComponentType<ComponentProps<T>>>(() => {
+      if (misluktBij >= 0 && misluktBij < foutenGetoond) { misluktBij = -1; Lui = maak(); }
+      return (direct?.() ?? Lui) as ComponentType<ComponentProps<T>>;
+    });
     return createElement(Gekozen, props);
   };
 }

@@ -137,7 +137,10 @@ async function precacheShell() {
   // gewoon opnieuw over de lijn. De navigatie-strategie (network-first)
   // verandert hier niet door.
   const extra = PRECACHE_EXTRA.filter((pad) => !assets.includes(pad));
-  await Promise.all([...assets, ...extra].map((pad) => precacheAsset(cache, pad)));
+  // Eerst het portaal zelf, dan pas de lijst (12-2026): valt het bereik
+  // onderweg weg, dan ontbreekt er een scherm en niet het hele portaal.
+  await Promise.all(assets.map((pad) => precacheAsset(cache, pad)));
+  await Promise.all(extra.map((pad) => precacheAsset(cache, pad)));
 }
 
 async function precacheAsset(cache, pad) {

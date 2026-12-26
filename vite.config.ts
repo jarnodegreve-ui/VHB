@@ -32,9 +32,15 @@ const PRECACHE_EXTRA_PATROON = /^assets\/pdf(\.worker)?[.-][^/]*\.js$/;
 // het in deze versie al eens mét bereik geopend was, en de mislukte import
 // eindigde in de herlaad van lazyRetry, die zonder bereik de hele app wegnam.
 // Het importvenster van de admin (eigen chunk) gaat niet mee.
-// scripts/check-bundle-size.mjs (bewaker 7) faalt als een van beide uit de
-// precache verdwijnt.
-const PRECACHE_EXTRA_MODULE = /\/src\/(components\/BijlageViewer|views\/FilmnummersView)\.tsx$/;
+// Wat bij het openen vanzelf in beeld komt, voor elke rol (12-2026): het
+// startscherm, Mijn dag, het rooster, en de luie stukken van de bovenbalk en
+// het dashboard. Bij een nieuwe versie gaat de vorige weg zodra het portaal
+// opnieuw opent, en tot de warmup liep stond er zonder bereik dan niets. Een
+// stuk van de bovenbalk dat ontbreekt, neemt zelfs het hele portaal mee. Het
+// paneel van de bel gaat om die reden ook mee.
+// scripts/check-bundle-size.mjs (bewaker 7) faalt als er een uit de precache
+// verdwijnt.
+const PRECACHE_EXTRA_MODULE = /\/src\/(components\/(BijlageViewer|AanwezigheidStack|GeleBoekTegel|MeldingenPaneel|WerkvoorraadMenu)|views\/(FilmnummersView|DashboardView|MijnDagView|PlannerDashboardWidgets|ScheduleView))\.tsx$/;
 
 // Stempelt bij elke build twee placeholders in public/sw.js:
 //  - __VHB_BUILD_ID__ → commit-SHA (Vercel) of buildtijd (lokaal), als
