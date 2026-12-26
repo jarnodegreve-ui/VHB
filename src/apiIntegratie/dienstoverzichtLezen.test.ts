@@ -43,7 +43,7 @@ const lees = async (zoek = '', token = 'tok-planner') => {
   return res;
 };
 const bewaar = (zoek: string, revisie: string, lijst: unknown[]) =>
-  ruw(zoek, 'tok-planner', { method: 'POST', headers: { 'Content-Type': 'application/json', [REVISIE]: revisie }, body: JSON.stringify(lijst) });
+  ruw(zoek, 'tok-planner', { method: 'POST', headers: { 'Content-Type': 'application/json', [REVISIE]: revisie, ...(zoek ? {} : { 'x-dienstregeling': 'dr-sep' }) }, body: JSON.stringify(lijst) });
 
 let herstel: Array<() => void> = [];
 /** Noteert elke aanroep van de opslag, met wat ze meekrijgt. `faalt` laat het lezen van

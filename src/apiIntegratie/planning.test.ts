@@ -243,7 +243,7 @@ describe('planning automatisch bijwerken na het dienstoverzicht', () => {
   it('(b) verse ids bij een Excel-import van identieke diensten tellen niet als wijziging', async () => {
     const voor = mem.planning;
     const res = await api('POST', '/api/services', {
-      token: 'tok-admin', headers: { 'x-bulk-replace': '1' },
+      token: 'tok-admin', headers: { 'x-bulk-replace': '1', 'x-dienstregeling': 'dr-sep', 'x-collection-revision': (await api('GET', '/api/services', { token: 'tok-admin' })).headers.get('x-collection-revision')! },
       body: mem.services.map((s: any, i: number) => ({ ...s, id: `vers-${i}` })),
     });
     expect(res.status).toBe(200);
@@ -614,7 +614,7 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
 
   it('POST met een verouderde base-revisie geeft 409 en slaat niets op', async () => {
     const edited = mem.services.map((s, i) => (i === 0 ? { ...s, startTime: '05:30' } : s));
-    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, headers: { [REV]: 'verouderd-token' } });
+    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, headers: { [REV]: 'verouderd-token', 'x-dienstregeling': 'dr-sep' } });
     expect(res.status).toBe(409);
     expect(res.json.conflict).toBe('revision');
     expect(mem.services[0].startTime).toBe('06:00');
@@ -622,7 +622,7 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
 
   it('POST zonder revisie-header wordt geweigerd met 428 en slaat niets op (controle-ronde 05-09, punt 8)', async () => {
     const edited = mem.services.map((s, i) => (i === 0 ? { ...s, startTime: '05:30' } : s));
-    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, revisie: null });
+    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, revisie: null, headers: { 'x-dienstregeling': 'dr-sep' } });
     expect(res.status).toBe(428);
     expect(res.json.conflict).toBe('revision-missing');
     expect(mem.services[0].startTime).toBe('06:00');
@@ -649,13 +649,14 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
     expect(mem.services[0].serviceNumber).toBe('B'); // B's wijziging blijft staan
   });
 
-  it('bulk-replace-import omzeilt de revisie-check', async () => {
-    const res = await api('POST', '/api/services', {
-      token: 'tok-admin',
-      body: mem.services.slice(0, 2),
-      headers: { [REV]: 'maakt-niet-uit', 'x-bulk-replace': '1' },
-    });
-    expect(res.status).toBe(200);
+  // Tot 26-12 sloeg een import de revisiecheck over. Maar hij neemt de afwijkende uren per dagtype over van de lijst op het scherm.
+  it('een import vervangt alleen de lijst die op het scherm stond: een oude revisie is een 409, de verse gaat door', async () => {
+    const importeer = (rev: string) => api('POST', '/api/services', { token: 'tok-admin', body: mem.services.slice(0, 2), headers: { [REV]: rev, 'x-bulk-replace': '1', 'x-dienstregeling': 'dr-sep' } });
+    const voor = mem.services;
+    expect((await importeer('maakt-wel-uit')).status).toBe(409);
+    expect(mem.services).toBe(voor);
+    expect((await importeer((await api('GET', '/api/services', { token: 'tok-admin' })).headers.get(REV)!)).status).toBe(200);
+    expect(mem.services).toHaveLength(2);
   });
 
   it('gebruikers: een login (lastLogin/activeSessions) verandert de revisie niet, geen valse 409 (controle-ronde 27-08)', async () => {

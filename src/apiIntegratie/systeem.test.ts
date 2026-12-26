@@ -45,7 +45,7 @@ describe('bulk-wipe-vangrail (PR #71)', () => {
     const admin = await api('POST', '/api/services', {
       token: 'tok-admin',
       body: mem.services.slice(0, 2),
-      headers: { 'x-bulk-replace': '1' },
+      headers: { 'x-bulk-replace': '1', 'x-dienstregeling': 'dr-sep', 'x-collection-revision': (await api('GET', '/api/services', { token: 'tok-admin' })).headers.get('x-collection-revision')! },
     });
     expect(admin.status).toBe(200);
     expect(mem.services).toHaveLength(2);

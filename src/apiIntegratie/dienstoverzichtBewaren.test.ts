@@ -15,6 +15,7 @@ import { DienstregelingOnbekend, MigratieOntbreektError } from '../../api/_lib/s
 // zelf beslist, staat in planning.test.ts. Het lezen staat in dienstoverzichtLezen.test.ts.
 const REVISIE = 'x-collection-revision';
 const TEKEN = 'x-bulk-replace';
+const VOOR = 'x-dienstregeling';
 const ONBEKEND = 'Deze versie van de dienstregeling bestaat niet (meer).';
 const GEEN_LIJST = { error: 'Ongeldig formaat: lijst verwacht.' };
 const GEEN_IMPORT = { error: 'Bulk-import van het dienstoverzicht is alleen voor admins.' };
@@ -29,6 +30,16 @@ const OUD_NUMMER = {
   error: 'Gewijzigd door iemand anders',
   details: 'Het dienstoverzicht is intussen door iemand anders aangepast. De lijst wordt ververst, bekijk de wijziging en probeer je aanpassing opnieuw.',
   conflict: 'revision',
+};
+const ANDERE_REGELING = {
+  error: 'De dienstregeling is intussen gewijzigd',
+  details: 'Intussen geldt een andere dienstregeling dan die op je scherm. Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.',
+  conflict: 'dienstregeling',
+};
+const ONBEKEND_WELKE = {
+  error: 'Onbekend voor welke dienstregeling',
+  details: 'Je scherm zegt niet voor welke dienstregeling deze lijst is. Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.',
+  conflict: 'dienstregeling',
 };
 const REM = (weg: number, van: number) => ({
   error: 'Bulk-verwijdering geblokkeerd',
@@ -71,15 +82,20 @@ const nummerVan = (versie = 'dr-sep') => revisionOf(vanVersie(versie));
 /** Alles wat een bewaring kan wijzigen, als tekst. */
 const stand = () => JSON.stringify([mem.services, mem.dienstregelingen, mem.planning, mem.planningMatrix, mem.swaps, mem.leave, mem.appSettings, mem.activity, mem.pushesSent, mem.emailsSent, mem.meldingen]);
 
-type Verzoek = { lijst?: unknown; zoek?: string; token?: string | null; nummer?: string | null; teken?: string };
-/** Een bewaring, met het antwoord zoals het over de lijn gaat. Zonder `nummer` gaat dat van de lijst van nu mee, `null` laat het weg. */
-const bewaar = async ({ lijst, zoek = '', token = 'tok-planner', nummer, teken }: Verzoek) => {
+type Verzoek = { lijst?: unknown; zoek?: string; token?: string | null; nummer?: string | null; teken?: string; voor?: string | null };
+/**
+ * Een bewaring, met het antwoord zoals het over de lijn gaat, en verstuurd zoals het scherm dat doet: met het versienummer van de
+ * lijst van nu (`nummer`), en zonder gevraagde dienstregeling ook met de dienstregeling waar de lijst voor is (`voor`). `null` laat er een weg.
+ */
+const bewaar = async ({ lijst, zoek = '', token = 'tok-planner', nummer, teken, voor }: Verzoek) => {
   const versie = /versie=[%20]*(dr-\w+)/.exec(zoek)?.[1];
+  const regeling = voor === undefined && !versie ? 'dr-sep' : voor;
   const res = await fetch(`${baseUrl}/api/services${zoek}`, {
     method: 'POST',
     headers: {
       ...(lijst === undefined ? {} : { 'Content-Type': 'application/json' }), 'X-Device-Token': 'dev-ok',
       ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(nummer === null ? {} : { [REVISIE]: nummer ?? nummerVan(versie) }), ...(teken === undefined ? {} : { [TEKEN]: teken }),
+      ...(regeling ? { [VOOR]: regeling } : {}),
     },
     body: lijst === undefined ? undefined : JSON.stringify(lijst),
   });
@@ -183,6 +199,7 @@ const REDENEN: Array<[string, Verzoek, number, unknown]> = [
   ['geen lijst', { lijst: { 0: D12 } }, 400, GEEN_LIJST],
   ['een dienstregeling die niet bestaat', { zoek: '?versie=dr-weg' }, 404, { error: ONBEKEND }],
   ['een planner met het teken van een import', { teken: '1' }, 403, GEEN_IMPORT],
+  ['een lijst voor een andere dienstregeling dan die van vandaag', { voor: 'dr-jul' }, 409, ANDERE_REGELING],
   ['een oud versienummer', { nummer: 'van-daarnet' }, 409, OUD_NUMMER],
   ['een planner die bijna alles weglaat', { lijst: [D12, D14] }, 403, GEEN_WIS],
 ];
@@ -257,25 +274,42 @@ describe('dienstoverzicht bewaren: elke weigering', () => {
 describe('dienstoverzicht bewaren: het teken van een volledige import', () => {
   const EXCEL = [{ ...D12, id: 'e-1', startTime: '08:30' }, { ...D14, id: 'e-2' }];
 
-  it.each([['zonder versienummer', null], ['met een oud versienummer', 'van-daarnet']])('een beheerder vervangt er alles mee, ook %s: geen rem', async (_wat, nummer) => {
-    const res = await gelukt({ token: 'tok-admin', teken: '1', nummer, lijst: EXCEL });
+  it('een beheerder vervangt er alles mee: geen rem', async () => {
+    const res = await gelukt({ token: 'tok-admin', teken: '1', lijst: EXCEL });
     expect([res.json.count, res.nummer]).toEqual([2, nummerVan()]);
     expect(vanVersie('dr-sep')).toEqual(EXCEL);
     expect(vanVersie('dr-jul')).toEqual(STRAKS);
     expect(mem.activity[0].message).toBe('2 diensten opgeslagen. toegevoegd: 12, 14 · verwijderd: 12, 14, 15, 16 +2 · gewijzigd: geen details.');
-    await gelukt({ token: 'tok-admin', teken: '1', nummer, lijst: [] }); // Het scherm houdt een bestand zonder diensten zelf tegen, de server niet.
+    await gelukt({ token: 'tok-admin', teken: '1', lijst: [] }); // Het scherm houdt een bestand zonder diensten zelf tegen, de server niet.
     expect(vanVersie('dr-sep')).toEqual([]);
   });
 
   it('in een andere dienstregeling vervangt een beheerder die en alleen die, ook zonder rem, en de planning volgt', async () => {
     mem.services = [...mem.services, ...['41', '42', '43', '44'].map((n) => dienst(`j-${n}`, n, {}, 'dr-jul'))]; // Met zes diensten zou een gewone bewaring op de rem botsen.
     const lijst = [{ ...J12, id: 'e-12', startTime: '08:30' }, dienst('e-30', '30', {}, 'dr-jul')];
-    const { json, nummer } = await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', nummer: null, lijst });
+    const { json, nummer } = await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', lijst });
     expect([vanVersie('dr-jul'), vanVersie('dr-sep'), nummer]).toEqual([lijst, NU, nummerVan('dr-jul')]);
     expect(dienstRegels().map(([wat, , id]: any) => [wat, id])).toEqual([
       ['Diensten opgeslagen', undefined], ...['e-12', 'e-30'].map((id) => ['Dienst toegevoegd', id]), ...['j-12', 'j-14', 'j-41', 'j-42', 'j-43', 'j-44'].map((id) => ['Dienst verwijderd', id]),
     ]);
     expect([json.planning.status, mem.planning]).toEqual(['bijgewerkt', [...PLANNING.slice(0, -1), { ...PLANNING.at(-1), startTime: '08:30' }]]);
+  });
+
+  // Een import neemt de afwijkende uren per dagtype over van de lijst op het scherm: die moet dus nog de lijst van nu zijn.
+  it.each<[string, Verzoek, unknown]>([
+    ['wijzigde een collega intussen een afwijkend uur', { nummer: 'van-daarnet' }, OUD_NUMMER],
+    ['wijzigde een collega intussen een andere dienstregeling, en is de import daarvoor', { nummer: 'van-daarnet', zoek: '?versie=dr-jul' }, OUD_NUMMER],
+    ['zegt het scherm niet welke lijst het toont', { nummer: null }, ONBEKEND_WELKE],
+    ['zegt het scherm dat niet bij een andere dienstregeling', { nummer: null, zoek: '?versie=dr-jul' }, ONBEKEND_WELKE],
+    ['zegt het scherm niet voor welke dienstregeling het bestand is', { voor: null }, ONBEKEND_WELKE],
+    ['zegt het scherm niets', { voor: null, nummer: null }, ONBEKEND_WELKE],
+  ])('%s, dan vervangt een import niets', async (_wat, verzoek, antwoord) => {
+    const verloop = await volgOpslag();
+    const voor = stand();
+    const res = await bewaar({ token: 'tok-admin', teken: '1', lijst: EXCEL, ...verzoek });
+    expect([res.status, res.tekst, res.nummer]).toEqual([409, JSON.stringify(antwoord), null]);
+    expect(stand()).toBe(voor);
+    expect(verloop.filter(([functie]) => functie === BEWAREN || functie === LOG)).toEqual([]);
   });
 
   it.each(['0', 'true', 'ja', '11', '01', '1, 1', ''])('alleen de waarde 1 telt: met "%s" is het een gewone bewaring', async (teken) => {
@@ -289,10 +323,77 @@ describe('dienstoverzicht bewaren: het teken van een volledige import', () => {
   });
 });
 
+/* ---------- De eerste dag van een nieuwe dienstregeling ---------- */
+
+describe('dienstoverzicht bewaren: het scherm stond al open van voor de nieuwe dienstregeling', () => {
+  const EXCEL = [{ ...D12, id: 'e-1', startTime: '08:30' }, { ...D16, id: 'e-2' }];
+  const NACHT = new Date('2026-07-05T08:00:00Z'); // Vanaf vandaag geldt dr-jul.
+  const gisteren = revisionOf(NU);
+  beforeEach(() => { vi.setSystemTime(NACHT); });
+
+  it.each<[string, Verzoek, unknown]>([
+    ['een import van het scherm van gisteren', { teken: '1', lijst: EXCEL }, ANDERE_REGELING],
+    ['een import van een scherm van voor deze uitrol, dat niets meestuurt', { teken: '1', lijst: EXCEL, voor: null, nummer: null }, ONBEKEND_WELKE],
+    ['een import van een scherm dat wel de nieuwe dienstregeling noemt, maar nog de lijst van gisteren toont', { teken: '1', lijst: EXCEL, voor: 'dr-jul' }, OUD_NUMMER],
+    ['een import van een scherm met de lijst van vandaag, dat nog de dienstregeling van gisteren noemt', { teken: '1', lijst: EXCEL, nummer: revisionOf(STRAKS) }, ANDERE_REGELING],
+    ['een gewone bewaring van het scherm van gisteren', { lijst: ANDERS }, ANDERE_REGELING],
+    // Geen gewoon revisieconflict: daarop ververst zo'n scherm zijn lijst, en dan komt de tweede klik in de nieuwe dienstregeling terwijl het de oude noemt.
+    ['een gewone bewaring van een scherm van voor deze uitrol', { lijst: ANDERS, voor: null }, ONBEKEND_WELKE],
+    ['een gewone bewaring van een scherm dat niets meestuurt', { lijst: ANDERS, voor: null, nummer: null }, ONBEKEND_WELKE],
+  ])('%s: er wijzigt niets, niet in de nieuwe lijst en niet in de oude', async (_wat, verzoek, antwoord) => {
+    const verloop = await volgOpslag();
+    const voor = stand();
+    const res = await bewaar({ token: 'tok-admin', nummer: gisteren, ...verzoek });
+    expect([res.status, res.tekst, res.nummer]).toEqual([409, JSON.stringify(antwoord), null]);
+    expect(stand()).toBe(voor);
+    expect([vanVersie('dr-sep'), vanVersie('dr-jul')]).toEqual([NU, STRAKS]);
+    expect(verloop.filter(([functie]) => functie === BEWAREN || functie === LOG)).toEqual([]);
+  });
+
+  it('een scherm van voor deze uitrol dat vandaag geopend is, bewaart gewoon: zijn lijst is die van nu', async () => {
+    const lijst = metTijden(STRAKS, 'j-12', { startTime: '08:30' });
+    await gelukt({ lijst, voor: null, nummer: nummerVan('dr-jul') });
+    expect([vanVersie('dr-jul'), vanVersie('dr-sep')]).toEqual([lijst, NU]);
+  });
+
+  it('na het herladen komt dezelfde import wel in de nieuwe lijst, en de oude blijft staan', async () => {
+    await gelukt({ token: 'tok-admin', teken: '1', lijst: EXCEL, voor: 'dr-jul', nummer: nummerVan('dr-jul') });
+    expect(vanVersie('dr-jul')).toEqual(EXCEL.map((d) => ({ ...d, dienstregelingId: 'dr-jul' })));
+    expect(vanVersie('dr-sep')).toEqual(NU);
+  });
+
+  it('een scherm dat gisteren al de lijst van de nieuwe dienstregeling open had, bewaart ze vandaag gewoon', async () => {
+    const lijst = metTijden(STRAKS, 'j-12', { startTime: '08:30' });
+    await gelukt({ zoek: '?versie=dr-jul', lijst });
+    expect(vanVersie('dr-jul')).toEqual(lijst);
+    await gelukt({ zoek: '?versie=dr-jul', token: 'tok-admin', teken: '1', lijst: EXCEL });
+    expect([vanVersie('dr-jul').map((d: any) => d.id), vanVersie('dr-sep')]).toEqual([['e-1', 'e-2'], NU]);
+  });
+
+  it.each([['een import', { token: 'tok-admin', teken: '1' }], ['een gewone bewaring', {}]])('valt middernacht net tussen het nakijken en het bewaren, dan blijft %s in de lijst waar het scherm voor was', async (_wat, verzoek) => {
+    vi.setSystemTime(new Date('2026-07-04T21:59:59Z'));
+    await volgOpslag({ bij: LEZEN, na: () => { vi.setSystemTime(NACHT); } });
+    const { nummer } = await gelukt({ lijst: ANDERS, ...verzoek });
+    expect([vanVersie('dr-sep'), vanVersie('dr-jul')]).toEqual([ANDERS, STRAKS]);
+    expect(nummer).toBe(nummerVan('dr-sep'));
+  });
+});
+
+describe('dienstoverzicht bewaren: zonder dienstregelingen', () => {
+  beforeEach(() => { mem.dienstregelingen = []; });
+
+  it('bewaren en importeren werken zoals altijd, met het versienummer van de lijst', async () => {
+    await gelukt({ lijst: metTijden(mem.services, 'j-12', { startTime: '08:30' }), voor: null, nummer: revisionOf(mem.services) });
+    const excel = [{ ...D12, id: 'e-1' }];
+    await gelukt({ token: 'tok-admin', teken: '1', lijst: excel, voor: null, nummer: revisionOf(mem.services) });
+    expect(mem.services.map((d: any) => d.id)).toEqual(['e-1']);
+  });
+});
+
 /* ---------- Het bewaren ---------- */
 
 describe('dienstoverzicht bewaren: wat er bewaard wordt', () => {
-  it.each([['', undefined, 'dr-sep'], ['?versie=', undefined, 'dr-sep'], ['?versie=%20%20', undefined, 'dr-sep'], ['?versie=dr-sep', 'dr-sep', 'dr-sep'], ['?versie=dr-jul', 'dr-jul', 'dr-jul'], ['?versie=%20dr-jul%20', 'dr-jul', 'dr-jul']])(
+  it.each([['', 'dr-sep', 'dr-sep'], ['?versie=', 'dr-sep', 'dr-sep'], ['?versie=%20%20', 'dr-sep', 'dr-sep'], ['?versie=dr-sep', 'dr-sep', 'dr-sep'], ['?versie=dr-jul', 'dr-jul', 'dr-jul'], ['?versie=%20dr-jul%20', 'dr-jul', 'dr-jul']])(
     'met "%s" komt de lijst in die dienstregeling, precies zoals ze gestuurd is, en de andere blijft staan', async (zoek, versieId, versie) => {
       const [lijst, andere] = versie === 'dr-sep' ? [ANDERS, 'dr-jul'] : [metTijden(STRAKS, 'j-12', { startTime: '08:30' }), 'dr-sep'];
       const verloop = await volgOpslag();
@@ -363,7 +464,7 @@ describe('dienstoverzicht bewaren: de volgorde', () => {
     const stappen = verloop.map(([functie, , actie]) => (functie === LOG ? actie : functie));
     const start = stappen.indexOf(LEZEN);
     expect(stappen.slice(start, start + 8)).toEqual([LEZEN, BEWAREN, LEZEN, 'Diensten opgeslagen', 'Dienst toegevoegd', 'Dienst gewijzigd', 'Dienst verwijderd', 'getPlanningVersion']);
-    expect(stappen.filter((stap) => stap === LEZEN || stap === 'getDienstregelingen'), 'één lezing ervoor en één erna').toEqual([LEZEN, LEZEN]);
+    expect(stappen.filter((stap) => stap === LEZEN || stap === 'getDienstregelingen'), 'eerst welke dienstregeling vandaag geldt, dan één lezing ervoor en één erna').toEqual(['getDienstregelingen', LEZEN, LEZEN]);
     expect(stappen.indexOf('replacePlanningData')).toBeGreaterThan(stappen.indexOf('Dienst verwijderd'));
     expect(stappen.filter((stap) => /^Planning/.test(String(stap)))).toEqual(['Planning automatisch bijgewerkt']);
   });

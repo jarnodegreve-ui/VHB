@@ -12,16 +12,16 @@ import type { PlanningCode, Service, Shift } from '../../types';
  * revisiecheck (conflict 'revision', of 428) is een conflict.
  */
 const net = vi.hoisted(() => ({
-  verzoeken: [] as Array<{ url: string; method: string }>,
+  verzoeken: [] as Array<{ url: string; method: string; headers?: Record<string, string> }>,
   antwoord: (_url: string, _method: string): { status?: number; body: unknown } => ({ body: {} }),
 }));
 
 vi.mock('../../lib/api', () => {
-  const apiFetch = async (url: string, init: { method?: string } = {}) => {
+  const apiFetch = async (url: string, init: { method?: string; headers?: Record<string, string> } = {}) => {
     const method = init.method ?? 'GET';
-    net.verzoeken.push({ url, method });
+    net.verzoeken.push({ url, method, headers: init.headers });
     const { status = 200, body } = net.antwoord(url, method);
-    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...(url === '/api/services' ? { 'x-collection-revision': `rev-${method}` } : {}) } });
   };
   const apiLijst = async (url: string, init: { method?: string } = {}) => {
     const response = await apiFetch(url, init);
@@ -123,6 +123,35 @@ describe('de planning-saves en een 409 van de server', () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0].toon).toBe('info');
     expect(gets('/api/services')).toHaveLength(1);
+  });
+
+  it.each([
+    ['een gewone bewaring', { voorVersie: 'v1' }, '/api/services', { 'x-collection-revision': 'rev-GET', 'x-dienstregeling': 'v1' }],
+    ['een import', { bulkReplace: true, voorVersie: 'v1' }, '/api/services', { 'x-bulk-replace': '1', 'x-collection-revision': 'rev-GET', 'x-dienstregeling': 'v1' }],
+    ['een import zonder geladen versies', { bulkReplace: true }, '/api/services', { 'x-bulk-replace': '1', 'x-collection-revision': 'rev-GET' }],
+    ['een andere versie', { versie: { id: 'v 2', revisie: 'rev-v2' } }, '/api/services?versie=v%202', { 'x-collection-revision': 'rev-v2' }],
+    ['een import in een andere versie', { bulkReplace: true, versie: { id: 'v2', revisie: 'rev-v2' } }, '/api/services?versie=v2', { 'x-bulk-replace': '1', 'x-collection-revision': 'rev-v2' }],
+    ['een andere versie die nog niet geladen is', { bulkReplace: true, versie: { id: 'v2', revisie: null } }, '/api/services?versie=v2', { 'x-bulk-replace': '1' }],
+  ])('saveServices: %s zegt voor welke dienstregeling en welke lijst ze is', async (_wat, opts, url, headers) => {
+    await act(async () => { await data!.saveServices([service], opts); });
+    expect(net.verzoeken.filter((v) => v.method === 'POST')).toEqual([{ url, method: 'POST', headers }]);
+  });
+
+  it('saveServices: na een import telt het nieuwe versienummer, dus een tweede import kan meteen', async () => {
+    await act(async () => { await data!.saveServices([service], { bulkReplace: true, voorVersie: 'v1' }); });
+    await act(async () => { await data!.saveServices([service], { bulkReplace: true, voorVersie: 'v1' }); });
+    expect(net.verzoeken.filter((v) => v.method === 'POST').map((v) => v.headers!['x-collection-revision'])).toEqual(['rev-GET', 'rev-POST']);
+  });
+
+  it('saveServices: geldt er intussen een andere dienstregeling, dan staat dat er in gewone woorden, en blijft de lijst zoals ze was', async () => {
+    const reden = 'Intussen geldt een andere dienstregeling dan die op je scherm. Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.';
+    bijPost({ status: 409, body: { error: 'De dienstregeling is intussen gewijzigd', details: reden, conflict: 'dienstregeling' } });
+    const voor = data!.services;
+    let ok: boolean | undefined;
+    await act(async () => { ok = await data!.saveServices([service], { bulkReplace: true, voorVersie: 'v1' }); });
+    await vi.waitFor(() => expect(toasts).toHaveLength(1));
+    expect([ok, toasts[0]]).toEqual([false, { tekst: `Opslaan van diensten is mislukt. ${reden}`, toon: 'error' }]);
+    expect([data!.services, gets('/api/services')]).toEqual([voor, []]);
   });
 
   it('savePlanningCodes: een reden is een fout, een revisieconflict ververst', async () => {
