@@ -69,8 +69,8 @@ export type MatrixVoorbeeld = {
   planPeriode: { van: string; tot: string };
 };
 
-/** Alles wat het venster met het voorbeeld toont en doet. Het scherm houdt de
- *  toestand bij en geeft dit in één keer door. */
+/** Alles wat het venster met het voorbeeld toont en doet. `useMatrixImport`
+ *  houdt de toestand bij, het scherm geeft dit in één keer door. */
 export type ImportVoorbeeld = {
   matrixPreview: MatrixVoorbeeld | null;
   matrixPreviewOpen: boolean;

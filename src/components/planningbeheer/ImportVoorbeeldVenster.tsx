@@ -15,8 +15,9 @@ import type { ImportVoorbeeld } from './matrixVoorbeeld';
  * bestand zou veranderen, de periode, en pas dan de knop die vervangt.
  *
  * Alleen de weergave. Het bestand, de periode, het berekende voorbeeld en de
- * geregistreerde ziekte blijven in het scherm, zodat ze het sluiten van dit
- * venster overleven: Escape sluit alleen, Annuleren laat het bestand los.
+ * geregistreerde ziekte staan in `useMatrixImport`, dat het scherm aanroept,
+ * zodat ze het sluiten van dit venster overleven: Escape sluit alleen,
+ * Annuleren laat het bestand los.
  */
 export function ImportVoorbeeldVenster(voorbeeld: ImportVoorbeeld) {
   const {
