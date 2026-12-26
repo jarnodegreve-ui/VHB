@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { User, View } from '../types';
-import { useDataKern, useStabieleActies, type BronMeting, type ShowToast } from './data/kern';
+import { useDataKern, useStabieleActies, type BronMeting, type DataCtx, type ShowToast } from './data/kern';
 import { useActiviteitData } from './data/activiteit';
 import { usePlanningData } from './data/planning';
 import { useVerlofData } from './data/verlof';
@@ -62,10 +62,10 @@ export function useAppData({
   // sendUrgentEmail → mensen.users.
   // De kern ontstaat pas ná activiteit (kruisverband), dus het log meldt zijn
   // laadstaat via een ref die hieronder op de kern wordt gezet.
-  const noteerRef = useRef<(key: string, geslaagd: boolean) => void>(() => {});
-  const activiteit = useActiviteitData({ session, currentUser, currentView, dataKlaar, noteerCollectie: (k, f) => noteerRef.current(k, f) });
+  const kernRef = useRef<DataCtx>(null!);
+  const activiteit = useActiviteitData({ session, currentUser, currentView, dataKlaar, kern: kernRef });
   const ctx = useDataKern({ session, currentUser, dataKlaar, showToast, meldLaadfout, fetchActivityLog: activiteit.fetchActivityLog });
-  noteerRef.current = ctx.noteerCollectie;
+  kernRef.current = ctx;
   const planning = usePlanningData(ctx);
   const verlof = useVerlofData({ ...ctx, refreshCoverageGaps: planning.refreshCoverageGaps });
   const ruil = useRuilData(ctx);

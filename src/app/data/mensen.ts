@@ -69,7 +69,7 @@ export function useMensenData(ctx: DataCtx) {
       const { response, data } = await apiLijst('/api/users', { accessToken });
       ctx.noteerAntwoord(response);
       ctx.captureRevision('users', response);
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         // De revisies altijd bijwerken (stripRecordRevisions), de lijst alleen
         // bij gewijzigde inhoud.
         zetUsersUitAntwoord(response, data, ctx.stripRecordRevisions<User>('users', data));
@@ -77,9 +77,8 @@ export function useMensenData(ctx: DataCtx) {
         ctx.noteerCollectie('users', true);
       }
     } catch (error) {
-      console.error('Error fetching users:', error);
+      ctx.noteerLaadfout('users', error);
       meldLaadfout('de gebruikerslijst', error);
-      ctx.noteerCollectie('users', false);
     } finally {
       setUsersGeladen(true);
     }
@@ -163,8 +162,7 @@ export function useMensenData(ctx: DataCtx) {
       setUnseenDocuments(unseen);
       ctx.noteerCollectie('documenten', true);
     } catch (error) {
-      console.error('Error fetching documents badge:', error);
-      ctx.noteerCollectie('documenten', false);
+      ctx.noteerLaadfout('documenten', error);
     } finally {
       setDocumentenGeladen(true);
     }

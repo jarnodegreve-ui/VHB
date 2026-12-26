@@ -9,6 +9,7 @@ import {
 import { formatDatumDMJ, formatDayLong, formatShortDay, formatSyncedTime } from '../lib/format';
 import type { LeaveRequest, User, View } from '../types';
 import { useAppDataContext } from '../app/AppDataContext';
+import { useLaadfouten } from '../app/collectieStaat';
 import { getDaypartGreeting } from '../lib/interactive';
 import { addDays, isoDate } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
@@ -187,7 +188,12 @@ export function PlannerDashboardWidgets({
   // tegels met dezelfde klassen (`stripKlassen`), zodat elk skeletvak op
   // de plek van zijn tegel staat (ronde 6, punt 3).
   const zichtbareTegels = pasVoorkeurenToe(PLANNER_TEGELS, dashboardVoorkeuren);
-  const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels');
+  // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
+  const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek');
+  const telbaar = (id: string) => isInitialLoad
+    || !(mist('planning') && ['chauffeurs-actief', 'ingepland', 'beschikbaar'].includes(id))
+    && !(mist('leave') && ['beschikbaar', 'afwezig'].includes(id));
+  const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels' && telbaar(t.id));
   const strip = stripKlassen(stripZichtbaar.length);
 
   // LET OP: geen hooks meer onder deze regel — de skeleton-return hieronder
@@ -243,8 +249,9 @@ export function PlannerDashboardWidgets({
   // planning zeggen de tegels alleen maar 0 — dan is de volgende stap de
   // boodschap, niet het cijfer. De strip en Open taken blijven staan
   // (toestellen, vervaldata en aanvragen bestaan los van de planning).
+  // Laadde er iets niet, dan zegt de Foutkaart wat; een lege lijst is dan geen volgende stap.
   const setupStap: { titel: string; tekst: string; actie?: { label: string; view: View } } | null =
-    totalDrivers === 0
+    kaart ? null : totalDrivers === 0
       ? {
           titel: 'Nog geen chauffeurs',
           tekst: 'Zonder chauffeursaccounts valt er niets in te plannen. Maak eerst de gebruikers aan; daarna vullen de tegels zich vanzelf.',
@@ -260,7 +267,8 @@ export function PlannerDashboardWidgets({
 
   // Operations Center: het eerste zichtbare paneel staat links, de rest
   // stapelt rechts (zoals de vaste indeling Open taken | activiteit + week).
-  const paneelOpenTaken = (
+  // Zonder taken én met een lijst die niet laadde: geen "Alles ok", want dat weet niemand.
+  const paneelOpenTaken = kaart && werkvoorraad.attentionCount === 0 ? null : (
     <OpenTakenPaneel werkvoorraad={werkvoorraad} userNameById={userNameById} formatDay={formatDay} onNavigate={onNavigate} />
   );
   // Rechterflank: live activiteit. Het vroegere "Systeemstatus"-paneel
@@ -383,6 +391,7 @@ export function PlannerDashboardWidgets({
       {/* "Begin hier" bóven de strip, niet in de plaats ervan: de tegels
           blijven het vaste anker van dit scherm (ook voor de smoke-test);
           de lege staat zegt waarom ze op 0 staan en wat de volgende stap is. */}
+      {kaart}
       {setupStap && (
         <EmptyState
           icon={<CalendarCog size={24} />}

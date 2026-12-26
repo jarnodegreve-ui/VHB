@@ -69,7 +69,7 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
         return;
       }
       const data = await response.json();
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetUpdatesUitAntwoord(response, data, ctx.stripRecordRevisions<Update>('updates', data));
         ctx.markCollectionLoaded('updates');
         ctx.captureRevision('updates', response);
@@ -77,9 +77,8 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
         ctx.noteerCollectie('updates', true);
       }
     } catch (error) {
-      console.error('Error fetching updates:', error);
+      ctx.noteerLaadfout('updates', error);
       meldLaadfout('de updates', error);
-      ctx.noteerCollectie('updates', false);
     }
   };
 
@@ -147,7 +146,7 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
         return;
       }
       const data = await response.json();
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetDiversionsUitAntwoord(response, data, ctx.stripRecordRevisions<Diversion>('diversions', data));
         ctx.markCollectionLoaded('diversions');
         ctx.captureRevision('diversions', response);
@@ -157,8 +156,7 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
     } catch (error) {
       // Bewust geen laadfout-toast (zoals altijd): de omleidingenlijst toont
       // zelf een Foutkaart met "Opnieuw proberen" (useCollectieStaat).
-      console.error('Error fetching diversions:', error);
-      ctx.noteerCollectie('diversions', false);
+      ctx.noteerLaadfout('diversions', error);
     }
   };
 

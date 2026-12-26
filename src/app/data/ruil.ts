@@ -21,15 +21,14 @@ export function useRuilData(ctx: DataCtx) {
       const { response, data } = await apiLijst('/api/swaps', { accessToken });
       ctx.noteerAntwoord(response);
       ctx.captureRevision('swaps', response);
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetSwapsUitAntwoord(response, data, data);
         ctx.markCollectionLoaded('swaps');
         ctx.noteerCollectie('swaps', true);
       }
     } catch (error) {
-      console.error('Error fetching swaps:', error);
+      ctx.noteerLaadfout('swaps', error);
       meldLaadfout('de dienstruilen', error);
-      ctx.noteerCollectie('swaps', false);
     } finally {
       setSwapsGeladen(true);
     }

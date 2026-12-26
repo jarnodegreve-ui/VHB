@@ -1,0 +1,287 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import type { LeaveRequest, Role, Shift, User } from '../types';
+import { AppDataProvider } from '../app/AppDataContext';
+import type { AppData } from '../app/useAppData';
+
+/**
+ * Laadfout ≠ leeg voor de planning en het verlof (26-12). Geeft de server een
+ * fout, dan zegt geen enkel scherm "vrij", "geen dienst" of "geen aanvragen":
+ * dat is een antwoord op een lijst die er niet is. De datalaag staat in
+ * src/app/laadfouten.test.tsx; hier per scherm wat iemand leest, met de vier
+ * standen: nooit geladen, een verversing die mislukt, weer gelukt, geen bereik.
+ */
+const codes = vi.hoisted(() => ({ gevraagdVoor: [] as Array<string | null> }));
+vi.mock('../lib/useEigenCodeDiensten', async (origineel) => ({
+  ...await origineel<typeof import('../lib/useEigenCodeDiensten')>(),
+  useEigenCodeDiensten: (user: { id: string } | null) => {
+    codes.gevraagdVoor.push(user?.id ?? null);
+    return { diensten: [], bekend: true, melding: null };
+  },
+}));
+
+const { MijnDagView } = await import('./MijnDagView');
+const { DashboardView } = await import('./DashboardView');
+const { ScheduleView } = await import('./ScheduleView');
+const { LeaveManagementView } = await import('./LeaveManagementView');
+const { PlannerDashboardWidgets } = await import('./PlannerDashboardWidgets');
+const { _resetOnlineStoreVoorTests } = await import('../lib/useOnline');
+
+type Staat = { geslaagd: boolean; mislukt: boolean };
+const NOOIT: Staat = { geslaagd: false, mislukt: true };
+const GOED: Staat = { geslaagd: true, mislukt: false };
+const VERVERSING_MISLUKT: Staat = { geslaagd: true, mislukt: true };
+
+const VANDAAG = '2026-12-21';
+const wie = (role: Role): User => ({ id: 'ik', name: 'Test Persoon', role, employeeId: 'ik', isActive: true });
+const dienst: Shift = { id: 'd1', driverId: 'ik', line: '4101', date: VANDAAG, startTime: '05:30', endTime: '13:45', busNumber: '', loopnr: '' };
+const verlof: LeaveRequest = { id: 'v1', userId: 'ik', type: 'betaald_verlof', startDate: '2027-01-04', endDate: '2027-01-05', status: 'pending', createdAt: '2026-12-01T08:00:00.000Z' };
+
+const herlaad = vi.fn(async (_sleutel: string) => {});
+function toon(scherm: ReactElement, staat: Record<string, Staat>, extra: Partial<AppData> = {}) {
+  const data = {
+    users: [wie('chauffeur')], shifts: [], updates: [], leaveRequests: [], swaps: [], planningMatrixHistory: [], activityLog: [], activityLogGeladen: true,
+    coverageDays: [], dekkingTot: null, vervaldata: [], pendingDevices: [], diversions: [], diversionsGeladen: true, isInitialLoad: false,
+    swapsGeladen: true, usersGeladen: true, planningTot: '2027-01-31', lastSyncedAt: null, meldingen: [], updatesGeladen: true,
+    collectieStaat: { planning: GOED, leave: GOED, notities: GOED, ...staat }, herlaadCollectie: herlaad, ...extra,
+  } as unknown as AppData;
+  return render(<AppDataProvider value={data}>{scherm}</AppDataProvider>);
+}
+const tekst = () => document.body.textContent ?? '';
+const kaart = () => screen.queryByRole('alert');
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  codes.gevraagdVoor = [];
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T10:00:00Z') });
+  window.localStorage.clear();
+  window.history.replaceState({}, '', '/');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')));
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); _resetOnlineStoreVoorTests(); });
+
+const mijnDag = (shifts: Shift[] = [], notes: Array<{ date: string; note: string }> = []) =>
+  <MijnDagView user={wie('chauffeur')} shifts={shifts} diversions={[]} notes={notes} onNavigate={() => {}} />;
+const rooster = (shifts: Shift[] = [], lastSyncedAt: number | null = null) =>
+  <ScheduleView user={wie('chauffeur')} users={[]} shifts={shifts} lastSyncedAt={lastSyncedAt} planningTot="2027-01-31" />;
+const dashboard = (role: Role, shifts: Shift[] = []) =>
+  <DashboardView user={wie(role)} shifts={shifts} diversions={[]} onNavigate={() => {}} />;
+const verlofScherm = (role: Role, aanvragen: LeaveRequest[] = []) =>
+  <LeaveManagementView user={wie(role)} users={[wie(role)]} leaveRequests={aanvragen} onSave={() => true} />;
+const cockpit = (role: Role) => <PlannerDashboardWidgets currentUser={wie(role)} onNavigate={() => {}} />;
+
+describe('Mijn dag', () => {
+  it('planning nooit geladen: Foutkaart met herkansing, nergens "vrij" of "geen dienst", de rest blijft bruikbaar', () => {
+    toon(mijnDag(), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    expect(tekst()).not.toMatch(/vrij/i);
+    expect(tekst()).not.toMatch(/geen dienst|niets ingepland|nog niet gepland/i);
+    expect(screen.queryByRole('region', { name: 'Mijn week' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Filmnummers' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Defect melden' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['planning']]);
+  });
+
+  it('opdrachten zonder uren worden pas gevraagd als de planning er is', () => {
+    toon(mijnDag(), { planning: NOOIT });
+    expect(new Set(codes.gevraagdVoor)).toEqual(new Set([null]));
+    cleanup(); codes.gevraagdVoor = [];
+    toon(mijnDag(), {});
+    expect(codes.gevraagdVoor).toContain('ik');
+  });
+
+  it('verlof nooit geladen: een dag zonder dienst heet niet "vrij", een dienst blijft staan', () => {
+    toon(mijnDag(), { leave: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
+    expect(tekst()).not.toMatch(/vrij/i);
+    cleanup();
+    toon(mijnDag([dienst]), { leave: NOOIT });
+    expect(kaart()).toBeTruthy();
+    expect(screen.getAllByText('4101').length).toBeGreaterThan(0);
+  });
+
+  it('notities niet geladen: het scherm zegt het, naast de gewone dag', () => {
+    toon(mijnDag([dienst]), { notities: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De notities konden niet laden.');
+    expect(screen.getAllByText('4101').length).toBeGreaterThan(0);
+  });
+
+  it('alles tegelijk mislukt: één kaart en één knop, die alles opnieuw haalt', async () => {
+    toon(mijnDag(), { planning: NOOIT, leave: NOOIT, notities: NOOIT });
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' })); });
+    expect(herlaad.mock.calls.map(([k]) => k).sort()).toEqual(['leave', 'notities', 'planning']);
+  });
+
+  it('een verversing die mislukt laat het rooster staan, zonder kaart', () => {
+    toon(mijnDag([dienst]), { planning: VERVERSING_MISLUKT, leave: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(screen.getAllByText('4101').length).toBeGreaterThan(0);
+  });
+
+  it('weer gelukt en echt leeg: gewoon "Vrij vandaag"', () => {
+    toon(mijnDag(), {});
+    expect(kaart()).toBeNull();
+    expect(screen.getByText('Vrij vandaag')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Mijn week' }).textContent).toContain('vrij');
+  });
+
+  it('geen bereik en niets bewaard: dezelfde kaart, die zegt waarom', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    _resetOnlineStoreVoorTests();
+    toon(mijnDag(), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toMatch(/offline/i);
+    expect(tekst()).not.toMatch(/vrij/i);
+  });
+});
+
+describe('Rooster', () => {
+  it('planning nooit geladen: Foutkaart, geen leeg rooster en geen agenda-export van niets', () => {
+    toon(rooster(), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    expect(tekst()).not.toMatch(/geen diensten|geen dienst|vrij/i);
+    expect(screen.queryByRole('button', { name: 'Meer acties' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['planning']]);
+  });
+
+  it('verlof nooit geladen: de maandkalender noemt geen dag vrij', () => {
+    window.localStorage.setItem('vhb-rooster-weergave', 'maand');
+    const morgen = { ...dienst, date: '2026-12-23' };
+    toon(rooster([morgen]), {});
+    expect(tekst()).toMatch(/vrij|geen dienst/i);
+    cleanup();
+    toon(rooster([morgen]), { leave: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
+    expect(screen.queryByText('Geen dienst gepland.')).toBeNull();
+  });
+
+  it('een verversing die mislukt: het rooster en zijn tijdstip blijven', () => {
+    toon(rooster([dienst], new Date('2026-12-21T06:15:00Z').getTime()), { planning: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toContain('Bijgewerkt om 07:15');
+    expect(tekst()).toContain('4101');
+  });
+
+  it('weer gelukt en echt leeg: de gewone lege staat', () => {
+    toon(rooster(), {});
+    expect(kaart()).toBeNull();
+    expect(screen.getByText('Nog geen diensten gepland')).toBeTruthy();
+  });
+
+  it('tijdens de eerste laadronde staat er nog geen kaart', () => {
+    toon(<ScheduleView user={wie('chauffeur')} users={[]} shifts={[]} isInitialLoad />, { planning: NOOIT });
+    expect(kaart()).toBeNull();
+  });
+});
+
+describe('Dashboard van chauffeur en technieker', () => {
+  it('planning nooit geladen: geen tegel zegt "Vrij", "Geen" of 0 dagen; wat wel geladen is blijft', () => {
+    toon(dashboard('chauffeur'), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    expect(screen.queryByText('Vrij')).toBeNull();
+    expect(tekst()).not.toMatch(/vrij vandaag|geen dienst|niets ingepland|geen komende diensten|dagen met dienst/i);
+    expect(tekst()).toContain('Verlofsaldo');
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['planning']]);
+  });
+
+  it.each(['chauffeur', 'technieker'] as const)('%s, verlof nooit geladen: geen saldo dat niemand kent', (role) => {
+    toon(dashboard(role, role === 'chauffeur' ? [dienst] : []), { leave: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
+    expect(tekst()).not.toContain('dagen vrij aan te vragen');
+    if (role === 'chauffeur') expect(tekst()).toContain('4101');
+  });
+
+  it('een technieker heeft geen diensten: een fout in de planning zegt hem niets', () => {
+    toon(dashboard('technieker'), { planning: NOOIT });
+    expect(kaart()).toBeNull();
+  });
+
+  it('een verversing die mislukt laat de tegels staan; echt leeg zegt "Vrij"', () => {
+    toon(dashboard('chauffeur', [dienst]), { planning: VERVERSING_MISLUKT, leave: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toContain('4101');
+    cleanup();
+    toon(dashboard('chauffeur'), {});
+    expect(screen.getByText('Vrij')).toBeTruthy();
+  });
+});
+
+describe('Verlof', () => {
+  it.each(['chauffeur', 'technieker', 'planner', 'admin'] as const)('%s, verlof nooit geladen: Foutkaart, geen "geen aanvragen" en niets om aan te vragen', (role) => {
+    toon(verlofScherm(role), { leave: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
+    expect(tekst()).not.toMatch(/geen openstaande|geen goedgekeurd|nog geen afgehandelde|alles beoordeeld/i);
+    expect(screen.queryByRole('button', { name: /Verlof (aanvragen|registreren)/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['leave']]);
+  });
+
+  it('een verversing die mislukt laat de aanvragen en de knop staan', () => {
+    toon(verlofScherm('chauffeur', [verlof]), { leave: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Verlof aanvragen' })).toBeTruthy();
+    expect(screen.queryByText('Geen openstaande aanvragen.')).toBeNull();
+  });
+
+  it('weer gelukt en echt leeg: de gewone lege staat', () => {
+    toon(verlofScherm('chauffeur'), {});
+    expect(kaart()).toBeNull();
+    expect(screen.getByText('Geen openstaande aanvragen.')).toBeTruthy();
+  });
+
+  it('planning nooit geladen: planner en chauffeur zien dat botsende diensten niet gekend zijn', () => {
+    toon(verlofScherm('planner', [verlof]), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    expect(screen.getByRole('button', { name: 'Verlof registreren' })).toBeTruthy();
+    cleanup();
+    toon(verlofScherm('chauffeur', [verlof]), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    cleanup();
+    toon(verlofScherm('technieker', [verlof]), { planning: NOOIT });
+    expect(kaart()).toBeNull();
+  });
+});
+
+describe('Dashboard van de staf', () => {
+  it.each(['planner', 'admin'] as const)('%s, planning nooit geladen: geen "nog geen planning" met een importknop, geen nullen en geen "alles ok"', (role) => {
+    toon(cockpit(role), { planning: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De planning kon niet laden.');
+    expect(screen.queryByText('Nog geen planning geladen')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Planning importeren' })).toBeNull();
+    expect(tekst()).not.toMatch(/beschikbaar|ingepland|aan het rijden|alles ok/i);
+    // Wie afwezig is komt uit het verlof, en dat is er wel.
+    expect(tekst()).toContain('Vandaag afwezig');
+    expect(tekst()).toContain('Omleidingen');
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['planning']]);
+  });
+
+  it('verlof nooit geladen: niemand heet beschikbaar, wie rijdt blijft staan, en een ziekmelding kan nog', () => {
+    toon(cockpit('planner'), { leave: NOOIT }, { shifts: [dienst] });
+    expect(kaart()?.textContent ?? '').toContain('De verlofaanvragen konden niet laden.');
+    expect(tekst()).not.toMatch(/beschikbaar|iedereen inzetbaar|alles ok/i);
+    expect(tekst()).toContain('Vandaag ingepland');
+    expect((screen.getByRole('button', { name: 'Ziek melden' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('importhistoriek niet geladen: het scherm zegt het en noemt niet "alles ok"', () => {
+    toon(cockpit('planner'), { importHistoriek: NOOIT }, { shifts: [dienst] });
+    expect(kaart()?.textContent ?? '').toContain('De importgeschiedenis kon niet laden.');
+    expect(tekst()).not.toMatch(/alles ok/i);
+    expect(tekst()).toContain('Beschikbaar');
+  });
+
+  it('een verversing die mislukt laat de cijfers staan; echt leeg zegt wat de volgende stap is', () => {
+    toon(cockpit('planner'), { planning: VERVERSING_MISLUKT }, { shifts: [dienst] });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toContain('Vandaag ingepland');
+    cleanup();
+    toon(cockpit('planner'), {});
+    expect(screen.getByText('Nog geen planning geladen')).toBeTruthy();
+  });
+});

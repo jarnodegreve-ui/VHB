@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import type { ActivityLogEntry, User, View } from '../../types';
 import type { AanwezigheidSessie } from '../../lib/aanwezigheid';
 import { apiLijst } from '../../lib/api';
-import { useCollectieState } from './kern';
+import { useCollectieState, type DataCtx } from './kern';
 
 /**
  * Activiteit (admin): het logboek en de inlog-activiteit. Heeft de kern
@@ -11,14 +11,14 @@ import { useCollectieState } from './kern';
  * opgebouwd — `fetchActivityLog` gaat via de kern naar alle savers, die na
  * een geslaagde opslag het logboek van een admin verversen.
  */
-export function useActiviteitData({ session, currentUser, currentView, dataKlaar, noteerCollectie }: {
+export function useActiviteitData({ session, currentUser, currentView, dataKlaar, kern }: {
   session: Session | null;
   currentUser: User | null;
   currentView: View;
   /** Zie DataBasis.dataKlaar: de polls hieronder starten pas dan. */
   dataKlaar: boolean;
-  /** Laadstaat melden aan de kern (die ontstaat pas ná deze hook, zie useAppData). */
-  noteerCollectie: (key: string, geslaagd: boolean) => void;
+  /** Om de laadstaat aan de kern te melden. Die ontstaat pas ná deze hook (zie useAppData), vandaar de ref. */
+  kern: RefObject<Pick<DataCtx, 'noteerCollectie' | 'noteerLaadfout'>>;
 }) {
   const [activityLog, setActivityLog, zetLogUitAntwoord] = useCollectieState<ActivityLogEntry[]>([]);
   // Uitgesteld (admin laadt het log ná de poort): waar zodra de eerste
@@ -31,21 +31,15 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
   /** Idem voor de plaats van aanmelden (kolommen land, regio, stad). */
   const [aanwezigheidLocatieMigratie, setAanwezigheidLocatieMigratie] = useState<string | null>(null);
 
-  /** Een mislukte GET: in de laadstaat, geen melding bovenaan. */
-  const mislukt = (sleutel: string, fout: unknown) => {
-    console.error(sleutel, fout);
-    noteerCollectie(sleutel, false);
-  };
-
   const fetchActivityLog = async (accessToken = session?.access_token) => {
     try {
       const { response, data } = await apiLijst('/api/activity', { accessToken });
       if (Array.isArray(data)) {
         zetLogUitAntwoord(response, data, data);
-        noteerCollectie('activityLog', true);
+        kern.current.noteerCollectie('activityLog', true);
       }
     } catch (error) {
-      mislukt('activityLog', error);
+      kern.current.noteerLaadfout('activityLog', error);
     } finally {
       setActivityLogGeladen(true);
     }
@@ -56,10 +50,10 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
       const { response, data } = await apiLijst<{ logins?: ActivityLogEntry[] }>('/api/activity/logins', { accessToken });
       if (Array.isArray(data.logins)) {
         zetLoginsUitAntwoord(response, data.logins, data.logins);
-        noteerCollectie('logins', true);
+        kern.current.noteerCollectie('logins', true);
       }
     } catch (error) {
-      mislukt('logins', error);
+      kern.current.noteerLaadfout('logins', error);
     }
   };
 
@@ -73,12 +67,12 @@ export function useActiviteitData({ session, currentUser, currentView, dataKlaar
       const { response, data } = await apiLijst<{ sessies?: AanwezigheidSessie[]; migratie?: string; locatieMigratie?: string }>('/api/activity/presence', { accessToken });
       if (Array.isArray(data.sessies)) {
         zetAanwezigheidUitAntwoord(response, data.sessies, data.sessies);
-        noteerCollectie('aanwezigheid', true);
+        kern.current.noteerCollectie('aanwezigheid', true);
       }
       setAanwezigheidMigratie(data.migratie ?? null);
       setAanwezigheidLocatieMigratie(data.locatieMigratie ?? null);
     } catch (error) {
-      mislukt('aanwezigheid', error);
+      kern.current.noteerLaadfout('aanwezigheid', error);
     }
   };
 
