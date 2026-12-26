@@ -1079,6 +1079,20 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       mem.dagtypeKalender = [...per.values()].sort((a: any, b: any) => a.datum.localeCompare(b.datum));
       return dagen.length;
     },
+    // De lezers van de back-up (27-12): de delen die al bestonden uit dezelfde
+    // mem-stores als de gewone lezers, elke andere tabel door de echte lezer op
+    // mem.loonRijen (dus met de grens van 1000 rijen). Zet een test een tabel
+    // niet klaar, dan is ze leeg. Een deel laten mislukken: vi.spyOn op deze functies.
+    leesGeteld: async (_tabel: string, lees: () => Promise<unknown[]>) => lees(),
+    leesBackupTabel: async (tabel: string, opties: any) => (tabel in mem.loonRijen ? orig.leesBackupTabel(tabel, opties) : []),
+    leesBackupDienstregelingen: async () => versiesGesorteerd(),
+    leesBackupPlanningscodes: async () => mem.planningCodes,
+    leesBackupMatrix: async () => mem.planningMatrix,
+    leesBackupDekking: async () => mem.coverageExpectations ?? {},
+    leesBackupRegistratie: async () => ('ocpi_registration' in mem.loonRijen ? orig.leesBackupRegistratie() : null),
+    leesBackupRitblaadje: async () => mem.ritblaadje ?? null,
+    leesBackupRitbladen: async () => [...mem.ritbladen],
+    leesBackupAuthAccounts: async () => (mem.supabaseAdmin ? orig.leesBackupAuthAccounts() : []),
     getCoverageExpectations: async () => mem.coverageExpectations ?? {},
     saveCoverageExpectations: async (map: any) => { mem.coverageExpectations = map; },
     listUserDocuments: async (userId?: string) =>

@@ -33,10 +33,19 @@ het moment waarop je het onder stress nodig hebt.
 
 ## Wat zit erin (version 2)
 
+- `delen`: per deel hoeveel rijen er gelezen zijn, of `ontbreekt` met de
+  reden. **Kijk hier eerst**: een deel dat niet te lezen was staat er niet in
+  als lege lijst, maar ontbreekt (collectie) of is `null` (al de rest). De
+  nachtelijke controle mailt dan. Ontbreekt er een collectie, dan staat er
+  *Back-up onvolledig* in het logboek en telt de nacht niet als geslaagd. Een
+  bestand van vóór 27-12-2026 heeft dit
+  stuk niet. `services` en `dienstregelingen` gaan altijd samen: ontbreekt het
+  ene, dan ook het andere.
 - `collections`: users, planning, services (alle versies van het
   dienstoverzicht, elke rij met haar versie), dienstregelingen (de versies met
   hun geldig-vanaf-datum), diversions, updates, leave, swaps, planningCodes,
-  planningMatrixRows, coverageExpectations, activityLog.
+  planningMatrixRows, coverageExpectations, activityLog (zonder de
+  aanmeldingen). Alleen dit deel gaat naar een herstel.
 - `authUsers`: referentielijst id + e-mail van de Auth-accounts (wordt NIET
   automatisch teruggezet; nodig om te weten welk e-mailadres bij een
   verwijderde gebruiker hoorde).
@@ -51,6 +60,35 @@ het moment waarop je het onder stress nodig hebt.
   (niet in deze JSON). Referentie: hiermee weet je na projectverlies wélk
   document bij wie hoorde en kun je de rijen + bucket-inhoud handmatig
   terugkoppelen.
+- `naslag`: de tabellen hieronder, onder hun naam in de database, elk als
+  `{ kolommen, rijen }` (één keer de kolomnamen, dan de waarden in die
+  volgorde). **Voorlopig alleen om op te zoeken**: het herstel zet ze niet
+  terug, dat doe je met de hand in de SQL Editor.
+  - Techniek en personeel: `vehicles`, `vehicle_defects`, `vehicle_expiries`,
+    `vehicle_work`, `user_expiries`.
+  - Planning en dienstopbouw: `planning_notes`, `dagtype_codes`,
+    `dagtype_kalender`, `service_segment_imports`, `service_segments`.
+  - Loon en dagafsluiting: `loon_codes`, `loon_medewerkers`,
+    `dag_afsluitingen`, `dag_prestaties`.
+  - Instellingen, berichten en toestellen: `app_settings` (de instellingen
+    zelf, geen werkstand), `meldingen`, `update_reads`, `user_devices` (naam
+    en status, zonder wat het toestel herkent).
+  - Laadplein: `ocpi_dagpieken` en `ocpi_sessions` (zonder de meetpunten
+    binnen een laadbeurt, die wegen te veel).
+
+### Wat zit er bewust niet in
+
+| Tabellen | Waarom |
+|---|---|
+| `planning_matrix_import_history` | verwijst naar herstelpunten die zelf al een volledige stand zijn |
+| `ocpi_locations`, `ocpi_evses`, `ocpi_connectors` | toestand van nu, komt vanzelf terug |
+| `ocpi_power_snapshots` | metingen per kwartier, de dagpieken gaan wel mee |
+| `client_errors`, `client_error_status`, `mail_log` | logboeken, geen gegevens van het bedrijf |
+| `planning_version`, `schema_migraties`, `user_presence`, `push_subscriptions` | techniek van het portaal, bouwt zichzelf weer op |
+| `ocpi_cdrs` en vijf oude tabellen van vóór de migraties in de repo | het portaal leest ze niet |
+
+De keuze per tabel staat in `api/_lib/cron/backupLijst.ts`. Een nieuwe tabel
+zonder keuze houdt de tests tegen.
 
 ## Herstellen
 

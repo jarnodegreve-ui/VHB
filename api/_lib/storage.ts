@@ -156,6 +156,18 @@ export {
   restoreFromBackup,
 } from "./opslag/backups.js";
 export {
+  leesBackupAuthAccounts,
+  leesBackupDekking,
+  leesBackupDienstregelingen,
+  leesBackupMatrix,
+  leesBackupPlanningscodes,
+  leesBackupRegistratie,
+  leesBackupRitblaadje,
+  leesBackupRitbladen,
+  leesBackupTabel,
+  leesGeteld,
+} from "./opslag/backupLezers.js";
+export {
   DOCUMENTS_BUCKET,
   ondertekenDocumenten,
   type UserDocumentRecord,

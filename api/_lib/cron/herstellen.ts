@@ -4,7 +4,7 @@ import type { AuthenticatedRequest } from "../types.js";
 import { authenticate, requireRole } from "../middleware.js";
 import { invalidateUsersCache } from "../userCache.js";
 import { MigratieOntbreektError, logActivity, restoreFromBackup } from "../storage.js";
-import { buildBackupPayload } from "./backupInhoud.js";
+import { leesCollecties } from "./backupInhoud.js";
 
 export function mountHerstellen(app: express.Express) {
   // Herstellen vanuit een back-up (admin). Overschrijft de operationele
@@ -31,7 +31,7 @@ export function mountHerstellen(app: express.Express) {
       // Het beheerscherm toont dit plan vóór de bevestiging; blokkades houden
       // de echte run hieronder ook tegen, want een herstel is niet
       // transactioneel en strandt anders halverwege.
-      const live = (await buildBackupPayload()).collections as Record<string, unknown>;
+      const live = await leesCollecties();
       const plan = bouwHerstelPlan({
         backup: collections,
         live,

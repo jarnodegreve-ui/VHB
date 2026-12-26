@@ -58,7 +58,7 @@ export const listUserDocuments = async (userId?: string): Promise<UserDocumentRe
   // admin-lijst en de back-up stil de oudste documenten (controle-ronde
   // 27-08, bevinding 26).
   const rows = await paginatedFetch<any>((from, to) => {
-    let query = client.from("user_documents").select("*").order("uploaded_at", { ascending: false }).range(from, to);
+    let query = client.from("user_documents").select("*").order("uploaded_at", { ascending: false }).order("id", { ascending: false }).range(from, to);
     if (userId) query = query.eq("user_id", userId);
     return query;
   });
@@ -131,7 +131,7 @@ export type RitbladRij = {
   dienstregelingId: string | null;
 };
 
-const toPublicRitblad = (r: any): RitbladRij => ({
+export const toPublicRitblad = (r: any): RitbladRij => ({
   id: String(r.id),
   filename: String(r.filename ?? ""),
   storagePath: String(r.storage_path ?? ""),
