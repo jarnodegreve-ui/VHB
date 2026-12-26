@@ -2,7 +2,7 @@ import type { RequestHandler } from "express";
 import type { AuthenticatedRequest } from "./types.js";
 import { replayTekst } from "./planningHeropbouw.js";
 import { controleerImport } from "./importControle.js";
-import { invoerStatus, parseMatrixInputMetPeriode } from "./matrixPeriode.js";
+import { binnenPeriode, invoerStatus, parseMatrixInputMetPeriode, volledigePeriode } from "./matrixPeriode.js";
 import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
 import { DAG_DMJ, PERIODE_DMJ } from "./helpers.js";
 import { bouwPlanningUitMatrix, laadOpbouwBron, getPlanningData, getPlanningMatrixRows, logActivity, replacePlanningAndMatrix, savePlanningMatrixHistoryEntry, summarizeTokens, storeImportSnapshot } from "./storage.js";
@@ -11,18 +11,22 @@ import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 // Een Excel inlezen: de weg die een hele periode van de planning vervangt.
 // De volgorde is de bescherming en staat daarom op één plaats, knip ze niet in stukken:
 // eerst lezen, opbouwen en controleren, dan weigeren als er iets blokkeert (nog voor er iets
-// voor het herstelpunt gelezen wordt), dan de stand van nu als herstelpunt bewaren, dan matrix
+// voor het herstelpunt gelezen wordt), dan nakijken dat elke dag binnen de gekozen periode valt,
+// dan de stand van nu als herstelpunt bewaren, dan matrix
 // en planning samen vervangen, en pas daarna historiek, logboek, seintjes en antwoord.
 // Lukt het herstelpunt niet, of meldt de historiek dat ze niet bewaard is, dan gaat de import door.
 export const planningImport: RequestHandler = async (req: AuthenticatedRequest, res) => {
   try {
-    let rows, fileStartDate, fileEndDate, parserWaarschuwingen;
+    let rows, fileStartDate, fileEndDate, parserWaarschuwingen, periode;
     try {
       ({ rows, fileStartDate, fileEndDate, parserWaarschuwingen } = await parseMatrixInputMetPeriode(req.body));
+      periode = volledigePeriode(req.body);
     } catch (parseErr: any) {
       return res.status(invoerStatus(parseErr)).json({ error: parseErr.message });
     }
-    const importedDates = rows.map((row) => row.source_date).filter(Boolean);
+    // De vroegste en de laatste dag, want dat bereik wordt vervangen, ook als
+    // de dagen in het bestand niet oplopen.
+    const importedDates = rows.map((row) => row.source_date).filter(Boolean).sort();
     const startDate = importedDates[0] || null;
     const endDate = importedDates[importedDates.length - 1] || null;
 
@@ -70,6 +74,12 @@ export const planningImport: RequestHandler = async (req: AuthenticatedRequest, 
         ziekteDiensten,
         blocked: true,
       });
+    }
+
+    // De gekozen periode is een harde grens. De rijen zijn er al op gekozen; dit
+    // kijkt het resultaat na, ruilen inbegrepen, vóór er iets bewaard wordt.
+    if (!binnenPeriode(periode, rows, generatedPlanning.shifts)) {
+      return res.status(400).json({ error: `Import geweigerd: er zitten dagen in van buiten de gekozen periode ${PERIODE_DMJ(periode.van, periode.tot)}. Er is niets gewijzigd.` });
     }
 
     // Herstelpunt: de volledige stand van vóór deze import naar de
@@ -127,7 +137,7 @@ export const planningImport: RequestHandler = async (req: AuthenticatedRequest, 
       req,
       "planning",
       "Matrix import bevestigd",
-      `${rows.length} dagen verwerkt (periode ${rows.length ? PERIODE_DMJ(String(rows[0].source_date), String(rows[rows.length - 1].source_date)) : "?"} vervangen; planning daarbuiten onaangetast${fileStartDate !== startDate || fileEndDate !== endDate ? `; selectie uit bestand ${PERIODE_DMJ(fileStartDate, fileEndDate)}` : ""}), ${generatedPlanning.summary.generatedShifts} diensten opgebouwd, ${replayTekst(reapplied)}. Onbekende codes: ${summarizeTokens(generatedPlanning.summary.unknownCodes)}. Niet-gematchte chauffeurs: ${summarizeTokens(generatedPlanning.summary.unmatchedDrivers)}.`,
+      `${rows.length} dagen verwerkt (periode ${rows.length ? PERIODE_DMJ(startDate, endDate) : "?"} vervangen; planning daarbuiten onaangetast${fileStartDate !== rows[0].source_date || fileEndDate !== rows[rows.length - 1].source_date ? `; selectie uit bestand ${PERIODE_DMJ(fileStartDate, fileEndDate)}` : ""}), ${generatedPlanning.summary.generatedShifts} diensten opgebouwd, ${replayTekst(reapplied)}. Onbekende codes: ${summarizeTokens(generatedPlanning.summary.unknownCodes)}. Niet-gematchte chauffeurs: ${summarizeTokens(generatedPlanning.summary.unmatchedDrivers)}.`,
     );
 
     // Alleen chauffeurs van wie het rooster in de geïmporteerde periode

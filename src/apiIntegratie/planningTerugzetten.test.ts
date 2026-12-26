@@ -51,7 +51,7 @@ async function leesIn(code: string) {
   ]), 'praktijk');
   const xlsxBase64 = (x.write(boek, { type: 'buffer', bookType: 'xlsx' }) as Buffer).toString('base64');
   const r = await api('POST', '/api/planning-matrix/import', {
-    token: 'tok-planner', body: { filename: code + '.xlsx', xlsxBase64 },
+    token: 'tok-planner', body: { filename: code + '.xlsx', xlsxBase64, periode: { van: '2026-11-02', tot: '2026-11-02' } },
   });
   expect([r.status, r.json.success]).toEqual([200, true]);
   expect(mem.planning.find(d => d.date === '2026-11-02')).toMatchObject({ driverId: '3', line: code });

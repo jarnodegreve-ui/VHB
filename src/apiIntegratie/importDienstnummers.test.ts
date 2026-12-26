@@ -19,7 +19,9 @@ function bestand(rijen: unknown[][], kolommen = kop) {
   return { xlsxBase64: XLSX.write(boek, { type: 'base64', bookType: 'xlsx' }) as string };
 }
 const voorbeeld = (body: object) => api('POST', '/api/planning-matrix/preview', { token: 'tok-planner', body });
-const importeer = (body: object, token = 'tok-planner') => api('POST', '/api/planning-matrix/import', { token, body });
+/** Een import gaat nooit zonder periode. Deze is ruimer dan elk bestand hier, dus het hele bestand telt. */
+const HEEL_BESTAND = { van: '2020-01-01', tot: '2039-12-31' };
+const importeer = (body: object, token = 'tok-planner') => api('POST', '/api/planning-matrix/import', { token, body: { periode: HEEL_BESTAND, ...body } });
 const stand = () => structuredClone({
   planning: mem.planning, matrix: mem.planningMatrix, ruilen: mem.swaps, verlof: mem.leave,
   kopie: mem.snapshots, historiek: mem.importHistory, berichten: mem.pushesSent, meldingen: mem.meldingen, log: mem.activity,

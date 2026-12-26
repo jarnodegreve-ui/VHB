@@ -3,8 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { baseUrl, KLOK_ISO, mem, tik } from './harnas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// De planner leest een Excel in, en die vervangt de planning van de eerste tot en met de laatste
-// dag van het bestand. De volgorde is de bescherming: eerst alles nakijken, dan de stand van nu in
+// De planner leest een Excel in en kiest een periode. Die periode is een harde grens: er verandert
+// geen enkele dag erbuiten, en zonder volledige periode verandert er niets. Zegt een test zelf geen
+// periode, dan is ze de eerste tot en met de laatste dag van het bestand. De volgorde is de bescherming: eerst alles nakijken, dan de stand van nu in
 // een herstelpunt, en dan pas vervangen. De historiek, het logboek en de seintjes komen daarna.
 //
 // Elders staan de keuze van de dagen en het ingepakte bestand (importVoorbeeld.test.ts en
@@ -111,7 +112,8 @@ type Vraag = { rijen?: Rij[]; namen?: string[]; achteraan?: string[]; dagtypes?:
  *  veranderd zijn. In het logboek van de server staan precies de regels die de test verwacht
  *  (`server`): verwacht ze er geen, dan mag er ook geen staan. */
 const leesIn = async (vraag: Vraag = {}) => {
-  const { rijen = RIJEN, namen = NAMEN, achteraan = [], dagtypes = {}, periode, token = 'tok-planner', server = [] } = vraag;
+  const { rijen = RIJEN, namen = NAMEN, achteraan = [], dagtypes = {}, token = 'tok-planner', server = [] } = vraag;
+  const periode = 'periode' in vraag ? vraag.periode : { van: rijen[0][0], tot: rijen.at(-1)![0] };
   const filename = 'bestand' in vraag ? vraag.bestand : 'november.xlsx';
   const body = JSON.stringify({ xlsxBase64: await excel(rijen, namen, achteraan, dagtypes), periode, filename });
   const voor = stand();
@@ -245,10 +247,10 @@ describe('een import die doorgaat', () => {
 
   it.each<[string, unknown, string[], string, string, number, number]>([
     // de gekozen dagen, de periode in het logboek, wat er over de keuze bij staat, de diensten met uren, en de ingevulde kolommen op de eerste dag
-    ['alleen een begin', { van: DI }, [DI, WO], '03/11/2026 t/m 04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
-    ['alleen een einde', { tot: DI }, [MA, DI], '02/11/2026 t/m 03/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
+    ['van de tweede dag tot de laatste', { van: DI, tot: WO }, [DI, WO], '03/11/2026 t/m 04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
+    ['van de eerste dag tot de tweede', { van: MA, tot: DI }, [MA, DI], '02/11/2026 t/m 03/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 4, 4],
     ['een dag in het midden', { van: DI, tot: DI }, [DI], '03/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 2, 4],
-    ['de laatste dag', { van: WO }, [WO], '04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 2, 3],
+    ['de laatste dag', { van: WO, tot: WO }, [WO], '04/11/2026', '; selectie uit bestand 02/11/2026 t/m 04/11/2026', 2, 3],
     ['het hele bestand', { van: MA, tot: WO }, [MA, DI, WO], '02/11/2026 t/m 04/11/2026', '', 6, 4],
     ['ruimer dan het bestand', { van: VROEGER, tot: LATER }, [MA, DI, WO], '02/11/2026 t/m 04/11/2026', '', 6, 4],
   ])('een keuze uit het bestand, %s: alleen die dagen veranderen, en de historiek en het logboek zeggen welke', async (_keuze, periode, dagen, tekst, keuze, diensten, kolommen) => {
@@ -334,6 +336,71 @@ describe('een import die doorgaat', () => {
 
   it('een waarschuwing over het bestand zelf staat in het antwoord', async () => {
     expect(await lukt({ achteraan: ['Emma Evens'] })).toEqual({ ...ANTWOORD, parserWaarschuwingen: [ACHTERAAN] });
+  });
+});
+
+describe('de gekozen periode is een harde grens', () => {
+  const ONVOLLEDIG = 'Kies eerst een volledige periode, met twee datums die bestaan. Er is niets geïmporteerd.';
+  it.each<[string, unknown]>([
+    ['geen periode', undefined], ['null', null], ['een lege periode', {}], ['twee lege velden', { van: '', tot: '' }], ['velden zonder waarde', { van: null, tot: 0 }],
+    ['alleen een begin', { van: DI }], ['alleen een einde', { tot: DI }], ['een begin met een leeg einde', { van: DI, tot: '' }],
+    ['een begin dat niet bestaat', { van: '2026-02-30', tot: WO }], ['een einde dat niet bestaat', { van: MA, tot: '2026-11-31' }],
+    ['een tekst in plaats van een periode', DI], ['een lijst in plaats van een periode', [DI, DI]],
+  ])('%s: de import gaat niet door, en er wordt niets gelezen of bewaard', async (_wat, periode) => {
+    const stappen = await volg();
+    expect(await weigert({ periode })).toEqual([400, { error: ONVOLLEDIG }]);
+    expect(stappen).toEqual([]);
+  });
+
+  it.each<[string, string]>([['ervoor', VROEGER], ['erna', LATER]])('komt er een dag %s bij tijdens het opbouwen, dan gaat de import niet door, ook niet voor een deel', async (_waar, dag) => {
+    const error = 'Import geweigerd: er zitten dagen in van buiten de gekozen periode 02/11/2026 t/m 04/11/2026. Er is niets gewijzigd.';
+    const laag = await opslag();
+    const erbij: Array<(uit: any, rijen: any[]) => void> = [(uit) => { uit.shifts.push(dienst(dag, AN, '12')); }, (_uit, rijen) => { rijen.push(matrixrij(dag, { 'An Evens': 'vrij' })); }];
+    // Eerst een dienst, dan een dag van de matrix.
+    for (const voegToe of erbij) {
+      vang(laag, 'bouwPlanningUitMatrix', (gewoon, args) => { const uit = gewoon(...args); voegToe(uit, args[0].rows); return uit; });
+      const stappen = await volg();
+      expect(await weigert()).toEqual([400, { error }]);
+      expect(stappen).toEqual(NAKIJKEN);
+      for (const spion of spionnen) spion.mockRestore();
+      spionnen = [];
+    }
+  });
+
+  it('lopen de dagen in het bestand niet op, dan noemen het antwoord, de historiek, het logboek en de seintjes toch wat er vervangen is', async () => {
+    const antwoord = await lukt({ rijen: [RIJEN[2], RIJEN[0], RIJEN[1]], periode: { van: MA, tot: WO } });
+    expect(antwoord).toMatchObject({ startDate: MA, endDate: WO, importedDays: 3 });
+    expect(mem.importHistory).toMatchObject([{ periodStart: MA, periodEnd: WO }]);
+    expect(logboek()[0][3]).toContain('(periode 02/11/2026 t/m 04/11/2026 vervangen; planning daarbuiten onaangetast), ');
+    expect(seintjes()).toEqual(SEINTJES);
+  });
+
+  it('een bestand van drie maanden met alleen de middelste gekozen: van de twee andere verandert geen enkele dag, ook niet door een ruil over de maandgrens', async () => {
+    const dagen = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10));
+    const [JAN, FEB, MRT] = ['2027-01', '2027-02', '2027-03'];
+    // Eerst de drie maanden met de ene verdeling. In het tweede bestand is elke dag anders verdeeld.
+    await lukt({ rijen: dagen.map((dag): Rij => [dag, '12', '14', 'vrij', 'vrij']) });
+    // An gaf 31/01 dienst 12 aan Cas en kreeg 01/02 dienst 15 terug. Cas gaf 28/02 dienst 15 aan Dirk en krijgt 01/03 dienst 14 terug.
+    mem.swaps = [
+      ruil({ id: 's-jan', swapType: 'ruil', targetDriverId: CAS, shiftDate: '2027-01-31', returnDate: '2027-02-01', returnCode: '15' }),
+      ruil({ id: 's-mrt', swapType: 'ruil', requesterId: CAS, targetDriverId: DIRK, shiftDate: '2027-02-28', shiftLine: '15', returnDate: '2027-03-01', returnCode: '14' }),
+    ];
+    const buiten = () => structuredClone({
+      matrix: mem.planningMatrix.filter((rij: any) => !rij.source_date.startsWith(FEB)), planning: mem.planning.filter((d: any) => !d.date.startsWith(FEB)),
+    });
+    const voor = buiten();
+    expect([JAN, FEB, MRT].map((maand) => mem.planning.filter((d: any) => d.date.startsWith(maand)).length)).toEqual([62, 56, 62]);
+
+    mem.pushesSent = [];
+    const antwoord = await lukt({ rijen: dagen.map((dag): Rij => [dag, 'vrij', 'vrij', dag.startsWith(FEB) ? '15' : '12', 'vrij']), periode: { van: '2027-02-01', tot: '2027-02-28' } });
+    expect(antwoord).toMatchObject({ importedDays: 28, generatedShifts: 28, startDate: '2027-02-01', endDate: '2027-02-28', ruilenNietToepasbaar: [] });
+    expect(buiten()).toEqual(voor);
+    // In februari staat wel het nieuwe bestand, met van elke ruil het been dat erin valt.
+    const februari = mem.planning.filter((d: any) => d.date.startsWith(FEB));
+    expect(februari).toHaveLength(28);
+    expect(februari.filter((d: any) => d.driverId !== CAS).map((d: any) => [d.date, d.driverId, d.line])).toEqual([['2027-02-01', AN, '15'], ['2027-02-28', DIRK, '15']]);
+    // En niemand krijgt een seintje over een dag erbuiten.
+    expect(JSON.stringify(seintjes())).not.toMatch(/\d\d\/(01|03)/);
   });
 });
 

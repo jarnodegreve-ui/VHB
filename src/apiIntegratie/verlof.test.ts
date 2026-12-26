@@ -671,7 +671,7 @@ describe('planning-import, ziekte blokkeert niet, gepland verlof wel', () => {
       { id: 'l-z', userId: '3', startDate: '2030-08-01', endDate: '2030-08-10', type: 'ziekte', status: 'approved', comment: '', createdAt: '2030-07-30T06:00:00Z', decidedAt: '2030-07-30T06:00:00Z' },
     ];
     const base64 = await buildXlsxBase64();
-    const ok = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: base64 } });
+    const ok = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: base64, periode: { van: '2030-08-03', tot: '2030-08-03' } } });
     expect(ok.status).toBe(200);
     expect(ok.json.success).toBe(true);
     expect(ok.json.ziekteDiensten).toHaveLength(1);
@@ -680,7 +680,7 @@ describe('planning-import, ziekte blokkeert niet, gepland verlof wel', () => {
     mem.leave = [
       { id: 'l-bv', userId: '3', startDate: '2030-08-01', endDate: '2030-08-10', type: 'betaald_verlof', status: 'approved', comment: '', createdAt: '2030-07-01T06:00:00Z', decidedAt: '2030-07-02T06:00:00Z' },
     ];
-    const geblokkeerd = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: base64 } });
+    const geblokkeerd = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: base64, periode: { van: '2030-08-03', tot: '2030-08-03' } } });
     expect(geblokkeerd.status).toBe(400);
     expect(geblokkeerd.json.blocked).toBe(true);
     expect(geblokkeerd.json.verlofConflicts).toHaveLength(1);

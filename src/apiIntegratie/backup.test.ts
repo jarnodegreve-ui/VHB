@@ -293,7 +293,7 @@ describe('planning-import, herstelpunt en terugzetten (controle-ronde 27-08, nr.
 
   it('een import legt een herstelpunt vast en een admin zet de vorige stand terug', async () => {
     oudeStand();
-    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await buildXlsx('2030-08-03', '14'), filename: 'aug.xlsx' } });
+    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: { van: '2030-08-03', tot: '2030-08-03' }, xlsxBase64: await buildXlsx('2030-08-03', '14'), filename: 'aug.xlsx' } });
     expect(res.status).toBe(200);
     expect(mem.importHistory).toHaveLength(1);
     expect(mem.importHistory[0]).toMatchObject({ filename: 'aug.xlsx', importedBy: 'Pieter Planner' });
@@ -320,7 +320,7 @@ describe('planning-import, herstelpunt en terugzetten (controle-ronde 27-08, nr.
 
   it('weigert een leeg herstelpunt (stand van vóór de allereerste import)', async () => {
     mem.leave = []; mem.swaps = []; mem.planningMatrix = []; mem.planning = [];
-    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await buildXlsx('2030-08-03', '14') } });
+    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: { van: '2030-08-03', tot: '2030-08-03' }, xlsxBase64: await buildXlsx('2030-08-03', '14') } });
     expect(res.status).toBe(200);
     const terug = await api('POST', '/api/planning-matrix/restore', { token: 'tok-admin', body: { historyId: mem.importHistory[0].id } });
     expect(terug.status).toBe(400);
@@ -331,7 +331,7 @@ describe('planning-import, herstelpunt en terugzetten (controle-ronde 27-08, nr.
   it('een mislukte historiek-insert komt als waarschuwing terug (import zelf slaagt)', async () => {
     oudeStand();
     mem.historiekFaalt = true;
-    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await buildXlsx('2030-08-03', '14') } });
+    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: { van: '2030-08-03', tot: '2030-08-03' }, xlsxBase64: await buildXlsx('2030-08-03', '14') } });
     expect(res.status).toBe(200);
     expect(res.json.success).toBe(true);
     expect(mem.planningMatrix.map((r: any) => r.source_date)).toEqual(['2030-08-03']);
