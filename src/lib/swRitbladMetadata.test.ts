@@ -30,8 +30,8 @@ function worker(netwerk: (req: Request) => Promise<Response>, gecachet = true) {
   new Function('self', 'importScripts', 'caches', 'fetch', bron)(self, () => {}, { open: async () => cache }, netwerk);
   return {
     cache,
-    haal: () => new Promise<Response>((resolve) => {
-      handlers.get('fetch')!({ request: new Request(META_URL), respondWith: (p) => resolve(p) });
+    haal: (url = META_URL) => new Promise<Response>((resolve) => {
+      handlers.get('fetch')!({ request: new Request(url), respondWith: (p) => resolve(p) });
     }),
   };
 }
@@ -58,6 +58,24 @@ describe('ritblad-metadata door de service worker', () => {
     expect(res.ok).toBe(true);
     expect(res.headers.get('X-VHB-Bron')).toBe('cache');
     expect(await res.json()).toEqual(oudeMeta);
+  });
+
+  // Het portaal vraagt vandaag en morgen vooraf; elke dag heeft haar
+  // eigen antwoord, en een dag die nooit gevraagd is krijgt er geen van een ander.
+  it('bewaart het antwoord per dag en geeft zonder bereik dat van de gevraagde dag', async () => {
+    let bereik = true;
+    const sw = worker(async (req) => {
+      if (!bereik) throw new TypeError('offline');
+      return json({ filename: `${new URL(req.url).searchParams.get('datum')}.pdf` });
+    }, false);
+    const dag = (iso: string) => `${META_URL}?datum=${iso}`;
+    await sw.haal(dag('2026-12-31'));
+    await sw.haal(dag('2027-01-01'));
+    await new Promise((resolve) => setImmediate(resolve));
+    bereik = false;
+    expect(await (await sw.haal(dag('2027-01-01'))).json()).toEqual({ filename: '2027-01-01.pdf' });
+    expect(await (await sw.haal(dag('2026-12-31'))).json()).toEqual({ filename: '2026-12-31.pdf' });
+    expect((await sw.haal(dag('2027-01-02'))).type).toBe('error');
   });
 
   it.each([401, 403, 500])('verbergt HTTP %s niet achter een gecachte succesrespons', async (status) => {

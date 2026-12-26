@@ -34,6 +34,8 @@ import { begrensMaandbord, eersteZichtbareDag } from '../shared/maandplanningTer
  *  2d. onderweg zonder bereik (12-2026, onderaan): na een nieuwe versie opent
  *     het portaal zonder bereik, voor elke rol, en een tik op een scherm dat
  *     er nog niet staat neemt het portaal niet weg;
+ *  2e. het ritblad van vandaag (12-2026, onderaan): opent zonder bereik, ook
+ *     als het op dit toestel nog nooit open was;
  *  3. update-flow: een nieuwe worker (dezelfde sw.js onder een andere
  *     script-URL, want een nieuwe build is hier niet te maken) installeert,
  *     blijft wachten, de app toont de "Vernieuw"-toast, de klik stuurt
@@ -45,9 +47,9 @@ import { begrensMaandbord, eersteZichtbareDag } from '../shared/maandplanningTer
  *    webServer serveert één dist. Het opruimen van de vórige app-cache in
  *    activate en het kopiëren uit een oudere cache staan daarom in
  *    src/lib/swPrecache.test.ts; de opening zonder bereik erna staat hier (2d);
- *  - de ritblad-PDF (cross-origin storage-URL, cache-first + cors-fallback):
- *    geen Supabase-storage in e2e; de sleutel-/snoeilogica zit in
- *    swRitbladen.test.ts;
+ *  - de cors-fallback en het snoeien van de ritblad-PDF's: de opslag is hier
+ *    nagebootst (openen uit de cache kan wel, zie 2e); de sleutel-/snoeilogica
+ *    zit in swRitbladen.test.ts;
  *  - push/notificationclick: geen push-service in headless Chromium;
  *  - de navigatie-timeout van 3 s op een traag netwerk (NAV_TIMEOUT_MS):
  *    Playwright kan wel offline zetten, maar geen "traag" emuleren zonder
@@ -1068,8 +1070,8 @@ test.describe('pwa: afmelden op een gedeeld toestel', () => {
 
 /**
  * Onderweg zonder bereik (12-2026): na een nieuwe versie blijft het portaal
- * openen, en een tik op een scherm dat er nog niet staat neemt het portaal
- * niet weg.
+ * openen, een tik op een scherm dat er nog niet staat neemt het portaal niet
+ * weg, en het ritblad van de dag opent ook als het hier nog nooit open was.
  * Met databesparing aan doet de stille warmup niets: zo staat er alleen wat
  * een nieuwe versie zelf klaarzet, zoals op een telefoon die net bijwerkte.
  */
@@ -1077,10 +1079,10 @@ test.describe('pwa: onderweg zonder bereik', () => {
   test.describe.configure({ timeout: 90_000 });
 
   /** Het portaal openen op een toestel met databesparing, tot de service worker de controle heeft. */
-  async function openZuinig(context: BrowserContext, page: Page, gebruiker: typeof CHAUFFEUR | typeof ADMIN | typeof TECHNIEKER, view: string) {
+  async function openZuinig(context: BrowserContext, page: Page, gebruiker: typeof CHAUFFEUR | typeof ADMIN | typeof TECHNIEKER, view: string, extra?: Extra) {
     await context.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true, addEventListener: () => {}, removeEventListener: () => {} } }));
     await context.addInitScript(sessieInitScript, { key: SESSION_KEY, user: gebruiker, view, thema: 'light' });
-    await context.route('**/api/**', apiFixtures(gebruiker));
+    await context.route('**/api/**', apiFixtures(gebruiker, extra));
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
     await wachtOpControle(page);
@@ -1141,5 +1143,23 @@ test.describe('pwa: onderweg zonder bereik', () => {
     await expect(page.getByPlaceholder('Zoek op naam of nummer…')).toBeVisible({ timeout: 15_000 });
     await schermStaatEr(page, 'Contacten');
     expect(await zelfdePagina()).toBe(true);
+  });
+
+  test('het ritblad van vandaag opent zonder bereik, ook als het op dit toestel nog nooit open was', async ({ page, context }) => {
+    const pdf = await maakPdf('Ritblad dienst 2101', 1);
+    const bundel = { url: `${OPSLAG}/storage/v1/object/sign/ritblaadjes/bundel.pdf?token=e2e`, filename: 'bundel.pdf', uploadedAt: '2026-12-01T08:00:00Z' };
+    await context.route(`${OPSLAG}/**`, (route) => route.fulfill({ contentType: 'application/pdf', headers: { 'access-control-allow-origin': '*' }, body: pdf }));
+    await openZuinig(context, page, CHAUFFEUR, 'mijn-dag', (pad) => (pad.endsWith('/api/ritblaadje') ? bundel
+      : pad.endsWith('/api/ritbladen') ? { datum: dayOffset(0), versie: null, bundel, vorige: null, bundels: [{ versie: { id: 'v1', geldigVanaf: '2026-01-01', geldigTot: null, naam: null, status: 'huidig' }, bundel }] } : undefined));
+    // Mijn dag zet het blad stil klaar. Rust af te wachten, niets te openen.
+    await expect.poll(() => page.evaluate(async (naam) => (await (await caches.open(naam)).keys()).some((r) => r.url.includes('/ritblaadjes/')), RITBLADEN_CACHE), { timeout: 15_000 }).toBe(true);
+    await page.waitForLoadState('networkidle');
+
+    await zonderBereik(context);
+    await page.reload();
+    await page.getByRole('button', { name: 'Ritblad van vandaag', exact: true }).click({ timeout: 20_000 });
+    const laag = page.getByRole('dialog', { name: 'Ritblad · dienst 2101', exact: true });
+    await expect(laag.getByRole('img', { name: 'Pagina 1 van de ritblad-bundel' })).toBeVisible({ timeout: 20_000 });
+    await context.setOffline(false);
   });
 });
