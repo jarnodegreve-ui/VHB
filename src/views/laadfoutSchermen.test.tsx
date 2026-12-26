@@ -308,7 +308,8 @@ describe('Dashboard van de staf', () => {
   describe('het maandbord ernaast', () => {
     const borden = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/month-planning')).length;
     const bord = (antwoord: () => Response) => vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/api/month-planning') ? antwoord() : new Response('{}'))));
-    const GOED_BORD = () => new Response(JSON.stringify({ drivers: [{ id: 'x', name: 'Noor Voorbeeld' }], cells: { x: { [VANDAAG]: { kind: 'absence', code: 'bv', label: 'Betaald verlof' } } } }));
+    const GOED = { drivers: [{ id: 'x', name: 'Noor Voorbeeld' }], cells: { x: { [VANDAAG]: { kind: 'absence', code: 'bv', label: 'Betaald verlof' } } } };
+    const GOED_BORD = () => new Response(JSON.stringify(GOED));
     const afwezig = () => screen.getByText('Vandaag afwezig').closest('button')?.textContent ?? '';
 
     it('kwam het niet, dan komt het na een geslaagde herkansing opnieuw mee', async () => {
@@ -333,6 +334,29 @@ describe('Dashboard van de staf', () => {
       await act(async () => {});
       expect(kaart()?.textContent ?? '').toContain('De dienstruilen konden niet laden.');
       expect(borden()).toBe(0);
+      expect(afwezig()).toContain('1');
+    });
+
+    it('kwam het van het toestel, dan komt het na een geslaagde herkansing vers', async () => {
+      const oud = { drivers: [{ id: 'x', name: 'Noor Voorbeeld' }], cells: {} };
+      bord(() => new Response(JSON.stringify(oud), { headers: { 'x-vhb-bron': 'cache' } }));
+      const { rerender } = toon(cockpit('planner'), { importHistoriek: NOOIT }, { shifts: [dienst] });
+      await waitFor(() => expect(afwezig()).toContain('0'));
+      bord(GOED_BORD);
+      rerender(omhul(cockpit('planner'), {}, { shifts: [dienst] }));
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      expect(borden()).toBe(1);
+    });
+
+    it('kwam het van het toestel en mislukt de verse vraag, dan blijft het staan', async () => {
+      bord(() => new Response(JSON.stringify(GOED), { headers: { 'x-vhb-bron': 'cache' } }));
+      const { rerender } = toon(cockpit('planner'), { importHistoriek: NOOIT }, { shifts: [dienst] });
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      bord(() => new Response('{}', { status: 403 }));
+      rerender(omhul(cockpit('planner'), {}, { shifts: [dienst] }));
+      await act(async () => {});
+      await act(async () => {});
+      expect(borden()).toBe(1);
       expect(afwezig()).toContain('1');
     });
 

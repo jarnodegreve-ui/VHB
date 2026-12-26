@@ -15,7 +15,7 @@ import { addDays, isoDate } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
 import { werkdagenUitShifts } from '../lib/vervangers';
 import { isShiftActiveAt } from '../lib/shiftTime';
-import { fetchMonthPlanning } from '../lib/monthPlanning';
+import { fetchMonthPlanning, type Herkomst } from '../lib/monthPlanning';
 import { Skeleton, SkeletonRow } from '../components/Skeleton';
 import { EmptyState, KpiTegelSkelet } from '../components/ui';
 import { OpsPanel, OpsRow } from '../components/ops';
@@ -107,19 +107,18 @@ export function PlannerDashboardWidgets({
   // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
   const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
   // Lag de server plat, dan is ook het bord niet gekomen: na een geslaagde herkansing vragen we het opnieuw.
-  // Staat het bord van deze dag er al (`bordDag`), dan blijft het staan.
+  // Kwam het van de server, dan blijft het staan. Kwam het van het toestel, dan volgt een vers bord.
   const ietsMist = kaart !== null;
-  const bordDag = useRef<string | null>(null);
+  const bord = useRef({ dag: '', vers: false });
   useEffect(() => {
-    if (bordDag.current === peilDag) return;
-    bordDag.current = null;
+    if (bord.current.vers && bord.current.dag === peilDag) return;
     let cancelled = false;
+    const herkomst: Herkomst = {};
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
     // matrixcellen van de gekozen dag (morgen kan in de volgende maand vallen).
-    fetchMonthPlanning(peilDag.slice(0, 7))
+    fetchMonthPlanning(peilDag.slice(0, 7), herkomst)
       .then((mp) => {
         if (cancelled || !Array.isArray(mp?.drivers)) return;
-        bordDag.current = peilDag;
         const cells = mp.drivers
           .map((drv) => ({ drv, cell: mp.cells?.[drv.id]?.[peilDag] }))
           .filter((x) => !!x.cell);
@@ -136,12 +135,15 @@ export function PlannerDashboardWidgets({
             })),
           busyNames: cells.filter((x) => !isFreeDay(x.cell!.label)).map((x) => x.drv.name),
         });
+        bord.current = { dag: peilDag, vers: !herkomst.uitCache };
       })
       // Bij een fout niets laten staan van een vorige dag/fetch: verouderde
       // afwezigheden zouden anders iemand blijven wegfilteren uit
       // "Beschikbaar" (en als afwezige blijven tonen).
       .catch(() => {
-        if (!cancelled) setMatrix({ absent: [], busyNames: [] });
+        if (cancelled || bord.current.dag === peilDag) return;
+        bord.current.dag = '';
+        setMatrix({ absent: [], busyNames: [] });
       });
     return () => { cancelled = true; };
   }, [peilDag, ietsMist]);
