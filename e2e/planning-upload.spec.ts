@@ -972,6 +972,86 @@ test('met beide datums gaat de knop aan en draagt de import precies de periode v
   await expect(page.getByRole('status').filter({ hasText: 'Matrixplanning geïmporteerd' })).toContainText('02/09/2030 t/m 30/09/2030 vervangen');
 });
 
+// Zoals een planner het doet: in het veld staan, de oude datum overtypen en verder gaan, met de muis of met Tab.
+const SEPTEMBER = { van: '2030-09-01', tot: '2030-09-30' };
+const OKTOBER = { van: '2030-10-01', tot: '2030-10-31' };
+const typOver = async (veld: ReturnType<typeof veldVan>, tekst: string, verder: 'klik' | 'tab') => {
+  await veld.click();
+  await veld.press('ControlOrMeta+a');
+  await veld.pressSequentially(tekst);
+  if (verder === 'klik') { await venster(veld.page()).getByText('Importperiode', { exact: true }).click(); return; }
+  // Tab gaat eerst naar de kalenderknop van het veld, en dan pas verder.
+  await veld.press('Tab');
+  await veld.page().keyboard.press('Tab');
+};
+
+for (const verder of ['klik', 'tab'] as const) {
+  for (const [hoe, eerst, dan, volgorde] of [
+    ['een maand later, eerst Van', SEPTEMBER, OKTOBER, ['van', 'tot']],
+    ['een maand vroeger, eerst Tot en met', OKTOBER, SEPTEMBER, ['tot', 'van']],
+  ] as const) {
+    test(`${hoe}, en verder met ${verder}: de import vertrekt met de datums die in de velden staan`, async ({ page }) => {
+      await openBeheerPlanning(page);
+      const { imports } = await volgVerzoeken(page);
+      await kiesBestand(page, KLEIN);
+      await expect(venster(page)).toBeVisible({ timeout: 15_000 });
+      await kiesPeriode(page, eerst);
+      await expect(importKnop(page)).toBeEnabled();
+
+      for (const welk of volgorde) await typOver(welk === 'van' ? veldVan(page) : veldTot(page), dmj(dan[welk]), verder);
+      await expect(veldVan(page)).toHaveValue(dmj(dan.van));
+      await expect(veldTot(page)).toHaveValue(dmj(dan.tot));
+      await expect(importKnop(page)).toBeEnabled();
+      await importKnop(page).click();
+      await expect(venster(page)).toHaveCount(0);
+      expect(imports.map((een) => een.periode)).toEqual([dan]);
+      await expect(page.getByRole('status').filter({ hasText: 'Matrixplanning geïmporteerd' })).toContainText(`${dmj(dan.van)} t/m ${dmj(dan.tot)} vervangen`);
+    });
+  }
+}
+
+test('een datum telt ook als de kalender erna open en weer dicht gaat zonder keuze', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const { imports } = await volgVerzoeken(page);
+  await kiesBestand(page, KLEIN);
+  await expect(venster(page)).toBeVisible({ timeout: 15_000 });
+  await kiesPeriode(page, SEPTEMBER);
+  await veldTot(page).click();
+  await veldTot(page).press('ControlOrMeta+a');
+  await veldTot(page).pressSequentially(dmj('2030-10-15'));
+  await venster(page).getByRole('button', { name: /kalender/i }).last().click();
+  await expect(page.locator('[data-iso="2030-10-15"]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-iso="2030-10-15"]')).toHaveCount(0);
+  await expect(veldTot(page)).toHaveValue('15/10/2030');
+  await expect(importKnop(page)).toBeEnabled();
+  await importKnop(page).click();
+  await expect(venster(page)).toHaveCount(0);
+  expect(imports.map((een) => een.periode)).toEqual([{ van: SEPTEMBER.van, tot: '2030-10-15' }]);
+});
+
+test('een datum die niet telt blijft in het veld staan, houdt de import tegen en zegt waarom', async ({ page }) => {
+  await openBeheerPlanning(page);
+  const { voorbeelden, imports } = await volgVerzoeken(page);
+  await kiesBestand(page, KLEIN);
+  await expect(venster(page)).toBeVisible({ timeout: 15_000 });
+  await kiesPeriode(page, SEPTEMBER);
+  const regel = venster(page).getByText('Vervangt alleen 01/09/2030 t/m 30/09/2030.');
+  await expect(regel).toBeVisible();
+
+  for (const [tekst, reden] of [['31/09/2030', /bestaat niet/], ['31/08/2030', /Vroegst 01\/09\/2030/]] as const) {
+    await typOver(veldVan(page), tekst, 'klik');
+    await expect(veldVan(page)).toHaveValue(tekst);
+    await expect(venster(page).getByRole('alert').filter({ hasText: reden })).toBeVisible();
+    await expect(geenPeriodeRegel(page)).toBeVisible();
+    await expect(regel).toHaveCount(0);
+    await expect(importKnopElk(page)).toHaveText('Kies eerst de periode');
+    await importKnopElk(page).click({ force: true });
+  }
+  expect(imports).toHaveLength(0);
+  expect(voorbeelden).toEqual([{}, { periode: SEPTEMBER }]);
+});
+
 test('Annuleren of Escape en hetzelfde bestand opnieuw kiezen: de periode is weer leeg', async ({ page }) => {
   await openBeheerPlanning(page);
   const { voorbeelden, imports } = await volgVerzoeken(page);

@@ -2,6 +2,7 @@ import { DAG_DMJ } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
 import { parsePlanningMatrixXlsxMetWaarschuwingen } from "./matrixXlsx.js";
 import { leesMatrixUpload } from "./matrixUpload.js";
+import { isIsoDag } from "../../shared/rapporten/periode.js";
 
 // Helper: haal de geüploade Excel uit de body (gzip of base64, met de
 // grenzen per soort, zie api/_lib/matrixUpload.ts) en parse de praktijk-tab.
@@ -42,3 +43,21 @@ export const parseMatrixInputMetPeriode = async (body: any) => {
   }
   return { rows: selectie, fileStartDate, fileEndDate, parserWaarschuwingen: waarschuwingen };
 };
+
+/** De periode waarmee een import mag schrijven. Een voorbeeld mag over het hele
+ *  bestand gaan, een import nooit: zonder begin of einde zou ze stil alles
+ *  ervoor of erna meenemen. Dus twee echte dagen, of er gebeurt niets. */
+export const volledigePeriode = (body: any): { van: string; tot: string } => {
+  const { van, tot } = body?.periode ?? {};
+  if (!isIsoDag(van) || !isIsoDag(tot)) {
+    throw new Error("Kies eerst een volledige periode, met twee datums die bestaan. Er is niets geïmporteerd.");
+  }
+  return { van, tot };
+};
+
+/** Vallen alle matrixdagen en alle diensten binnen de gekozen periode? */
+export const binnenPeriode = (
+  { van, tot }: { van: string; tot: string },
+  rows: Array<{ source_date: string }>,
+  shifts: Array<{ date: string }>,
+) => [...rows.map((row) => row.source_date), ...shifts.map((shift) => shift.date)].every((dag) => dag >= van && dag <= tot);

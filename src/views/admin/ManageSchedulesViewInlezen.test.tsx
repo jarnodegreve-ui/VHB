@@ -208,6 +208,148 @@ describe('Een planning inlezen: wat er naar de server gaat', () => {
   });
 });
 
+describe('Een planning inlezen: wat er in de velden staat, is wat er vertrekt', () => {
+  type Welk = 'van' | 'tot';
+  /** Typt zoals een planner: het veld heeft echt de focus, elke wijziging komt aan als invoer, en pas daarna gaat de planner eruit. */
+  const tik = (welk: Welk, dag: string) => beurt(() => { veld(welk).focus(); fireEvent.input(veld(welk), { target: { value: dag } }); });
+  const verlaat = (welk: Welk) => beurt(() => { veld(welk).blur(); });
+  const vul = async (welk: Welk, dag: string) => { await tik(welk, dag); await verlaat(welk); };
+  const vervangknop = () => [...venster()!.querySelectorAll('button')].find((een) => /periode$/.test(een.textContent!))!;
+  const knopregel = () => vervangknop().closest('.shrink-0')!.querySelector('p')?.textContent ?? null;
+  const status = () => venster()!.querySelector('[role="status"]')!.textContent;
+  const periode = (van: string, tot: string) => `,"periode":{"van":"${van}","tot":"${tot}"}`;
+  const FEBRUARI = periode('2027-02-01', '2027-02-28');
+  const importMet = (deel: string) => IMPORT.replace(PERIODE, deel);
+  /** Het voorbeeld voor de ene maand staat er, en de knop die vervangt staat aan. */
+  const begin = async (van: string, tot: string) => {
+    await toon();
+    await kies();
+    await laatste().geef(VOORBEELD);
+    await vul('van', van);
+    await vul('tot', tot);
+    await laatste().geef(VOORBEELD);
+    expect(knop('Vervang deze periode').disabled).toBe(false);
+    verloop = [];
+  };
+
+  it.each<[string, [string, string], Array<[Welk, string]>, string, string]>([
+    ['een maand later, eerst Van', ['01/01/2027', '31/01/2027'], [['van', '01/02/2027'], ['tot', '28/02/2027']], FEBRUARI, '01/02/2027 t/m 28/02/2027'],
+    ['een maand later, eerst Tot en met', ['01/01/2027', '31/01/2027'], [['tot', '28/02/2027'], ['van', '01/02/2027']], FEBRUARI, '01/02/2027 t/m 28/02/2027'],
+    ['een maand vroeger, eerst Van', ['01/02/2027', '28/02/2027'], [['van', '01/01/2027'], ['tot', '31/01/2027']], PERIODE, '01/01/2027 t/m 31/01/2027'],
+    ['een maand vroeger, eerst Tot en met', ['01/02/2027', '28/02/2027'], [['tot', '31/01/2027'], ['van', '01/01/2027']], PERIODE, '01/01/2027 t/m 31/01/2027'],
+  ])('%s: de import vertrekt met de datums die in de velden en bij de knop staan', async (_hoe, eerst, dan, deel, zin) => {
+    await begin(...eerst);
+    for (const [welk, dag] of dan) await vul(welk, dag);
+    await laatste().geef(VOORBEELD);
+    expect(`${veld('van').value} t/m ${veld('tot').value}`).toBe(zin);
+    const regel = knopregel();
+    await bevestig();
+    expect(verloop.slice(-2)).toEqual([voorbeeld(deel), importMet(deel)]);
+    expect(regel).toBe(`Vervangt alleen ${zin}.`);
+  });
+
+  it('een volledige datum telt zodra ze er staat, en niet meer zodra ze niet meer volledig is', async () => {
+    await begin('01/01/2027', '31/01/2027');
+    await tik('tot', '28/02/2027');
+    expect(verloop).toEqual([voorbeeld(periode('2027-01-01', '2027-02-28'))]);
+    await laatste().geef(VOORBEELD);
+    expect([vervangknop().disabled, knopregel()]).toEqual([false, 'Vervangt alleen 01/01/2027 t/m 28/02/2027.']);
+    await tik('tot', '28/02/202');
+    expect([vervangknop().disabled, knopregel()]).toEqual([true, null]);
+    // Het veld verlaten vraagt een volledige datum niet nog eens op.
+    await vul('tot', '15/02/2027');
+    expect(verloop.slice(1)).toEqual([voorbeeld(periode('2027-01-01', '2027-02-15'))]);
+  });
+
+  it('vult een hulpmiddel een datum in zonder te typen, dan telt die ook', async () => {
+    await begin('01/01/2027', '31/01/2027');
+    await beurt(() => { fireEvent.change(veld('tot'), { target: { value: '15/01/2027' } }); });
+    expect(verloop).toEqual([voorbeeld(periode('2027-01-01', '2027-01-15'))]);
+    await laatste().geef(VOORBEELD);
+    expect([veld('tot').value, knopregel()]).toEqual(['15/01/2027', 'Vervangt alleen 01/01/2027 t/m 15/01/2027.']);
+    await beurt(() => { fireEvent.change(veld('tot'), { target: { value: '15/01/20' } }); });
+    expect([vervangknop().disabled, knopregel()]).toEqual([true, null]);
+  });
+
+  it('is Tot en met nog leeg, dan begint haar kalender bij Van, en staat ze er al, dan mag ze ook vroeger', async () => {
+    const kalender = async () => {
+      await beurt(() => { fireEvent.click(veld('tot').parentElement!.querySelector('button')!); });
+      await wacht(100);
+      return ['2027-01-31', '2027-03-01', '2027-03-15'].filter((dag) => document.querySelector<HTMLButtonElement>(`[data-iso="${dag}"]:not([disabled]):not([aria-disabled="true"])`));
+    };
+    await toon();
+    await kies();
+    await laatste().geef(VOORBEELD);
+    await vul('van', '02/03/2027');
+    expect(await kalender()).toEqual(['2027-03-15']);
+    await beurt(() => { fireEvent.click(document.querySelector('[data-iso="2027-03-15"]')!); });
+    await laatste().geef(VOORBEELD);
+    expect(knopregel()).toBe('Vervangt alleen 02/03/2027 t/m 15/03/2027.');
+    expect(await kalender()).toEqual(['2027-03-01', '2027-03-15']);
+  });
+
+  it('ligt Van na Tot en met, dan vertrekt er niets en zegt het scherm waarom', async () => {
+    await begin('01/01/2027', '31/01/2027');
+    await vul('van', '01/02/2027');
+    expect([veld('van').value, veld('tot').value]).toEqual(['01/02/2027', '31/01/2027']);
+    expect(status()).toMatch(/^Van ligt na Tot en met: zo wordt er niets geïmporteerd\. Pas een van de twee aan\./);
+    expect([vervangknop().disabled, knopregel()]).toEqual([true, null]);
+    await beurt(() => { fireEvent.click(vervangknop()); });
+    expect(verloop).toEqual([]);
+  });
+
+  describe.each<[string, Welk, string]>([['Van', 'van', '01/01/2027'], ['Tot en met', 'tot', '31/01/2027']])('%s', (_naam, welk, goed) => {
+    it.each([['een dag die niet bestaat', '31/02/2027'], ['een dag voor het bestand', '31/12/2026'], ['een dag na het bestand', '01/04/2027'], ['een halve datum', '01/0'], ['niets meer', '']])(
+      '%s: wat er staat blijft staan, en de vorige periode kan niet meer vertrekken', async (_wat, tekst) => {
+        await begin('01/01/2027', '31/01/2027');
+        await tik(welk, tekst);
+        // Al tijdens het typen, nog voor de planner het veld verlaat.
+        expect([vervangknop().disabled, knopregel()]).toEqual([true, null]);
+        await verlaat(welk);
+        expect(veld(welk).value).toBe(tekst);
+        expect([vervangknop().textContent, vervangknop().disabled, knopregel()]).toEqual(['Kies eerst de periode', true, null]);
+        expect(status()).toMatch(/^Nog geen periode gekozen\. .* zonder periode wordt er niets geïmporteerd\./);
+        await beurt(() => { fireEvent.click(vervangknop()); });
+        expect(verloop).toEqual([]);
+        // Dezelfde datum als ervoor intikken brengt de periode terug, met een nieuw voorbeeld.
+        await vul(welk, goed);
+        await laatste().geef(JANUARI);
+        await bevestig();
+        expect(verloop).toEqual([voorbeeld(PERIODE), IMPORT]);
+      });
+
+    it('een keuze in de kalender na een foute datum telt, ook als het dezelfde dag is als ervoor', async () => {
+      await begin('01/01/2027', '31/01/2027');
+      await vul(welk, '31/02/2027');
+      await beurt(() => { fireEvent.click(veld(welk).parentElement!.querySelector('button')!); });
+      await wacht(100);
+      const [dag, maand, jaar] = goed.split('/');
+      await beurt(() => { fireEvent.click(document.querySelector(`[data-iso="${jaar}-${maand}-${dag}"]`)!); });
+      await laatste().geef(JANUARI);
+      expect(veld(welk).value).toBe(goed);
+      await bevestig();
+      expect(verloop).toEqual([voorbeeld(PERIODE), IMPORT]);
+    });
+  });
+
+  it('Opnieuw proberen en een laat antwoord brengen een periode die uit het veld weg is niet terug', async () => {
+    await begin('01/01/2027', '31/01/2027');
+    await vul('tot', '28/02/2027');
+    await laatste().geef({ error: 'Even niet.' }, 500);
+    const opnieuw = meldingen[0].action!.run;
+    await tik('tot', '15/0');
+    await beurt(opnieuw);
+    expect(verloop).toHaveLength(1);
+    await vul('tot', '15/02/2027');
+    const onderweg = laatste();
+    await tik('tot', '');
+    await onderweg.geef(VOORBEELD);
+    expect(cijfers()).not.toContain('Bijwerken…');
+    expect([veld('van').value, veld('tot').value, vervangknop().disabled]).toEqual(['01/01/2027', '', true]);
+    expect(verloop).toHaveLength(2);
+  });
+});
+
 describe('Een planning inlezen: wat het scherm zegt als het gelukt is', () => {
   const BASIS = 'Matrixplanning geïmporteerd: 31 dagen (01/01/2027 t/m 31/01/2027 vervangen), 208 roosterregels opgebouwd';
   const CODE = { dienst: 'GAR', kolommen: ['Ada Garage', 'Bas Garage'], date: '2027-01-05', ruilen: [] };
