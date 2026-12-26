@@ -1108,11 +1108,16 @@ test.describe('pwa: onderweg zonder bereik', () => {
       await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.scriptURL ?? null), { timeout: 20_000 })
         .toContain('versie=e2e-nieuw');
       await page.close();
+      // Nu neemt de nieuwe worker het over. Wacht tot de oude echt weg is:
+      // hangt er een testbesturing aan, dan kan Chromium de oude stoppen midden
+      // in de volgende opening, en die krijgt dan nooit een antwoord
+      // (Playwright-issue 44287). Zonder die besturing gemeten: geen enkele keer.
+      await expect.poll(() => context.serviceWorkers().filter((w) => !w.url().includes('versie=e2e-nieuw')).length, { timeout: 20_000 }).toBe(0);
       await zonderBereik(context);
 
       // Telkens een verse pagina, zoals wie het portaal opnieuw opent. In deze
       // opstelling (nagebootste antwoorden) installeert Chromium de worker bij
-      // elke navigatie nog eens, en een pagina die openstaat herlaadt daarop.
+      // elke navigatie nog eens.
       for (const pad of ['/', '/mijn-dag', '/rooster']) {
         const later = await context.newPage();
         // Ook een onderdeel dat pas na een paar pogingen een fout toont, zoals een knop in de bovenbalk.
