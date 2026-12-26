@@ -1,6 +1,7 @@
-import type { PlanningCode, PlanningMatrixRow, Service, User } from '../../types';
+import type { PlanningCode, PlanningMatrixRow, User } from '../../types';
 import { formatDatumDMJ, formatDayLong, WEEKDAY_SHORT_SUN } from '../../lib/format';
 import { normalizePlanningToken, sortedNameToken } from '../../lib/planning';
+import type { DienstenOpDag } from './useDienstenPerDag';
 
 /** "wo 17/09/2026": weekdag + dag/maand/jaar, nooit een rauwe of lokale datumnotatie. */
 export const dagKort = (iso: string) => {
@@ -21,8 +22,7 @@ export const veiligeRijen = (rows: PlanningMatrixRow[]) => rows.map((row) => ({
 }));
 
 /** Per dag en over alle dagen: hoeveel diensten er herkend zijn, welke codes niemand kent en welke namen geen gebruiker hebben. */
-export function berekenControle(deferredRows: MatrixRij[], services: Service[], planningCodes: PlanningCode[], users: User[]) {
-  const serviceCodeLookup = new Set(services.map((service) => normalizePlanningToken(service.serviceNumber)));
+export function berekenControle(deferredRows: MatrixRij[], opDag: DienstenOpDag, planningCodes: PlanningCode[], users: User[]) {
   const planningCodeLookup = new Set(planningCodes.map((code) => normalizePlanningToken(code.code)));
   // Zowel de directe token als de volgorde-onafhankelijke sleutel, exact
   // zoals de server (idByNameKey) — anders telt een omgekeerde naamvolgorde
@@ -48,6 +48,7 @@ export function berekenControle(deferredRows: MatrixRij[], services: Service[], 
   }>();
   for (const row of deferredRows) {
     const assignmentsEntries = Object.entries(row.assignments || {}) as Array<[string, string]>;
+    const nummers = opDag(row.source_date)?.nummers;
     let generatedServices = 0;
     let unknownCodeCount = 0;
     let unmatchedDriverCount = 0;
@@ -58,7 +59,7 @@ export function berekenControle(deferredRows: MatrixRij[], services: Service[], 
       const normalizedDriver = normalizePlanningToken(driver);
       const hasKnownDriver = normalizedDriver.length > 0 &&
         (knownDriverLookup.has(normalizedDriver) || knownDriverLookup.has(sortedNameToken(driver)));
-      const isKnownService = normalizedCode.length > 0 && serviceCodeLookup.has(normalizedCode);
+      const isKnownService = normalizedCode.length > 0 && nummers?.has(normalizedCode);
       const isKnownPlanningCode = normalizedCode.length > 0 && planningCodeLookup.has(normalizedCode);
 
       if (isKnownService) {
@@ -94,7 +95,7 @@ export function berekenControle(deferredRows: MatrixRij[], services: Service[], 
   });
 
   return {
-    serviceCodeLookup,
+    opDag,
     planningCodeLookup,
     daySummaryByDate,
     generatedServicesPerDay,

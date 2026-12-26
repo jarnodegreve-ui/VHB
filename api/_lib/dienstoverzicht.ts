@@ -6,14 +6,17 @@ import { COLLECTION_REVISION_HEADER, detectMassDelete, massDeleteResponse, revis
 import { brusselsDay } from "./helpers.js";
 import { dienstenVerschillenVoorPlanning, heropbouwNaDienstoverzicht, planningUitkomstVoorAntwoord } from "./planningHeropbouw.js";
 import { DienstregelingOnbekend, MigratieOntbreektError, diffServiceChanges, getDienstregelingen, getServicesData, logActivity, saveServicesData, summarizeServiceChanges } from "./storage.js";
+import { dienstenPerPeriode } from "./dienstenPerPeriode.js";
 
 /** `?versie=<id>` op /api/services: de gevraagde dienstregelingversie, of undefined (vandaag). */
 const versieUitQuery = (req: express.Request): string | undefined => String(req.query.versie ?? "").trim() || undefined;
 
+// `?van=<dag>&tot=<dag>`: welke diensten er op welke dag gelden (dienstenPerPeriode.ts).
 // `?versie=<id>`: het dienstoverzicht van die dienstregelingversie (08-10);
 // zonder parameter de versie die vandaag geldt, zoals elk ander scherm ze ziet.
 export const dienstoverzichtLezen: express.RequestHandler = async (req, res) => {
   try {
+    if (req.query.van !== undefined || req.query.tot !== undefined) return await dienstenPerPeriode(req, res);
     const data = await getServicesData({ versieId: versieUitQuery(req) });
     res.setHeader(COLLECTION_REVISION_HEADER, revisionOf(data));
     res.json(data);
