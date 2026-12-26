@@ -198,7 +198,7 @@ describe('Beheer planning, recente matriximports: de lijst', () => {
     expect(rijen()[2]).toBe(rijA);
     expect(document.activeElement).toBe(knopA);
     fireEvent.click(knopA);
-    expect(screen.getByRole('dialog').textContent).toContain('Het gaat om de import van za 19 dec, 10:00 (planning.xlsx)');
+    expect(screen.getByRole('dialog').textContent).toContain('Import van za 19 dec, 10:00 (planning.xlsx)');
   });
 
   it('wijzigt een rij bij het verversen, dan staat de nieuwe inhoud er', async () => {
@@ -270,7 +270,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     await tik(knoppen()[1]);
     expect(within(venster()).getByRole('heading').textContent).toBe('Planning terugzetten?');
     // Welke dagen teruggaan en wat er verdwijnt, zegt de server per import.
-    expect(venster().textContent).toContain('Het gaat om de import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
+    expect(venster().textContent).toContain('Import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
     // Ze blijft staan tot er een antwoord komt.
     await wachtEenMinuut();
     expect(openVragen()).toHaveLength(1);
@@ -299,7 +299,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
   it('zonder bestandsnaam noemt de bevestiging alleen het tijdstip', async () => {
     await teken(drie());
     await tik(knoppen()[2]);
-    expect(venster().textContent).toContain('Het gaat om de import van di 1 dec, 09:05. ');
+    expect(venster().textContent).toContain('Import van di 1 dec, 09:05. ');
   });
 
   it.each([
@@ -343,7 +343,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     // Eerst schuift ze een rij op, dan staat ze er niet meer bij.
     for (const lijst of [[invoer('april'), ...drie()], [invoer('april')]]) {
       await ververs(lijst);
-      expect(venster().textContent).toContain('de import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
+      expect(venster().textContent).toContain('Import van zo 13 dec, 00:20 (februari.xlsx). Alleen februari gaat terug.');
       expect(openVragen()).toHaveLength(1);
     }
     await bevestig();

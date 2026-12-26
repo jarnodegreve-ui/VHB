@@ -30,7 +30,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw Object.assign(new Error(data.error || ''), { status: response.status });
-      notify(`Planning teruggezet naar de stand van vóór ${deImport}.`, 'success');
+      notify(`Planning teruggezet naar de stand van vóór de import van ${moment}.`, 'success');
       // Diensten op een verlofdag en ruilen die niet meer passen: de zin komt van de server.
       if (data.letOp) notify(data.letOp, 'info', { opties: { duurMs: 20_000 } });
       setRestoreEntry(null);
@@ -42,7 +42,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
     }
   };
 
-  const deImport = `de import van ${formatTijdstip(restoreEntry?.createdAt)}`;
+  const moment = formatTijdstip(restoreEntry?.createdAt);
 
   return (
     <>
@@ -76,7 +76,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
         onClose={() => { if (!isRestoring) setRestoreEntry(null); }}
         onConfirm={() => { if (!isRestoring) void restoreImportSnapshot(); }}
         title="Planning terugzetten?"
-        message={restoreEntry ? `Het gaat om ${deImport}${restoreEntry.filename ? ` (${restoreEntry.filename})` : ''}. ${restoreEntry.terugzetUitleg ?? ''}` : undefined}
+        message={restoreEntry ? `Import van ${moment}${restoreEntry.filename ? ` (${restoreEntry.filename})` : ''}. ${restoreEntry.terugzetUitleg ?? ''}` : undefined}
         confirmText={isRestoring ? 'Bezig…' : 'Zet terug'}
         variant="warning"
       />

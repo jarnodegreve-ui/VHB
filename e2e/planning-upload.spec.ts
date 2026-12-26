@@ -1134,8 +1134,8 @@ test('herstel: de importlijst, de bevestiging en de melding erna noemen hetzelfd
   // De bevestiging noemt de import waarnaar de planning teruggaat: exact dat moment.
   await rij('november v1.xlsx').getByRole('button', { name: 'Zet terug' }).click();
   const bevestiging = page.getByRole('dialog').filter({ hasText: 'Planning terugzetten?' });
-  await expect(bevestiging).toContainText(`Het gaat om de import van ${moment} (november v1.xlsx). Alleen 01/11/2026 t/m 30/11/2026 gaat terug.`);
-  await expect(bevestiging).toContainText('de import van do 5 nov, 00:30 (november v1.xlsx)');
+  await expect(bevestiging).toContainText(`Import van ${moment} (november v1.xlsx). Alleen 01/11/2026 t/m 30/11/2026 gaat terug.`);
+  await expect(bevestiging).toContainText('Import van do 5 nov, 00:30 (november v1.xlsx)');
 
   // En de melding na het herstel ook.
   await bevestiging.getByRole('button', { name: 'Zet terug' }).click();
