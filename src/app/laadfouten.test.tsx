@@ -245,6 +245,31 @@ describe('een mislukte lezing is geen lege lijst', () => {
     expect(gemeld('de verlofaanvragen')).toBe(0);
   });
 
+  // Opslaan stuurt de hele lijst en de server wist wat erin ontbreekt: na een mislukte lading mag er niets vertrekken.
+  it.each([
+    { pad: PLANNING, bewaar: () => data!.savePlanning([]) },
+    { pad: VERLOF, bewaar: () => data!.saveLeave([]) },
+    { pad: '/api/users', bewaar: () => data!.saveUsers([]) },
+    { pad: '/api/swaps', bewaar: () => data!.saveSwaps([]) },
+    { pad: '/api/planning-codes', bewaar: () => data!.savePlanningCodes([]) },
+    { pad: '/api/updates', bewaar: () => data!.saveUpdates([]) },
+    { pad: '/api/diversions', bewaar: () => data!.saveDiversions([]) },
+  ])('$pad: opslaan is dicht tot de lijst echt geladen is', async ({ pad, bewaar }) => {
+    const naarPad = () => net.verzoeken.filter((u) => u.split('?')[0] === pad).length;
+    await start('admin');
+    zet(pad, 'serverfout');
+    await laad();
+    const voor = naarPad();
+    expect(voor).toBeGreaterThan(0);
+    await act(async () => { await bewaar(); });
+    expect(naarPad()).toBe(voor);
+    zet(pad, 'goed');
+    await laad();
+    const geladen = naarPad();
+    await act(async () => { await bewaar(); });
+    expect(naarPad()).toBeGreaterThan(geladen);
+  });
+
   it('na het afmelden is de laadstaat leeg', async () => {
     await start('chauffeur');
     zet(PLANNING, 'serverfout');

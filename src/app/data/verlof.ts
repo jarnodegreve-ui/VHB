@@ -80,7 +80,6 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
         ctx.captureRevision('leave', response);
         zetVerlofUitAntwoord(response, data, { lijst, samengesteld: false });
       }
-      ctx.markCollectionLoaded('leave');
       ctx.noteerCollectie('leave', true);
     } catch (error) {
       if (!isActueel()) return;

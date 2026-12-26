@@ -23,7 +23,6 @@ export function useRuilData(ctx: DataCtx) {
       ctx.captureRevision('swaps', response);
       if (Array.isArray(data)) {
         zetSwapsUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('swaps');
         ctx.noteerCollectie('swaps', true);
       }
     } catch (error) {

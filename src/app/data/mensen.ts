@@ -73,7 +73,6 @@ export function useMensenData(ctx: DataCtx) {
         // De revisies altijd bijwerken (stripRecordRevisions), de lijst alleen
         // bij gewijzigde inhoud.
         zetUsersUitAntwoord(response, data, ctx.stripRecordRevisions<User>('users', data));
-        ctx.markCollectionLoaded('users');
         ctx.noteerCollectie('users', true);
       }
     } catch (error) {

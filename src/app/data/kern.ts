@@ -181,8 +181,6 @@ export function useStabieleActies<T extends Record<string, (...args: any[]) => a
 }
 
 export type DataCtx = DataBasis & {
-  /** Collectie markeren als aantoonbaar geladen (GET geslaagd). */
-  markCollectionLoaded: (key: string) => void;
   /** Is de collectie aantoonbaar geladen? Alleen lezen, zonder toast. */
   isGeladen: (key: string) => boolean;
   /** Herkomst van een GET-antwoord bijhouden (vers of uit de SW-cache), voor
@@ -202,8 +200,9 @@ export type DataCtx = DataBasis & {
    *  lezen dit via `useCollectieStaat` en tonen bij een fout zonder
    *  geslaagde laad een Foutkaart in plaats van een lege staat. */
   collectieStaat: Record<string, CollectieStaat>;
-  /** Uitkomst van een GET melden: geslaagd of mislukt. De tekst van de
-   *  melding hoort bij de view (useCollectieStaat), niet in de startbundel. */
+  /** Uitkomst van een GET melden: geslaagd of mislukt. Geslaagd zet ook de
+   *  vangrail open: pas dan mag de collectie opgeslagen worden. De tekst van
+   *  de melding hoort bij de view (useCollectieStaat), niet in de startbundel. */
   noteerCollectie: (key: string, geslaagd: boolean) => void;
   /** Een mislukte GET (26-12): `noteerCollectie(key, false)`, en met een
    *  `bron` (planning, verlof) ook de toast, maar alleen de eerste keer. De
@@ -253,9 +252,6 @@ export function useDataKern(basis: DataBasis): DataCtx {
   // "ontbrekende" records laten verwijderen. Een collectie is pas
   // beschrijfbaar nadat haar GET aantoonbaar geslaagd is.
   const loadedCollectionsRef = useRef<Set<string>>(new Set());
-  const markCollectionLoaded = (key: string) => {
-    loadedCollectionsRef.current.add(key);
-  };
   const isGeladen = (key: string) => loadedCollectionsRef.current.has(key);
   const guardCollectionLoaded = (key: string, label: string): boolean => {
     if (loadedCollectionsRef.current.has(key)) return true;
@@ -268,7 +264,10 @@ export function useDataKern(basis: DataBasis): DataCtx {
   const [collectieStaat, setCollectieStaat] = useState<Record<string, CollectieStaat>>({});
   const gemeldRef = useRef(new Set<string>());
   const noteerCollectie = useCallback((key: string, geslaagd: boolean) => {
-    if (geslaagd) gemeldRef.current.delete(key);
+    if (geslaagd) {
+      loadedCollectionsRef.current.add(key);
+      gemeldRef.current.delete(key);
+    }
     setCollectieStaat((vorige) => {
       const oud = vorige[key] ?? COLLECTIE_ONBEKEND;
       const g = geslaagd || oud.geslaagd;
@@ -475,7 +474,6 @@ export function useDataKern(basis: DataBasis): DataCtx {
 
   return {
     ...basis,
-    markCollectionLoaded,
     isGeladen,
     noteerAntwoord,
     beginBronMeting,

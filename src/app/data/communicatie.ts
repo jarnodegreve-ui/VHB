@@ -71,7 +71,6 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
       const data = await response.json();
       if (Array.isArray(data)) {
         zetUpdatesUitAntwoord(response, data, ctx.stripRecordRevisions<Update>('updates', data));
-        ctx.markCollectionLoaded('updates');
         ctx.captureRevision('updates', response);
         setUpdatesGeladen(true);
         ctx.noteerCollectie('updates', true);
@@ -148,7 +147,6 @@ export function useCommunicatieData(ctx: DataCtx & { users: User[] }) {
       const data = await response.json();
       if (Array.isArray(data)) {
         zetDiversionsUitAntwoord(response, data, ctx.stripRecordRevisions<Diversion>('diversions', data));
-        ctx.markCollectionLoaded('diversions');
         ctx.captureRevision('diversions', response);
         setDiversionsGeladen(true);
         ctx.noteerCollectie('diversions', true);

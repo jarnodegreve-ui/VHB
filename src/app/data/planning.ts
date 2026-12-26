@@ -71,7 +71,6 @@ export function usePlanningData(ctx: DataCtx) {
       // planning gewist) → die moet ook écht leeg tonen. Vroeger hield
       // `length > 0` de oude/mock-data staan; nu enkel guarden op array-vorm.
       zetShiftsUitAntwoord(response, data, data);
-      ctx.markCollectionLoaded('planning');
       ctx.noteerCollectie('planning', true);
     } catch (error) {
       ctx.noteerLaadfout('planning', error, 'de planning');
@@ -117,7 +116,6 @@ export function usePlanningData(ctx: DataCtx) {
       const { response, data } = await apiLijst('/api/services', { accessToken });
       if (Array.isArray(data)) {
         zetServicesUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('services');
         ctx.captureRevision('services', response);
         ctx.noteerCollectie('services', true);
       }
@@ -209,7 +207,6 @@ export function usePlanningData(ctx: DataCtx) {
       const { response, data } = await apiLijst('/api/planning-codes', { accessToken });
       if (Array.isArray(data)) {
         zetCodesUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('planningCodes');
         ctx.captureRevision('planningCodes', response);
         ctx.noteerCollectie('planningCodes', true);
       }
