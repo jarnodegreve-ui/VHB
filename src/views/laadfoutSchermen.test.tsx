@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import type { LeaveRequest, Role, Shift, User } from '../types';
+import type { ActivityLogEntry, LeaveRequest, PlanningMatrixImportHistory, Role, Shift, User } from '../types';
 import { AppDataProvider } from '../app/AppDataContext';
 import type { AppData } from '../app/useAppData';
 
@@ -26,6 +26,8 @@ const { DashboardView } = await import('./DashboardView');
 const { ScheduleView } = await import('./ScheduleView');
 const { LeaveManagementView } = await import('./LeaveManagementView');
 const { PlannerDashboardWidgets } = await import('./PlannerDashboardWidgets');
+const { ManageSchedulesView } = await import('./admin/ManageSchedulesView');
+const { ActivityLogView } = await import('./admin/ActivityLogView');
 const { _resetOnlineStoreVoorTests } = await import('../lib/useOnline');
 
 type Staat = { geslaagd: boolean; mislukt: boolean };
@@ -381,5 +383,103 @@ describe('Dashboard van de staf', () => {
     cleanup();
     toon(cockpit('planner'), {});
     expect(screen.getByText('Nog geen planning geladen')).toBeTruthy();
+  });
+});
+
+describe('Recente imports in Beheer planning', () => {
+  const beheer = (role: Role, history: PlanningMatrixImportHistory[] = []) =>
+    <ManageSchedulesView shifts={[dienst]} onSave={() => true} users={[wie('chauffeur')]} history={history} canAdminOverride={role === 'admin'} onMatrixImported={async () => {}} />;
+  const rij: PlanningMatrixImportHistory = { id: 'h1', createdAt: '2026-12-20T08:00:00.000Z', filename: 'rooster.xlsx', importedDays: 1, detectedDrivers: 1, generatedShifts: 1, matchedServices: 1, skippedAbsences: 0, unknownCodes: [], unmatchedDrivers: [] };
+
+  it.each(['planner', 'admin'] as const)('%s, nooit geladen: Foutkaart met herkansing, geen "nog geen importhistoriek"', (role) => {
+    toon(beheer(role), { importHistoriek: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De importgeschiedenis kon niet laden.');
+    expect(tekst()).not.toMatch(/nog geen importhistoriek/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['importHistoriek']]);
+  });
+
+  it('een verversing die mislukt laat de lijst staan; weer gelukt en echt leeg is de gewone lege regel', () => {
+    toon(beheer('admin', [rij]), { importHistoriek: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toContain('rooster.xlsx');
+    cleanup();
+    toon(beheer('admin'), { importHistoriek: GOED });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toMatch(/nog geen importhistoriek/i);
+  });
+});
+
+describe('Activiteit', () => {
+  const sessie = { userId: 'ik', naam: 'Test Persoon', rol: 'admin', van: `${VANDAAG}T07:00:00Z`, tot: `${VANDAAG}T07:40:00Z`, land: 'BE' };
+  const login = { id: 'l1', createdAt: `${VANDAAG}T07:00:00Z`, actorName: 'Noor Voorbeeld', actorRole: 'chauffeur', category: 'auth', action: 'Aangemeld', details: '' } as ActivityLogEntry;
+  const activiteit = (sessies: typeof sessie[] = [], logins: ActivityLogEntry[] = []) => <ActivityLogView entries={[]} aanwezigheid={sessies} logins={logins} />;
+
+  it('aanwezigheid nooit geladen: Foutkaart, geen nullen en geen "nog geen aanwezigheid"', () => {
+    toon(activiteit(), { aanwezigheid: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De aanwezigheid kon niet laden.');
+    expect(tekst()).not.toMatch(/nog geen aanwezigheid/i);
+    expect(tekst()).not.toMatch(/nu online|laatste 7 dagen/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['aanwezigheid']]);
+  });
+
+  it('aanmeldingen nooit geladen: Foutkaart op die plaats, de aanwezigheid ernaast blijft', () => {
+    toon(activiteit([sessie]), { aanwezigheid: GOED, logins: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De aanmeldingen konden niet laden.');
+    expect(tekst()).not.toMatch(/nog geen aanmeldingen/i);
+    expect(tekst()).toContain('Nu online');
+    expect(screen.getByRole('button', { name: /^Test Persoon, 40 min/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' }));
+    expect(herlaad.mock.calls).toEqual([['logins']]);
+  });
+
+  it('een verversing die mislukt laat alles staan', () => {
+    toon(activiteit([sessie], [login]), { aanwezigheid: VERVERSING_MISLUKT, logins: VERVERSING_MISLUKT });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toContain('Noor Voorbeeld');
+    expect(tekst()).toContain('Nu online');
+  });
+
+  it('weer gelukt en echt leeg: de gewone lege staten', () => {
+    toon(activiteit(), { aanwezigheid: GOED, logins: GOED });
+    expect(kaart()).toBeNull();
+    expect(tekst()).toMatch(/nog geen aanwezigheid geregistreerd/i);
+    cleanup();
+    toon(activiteit([sessie]), { aanwezigheid: GOED, logins: GOED });
+    expect(tekst()).toMatch(/nog geen aanmeldingen/i);
+  });
+});
+
+describe('Een tegel die wegviel komt terug zoals iemand hem zette', () => {
+  // De koppen van de tegels en de panelen, in de volgorde op het scherm.
+  const koppen = () => [...document.querySelectorAll('span.text-label, h3.text-card-title')].map((el) => el.textContent ?? '')
+    .filter((t) => !['Dit kon niet laden', 'Nog geen verwachte diensten'].includes(t));
+  const metKeuze = (role: Role, volgorde: string[], verborgen: string[]): User => ({ ...wie(role), dashboardVoorkeuren: { volgorde, verborgen } });
+  const nietsBewaard = () => {
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('voorkeuren'))).toEqual([]);
+    expect(Object.keys(window.localStorage).filter((k) => k.startsWith('vhb-dashboard-voorkeuren'))).toEqual([]);
+  };
+
+  it('chauffeur: de eigen volgorde is er weer, een verborgen tegel blijft verborgen en er wordt niets bewaard', () => {
+    const user = metKeuze('chauffeur', ['deze-maand', 'omleidingen', 'komende-diensten', 'volgende-dienst', 'vandaag', 'omleidingen-paneel'], ['verlofsaldo']);
+    const scherm = <DashboardView user={user} shifts={[dienst]} diversions={[]} onNavigate={() => {}} />;
+    const { rerender } = toon(scherm, { planning: NOOIT });
+    expect(koppen()).toEqual(['Omleidingen', 'Omleidingen']);
+    rerender(omhul(scherm, {}));
+    expect(koppen()).toEqual(['Deze maand', 'Omleidingen', 'Volgende dienst', 'Vandaag', 'Komende diensten', 'Omleidingen']);
+    nietsBewaard();
+  });
+
+  it.each(['planner', 'admin'] as const)('%s: ook op het dashboard van de staf, met tegels en panelen', async (role) => {
+    const user = metKeuze(role, ['afwezig', 'omleidingen', 'deze-week', 'ingepland', 'chauffeurs-actief', 'open-taken'], ['beschikbaar', 'activiteit']);
+    const scherm = <PlannerDashboardWidgets currentUser={user} onNavigate={() => {}} />;
+    const { rerender } = toon(scherm, { planning: NOOIT, leave: NOOIT }, { shifts: [dienst] });
+    await act(async () => {});
+    expect(koppen()).toEqual(['Omleidingen', 'Deze week', 'Open taken']);
+    rerender(omhul(scherm, {}, { shifts: [dienst] }));
+    await act(async () => {});
+    expect(koppen()).toEqual(['Vandaag afwezig', 'Omleidingen', 'Vandaag ingepland', 'Chauffeurs actief', 'Deze week', 'Open taken']);
+    nietsBewaard();
   });
 });

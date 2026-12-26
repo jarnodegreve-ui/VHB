@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLaadfouten } from '../../app/collectieStaat';
 import type { PlanningMatrixImportHistory } from '../../types';
 import { apiFetch } from '../../lib/api';
 import { formatTijdstip } from '../../lib/format';
@@ -19,6 +20,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
   // historiek + expliciete bevestigmodal — dit vervangt de volledige planning.
   const [restoreEntry, setRestoreEntry] = useState<PlanningMatrixImportHistory | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  const { kaart } = useLaadfouten('importHistoriek');
 
   const restoreImportSnapshot = async () => {
     if (!restoreEntry) return;
@@ -57,7 +59,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
               knopUit={isRestoring}
               onVraagTerugzetten={canAdminOverride && entry.snapshotPath ? () => setRestoreEntry(entry) : undefined}
             />
-          )) : (
+          )) : kaart ?? (
             <EmptyState
               kaal
               title="Nog geen importhistoriek"

@@ -3,6 +3,7 @@ import type { ActivityLogEntry, User } from '../../types';
 import type { WerkVoorkeurenBij } from '../../app/useSessie';
 import { isoDate } from '../../lib/datum';
 import { vandaagBrussel } from '../../lib/brussel';
+import { useLaadfouten } from '../../app/collectieStaat';
 import { EmptyState, PageShell, PageHeader } from '../../components/ui';
 import { Button } from '../../components/primitives';
 import { Card, CardHeader } from '../../components/Card';
@@ -61,6 +62,8 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
   );
   const logboek = useActiviteitenlogboek(entries, vandaag, logboekVandaag);
   const { exportFilteredActivity, filteredEntries } = logboek;
+  // Laadfout ≠ leeg (26-12): zonder aanwezigheid geen nullen, zonder aanmeldingen geen "nog geen aanmeldingen".
+  const { mist, kaart } = useLaadfouten('aanwezigheid', 'logins');
 
   return (
     <PageShell breed>
@@ -90,7 +93,7 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
               message={`Draai ${aanwezigheidMigratie} in de SQL Editor. Daarna verschijnt hier per dag wie er wanneer actief was.`}
             />
           </div>
-        ) : (
+        ) : mist('aanwezigheid') ? <div className="mt-5">{kaart}</div> : (
           <>
             <AanwezigheidTegels {...tegels} />
 
@@ -103,7 +106,7 @@ export function ActivityLogView({ entries, logins = [], aanwezigheid = [], aanwe
                 />
               </div>
             ) : (
-              <AanwezigheidDagen {...dagen} />
+              <AanwezigheidDagen {...dagen} laadfout={kaart} />
             )}
 
             {/* ---- Tijdbalken van de gekozen dag ---- */}
