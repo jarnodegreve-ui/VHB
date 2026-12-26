@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Activity,
   SlidersHorizontal,
@@ -10,15 +10,14 @@ import { formatDatumDMJ, formatDayLong, formatShortDay, formatSyncedTime } from 
 import type { LeaveRequest, User, View } from '../types';
 import { useAppDataContext } from '../app/AppDataContext';
 import { useLaadfouten } from '../app/collectieStaat';
-import { getDaypartGreeting } from '../lib/interactive';
 import { addDays, isoDate } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
 import { werkdagenUitShifts } from '../lib/vervangers';
 import { isShiftActiveAt } from '../lib/shiftTime';
-import { fetchMonthPlanning, type Herkomst } from '../lib/monthPlanning';
+import { fetchMonthPlanning } from '../lib/monthPlanning';
 import { Skeleton, SkeletonRow } from '../components/Skeleton';
 import { EmptyState, KpiTegelSkelet } from '../components/ui';
-import { OpsPanel, OpsRow } from '../components/ops';
+import { getDaypartGreeting, OpsPanel, OpsRow } from '../components/ops';
 import { Button, Segmented } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
@@ -34,6 +33,9 @@ import { PLANNER_TEGELS, pasVoorkeurenToe, stripKlassen, useDashboardVoorkeuren 
 import { Card } from '../components/Card';
 import { markeerBeeld } from '../lib/startMeting';
 import { cn } from '../lib/ui';
+
+/** Wat het maandbord over één dag zegt; `dag` leeg = (nog) geen bord. */
+const GEEN_BORD: { dag: string; absent: { name: string; label: string; isSick: boolean }[]; busyNames: string[] } = { dag: '', absent: [], busyNames: [] };
 
 /**
  * Operations Center — het planner/admin-dashboard als operationele cockpit.
@@ -93,10 +95,7 @@ export function PlannerDashboardWidgets({
   // bruikbare tijden, onbekende code…). Zonder dat onderscheid gold "niet in
   // de planning én niet als afwezig gemeld" als beschikbaar, waardoor iemand
   // in opleiding als inzetbare vervanger verscheen.
-  const [matrix, setMatrix] = useState<{
-    absent: { name: string; label: string; isSick: boolean }[];
-    busyNames: string[];
-  }>({ absent: [], busyNames: [] });
+  const [matrix, setMatrix] = useState(GEEN_BORD);
   // Popups bij de tegels: wie is er vandaag vrij ("Beschikbaar"), wie is
   // er ingepland met welke dienst ("Vandaag ingepland") en wie rijdt er
   // op dit moment ("Chauffeurs actief").
@@ -107,16 +106,12 @@ export function PlannerDashboardWidgets({
   // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
   const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
   // Lag de server plat, dan is ook het bord niet gekomen: na een geslaagde herkansing vragen we het opnieuw.
-  // Kwam het van de server, dan blijft het staan. Kwam het van het toestel, dan volgt een vers bord.
   const ietsMist = kaart !== null;
-  const bord = useRef({ dag: '', vers: false });
   useEffect(() => {
-    if (bord.current.vers && bord.current.dag === peilDag) return;
     let cancelled = false;
-    const herkomst: Herkomst = {};
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
     // matrixcellen van de gekozen dag (morgen kan in de volgende maand vallen).
-    fetchMonthPlanning(peilDag.slice(0, 7), herkomst)
+    fetchMonthPlanning(peilDag.slice(0, 7))
       .then((mp) => {
         if (cancelled || !Array.isArray(mp?.drivers)) return;
         const cells = mp.drivers
@@ -126,6 +121,7 @@ export function PlannerDashboardWidgets({
         // hoort niet in dit paneel (Jarno) en telt wél als beschikbaar.
         const isFreeDay = (label: string) => /geen dienst/i.test(label);
         setMatrix({
+          dag: peilDag,
           absent: cells
             .filter((x) => (x.cell!.kind === 'leave' || x.cell!.kind === 'absence') && !isFreeDay(x.cell!.label))
             .map(({ drv, cell }) => ({
@@ -135,15 +131,12 @@ export function PlannerDashboardWidgets({
             })),
           busyNames: cells.filter((x) => !isFreeDay(x.cell!.label)).map((x) => x.drv.name),
         });
-        bord.current = { dag: peilDag, vers: !herkomst.uitCache };
       })
-      // Bij een fout niets laten staan van een vorige dag/fetch: verouderde
+      // Bij een fout niets laten staan van een andere dag: verouderde
       // afwezigheden zouden anders iemand blijven wegfilteren uit
       // "Beschikbaar" (en als afwezige blijven tonen).
       .catch(() => {
-        if (cancelled || bord.current.dag === peilDag) return;
-        bord.current.dag = '';
-        setMatrix({ absent: [], busyNames: [] });
+        if (!cancelled) setMatrix((m) => (m.dag === peilDag ? m : GEEN_BORD));
       });
     return () => { cancelled = true; };
   }, [peilDag, ietsMist]);
@@ -201,8 +194,7 @@ export function PlannerDashboardWidgets({
   const zichtbareTegels = pasVoorkeurenToe(PLANNER_TEGELS, dashboardVoorkeuren);
   const telbaar = (id: string) => isInitialLoad
     || !(mist('planning') && ['chauffeurs-actief', 'ingepland', 'beschikbaar'].includes(id))
-    && !(mist('leave') && ['beschikbaar', 'afwezig'].includes(id))
-    && !(mist('users') && ['beschikbaar', 'afwezig'].includes(id));
+    && !((mist('leave') || mist('users')) && ['beschikbaar', 'afwezig'].includes(id));
   const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels' && telbaar(t.id));
   const strip = stripKlassen(stripZichtbaar.length);
 

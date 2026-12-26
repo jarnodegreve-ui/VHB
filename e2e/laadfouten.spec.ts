@@ -225,6 +225,9 @@ const SCHERMEN = [
   { naam: 'Verlof, chauffeur', user: CHAUFFEUR, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof aanvragen/i, terug: 'Mijn openstaande aanvragen' },
   { naam: 'Verlof, technieker', user: TECHNIEKER, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof aanvragen/i, terug: 'Mijn openstaande aanvragen' },
   { naam: 'Verlof, planner', user: PLANNER, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof registreren/i, terug: 'Wachtend op goedkeuring' },
+  { naam: 'Beheer planning, planner', user: PLANNER, url: '/beheer/planning', lijst: /\/api\/planning-matrix\/history(\?|$)/, fout: 'De importgeschiedenis kon niet laden.', nooit: /nog geen importhistoriek/i, terug: /nog geen importhistoriek/i },
+  { naam: 'Activiteit, aanwezigheid', user: ADMIN, url: '/beheer/activiteit', lijst: /\/api\/activity\/presence(\?|$)/, fout: 'De aanwezigheid kon niet laden.', nooit: /nu online|nog geen aanwezigheid/i, terug: /nu online/i },
+  { naam: 'Activiteit, aanmeldingen', user: ADMIN, url: '/beheer/activiteit', lijst: /\/api\/activity\/logins(\?|$)/, fout: 'De aanmeldingen konden niet laden.', nooit: /nog geen aanmeldingen/i, terug: 'Recente aanmeldingen' },
 ];
 
 for (const { naam, user, url, lijst, fout, nooit, terug } of SCHERMEN) {
