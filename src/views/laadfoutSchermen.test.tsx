@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import type { LeaveRequest, Role, Shift, User } from '../types';
 import { AppDataProvider } from '../app/AppDataContext';
@@ -295,6 +295,8 @@ describe('Dashboard van de staf', () => {
     expect(kaart()?.textContent ?? '').toContain('De gebruikerslijst kon niet laden.');
     expect(screen.queryByText('Nog geen chauffeurs')).toBeNull();
     expect(tekst()).not.toMatch(/beschikbaar/i);
+    // Zonder namen telt wie in het verlof én op het bord staat dubbel.
+    expect(tekst()).not.toContain('Vandaag afwezig');
   });
 
   it('dienstruilen nooit geladen: geen "alles ok"', () => {
@@ -303,20 +305,49 @@ describe('Dashboard van de staf', () => {
     expect(tekst()).not.toMatch(/alles ok/i);
   });
 
-  it('na een geslaagde herkansing komt ook het maandbord opnieuw mee', async () => {
-    const vraag = vi.mocked(fetch);
-    const borden = () => vraag.mock.calls.filter(([url]) => String(url).includes('/api/month-planning')).length;
-    const { rerender } = toon(cockpit('planner'), { planning: NOOIT }, { shifts: [] });
-    await act(async () => {});
-    const voor = borden();
-    expect(voor).toBeGreaterThan(0);
-    rerender(omhul(cockpit('planner'), {}, { shifts: [dienst] }));
-    await act(async () => {});
-    expect(borden()).toBe(voor + 1);
-    // Een gewone verversing vraagt het bord niet opnieuw.
-    rerender(omhul(cockpit('planner'), {}, { shifts: [dienst, { ...dienst, id: 'd2', date: '2026-12-23' }] }));
-    await act(async () => {});
-    expect(borden()).toBe(voor + 1);
+  describe('het maandbord ernaast', () => {
+    const borden = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/month-planning')).length;
+    const bord = (antwoord: () => Response) => vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/api/month-planning') ? antwoord() : new Response('{}'))));
+    const GOED_BORD = () => new Response(JSON.stringify({ drivers: [{ id: 'x', name: 'Noor Voorbeeld' }], cells: { x: { [VANDAAG]: { kind: 'absence', code: 'bv', label: 'Betaald verlof' } } } }));
+    const afwezig = () => screen.getByText('Vandaag afwezig').closest('button')?.textContent ?? '';
+
+    it('kwam het niet, dan komt het na een geslaagde herkansing opnieuw mee', async () => {
+      bord(() => new Response('{}', { status: 403 }));
+      const { rerender } = toon(cockpit('planner'), { planning: NOOIT });
+      await act(async () => {});
+      const voor = borden();
+      bord(GOED_BORD);
+      rerender(omhul(cockpit('planner'), {}, { shifts: [dienst] }));
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      expect(voor).toBeGreaterThan(0);
+      expect(borden()).toBe(1);
+    });
+
+    it('staat het er al, dan wist een fout in een andere lijst het niet en vraagt niemand het opnieuw', async () => {
+      bord(GOED_BORD);
+      const { rerender } = toon(cockpit('planner'), {}, { shifts: [dienst] });
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      bord(() => new Response('{}', { status: 403 }));
+      rerender(omhul(cockpit('planner'), { swaps: NOOIT }, { shifts: [dienst] }));
+      await act(async () => {});
+      await act(async () => {});
+      expect(kaart()?.textContent ?? '').toContain('De dienstruilen konden niet laden.');
+      expect(borden()).toBe(0);
+      expect(afwezig()).toContain('1');
+    });
+
+    it('een andere dag kiezen en terug vraagt het telkens opnieuw, ook als het ertussen mislukte', async () => {
+      bord(GOED_BORD);
+      toon(cockpit('planner'), {}, { shifts: [dienst] });
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      bord(() => new Response('{}', { status: 403 }));
+      await act(async () => { fireEvent.click(screen.getByText('Morgen')); });
+      expect(borden()).toBe(1);
+      bord(GOED_BORD);
+      await act(async () => { fireEvent.click(screen.getByText('Vandaag')); });
+      await waitFor(() => expect(afwezig()).toContain('1'));
+      expect(borden()).toBe(1);
+    });
   });
 
   it('een verversing die mislukt laat de cijfers staan; echt leeg zegt wat de volgende stap is', () => {

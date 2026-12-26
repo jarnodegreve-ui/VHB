@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   SlidersHorizontal,
@@ -107,14 +107,19 @@ export function PlannerDashboardWidgets({
   // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
   const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
   // Lag de server plat, dan is ook het bord niet gekomen: na een geslaagde herkansing vragen we het opnieuw.
+  // Staat het bord van deze dag er al (`bordDag`), dan blijft het staan.
   const ietsMist = kaart !== null;
+  const bordDag = useRef<string | null>(null);
   useEffect(() => {
+    if (bordDag.current === peilDag) return;
+    bordDag.current = null;
     let cancelled = false;
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
     // matrixcellen van de gekozen dag (morgen kan in de volgende maand vallen).
     fetchMonthPlanning(peilDag.slice(0, 7))
       .then((mp) => {
         if (cancelled || !Array.isArray(mp?.drivers)) return;
+        bordDag.current = peilDag;
         const cells = mp.drivers
           .map((drv) => ({ drv, cell: mp.cells?.[drv.id]?.[peilDag] }))
           .filter((x) => !!x.cell);
@@ -195,7 +200,7 @@ export function PlannerDashboardWidgets({
   const telbaar = (id: string) => isInitialLoad
     || !(mist('planning') && ['chauffeurs-actief', 'ingepland', 'beschikbaar'].includes(id))
     && !(mist('leave') && ['beschikbaar', 'afwezig'].includes(id))
-    && !(mist('users') && id === 'beschikbaar');
+    && !(mist('users') && ['beschikbaar', 'afwezig'].includes(id));
   const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels' && telbaar(t.id));
   const strip = stripKlassen(stripZichtbaar.length);
 
