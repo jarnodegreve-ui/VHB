@@ -161,8 +161,13 @@ export function useMatrixImport({ shifts, onMatrixImported }: { shifts: Shift[];
   const handlePeriodeChange = async (van: string, tot: string) => {
     setPeriodeVan(van);
     setPeriodeTot(tot);
-    if (!pendingMatrixBestand || !van || !tot || van > tot) return;
+    // Ook zonder nieuwe berekening hoort de vorige bij een periode die er niet
+    // meer staat: haar antwoord en haar "Opnieuw proberen" tellen niet meer.
     const volgnummer = ++previewVolgnummerRef.current;
+    if (!pendingMatrixBestand || !van || !tot || van > tot) {
+      setIsPreviewVerversen(false);
+      return;
+    }
     try {
       setIsPreviewVerversen(true);
       const data = await fetchMatrixPreview(pendingMatrixBestand, { van, tot });
