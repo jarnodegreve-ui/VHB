@@ -11,15 +11,15 @@ const dienstenZin = (nummers: string[]): string => {
 
 /** De bevestiging van een Excel-import: hoeveel diensten, en wat er met de afwijkingen per dagtype gebeurt. */
 export function DienstImportBevestiging({
-  pendingImportedServices, setPendingImportedServices, importAfwijkingen, setImportAfwijkingen, handleConfirmImport, andereVersie,
+  importAfwijkingen, sluitImport, handleConfirmImport, andereVersie,
 }: ReturnType<typeof useDienstImport> & { andereVersie: Dienstregeling | null }) {
   return (
     <ConfirmationModal
-      open={!!pendingImportedServices}
-      onClose={() => { setPendingImportedServices(null); setImportAfwijkingen(null); }}
+      open={!!importAfwijkingen}
+      onClose={sluitImport}
       onConfirm={handleConfirmImport}
       title="Diensten importeren"
-      message={`Er zijn ${pendingImportedServices?.length ?? 0} diensten gevonden. ${andereVersie ? `De lijst van versie ${versieLabel(andereVersie)}` : 'De huidige lijst'} wordt vervangen door deze import.`}
+      message={`Er zijn ${importAfwijkingen?.diensten.length ?? 0} diensten gevonden. ${andereVersie ? `De lijst van versie ${versieLabel(andereVersie)}` : 'De huidige lijst'} wordt vervangen door deze import.`}
       confirmText="Importeren"
       variant="warning"
     >

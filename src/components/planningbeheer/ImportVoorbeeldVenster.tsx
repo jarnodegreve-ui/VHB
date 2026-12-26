@@ -1,3 +1,4 @@
+import { formatPeriodeDMJ } from '../../lib/format';
 import { cn } from '../../lib/ui';
 import { ImportCodeWijzigingen } from '../ImportCodeWijzigingen';
 import { ImportPlanChauffeurs } from '../ImportPlanChauffeurs';
@@ -21,7 +22,7 @@ import type { ImportVoorbeeld } from './matrixVoorbeeld';
  */
 export function ImportVoorbeeldVenster(voorbeeld: ImportVoorbeeld) {
   const {
-    matrixPreview, matrixPreviewOpen, setMatrixPreviewOpen, voorbeeldInhoud, matrixPreviewHasIssues, periodeIngevuld, periodeGekozen,
+    matrixPreview, matrixPreviewOpen, setMatrixPreviewOpen, voorbeeldInhoud, matrixPreviewHasIssues, periodeVan, periodeTot, periodeIngevuld, periodeGekozen,
     isPreviewVerversen, isMatrixImporting, importPlan, planLijst, annuleerImport, confirmMatrixImport,
   } = voorbeeld;
   return (
@@ -61,25 +62,31 @@ export function ImportVoorbeeldVenster(voorbeeld: ImportVoorbeeld) {
               <ImportCodesEnChauffeurs matrixPreview={matrixPreview} />
             </div>
 
-            <div className="p-5 md:p-6 bg-slate-50 flex gap-3 shrink-0">
-              <Button
-                variant="ghost"
-                size="lg"
-                className="flex-1"
-                onClick={annuleerImport}
-              >
-                Annuleren
-              </Button>
-              <Button
-                variant="success"
-                size="lg"
-                className={cn('flex-1', matrixPreviewHasIssues && 'bg-slate-400 hover:bg-slate-400 shadow-none')}
-                onClick={confirmMatrixImport}
-                disabled={isMatrixImporting || isPreviewVerversen || matrixPreviewHasIssues || !periodeGekozen}
-                title={matrixPreviewHasIssues ? 'Los eerst de gemelde conflicten of fouten op.' : undefined}
-              >
-                {isMatrixImporting ? 'Importeren…' : matrixPreviewHasIssues ? 'Eerst fouten oplossen' : !periodeIngevuld ? 'Kies eerst de periode' : 'Vervang deze periode'}
-              </Button>
+            <div className="p-5 md:p-6 bg-slate-50 shrink-0">
+              {/* Dezelfde twee datums als in het verzoek dat vertrekt. */}
+              {periodeGekozen && !matrixPreviewHasIssues && (
+                <p className="mb-3 text-center text-sm font-medium text-slate-600 tabular-nums">Vervangt alleen {formatPeriodeDMJ(periodeVan, periodeTot)}.</p>
+              )}
+              <div className="flex gap-3">
+                <Button
+                  variant="ghost"
+                  size="lg"
+                  className="flex-1"
+                  onClick={annuleerImport}
+                >
+                  Annuleren
+                </Button>
+                <Button
+                  variant="success"
+                  size="lg"
+                  className={cn('flex-1', matrixPreviewHasIssues && 'bg-slate-400 hover:bg-slate-400 shadow-none')}
+                  onClick={confirmMatrixImport}
+                  disabled={isMatrixImporting || isPreviewVerversen || matrixPreviewHasIssues || !periodeGekozen}
+                  title={matrixPreviewHasIssues ? 'Los eerst de gemelde conflicten of fouten op.' : undefined}
+                >
+                  {isMatrixImporting ? 'Importeren…' : matrixPreviewHasIssues ? 'Eerst fouten oplossen' : !periodeIngevuld ? 'Kies eerst de periode' : 'Vervang deze periode'}
+                </Button>
+              </div>
             </div>
       </>
       )}

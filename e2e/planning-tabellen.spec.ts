@@ -103,6 +103,8 @@ const extra = (pad: string, request: { url: () => string }) => {
   const url = new URL(request.url());
   if (pad.endsWith('/api/month-planning')) return maandPlanning(url.searchParams.get('month') ?? plus(0).slice(0, 7));
   if (pad.endsWith('/api/planning-matrix')) return MATRIX;
+  const van = url.searchParams.get('van');
+  if (pad.endsWith('/api/services') && van) return { periodes: [{ van, tot: url.searchParams.get('tot'), services: ['2101', '2607'].map((nr) => ({ id: nr, serviceNumber: nr, startTime: '05:00', endTime: '13:00' })) }] };
   if (pad.endsWith('/api/coverage-expectations')) return DEKKING_CONFIG;
   if (pad.includes('/api/coverage-gaps')) return dekkingGaten(url.searchParams.get('from') ?? plus(0), url.searchParams.get('to') ?? plus(0));
   if (pad.endsWith('/api/coverage-expectation-check')) return { afwijkingen: [] };
@@ -246,6 +248,26 @@ test('Planningsoverzicht: actieve dag gemarkeerd, onbekende code ook op de telef
   // Zowel in de tabel (desktop) als in de lijst (telefoon) staat de knop.
   const voegToe = page.getByRole('button', { name: 'Voeg xq toe als planningscode' }).filter({ visible: true });
   await expect(voegToe.first()).toBeVisible();
+});
+
+test('Planningsoverzicht: elke dag kent de diensten van haar eigen dienstregeling', async ({ page }) => {
+  const dienst = (serviceNumber: string, startTime: string) => ({ id: serviceNumber, serviceNumber, startTime, endTime: '20:00' });
+  const dag = (source_date: string, code: string) => ({ id: source_date, source_date, day_type: 'schooldag', raw_row: '', assignments: { 'Test Chauffeur': code } });
+  await seed(page, { user: ADMIN, view: 'planning-matrix', extra: (pad, request) => {
+    if (pad.endsWith('/api/planning-matrix')) return [dag('2026-12-31', '2101'), dag('2027-01-01', '7108')];
+    if (pad.endsWith('/api/services')) return new URL(request.url()).searchParams.get('van') === '2026-12-31'
+      ? { periodes: [{ van: '2026-12-31', tot: '2026-12-31', services: [dienst('2101', '05:00')] }, { van: '2027-01-01', tot: '2027-01-01', services: [dienst('7108', '15:00')] }] }
+      : [dienst('2101', '05:00')];
+    return undefined;
+  } });
+  await page.goto('/beheer/planningsoverzicht');
+  const dagen = page.getByRole('list', { name: 'Geüploade dagen' }).getByRole('button');
+  await expect(dagen).toHaveCount(2, { timeout: 15_000 });
+  await expect(page.getByText('Geen onbekende codes gevonden.')).toBeVisible();
+  await expect(page.getByText('Dienst 2101').filter({ visible: true }).first()).toBeVisible();
+  await dagen.nth(1).click();
+  await expect(page.getByText('Dienst 7108').filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByText('Onbekende code', { exact: true })).toHaveCount(0);
 });
 
 test('Openstaande diensten: tabel op desktop, lijst op de telefoon, gat opent de kandidaten', async ({ page }, info) => {

@@ -2,13 +2,14 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Clock, Users } from 'lucide-react';
 import type { PlanningCode, PlanningMatrixRow, Service, User } from '../../types';
 import { notify } from '../../lib/ui';
-import { EmptyState, PageHeader, PageShell } from '../../components/ui';
+import { EmptyState, Foutkaart, PageHeader, PageShell } from '../../components/ui';
 import { Button, MicroLabel } from '../../components/primitives';
 import { Card } from '../../components/Card';
 import { OpsStat } from '../../components/ops';
 import { useVeldfouten, useVuil } from '../../lib/formulier';
 import { useOptioneleAppData } from '../../app/AppDataContext';
 import { navigeer } from '../../app/router';
+import { skeletVoor } from '../../app/skeletten';
 import { normalizePlanningToken, resolvePlanningAssignment } from '../../lib/planning';
 import { tekenControlepunten } from '../../components/planningmatrix/Controlepunten';
 import { exporteerProblemen } from '../../components/planningmatrix/exporteerProblemen';
@@ -16,6 +17,7 @@ import { tekenGekozenDag } from '../../components/planningmatrix/GekozenDag';
 import { tekenGeuploadeDagen } from '../../components/planningmatrix/GeuploadeDagen';
 import { berekenControle, veiligeRijen, type MatrixActies } from '../../components/planningmatrix/matrixControle';
 import { tekenNieuweCodeVenster, type NieuweCode } from '../../components/planningmatrix/NieuweCodeVenster';
+import { useDienstenPerDag } from '../../components/planningmatrix/useDienstenPerDag';
 
 export function PlanningMatrixView({
   rows,
@@ -78,6 +80,7 @@ export function PlanningMatrixView({
 
   const safeRows = useMemo(() => veiligeRijen(rows), [rows]);
   const deferredRows = useDeferredValue(safeRows);
+  const { opDag, geladen, mislukt, opnieuw } = useDienstenPerDag(deferredRows, services);
 
   useEffect(() => {
     if (!selectedDate && safeRows[0]?.source_date) {
@@ -100,21 +103,29 @@ export function PlanningMatrixView({
   // React-hooks mogen niet binnen een try/catch draaien (Rules of Hooks):
   // als de eerste hook gooit wordt de tweede overgeslagen → "rendered
   // fewer hooks than expected" en een crash op de volgende render.
-  const derived = useMemo(() => berekenControle(deferredRows, services, planningCodes, users), [deferredRows, services, planningCodes, users]);
+  const derived = useMemo(() => berekenControle(deferredRows, opDag, planningCodes, users), [deferredRows, opDag, planningCodes, users]);
 
   const selectedRow = deferredRows.find((row) => row.source_date === selectedDate) || null;
   const assignments = useMemo(
     () => selectedRow
       ? ((Object.entries(selectedRow.assignments) as Array<[string, string]>)
           .sort((a, b) => a[0].localeCompare(b[0]))
-          .map(([driver, code]) => resolvePlanningAssignment(driver, code, services, planningCodes)))
+          .map(([driver, code]) => resolvePlanningAssignment(driver, code, opDag(selectedRow.source_date)?.services ?? [], planningCodes)))
       : [],
-    [selectedRow, services, planningCodes]
+    [selectedRow, opDag, planningCodes]
   );
 
   // Vanaf hier: geen hooks meer → veilig om in try/catch te wikkelen als
   // render-vangnet (de catch toont een nette schermfout i.p.v. een crash).
   try {
+    // Zonder de diensten van die dagen is een code niet onbekend maar nog niet nagekeken.
+    if (!geenImport && !geladen) return mislukt ? (
+      <PageShell breed>
+        <PageHeader view="planning-matrix" title="Planningsoverzicht" />
+        <Foutkaart boodschap="De diensten van deze dagen konden niet laden. De codes in de planning zijn dus nog niet nagekeken." onOpnieuw={opnieuw} />
+      </PageShell>
+    ) : skeletVoor('planning-matrix');
+
     const visibleRows = showOnlyIssues ? derived.rowsWithIssues : deferredRows;
     const serviceAssignments = assignments.filter((assignment) => assignment.kind === 'service').length;
     const unknownAssignments = assignments.filter((assignment) => assignment.kind === 'unknown').length;

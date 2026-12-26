@@ -272,7 +272,7 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
     }
   });
 
-  it('elk datumveld heeft zijn eigen grenzen: het bestand, en de andere datum', async () => {
+  it('het bestand begrenst elk datumveld, en staan de datums omgekeerd, dan vertrekt er niets en zegt het scherm waarom', async () => {
     await open(RUSTIG);
     /** De reden onder het veld, en welke periode er vertrekt. */
     const vraagt = async (welk: 'van' | 'tot', dag: string) => {
@@ -284,11 +284,14 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
     expect(await vraagt('van', '')).toEqual(['goed']);
     expect(await vraagt('tot', '01/04/2027')).toEqual(['Uiterlijk 31/03/2027.']);
     expect(await vraagt('tot', '20/02/2027')).toEqual(['goed']);
+    const omgekeerd = () => { expect([staat()[0], vervang()]).toEqual([expect.stringMatching(/^Van ligt na Tot en met: zo wordt er niets geïmporteerd\. Pas een van de twee aan\./), 'Kies eerst de periode (uit)']); };
     // Van mag niet na Tot en met.
-    expect(await vraagt('van', '21/02/2027')).toEqual(['Uiterlijk 20/02/2027.']);
+    expect(await vraagt('van', '21/02/2027')).toEqual(['goed']);
+    omgekeerd();
     expect(await vraagt('van', '10/02/2027')).toEqual(['goed', { van: '2027-02-10', tot: '2027-02-20' }]);
     // En Tot en met niet voor Van.
-    expect(await vraagt('tot', '09/02/2027')).toEqual(['Vroegst 10/02/2027.']);
+    expect(await vraagt('tot', '09/02/2027')).toEqual(['goed']);
+    omgekeerd();
     expect(await vraagt('tot', '28/02/2027')).toEqual(['goed', { van: '2027-02-10', tot: '2027-02-28' }]);
   });
 

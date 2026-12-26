@@ -1,5 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import { formatDatumDMJ, formatPeriodeDMJ } from '../../lib/format';
+import { binnenBereik, leesDmj } from '../../lib/kalender';
 import { Card } from '../Card';
 import { DateInput, Field } from '../Field';
 import { Badge, Button, MicroLabel } from '../primitives';
@@ -18,6 +19,8 @@ export function ImportPeriode({
     && (!matrixPreview.planPeriode.van || !matrixPreview.planPeriode.tot
       || (matrixPreview.planPeriode.van === (matrixPreview.fileStartDate ?? matrixPreview.planPeriode.van)
         && matrixPreview.planPeriode.tot === (matrixPreview.fileEndDate ?? matrixPreview.planPeriode.tot)));
+  const begin = matrixPreview.fileStartDate ?? undefined;
+  const einde = matrixPreview.fileEndDate ?? undefined;
   return (
     <>
       <div className="grid gap-4 md:grid-cols-4">
@@ -36,14 +39,26 @@ export function ImportPeriode({
           <p className="mt-2 text-sm font-medium text-slate-500">
             Het bestand loopt van {matrixPreview.fileStartDate ? formatDatumDMJ(matrixPreview.fileStartDate) : '?'} t/m {matrixPreview.fileEndDate ? formatDatumDMJ(matrixPreview.fileEndDate) : '?'}. Alleen de periode die je hieronder kiest wordt geïmporteerd en vervangen; latere maanden die nog niet vaststaan laat je erbuiten.
           </p>
-          <div className="mt-3 grid gap-3 @xs:grid-cols-2">
+          {/* Wat er vertrekt is altijd wat er in de velden staat, ook midden in het typen: een volledige datum
+              binnen het bestand telt meteen, al de rest is geen datum. Het datumveld zelf meldt pas iets bij het
+              verlaten, en bij een fout niets. De velden begrenzen elkaar niet: anders weigert het ene de nieuwe
+              maand om wat er nog in het andere staat. */}
+          <div
+            className="mt-3 grid gap-3 @xs:grid-cols-2"
+            onChange={(e) => {
+              const { id, value } = e.target as unknown as HTMLInputElement;
+              const getypt = leesDmj(value);
+              const dag = getypt.staat === 'geldig' && binnenBereik(getypt.iso, begin, einde) ? getypt.iso : '';
+              void (id === 'import-periode-van' ? handlePeriodeChange(dag, periodeTot) : handlePeriodeChange(periodeVan, dag));
+            }}
+          >
             <Field label="Van" htmlFor="import-periode-van">
               <DateInput
                 id="import-periode-van"
                 disabled={isMatrixImporting}
                 value={periodeVan}
-                min={matrixPreview.fileStartDate ?? undefined}
-                max={periodeTot || matrixPreview.fileEndDate || undefined}
+                min={begin}
+                max={einde}
                 onChange={(v) => handlePeriodeChange(v, periodeTot)}
               />
             </Field>
@@ -52,8 +67,9 @@ export function ImportPeriode({
                 id="import-periode-tot"
                 disabled={isMatrixImporting}
                 value={periodeTot}
-                min={periodeVan || matrixPreview.fileStartDate || undefined}
-                max={matrixPreview.fileEndDate ?? undefined}
+                // Nog leeg: de kalender begint bij Van.
+                min={periodeTot ? begin : periodeVan || begin}
+                max={einde}
                 onChange={(v) => handlePeriodeChange(periodeVan, v)}
               />
             </Field>
@@ -66,7 +82,9 @@ export function ImportPeriode({
             </p>
           ) : !periodeIngevuld ? (
             <p className="mt-3 text-sm font-semibold text-amber-800" role="status">
-              Nog geen periode gekozen. Kies Van en Tot en met: zonder periode wordt er niets geïmporteerd. De cijfers op dit scherm gelden tot dan voor {voorbeeldIsHeleBestand ? 'het hele bestand' : formatPeriodeDMJ(matrixPreview.planPeriode.van, matrixPreview.planPeriode.tot)}.
+              {periodeVan && periodeTot
+                ? 'Van ligt na Tot en met: zo wordt er niets geïmporteerd. Pas een van de twee aan.'
+                : 'Nog geen periode gekozen. Kies Van en Tot en met: zonder periode wordt er niets geïmporteerd.'} De cijfers op dit scherm gelden tot dan voor {voorbeeldIsHeleBestand ? 'het hele bestand' : formatPeriodeDMJ(matrixPreview.planPeriode.van, matrixPreview.planPeriode.tot)}.
             </p>
           ) : isPreviewVerversen ? (
             <p className="mt-3 text-sm font-medium text-slate-500" role="status">
@@ -75,8 +93,7 @@ export function ImportPeriode({
           ) : (
             // Beide datums staan er, maar het voorbeeld in beeld is
             // niet van deze periode: de herberekening is mislukt.
-            // Dezelfde datum opnieuw intikken geeft niets door, dus
-            // staat de weg terug hier (de toast is na tien seconden weg).
+            // De weg terug staat hier: de toast is na tien seconden weg.
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <p className="text-sm font-semibold text-amber-800" role="status">
                 Het voorbeeld voor deze periode is niet berekend. Tot dan wordt er niets geïmporteerd.

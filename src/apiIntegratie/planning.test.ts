@@ -9,6 +9,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { PLATFORM_GRENS_BYTES, matrixVerzoek, pakBestandIn } from '../lib/bestandInpakken';
 
+/** Een import gaat nooit zonder periode. Deze is ruimer dan elk bestand hier, dus het hele bestand telt. */
+const HEEL_BESTAND = { van: '2020-01-01', tot: '2039-12-31' };
+
 describe('beschikbaarheid, wie geen staf is krijgt geen dag van vóór de maandag van deze week (Jarno 02-10)', () => {
   // Zelfde terugblikregel als de Maandplanning: /api/availability gaf elke
   // ingelogde gebruiker per dag wie reed en met welke dienst, ook voor een
@@ -243,7 +246,7 @@ describe('planning automatisch bijwerken na het dienstoverzicht', () => {
   it('(b) verse ids bij een Excel-import van identieke diensten tellen niet als wijziging', async () => {
     const voor = mem.planning;
     const res = await api('POST', '/api/services', {
-      token: 'tok-admin', headers: { 'x-bulk-replace': '1' },
+      token: 'tok-admin', headers: { 'x-bulk-replace': '1', 'x-dienstregeling': 'dr-sep', 'x-collection-revision': (await api('GET', '/api/services', { token: 'tok-admin' })).headers.get('x-collection-revision')! },
       body: mem.services.map((s: any, i: number) => ({ ...s, id: `vers-${i}` })),
     });
     expect(res.status).toBe(200);
@@ -614,7 +617,7 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
 
   it('POST met een verouderde base-revisie geeft 409 en slaat niets op', async () => {
     const edited = mem.services.map((s, i) => (i === 0 ? { ...s, startTime: '05:30' } : s));
-    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, headers: { [REV]: 'verouderd-token' } });
+    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, headers: { [REV]: 'verouderd-token', 'x-dienstregeling': 'dr-sep' } });
     expect(res.status).toBe(409);
     expect(res.json.conflict).toBe('revision');
     expect(mem.services[0].startTime).toBe('06:00');
@@ -622,7 +625,7 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
 
   it('POST zonder revisie-header wordt geweigerd met 428 en slaat niets op (controle-ronde 05-09, punt 8)', async () => {
     const edited = mem.services.map((s, i) => (i === 0 ? { ...s, startTime: '05:30' } : s));
-    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, revisie: null });
+    const res = await api('POST', '/api/services', { token: 'tok-planner', body: edited, revisie: null, headers: { 'x-dienstregeling': 'dr-sep' } });
     expect(res.status).toBe(428);
     expect(res.json.conflict).toBe('revision-missing');
     expect(mem.services[0].startTime).toBe('06:00');
@@ -649,13 +652,14 @@ describe('optimistic concurrency (revisie-tokens, anti-overschrijf)', () => {
     expect(mem.services[0].serviceNumber).toBe('B'); // B's wijziging blijft staan
   });
 
-  it('bulk-replace-import omzeilt de revisie-check', async () => {
-    const res = await api('POST', '/api/services', {
-      token: 'tok-admin',
-      body: mem.services.slice(0, 2),
-      headers: { [REV]: 'maakt-niet-uit', 'x-bulk-replace': '1' },
-    });
-    expect(res.status).toBe(200);
+  // Tot 26-12 sloeg een import de revisiecheck over. Maar hij neemt de afwijkende uren per dagtype over van de lijst op het scherm.
+  it('een import vervangt alleen de lijst die op het scherm stond: een oude revisie is een 409, de verse gaat door', async () => {
+    const importeer = (rev: string) => api('POST', '/api/services', { token: 'tok-admin', body: mem.services.slice(0, 2), headers: { [REV]: rev, 'x-bulk-replace': '1', 'x-dienstregeling': 'dr-sep' } });
+    const voor = mem.services;
+    expect((await importeer('maakt-wel-uit')).status).toBe(409);
+    expect(mem.services).toBe(voor);
+    expect((await importeer((await api('GET', '/api/services', { token: 'tok-admin' })).headers.get(REV)!)).status).toBe(200);
+    expect(mem.services).toHaveLength(2);
   });
 
   it('gebruikers: een login (lastLogin/activeSessions) verandert de revisie niet, geen valse 409 (controle-ronde 27-08)', async () => {
@@ -2910,7 +2914,7 @@ describe('planning-import, ingepakt met gzip (413 van het platform, 29-09)', () 
     // eigen grens, dus dat hij iets teruggeeft is al de controle vooraf).
     const ingepakt = await pakBestandIn(new Blob([bestand]));
     expect(ingepakt.gzip).toBe(true);
-    const body = matrixVerzoek(ingepakt, { filename: 'Dienstregeling test.xls' });
+    const body = matrixVerzoek(ingepakt, { filename: 'Dienstregeling test.xls', periode: { van: dag(0), tot: dag(122) } });
     const bytes = new TextEncoder().encode(body).length;
     expect(bytes).toBeLessThan(PLATFORM_GRENS_BYTES);
     expect(bytes).toBeLessThan(bestand.length / 2);
@@ -3057,7 +3061,7 @@ describe('matrix-import: de melding noemt de dagen en gaat alleen naar wie iets 
   const serial = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse('1899-12-30T00:00:00Z')) / 86400000);
   const importeer = async (aoa: unknown[][]) => {
     mem.pushesSent = [];
-    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(aoa) } });
+    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, xlsxBase64: await bouwXlsx(aoa) } });
     expect(res.status).toBe(200);
     return mem.pushesSent.filter((p) => p.payload.title === 'Planning bijgewerkt');
   };
@@ -3549,7 +3553,7 @@ describe('roostermelding: wie welke melding krijgt, per weg (ronde 6, punt 11 st
     const importeer = async (aoa: unknown[][]) => {
       mem.pushesSent = [];
       mem.meldingen = [];
-      const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(aoa) } });
+      const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, xlsxBase64: await bouwXlsx(aoa) } });
       expect(res.status).toBe(200);
     };
     const KOP = ['datum', 'dagtype', 'Chauffeur A', 'Chauffeur B', 'aantal'];
@@ -3634,7 +3638,7 @@ describe('roostermelding: wie welke melding krijgt, per weg (ronde 6, punt 11 st
         mem.swaps = [{ id: 's-ov', shiftId: 'x', requesterId: '4', targetDriverId: '3', status: 'approved', reason: '', createdAt: '2030-07-20T08:00:00Z', decidedAt: '2030-07-21T08:00:00Z', swapType: 'overname', shiftDate: '2030-08-03', shiftLine: '14' }];
         mem.pushesSent = [];
         mem.meldingen = [];
-        const fout = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(BASIS) } });
+        const fout = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, xlsxBase64: await bouwXlsx(BASIS) } });
         expect(fout.status).toBe(400);
         expect(fout.json.dienstConflicten).toMatchObject([{ driverId: '3', diensten: ['12', '14'] }]);
         expect(mem.pushesSent).toEqual([]);
@@ -3672,7 +3676,7 @@ describe('matrix-import: een doorgevoerde ruil die de Excel tegenspreekt wordt b
     shiftDate: DAG, shiftLine: '12', reason: 'Handmatige wissel door Annelies Admin, progressief',
     createdAt: '2030-11-06T16:00:00Z', decidedAt: '2030-11-06T16:00:00Z',
   };
-  const stuur = (pad: string, aoa: unknown[][]) => bouwXlsx(aoa).then((xlsxBase64) => api('POST', pad, { token: 'tok-planner', body: { xlsxBase64 } }));
+  const stuur = (pad: string, aoa: unknown[][]) => bouwXlsx(aoa).then((xlsxBase64) => api('POST', pad, { token: 'tok-planner', body: { xlsxBase64, ...(pad.endsWith('/import') && { periode: HEEL_BESTAND }) } }));
   const verwacht = { id: 's-2101', van: 'Chauffeur A', naar: 'Chauffeur B', dienst: '12', dag: DAG, been: 'aangeboden', dienstBij: ['Chauffeur C'], handmatig: true };
 
   beforeEach(() => {
@@ -3803,11 +3807,11 @@ describe('import-voorbeeld: het plan per chauffeur per dag is wat de import doet
   const voorbeeld = async (aoa: unknown[][], extra: Record<string, unknown> = {}) =>
     api('POST', '/api/planning-matrix/preview', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(aoa), ...extra } });
   const importeer = async (aoa: unknown[][], extra: Record<string, unknown> = {}) => {
-    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: await bouwXlsx(aoa), ...extra } });
+    const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, xlsxBase64: await bouwXlsx(aoa), ...extra } });
     expect(res.status).toBe(200);
     return res;
   };
-  /** Voorbeeld, dan de echte import met dezelfde body; geeft het plan en het echte verschil terug. */
+  /** Voorbeeld, dan de echte import met dezelfde body en een periode; geeft het plan en het echte verschil terug. */
   const voorspelEnImporteer = async (aoa: unknown[][], extra: Record<string, unknown> = {}) => {
     const body = { xlsxBase64: await bouwXlsx(aoa), ...extra };
     const voor = structuredClone(mem.planning);
@@ -3818,7 +3822,7 @@ describe('import-voorbeeld: het plan per chauffeur per dag is wat de import doet
     expect(stand()).toBe(onaangeroerd);
     const plan = vb.json.plan;
     expect(plan).toBeTruthy();
-    const imp = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body });
+    const imp = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, ...body } });
     expect(imp.status).toBe(200);
     const verschil = echtVerschil(voor, mem.planning);
     // De kern: wat het plan voorspelde is exact wat de import veranderde.
@@ -4219,6 +4223,7 @@ describe('verbeterronde 20-08, import-signalen & planning-aanwezigheid', () => {
       vakantie: ['4101', '4102'],
     };
     const body = {
+      periode: { van: '2030-09-02', tot: '2030-09-06' },
       xlsxBase64: await bouwXlsx([
         ['datum', 'dagtype', 'Chauffeur A', 'Chauffeur B', 'aantal'],
         [serial('2030-09-02'), '21', '2101', '2515', 2],
@@ -4362,7 +4367,7 @@ describe('import-keten, golden end-to-end (echte praktijk-structuur)', () => {
   };
 
   const importeer = async (base64: string) =>
-    api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { xlsxBase64: base64, filename: 'golden.xlsx' } });
+    api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: HEEL_BESTAND, xlsxBase64: base64, filename: 'golden.xlsx' } });
 
   it('bouwt de volledige planning uit de golden Excel: segmenten, afwezigheden, historiek, herstelpunt', async () => {
     seedKeten();

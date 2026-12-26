@@ -412,7 +412,7 @@ describe('17D.2 · waarschuwingen bij de codedienst onder een afwezigheid', () =
     expect(waarschuwingen(vb)).toEqual(type === 'ziekte'
       ? { ziekte: [melding], verlof: [] } : { ziekte: [], verlof: [melding] });
     if (blokkeer) {
-      const res = await api('POST', '/api/planning-matrix/import', { token, body: { xlsxBase64: invoer } });
+      const res = await api('POST', '/api/planning-matrix/import', { token, body: { xlsxBase64: invoer, periode: { van: dag, tot: dag } } });
       expect(res.status).toBe(400);
       expect(res.json.dienstConflicten[0].dubbeleSchoolritten).toHaveLength(1);
       expect(waarschuwingen(res.json)).toEqual(waarschuwingen(vb));
