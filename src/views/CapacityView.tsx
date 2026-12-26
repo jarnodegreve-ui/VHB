@@ -464,6 +464,9 @@ export function CapacityView({ currentUser, volgDagInRaster }: { currentUser: Us
         />
       ) : (
         <>
+          {canEditNotes && cel.notesFout && (
+            <Foutkaart compact boodschap="De notities zijn niet geladen." offline={!zl.online} onOpnieuw={cel.herlaadNotes} />
+          )}
           {md ? (
             /* Desktop: Excel-achtig maandgrid (chauffeur × dag), sinds 09-10 in
                src/components/maandplanning/DesktopRaster.tsx. */

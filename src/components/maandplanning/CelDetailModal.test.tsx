@@ -48,8 +48,8 @@ function Harnas({ rol, cel: celVanRudy }: { rol: 'admin' | 'planner' | 'chauffeu
   );
 }
 
-const open = async (rol: 'admin' | 'planner' | 'chauffeur', cel: MonthCell) => {
-  apiFetch.mockResolvedValueOnce(antwoord([]));
+const open = async (rol: 'admin' | 'planner' | 'chauffeur', cel: MonthCell, notities = antwoord([])) => {
+  apiFetch.mockResolvedValueOnce(notities);
   render(<Harnas rol={rol} cel={cel} />);
   await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', { name: 'Open cel' }));
@@ -107,6 +107,19 @@ describe('CelDetailModal met de hooks', () => {
     expect(notify).toHaveBeenCalledWith('Notitie opgeslagen, de chauffeur krijgt een melding.', 'success');
     await dialogenWeg();
     expect(herlaad).not.toHaveBeenCalled();
+  });
+
+  // Zonder de notities weet niemand of er al een staat: schrijven kan dan niet,
+  // maar overzetten en terugdraaien blijven gewoon werken.
+  it('de notities zijn niet geladen: het veld en de knop staan uit met de reden erbij, overzetten en terugdraaien werken', async () => {
+    const uit = (el: HTMLElement) => (el as HTMLButtonElement).disabled;
+    await open('admin', geruild, antwoord({ error: 'weg' }, 500));
+    expect([uit(screen.getByLabelText('Notitie voor de chauffeur')), uit(screen.getByRole('button', { name: 'Notitie opslaan' }))]).toEqual([true, true]);
+    expect(screen.getByRole('alert').textContent).toBe('De notities zijn niet geladen.');
+    expect(uit(screen.getByRole('button', { name: 'Wissel terugdraaien' }))).toBe(false);
+    fireEvent.change(screen.getByLabelText('Nieuwe chauffeur'), { target: { value: '8' } });
+    expect(uit(screen.getByRole('button', { name: 'Diensten wisselen…' }))).toBe(false);
+    expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 
   it('chauffeur: geen notitieveld, geen wissel en geen terugdraaien, wel de uren', async () => {

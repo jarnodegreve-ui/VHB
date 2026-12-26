@@ -3,7 +3,7 @@ import { apiFetch } from '../../lib/api';
 import { notify } from '../../lib/ui';
 import { meldSchrijffout } from '../../lib/fouten';
 import type { MonthCell } from '../../lib/monthPlanning';
-import { noteKey, type Chauffeur, type GekozenCel } from '../../lib/maandplanning';
+import { addDaysIso, noteKey, type Chauffeur, type GekozenCel } from '../../lib/maandplanning';
 
 /**
  * Het celdetail van de Maandplanning: de geopende cel en de dienstnotities
@@ -24,18 +24,25 @@ export function useCelDetail({ monthFrom, monthTo }: { monthFrom: string; monthT
   // zou een bestaande notitie overschrijven of wissen (tegenlezing 23-11).
   // Een laat antwoord van een vorige maand raakt niets meer.
   const [notesVoor, setNotesVoor] = useState<string | null>(null);
+  // Mislukte het laden, dan zegt het bord dat, en staat het notitieveld uit:
+  // een nieuwe notitie zou een bestaande ongezien vervangen.
+  const [notesFout, setNotesFout] = useState(false);
   const laatsteMaand = useRef(monthFrom);
   const loadNotes = async () => {
     const maand = monthFrom;
     laatsteMaand.current = maand;
+    // Tot het antwoord er is opent er geen cel, ook bij opnieuw proberen.
+    setNotesVoor(null);
+    let fout = true;
     try {
-      const res = await apiFetch(`/api/planning-notes?from=${monthFrom}&to=${monthTo}`);
-      if (!res.ok) return;
-      const data = await res.json();
+      // Twee weken extra aan elke kant: het raster loopt over de maandwissel heen.
+      const data = await (await apiFetch(`/api/planning-notes?from=${addDaysIso(monthFrom, -14)}&to=${addDaysIso(monthTo, 14)}`)).json();
       if (laatsteMaand.current !== maand) return;
-      if (Array.isArray(data)) setNotes(new Map(data.map((n: any) => [noteKey(String(n.driverId), n.date), String(n.note)])));
-    } catch { /* notities zijn nice-to-have */ } finally {
-      if (laatsteMaand.current === maand) setNotesVoor(maand);
+      // Alles wat geen lijst is (ook een fout van de server) gooit hier.
+      setNotes(new Map(data.map((n: any) => [noteKey(String(n.driverId), n.date), String(n.note)])));
+      fout = false;
+    } catch { /* het bord zegt het */ } finally {
+      if (laatsteMaand.current === maand) { setNotesFout(fout); setNotesVoor(maand); }
     }
   };
   useEffect(() => { void loadNotes(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [monthFrom]);
@@ -77,7 +84,7 @@ export function useCelDetail({ monthFrom, monthTo }: { monthFrom: string; monthT
   };
   const sluit = () => setSelected(null);
 
-  return { selected, open, sluit, notes, notesGeladen: notesVoor === monthFrom, noteDraft, setNoteDraft, isSavingNote, saveNote };
+  return { selected, open, sluit, notes, notesGeladen: notesVoor === monthFrom, notesFout, herlaadNotes: loadNotes, noteDraft, setNoteDraft, isSavingNote, saveNote };
 }
 
 export type CelDetail = ReturnType<typeof useCelDetail>;
