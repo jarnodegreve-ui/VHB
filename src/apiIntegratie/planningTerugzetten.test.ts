@@ -6,7 +6,7 @@ const PAD = '/api/planning-matrix/restore';
 const terug = (historyId: string | number) => api('POST', PAD, { token: 'tok-admin', body: { historyId } });
 const HERSTEL = 'Planning teruggezet naar herstelpunt';
 const MISLUKT = 'Terugzetten is mislukt. Controleer de maandplanning en probeer opnieuw.';
-const GEEN_PERIODE = 'Van deze import is niet bewaard welke dagen ze verving. Terugzetten kan daarom niet, er is niets gewijzigd.';
+const GEEN_PERIODE = 'Van deze import is niet goed bewaard welke dagen ze verving. Terugzetten kan daarom niet, er is niets gewijzigd.';
 const NUMMER = 'Geef de import mee waarvan je het herstelpunt wilt terugzetten (historyId).';
 
 const bord = [
@@ -200,6 +200,7 @@ describe('De keuze, de toegang en het logboek', () => {
     ['geen einde', { historyId: '723' }, 409, GEEN_PERIODE, 1, 0],
     ['geen dag die bestaat', { historyId: '723' }, 409, GEEN_PERIODE, 1, 0],
     ['begin na het einde', { historyId: '723' }, 409, GEEN_PERIODE, 1, 0],
+    ['meer dagen dan de periode telt', { historyId: '723' }, 409, GEEN_PERIODE, 1, 0],
   ] as const)('laat alles staan bij %s', async (geval, body, status, error, historiek, kopieën) => {
     if (geval === 'geen pad') mem.importHistory[1].snapshotPath = null;
     if (geval === 'verdwenen') delete mem.snapshots.gekozen;
@@ -208,6 +209,8 @@ describe('De keuze, de toegang en het logboek', () => {
     if (geval === 'geen einde') delete mem.importHistory[1].periodEnd;
     if (geval === 'geen dag die bestaat') mem.importHistory[1].periodEnd = '2026-11-31';
     if (geval === 'begin na het einde') mem.importHistory[1].periodStart = '2026-12-02';
+    // 28 oktober tot en met 1 december zijn 35 dagen.
+    if (geval === 'meer dagen dan de periode telt') mem.importHistory[1].importedDays = 36;
     const voor = stand();
     const opslag = await import('../../api/_lib/storage.js');
     const lees = vi.spyOn(opslag, 'getPlanningMatrixHistory');
@@ -355,6 +358,31 @@ describe('Alleen de dagen van die import', () => {
     expect(planning()).toEqual(ervoor);
   });
 
+  it('was de planning toen maar op één dag gewist, dan blijft alleen die dag leeg', async () => {
+    zet({ matrixRows: OUD.matrixRows, planning: OUD.planning.filter(d => d.date !== NOV2) });
+    const ervoor = planning();
+    const id = await importeer('november', NIEUW);
+    expect((await terug(id)).json).toEqual({ success: true, matrixDagen: 3, roosterregels: 2 });
+    expect(planning()).toEqual(ervoor);
+  });
+
+  it('leest een collega dezelfde dagen in terwijl het venster openstaat, dan gaat er niets terug', async () => {
+    const id = await importeer('november', NIEUW);
+    const uitleg = async () => ((await api('GET', '/api/planning-matrix/history', { token: 'tok-admin' })).json as any[]).find(h => h.id === id).terugzetUitleg;
+    const bevestig = (gelezen: string) => api('POST', PAD, { token: 'tok-admin', body: { historyId: id, uitleg: gelezen } });
+    const gelezen = await uitleg();
+    // Een import over andere dagen verandert niets aan wat het venster zei.
+    await importeer('december', { [DEC]: ['11', 'vrij', 'vrij'] });
+    expect(await uitleg()).toBe(gelezen);
+    await importeer('collega', { [NOV2]: ['vrij', 'vrij', '12'] });
+    const voor = stand();
+    const r = await bevestig(gelezen);
+    expect([r.status, r.json]).toEqual([409, { error: 'De lijst met imports is intussen gewijzigd, de uitleg die je las klopt niet meer. Er is niets gewijzigd. Vernieuw de pagina en probeer opnieuw.' }]);
+    expect(stand()).toEqual(voor);
+    expect((await bevestig(await uitleg())).status).toBe(200);
+    expect(november()).toEqual(november(OUD));
+  });
+
   it('twee imports over dezelfde dagen: de eerste terugzetten haalt ook de tweede weg, de tweede terugzetten alleen zichzelf', async () => {
     const eerste = await importeer('eerste', NIEUW);
     const tussen = planning();
@@ -423,9 +451,27 @@ describe('Alleen de dagen van die import', () => {
     const r = await terug(id);
     expect(r.status).toBe(200);
     const wie = 'Chauffeur A op 02/11/2026 (dienst 12); Chauffeur C op 02/11/2026 (dienst EEK1)';
-    expect(r.json.letOp).toBe(`Let op, er staat een dienst op een dag met goedgekeurd verlof: ${wie}.`);
+    expect(r.json.letOp).toBe(`Let op. Dienst op een dag met goedgekeurd verlof: ${wie}.`);
     expect(logregel()).toMatch(new RegExp(`Dienst op een dag met goedgekeurd verlof: ${wie.replace(/[()]/g, '\\$&')}\\.$`));
     expect(november()).toEqual(november(OUD));
+  });
+
+  it('wie ziek gemeld is en weer een dienst heeft, staat in het antwoord en niet in het logboek', async () => {
+    const id = await importeer('november', NIEUW);
+    mem.leave = [{ ...vrij('3', NOV1), endDate: NOV3, type: 'ziekte' }];
+    expect((await terug(id)).json.letOp).toBe('Let op. Dienst op een dag met een ziekmelding: Chauffeur A op 02/11/2026 (dienst 12); Chauffeur A op 04/11/2026 (dienst 13).');
+    expect(logregel()).not.toMatch(/ziek|Chauffeur A/i);
+  });
+
+  it('staat dezelfde code door een ruil twee keer bij iemand, dan zeggen het antwoord en het logboek dat', async () => {
+    mem.planningCodes.push({ code: 'GAR', category: 'service', countsAsShift: true, isDayOff: false });
+    zet({ ...OUD, matrixRows: OUD.matrixRows.map(r => (r.source_date === NOV2 ? { ...r, assignments: { 'Chauffeur A': 'GAR', 'Chauffeur B': '14', [C]: 'GAR' } } : r)) });
+    const id = await importeer('november', NIEUW);
+    mem.swaps = [ruil({ shiftDate: NOV2, shiftLine: 'GAR', targetDriverId: '7' })];
+    const r = await terug(id);
+    const zin = 'Dezelfde code twee keer bij één chauffeur door een ruil: GAR op 03/11/2026 (Chauffeur A en Chauffeur C).';
+    expect([r.status, r.json.letOp]).toEqual([200, `Let op. ${zin}`]);
+    expect(logregel()).toContain(zin);
   });
 
   it('een ruil die niet meer past wordt genoemd, ook op een dag die leeg wordt', async () => {
@@ -436,7 +482,7 @@ describe('Alleen de dagen van die import', () => {
     const r = await terug(id);
     expect(r.status).toBe(200);
     const zin = 'Chauffeur A naar Chauffeur C, dienst 11 op 03/11/2026: komt bij niemand te staan, niet bij Chauffeur C';
-    expect(r.json.letOp).toBe(`Let op, deze ruil past niet meer: ${zin}.`);
+    expect(r.json.letOp).toBe(`Let op. Ruil die niet meer past: ${zin}.`);
     expect(logregel()).toContain(zin);
   });
 
@@ -451,7 +497,7 @@ describe('Alleen de dagen van die import', () => {
     const id = await importeer('november', NIEUW);
     mem.services = mem.services.map((d: any) => (d.serviceNumber === '13' ? { ...d, startTime: '', endTime: '' } : d));
     const r = await terug(id);
-    expect(r.json).toEqual({ success: true, matrixDagen: 3, roosterregels: 2, letOp: 'Controleer de diensten zonder geldige uren in het Dienstoverzicht (13).' });
+    expect(r.json).toEqual({ success: true, matrixDagen: 3, roosterregels: 2, letOp: 'Let op. Controleer de diensten zonder geldige uren in het Dienstoverzicht (13).' });
   });
 
   it('meer dan drie gevallen: de melding noemt er drie, het logboek allemaal', async () => {
@@ -482,7 +528,7 @@ describe('Alleen de dagen van die import', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(opslag, 'wisLegeMatrixRijen').mockRejectedValueOnce(new Error('proef'));
     const r = await terug(id);
-    expect([r.status, r.json]).toEqual([409, { error: 'Het laatste stuk lukte niet: 02/11/2026 bleef als lege dag op het bord staan. De rest is teruggezet. Druk nog eens op Zet terug, dan is dat ook in orde.' }]);
+    expect([r.status, r.json]).toEqual([409, { error: 'Dat geldt alleen voor het laatste stuk: 02/11/2026 bleef als lege dag op het bord staan. De rest is teruggezet. Druk nog eens op Zet terug, dan is dat ook in orde.' }]);
     expect(mem.planningMatrix.filter(x => x.source_date === NOV1).map(x => x.assignments)).toEqual([{}]);
     expect(planning().planning).toEqual(ervoor.planning);
     expect(logregel()).toMatch(/Let op, 02\/11\/2026 bleef als lege dag op het bord staan\.$/);
@@ -513,7 +559,7 @@ describe('Wat het venster vooraf zegt', () => {
   it.each([['geen begin', null, '2026-11-30'], ['geen einde', '2026-11-01', null], ['het einde voor het begin', '2026-11-30', '2026-11-01']])(
     'bewaarde de import haar dagen niet goed (%s), dan staat er vooraf dat het niet lukt, en een latere import met zo een periode telt niet mee', async (_naam, van, tot) => {
       mem.importHistory = [invoer('stuk', van, tot), invoer('goed', '2026-11-01', '2026-11-30')];
-      expect((await geschiedenis()).map((e) => e.terugzetUitleg)).toEqual(['Van deze import is niet bewaard welke dagen ze verving. Terugzetten lukt daarom niet.', zin('01/11/2026 t/m 30/11/2026')]);
+      expect((await geschiedenis()).map((e) => e.terugzetUitleg)).toEqual(['Van deze import is niet goed bewaard welke dagen ze verving. Terugzetten lukt daarom niet.', zin('01/11/2026 t/m 30/11/2026')]);
     });
 
   it('zonder herstelpunt is er niets terug te zetten en staat er ook niets bij, en de rest van de lijst blijft zoals ze bewaard is', async () => {

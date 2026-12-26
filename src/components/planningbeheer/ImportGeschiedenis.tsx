@@ -26,7 +26,7 @@ export function ImportGeschiedenis({ history, canAdminOverride, onMatrixImported
       setIsRestoring(true);
       const response = await apiFetch('/api/planning-matrix/restore', {
         method: 'POST',
-        body: JSON.stringify({ historyId: restoreEntry.id }),
+        body: JSON.stringify({ historyId: restoreEntry.id, uitleg: restoreEntry.terugzetUitleg }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw Object.assign(new Error(data.error || ''), { status: response.status });

@@ -20,16 +20,18 @@ import { dagPlus, isIsoDag } from "../../shared/rapporten/periode.js";
 // De volgorde is de bescherming: eerst alles nakijken en rekenen, dan weigeren, en pas daarna
 // schrijven. Vervangen gebeurt in één keer (matrix en planning samen).
 
-/** De dagen die een import verving, als dat bruikbaar bewaard is. Zonder die dagen is er geen grens. */
-const periodeVan = ({ periodStart: van, periodEnd: tot }: PlanningMatrixImportHistoryRecord) =>
-  isIsoDag(van) && isIsoDag(tot) && van <= tot ? { van, tot } : null;
+/** De dagen die een import verving, als dat bruikbaar bewaard is. Zonder die dagen is er geen grens. Vroeger
+ *  waren het de eerste en de laatste rij van het bestand: kreeg de import meer dagen dan ertussen passen, dan
+ *  stonden de dagen door elkaar en klopt de periode niet. */
+const periodeVan = ({ periodStart: van, periodEnd: tot, importedDays }: PlanningMatrixImportHistoryRecord) =>
+  isIsoDag(van) && isIsoDag(tot) && van <= tot && !(importedDays > (Date.parse(tot) - Date.parse(van)) / 86_400_000 + 1) ? { van, tot } : null;
 
 /** De importgeschiedenis (nieuwste eerst), met bij elke import met een herstelpunt wat Zet terug doet. Het
  *  venster dat om bevestiging vraagt toont die zinnen. */
-export const metTerugzetUitleg = (history: PlanningMatrixImportHistoryRecord[]) => history.map((entry, i) => {
+export const metTerugzetUitleg = (history: PlanningMatrixImportHistoryRecord[]): Array<PlanningMatrixImportHistoryRecord & { terugzetUitleg?: string }> => history.map((entry, i) => {
   if (!entry.snapshotPath) return entry;
   const periode = periodeVan(entry);
-  if (!periode) return { ...entry, terugzetUitleg: "Van deze import is niet bewaard welke dagen ze verving. Terugzetten lukt daarom niet." };
+  if (!periode) return { ...entry, terugzetUitleg: "Van deze import is niet goed bewaard welke dagen ze verving. Terugzetten lukt daarom niet." };
   const later = history.slice(0, i).map(periodeVan).filter((p) => p && p.van <= periode.tot && p.tot >= periode.van).length;
   return {
     ...entry,
@@ -102,7 +104,12 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
     // Zonder de dagen van die import gaat er niets terug. Nooit terugvallen op de volledige planning.
     const periode = periodeVan(entry);
     if (!periode) {
-      return res.status(409).json({ error: "Van deze import is niet bewaard welke dagen ze verving. Terugzetten kan daarom niet, er is niets gewijzigd." });
+      return res.status(409).json({ error: "Van deze import is niet goed bewaard welke dagen ze verving. Terugzetten kan daarom niet, er is niets gewijzigd." });
+    }
+    // De app stuurt mee wat het venster zei. Kwam er intussen een import bij, dan zou die ongezien mee verdwijnen.
+    const gelezen = req.body?.uitleg;
+    if (typeof gelezen === "string" && gelezen !== metTerugzetUitleg(history).find((h) => h.id === entry.id)?.terugzetUitleg) {
+      return res.status(409).json({ error: "De lijst met imports is intussen gewijzigd, de uitleg die je las klopt niet meer. Er is niets gewijzigd. Vernieuw de pagina en probeer opnieuw." });
     }
     const snapshot = await getImportSnapshot(entry.snapshotPath);
     if (!snapshot) {
@@ -121,8 +128,8 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
     // De ruilen horen elke dag van de periode te kennen, ook een dag die weer leeg wordt.
     const alleDagen = [...rows];
     for (let dag = van; dag <= tot; dag = dagPlus(dag, 1)) if (!metRij.has(dag)) alleDagen.push(legeDag(dag));
-    // Was de planning van die dagen toen gewist (Actieve planning wissen), dan blijft ze leeg.
-    const gewist = !snapshot.planning.some((rij) => binnen(rij.date));
+    // Stond er toen op een dag niets in de planning (Actieve planning wissen), dan blijft die dag leeg.
+    const metPlanning = new Set(snapshot.planning.map((rij) => rij.date));
 
     // Hoogstens twee keer, zoals bij het opnieuw opbouwen: schreef iemand anders tijdens
     // het rekenen in de planning of de matrix, dan klopt de berekening niet meer.
@@ -130,8 +137,8 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
       const versieVoor = await getPlanningVersion();
       const bron = await laadOpbouwBron();
       const opbouw = bouwPlanningUitMatrix({ rows: alleDagen, ...bron });
-      if (gewist) opbouw.shifts.length = 0;
-      const { reapplied, dienstConflicten, verlofConflicts, verlofBijCodediensten } = await controleerImport(bron, alleDagen, opbouw);
+      opbouw.shifts = opbouw.shifts.filter((dienst) => metPlanning.has(dienst.date));
+      const { reapplied, dienstConflicten, verlofConflicts, verlofBijCodediensten, ziekteDiensten, gedeeldeCodediensten } = await controleerImport(bron, alleDagen, opbouw);
 
       const reden = nietHerkend(rows, bron) ?? (dienstConflicten.length ? weiger(
         `${dienstConflicten[0].driverName} krijgt op ${DAG_DMJ(dienstConflicten[0].date)} ${dienstconflictTekst(dienstConflicten[0])}.`,
@@ -156,14 +163,19 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
         }
       }
 
-      // Verlof en ruilen houden niets tegen, maar de beheerder hoort wat na te kijken is.
-      const bijVerlof = [...verlofConflicts, ...verlofBijCodediensten].map((c) => `${c.driverName} op ${DAG_DMJ(c.date)} (dienst ${c.serviceNumber})`);
-      const gemist = reapplied.nietToepasbaar.map((r) => beschrijfRuilNietToepasbaar(r, DAG_DMJ));
-      const letOp = [
-        bijVerlof.length && `Let op, er staat een dienst op een dag met goedgekeurd verlof: ${lijst(bijVerlof, IN_MELDING, ", zie het logboek")}.`,
-        gemist.length && `Let op, ${gemist.length === 1 ? "deze ruil past" : "deze ruilen passen"} niet meer: ${lijst(gemist, IN_MELDING, ", zie het logboek")}.`,
-        opbouw.summary.controleMelding,
-      ].filter(Boolean).join(" ");
+      // Dit houdt niets tegen, maar de beheerder hoort wat na te kijken is.
+      const opDag = (c: { driverName: string; date: string; serviceNumber: string }) => `${c.driverName} op ${DAG_DMJ(c.date)} (dienst ${c.serviceNumber})`;
+      const naTeKijken = [
+        { kop: "Dienst op een dag met goedgekeurd verlof", gevallen: [...verlofConflicts, ...verlofBijCodediensten].map(opDag) },
+        { kop: "Dezelfde code twee keer bij één chauffeur door een ruil", gevallen: gedeeldeCodediensten.map((c) => `${c.dienst} op ${DAG_DMJ(c.date)} (${c.kolommen.join(" en ")})`) },
+      ];
+      const zinnen = (groepen: typeof naTeKijken, hoogstens: number, slot?: string) =>
+        groepen.filter((g) => g.gevallen.length).map((g) => `${g.kop}: ${lijst(g.gevallen, hoogstens, slot)}.`);
+      // In het logboek noemt replayTekst de ruilen al.
+      const gemist = { kop: "Ruil die niet meer past", gevallen: reapplied.nietToepasbaar.map((r) => beschrijfRuilNietToepasbaar(r, DAG_DMJ)) };
+      // Wie ziek is staat niet in dit logboek, wel op het scherm Ziekte.
+      const ziek = { kop: "Dienst op een dag met een ziekmelding", gevallen: ziekteDiensten.map(opDag) };
+      const letOp = [...zinnen([...naTeKijken, gemist], IN_MELDING, ", zie het logboek"), ...zinnen([ziek], IN_MELDING, ", zie Ziekte"), opbouw.summary.controleMelding].filter(Boolean).join(" ");
 
       const importMoment = new Date(entry.createdAt).toLocaleString("nl-BE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Brussels" });
       await logActivity(
@@ -171,13 +183,13 @@ export const planningTerugzetten: RequestHandler = async (req: AuthenticatedRequ
         "planning",
         "Planning teruggezet naar herstelpunt",
         `Stand van vóór de import van ${importMoment}${entry.filename ? ` (${entry.filename})` : ""} teruggezet voor ${PERIODE_DMJ(van, tot)}, de andere dagen zijn niet gewijzigd: ${rows.length} matrixdagen, ${opbouw.shifts.length} roosterregels, ${replayTekst(reapplied)}.`
-          + (bijVerlof.length ? ` Dienst op een dag met goedgekeurd verlof: ${lijst(bijVerlof, IN_LOGBOEK)}.` : "")
+          + zinnen(naTeKijken, IN_LOGBOEK).map((zin) => ` ${zin}`).join("")
           + (blijftLeeg ? ` Let op, ${blijftLeeg}` : ""),
       );
       if (blijftLeeg) {
-        return res.status(409).json({ error: `Het laatste stuk lukte niet: ${blijftLeeg} De rest is teruggezet. Druk nog eens op Zet terug, dan is dat ook in orde.` });
+        return res.status(409).json({ error: `Dat geldt alleen voor het laatste stuk: ${blijftLeeg} De rest is teruggezet. Druk nog eens op Zet terug, dan is dat ook in orde.` });
       }
-      return res.json({ success: true, matrixDagen: rows.length, roosterregels: opbouw.shifts.length, ...(letOp ? { letOp } : {}) });
+      return res.json({ success: true, matrixDagen: rows.length, roosterregels: opbouw.shifts.length, ...(letOp ? { letOp: `Let op. ${letOp}` } : {}) });
     }
     res.status(409).json({ error: "Iemand anders wijzigde de planning op hetzelfde moment. Er is niets gewijzigd, probeer zo opnieuw." });
   } catch (err: any) {

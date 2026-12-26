@@ -347,7 +347,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
       expect(openVragen()).toHaveLength(1);
     }
     await bevestig();
-    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
+    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari', uitleg: 'Alleen februari gaat terug.' } }]);
   });
 
   it('bevestigen verstuurt één verzoek met die import, en zolang het loopt staan alle knoppen Zet terug uit', async () => {
@@ -359,7 +359,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     await bevestig();
     // Het venster is meteen op slot: een tweede tik komt er in een browser niet meer in (jsdom kent `inert` niet).
     expect(openVragen()).toEqual([]);
-    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari' } }]);
+    expect(herstelVerzoeken()).toEqual([{ pad: HERSTEL, methode: 'POST', inhoud: { historyId: 'februari', uitleg: 'Alleen februari gaat terug.' } }]);
     expect(knoppen().map((k) => k.disabled)).toEqual([true, true, true]);
     // Een tik op een andere rij doet nu niets: geen tweede verzoek en geen nieuwe vraag.
     await tik(knoppen()[0]);
@@ -386,7 +386,7 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     expect(openVragen()).toHaveLength(1);
     expect(herstelVerzoeken()).toHaveLength(1);
     await bevestig();
-    expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'februari' }, { historyId: 'maart' }]);
+    expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'februari', uitleg: 'Alleen februari gaat terug.' }, { historyId: 'maart' }]);
   });
 
   it('zegt de server dat er iets na te kijken is, dan staat dat in een tweede melding die lang genoeg blijft staan', async () => {
@@ -428,6 +428,6 @@ describe('Beheer planning, recente matriximports: van de tik tot het terugzetten
     await tik(knoppen()[1]);
     expect(venster().textContent).toContain('zo 13 dec, 00:20 (planning.xlsx)');
     await bevestig();
-    expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'maart' }, { historyId: 'februari' }]);
+    expect(herstelVerzoeken().map((v) => v.inhoud)).toEqual([{ historyId: 'maart' }, { historyId: 'februari', uitleg: 'Alleen februari gaat terug.' }]);
   });
 });
