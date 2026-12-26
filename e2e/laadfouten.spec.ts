@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, CHAUFFEUR, seed } from './helpers';
+import { dayOffset, TECHNIEKER } from '../scripts/audit-fixtures.mjs';
 
 /**
  * Laadfouten veilig (release-safety, 24-09): een collectie die niet kon laden
@@ -198,3 +199,67 @@ test('Omleiding mailen: verzendlijsten laden als skelet, en opnieuw proberen too
   await expect(skelet).toHaveCount(0);
   await expect(paneel.getByLabel('Vrije adressen')).toHaveValue('garage@vhb.be');
 });
+
+// --- Planning en verlof (26-12): wat niet laadde, leest nooit als "vrij" of "geen" ---
+
+const PLANNER = { ...ADMIN, id: '2', name: 'Pia Planner', role: 'planner' };
+const PLANNING = /\/api\/planning(\?|$)/;
+const VERLOF = /\/api\/leave(\?|$)/;
+const PLANNING_FOUT = 'De planning kon niet laden.';
+const VERLOF_FOUT = 'De verlofaanvragen konden niet laden.';
+/** Een dienst van morgen (die van vandaag is 's avonds al gereden) en één open aanvraag, zodat een geladen lijst iets toont. */
+const metGegevens = (userId: string) => (pad: string, request: { method(): string }) => {
+  if (request.method() !== 'GET') return undefined;
+  if (pad.endsWith('/api/planning')) return [{ id: 't1', date: dayOffset(1), startTime: '04:36', endTime: '07:52', line: '2101', busNumber: '', loopnr: '4500', driverId: CHAUFFEUR.id }];
+  if (pad.endsWith('/api/leave')) return [{ id: 'v-1', userId, type: 'betaald_verlof', startDate: dayOffset(30), endDate: dayOffset(31), status: 'pending', createdAt: `${dayOffset(-3)}T09:00:00.000Z` }];
+  return undefined;
+};
+
+const SCHERMEN = [
+  { naam: 'Mijn dag, chauffeur', user: CHAUFFEUR, url: '/mijn-dag', lijst: PLANNING, fout: PLANNING_FOUT, nooit: /\bvrij\b|geen dienst|niets ingepland/i, terug: '2101' },
+  { naam: 'Rooster, chauffeur', user: CHAUFFEUR, url: '/rooster', lijst: PLANNING, fout: PLANNING_FOUT, nooit: /\bvrij\b|geen dienst/i, terug: '2101' },
+  { naam: 'Dashboard, chauffeur', user: CHAUFFEUR, url: '/', lijst: PLANNING, fout: PLANNING_FOUT, nooit: /^vrij( vandaag)?$|geen dienst|geen komende diensten/i, terug: 'Deze maand' },
+  { naam: 'Dashboard, technieker', user: TECHNIEKER, url: '/', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /dagen vrij aan te vragen/i, terug: 'Verlofsaldo' },
+  { naam: 'Dashboard, planner', user: PLANNER, url: '/', lijst: PLANNING, fout: PLANNING_FOUT, nooit: /nog geen planning geladen|alles ok|^beschikbaar$/i, terug: 'Beschikbaar' },
+  { naam: 'Dashboard, admin', user: ADMIN, url: '/', lijst: PLANNING, fout: PLANNING_FOUT, nooit: /nog geen planning geladen|alles ok|^beschikbaar$/i, terug: 'Beschikbaar' },
+  { naam: 'Verlof, chauffeur', user: CHAUFFEUR, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof aanvragen/i, terug: 'Mijn openstaande aanvragen' },
+  { naam: 'Verlof, technieker', user: TECHNIEKER, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof aanvragen/i, terug: 'Mijn openstaande aanvragen' },
+  { naam: 'Verlof, planner', user: PLANNER, url: '/verlof', lijst: VERLOF, fout: VERLOF_FOUT, nooit: /geen openstaande|verlof registreren/i, terug: 'Wachtend op goedkeuring' },
+];
+
+for (const { naam, user, url, lijst, fout, nooit, terug } of SCHERMEN) {
+  test(`${naam}: een serverfout bij het openen is een Foutkaart met retry, geen lege lijst`, async ({ page }) => {
+    await seed(page, { user, extra: metGegevens(user.role === 'technieker' ? TECHNIEKER.id : CHAUFFEUR.id) });
+    const s = breekbaar(page, lijst);
+    await page.goto(url);
+    const inhoud = page.locator('#hoofdinhoud');
+    const kaart = inhoud.getByRole('alert').filter({ hasText: fout });
+    await expect(kaart).toBeVisible({ timeout: 15_000 });
+    await expect(inhoud.getByText(nooit).filter({ visible: true })).toHaveCount(0);
+    s.kapot = false;
+    await kaart.getByRole('button', { name: 'Opnieuw proberen' }).click();
+    await expect(inhoud.getByText(terug).filter({ visible: true }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(kaart).toHaveCount(0);
+  });
+}
+
+for (const url of ['/mijn-dag', '/rooster']) {
+  test(`${url}: een serverfout bij het verversen meldt dat, en laat het rooster staan`, async ({ page }) => {
+    await seed(page, { user: CHAUFFEUR, extra: metGegevens(CHAUFFEUR.id) });
+    const s = breekbaar(page, PLANNING);
+    s.kapot = false;
+    await page.goto(url);
+    const inhoud = page.locator('#hoofdinhoud');
+    const dienst = inhoud.getByText('2101').filter({ visible: true }).first();
+    await expect(dienst).toBeVisible({ timeout: 15_000 });
+    s.kapot = true;
+    // Even weg en terug: de app haalt dan vanzelf alles opnieuw op.
+    const mislukt = page.waitForResponse((r) => PLANNING.test(r.url()) && r.status() === 500);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await mislukt;
+    await expect(page.getByText('Kon de planning niet laden. Controleer je verbinding.')).toBeVisible();
+    await expect(dienst).toBeVisible();
+    await expect(inhoud.getByRole('alert')).toHaveCount(0);
+  });
+}
