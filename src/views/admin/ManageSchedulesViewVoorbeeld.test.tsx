@@ -120,12 +120,13 @@ const staat = () => [...venster()!.querySelectorAll('[role="status"]')].map((een
 
 /** Opent het scherm, kiest een Excel en geeft het voorbeeld. */
 const open = async (antwoord: Antwoord, onMatrixImported = async () => undefined as void) => {
-  render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={onMatrixImported} />);
+  const scherm = render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={onMatrixImported} />);
   await act(async () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [{ name: 'planning.xlsx', size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }] } });
     await vi.advanceTimersByTimeAsync(0);
   });
   await vragen.at(-1)!.geef(antwoord);
+  return scherm;
 };
 /** Kiest de periode, met het einde eerst, en geeft het voorbeeld ervan. */
 const kiesPeriode = async (van: string, tot: string, antwoord: Antwoord) => {
@@ -234,6 +235,41 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
     await typ('van', '');
     expect(staat()[0]).toMatch(/gelden tot dan voor 01\/01\/2027 t\/m 31\/01\/2027\.$/);
     expect(vervang()).toBe('Kies eerst de periode (uit)');
+  });
+
+  it('een dienst op de eerste of op de laatste dag telt mee', async () => {
+    await open({ ...RUSTIG, startDate: '2027-01-02', endDate: '2027-03-01' });
+    expect(teksten(inhoud()).join('|')).toContain('|4| bestaande roosterregels geraakt|6 actieve regels in totaal; 611 nieuwe komen binnen, 2 buiten het bereik blijven ongewijzigd.|');
+  });
+
+  it('komt er intussen een regel bij in de planning, dan telt die meteen mee', async () => {
+    const scherm = await open(RUSTIG);
+    expect(teksten(inhoud()).join('|')).toContain('|4| bestaande roosterregels geraakt|6 actieve regels in totaal;');
+    await act(async () => { scherm.rerender(<ManageSchedulesView shifts={[...ROOSTER, dienst('g', '2027-02-01')]} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={async () => undefined} />); });
+    expect(teksten(inhoud()).join('|')).toContain('|5| bestaande roosterregels geraakt|7 actieve regels in totaal;');
+  });
+
+  it('wie het hele bestand kiest, kan ook verder als het herberekenen niet lukt: het voorbeeld ging daar al over', async () => {
+    await open(RUSTIG);
+    await typ('tot', '31/03/2027');
+    await typ('van', '01/01/2027');
+    expect(vervang()).toBe('Vervang deze periode (uit)');
+    await vragen.at(-1)!.geef({ error: 'Even niet.' }, 500);
+    expect(vervang()).toBe('Vervang deze periode');
+  });
+
+  it('een codedienst die verandert, staat er met wie ze nu heeft en wie na de import, alleen binnen de gekozen dagen', async () => {
+    const wijziging = (dag: string) => ({ dag, code: 'GAR', nu: ['Ada Garage'], straks: ['Bas Garage'] });
+    const codediensten = () => teksten(venster()!.querySelector('section[aria-label="Codediensten"]')!);
+    await open(RUSTIG);
+    await kiesPeriode('01/01/2027', '31/01/2027', { ...JANUARI, codeWijzigingen: [wijziging('2027-01-14')] });
+    expect(codediensten()).toEqual(['Codediensten', expect.stringMatching(/^Alle chauffeurs per gewijzigde code/), '14/01/2027 · GAR · Verdeling gewijzigd', 'Nu', 'Ada Garage', 'Na import', 'Bas Garage']);
+    // Een dag na of voor de periode: dan is het antwoord niet te vertrouwen, en dat staat er.
+    for (const [tot, dag] of [['15/01/2027', '2027-01-16'], ['20/01/2027', '2026-12-31']]) {
+      await typ('tot', tot);
+      await vragen.at(-1)!.geef({ ...JANUARI, codeWijzigingen: [wijziging(dag)] });
+      expect(codediensten()).toEqual(['Codediensten', expect.stringMatching(/^De codediensten konden niet vergeleken worden\./)]);
+    }
   });
 
   it('elk datumveld heeft zijn eigen grenzen: het bestand, en de andere datum', async () => {
