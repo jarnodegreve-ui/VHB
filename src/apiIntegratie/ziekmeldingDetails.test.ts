@@ -140,3 +140,9 @@ it('de invoerder krijgt als beheerder wel mail, de toelichting blijft privé', a
   }
   expect(JSON.stringify([uitgaand.mock.calls, mem.meldingen, mem.pushesSent, mem.activity])).not.toContain('Vertrouwelijke proeftekst');
 });
+
+it('het kenmerk voor het foutenlog van de ziektemail verwijst naar de chauffeur en niet naar de beheerder', async () => {
+  const res = await meld({ startDate: '2026-09-02' });
+  expect(res.status).toBe(200);
+  expect(mem.emailsSent).toMatchObject([{ soort: 'ziekmelding', context: 'sick:3' }]);
+});

@@ -1799,3 +1799,27 @@ describe('lijstenvoorstel: alleen de dagen tot de grens van de planning (26-11)'
     expect(await voorstel('2031-02-01', '2031-02-28')).toEqual({ from: '2031-02-01', to: '2031-02-28', dagen: 0, voorstellen: [] });
   });
 });
+
+it('het lijstenvoorstel volgt het eigen weekpatroon en laat een lege weekdag buiten de telling', async () => {
+  mem.coverageExpectations = { __weekdagen__: ['', 'pendel', '', 'kort', '', '', ''] };
+  mem.dagtypeKalender = [];
+  mem.dagtypeCodeKoppeling = {};
+  mem.planning = [];
+  // Twee weken zonder dagtype in de import. Dinsdag heeft bewust geen lijst.
+  mem.planningMatrix = [
+    ['2030-09-02', '8101'], ['2030-09-03', '8202'], ['2030-09-04', '8303'],
+    ['2030-09-09', '8101'], ['2030-09-10', '8202'], ['2030-09-11', '8304'],
+  ].map(([datum, code]) => ({
+    id: datum, source_date: datum, day_type: '', assignments: { 'Chauffeur A': code }, raw_row: '',
+  }));
+
+  const res = await api('GET', '/api/coverage-expectations/voorstel?from=2030-09-02&to=2030-09-11', { token: 'tok-planner' });
+  expect(res.status).toBe(200);
+  expect(res.json).toEqual({
+    from: '2030-09-02', to: '2030-09-11', dagen: 6,
+    voorstellen: [
+      { dayType: 'kort', dagen: 2, codes: [{ code: '8303', dagen: 1 }, { code: '8304', dagen: 1 }] },
+      { dayType: 'pendel', dagen: 2, codes: [{ code: '8101', dagen: 2 }] },
+    ],
+  });
+});

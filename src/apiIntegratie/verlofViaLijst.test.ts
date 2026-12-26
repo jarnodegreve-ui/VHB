@@ -52,3 +52,39 @@ it('een goedkeuring via de lijst neemt geen oude reden van weigering over', asyn
   expect(rij.beslisReden).toBeUndefined();
   expect(mem.pushesSent[0].payload.body).not.toContain(reden);
 });
+
+it('een chauffeur kan voor dezelfde goedgekeurde dagen een tweede aanvraag indienen', async () => {
+  const goedgekeurd = structuredClone(mem.leave.find(r => r.id === 'l-a2'));
+  expect(goedgekeurd).toMatchObject({ userId: '3', status: 'approved' });
+  const nieuw = {
+    id: 'tweede-aanvraag', userId: '3', status: 'pending', type: goedgekeurd.type,
+    startDate: goedgekeurd.startDate, endDate: goedgekeurd.endDate,
+  };
+  const eigen = mem.leave.filter(r => r.userId === '3');
+  const res = await api('POST', '/api/leave', { token: 'tok-a', body: [...eigen, nieuw] });
+  expect(res.status).toBe(200);
+  const lijst = await api('GET', '/api/leave', { token: 'tok-a' });
+  expect(lijst.status).toBe(200);
+  const zelfdeDagen = lijst.json.filter((r: typeof nieuw) => r.startDate === nieuw.startDate && r.endDate === nieuw.endDate);
+  expect(zelfdeDagen).toHaveLength(2);
+  expect(zelfdeDagen).toEqual(expect.arrayContaining([goedgekeurd, expect.objectContaining(nieuw)]));
+  expect(mem.activity).toMatchObject([{ entityId: nieuw.id, action: 'Verlof aangevraagd' }]);
+  expect(mem.pushesSent).toMatchObject([{ payload: { title: 'Nieuwe verlofaanvraag' } }]);
+  expect([...mem.pushesSent[0].userIds].sort()).toEqual(['1', '2']);
+});
+
+it('een verouderde kopie van een bestaande aanvraag blokkeert de nieuwe aanvraag van de chauffeur niet', async () => {
+  const bestaand = structuredClone(mem.leave.find(r => r.id === 'l-a1'));
+  // De oude datum is intussen voorbij. De server hoeft alleen de
+  // nieuwe aanvraag te controleren en te bewaren.
+  const oud = { ...bestaand, startDate: '2026-06-01', endDate: '2026-06-02' };
+  const nieuw = {
+    id: 'volgende-aanvraag', userId: '3', status: 'pending', type: 'betaald_verlof',
+    startDate: '2026-09-07', endDate: '2026-09-08',
+  };
+  const res = await api('POST', '/api/leave', { token: 'tok-a', body: [oud, nieuw] });
+  expect(res.status).toBe(200);
+  expect(mem.leave.find(r => r.id === bestaand.id)).toEqual(bestaand);
+  expect(mem.leave.find(r => r.id === nieuw.id)).toMatchObject(nieuw);
+  expect(mem.activity).toMatchObject([{ entityId: nieuw.id, action: 'Verlof aangevraagd' }]);
+});
