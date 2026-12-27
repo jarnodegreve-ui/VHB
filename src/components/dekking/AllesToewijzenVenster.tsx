@@ -10,7 +10,7 @@ import type { useAllesToewijzen } from './useAllesToewijzen';
 
 /** Het venster dat alle openstaande diensten van één dag voorinvult, en de bevestiging vóór het toewijzen. */
 export function AllesToewijzenVenster({
-  batch, setBatch, batchAdvies, batchLaden, batchKeuze, setBatchKeuze, batchBezig, batchConfirm, setBatchConfirm, batchFouten, batchKlaar, batchTeDoen, lijstKlaar, optiesVoor, voerBatchUit,
+  batch, setBatch, batchAdvies, batchLaden, batchKeuze, setBatchKeuze, batchBezig, batchConfirm, setBatchConfirm, batchFouten, batchKlaar, batchTeDoen, lijstKlaar, optiesVoor, voerBatchUit, vanWie, naamVanChauffeur, waarom,
 }: ReturnType<typeof useAllesToewijzen>) {
   return (
     <>
@@ -47,7 +47,8 @@ export function AllesToewijzenVenster({
                     {batchFouten[sleutel] && (
                       <p role="alert" className="text-xs font-semibold text-red-700">{batchFouten[sleutel]}</p>
                     )}
-                    {!klaar && (
+                    {!klaar && waarom(code) && <p className="text-xs font-semibold text-amber-800">{waarom(code)}</p>}
+                    {!klaar && !waarom(code) && (
                       <Select
                         aria-label={`Chauffeur voor dienst ${code}`}
                         value={batchKeuze[sleutel] ?? ''}
@@ -79,7 +80,7 @@ export function AllesToewijzenVenster({
         onConfirm={() => { setBatchConfirm(false); void voerBatchUit(); }}
         title="Alle gaten van deze dag toewijzen?"
         message={batch
-          ? `${batchTeDoen.length} ${batchTeDoen.length === 1 ? 'dienst' : 'diensten'} op ${dayLabel(batch.date)} ${batchTeDoen.length === 1 ? 'wordt' : 'worden'} in één keer toegewezen aan de gekozen chauffeurs. De planning wordt meteen bijgewerkt en elke chauffeur krijgt een melding; terugdraaien kan per dienst via de cel in de Maandplanning.`
+          ? `${batchTeDoen.length} ${batchTeDoen.length === 1 ? 'dienst' : 'diensten'} op ${dayLabel(batch.date)} ${batchTeDoen.length === 1 ? 'wordt' : 'worden'} in één keer toegewezen aan de gekozen chauffeurs.${batchTeDoen.map((code) => (vanWie(code) ? ` Dienst ${code} gaat van ${vanWie(code)!.name} naar ${naamVanChauffeur(batchKeuze[adviesSleutel(batch.date, code)])}.` : '')).join('')} De planning wordt meteen bijgewerkt en elke chauffeur krijgt een melding; terugdraaien kan per dienst via de cel in de Maandplanning.`
           : ''}
         confirmText="Wijs alles toe"
         cancelText="Annuleren"

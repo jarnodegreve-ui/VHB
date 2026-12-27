@@ -1,12 +1,13 @@
+import { WISSEL_EERST_TERUG } from "../../shared/coverageGaps.js";
 import { dagtypeVanDag } from "../../shared/dagtype.js";
 import { bordVanDag } from "./codeDienst.js";
 import { type BeslisActor, ISO_DAY_RE, actorReq, viewUrl } from "./collectie.js";
 import { dubbeleInplanningen, onbekendeCodeFout } from "./dubbeleInplanning.js";
-import { DAG_DMJ, isTakeoverCode, sortedNameToken, toLookupToken } from "./helpers.js";
+import { DAG_DMJ, afwezigOp, brusselsDay, isTakeoverCode, sortedNameToken, toLookupToken } from "./helpers.js";
 import { dienstToegewezenTekst } from "./meldingTeksten.js";
 import { sendPushToUsers } from "./push.js";
 import { ruilAfwezigheidsFout } from "./ruilRegels.js";
-import { getPlanningCodesData, getPlanningMatrixRows, getServiceSegments, getServicesData, getShiftsOnDate, getSwapsData, getUsersData, insertPlanningRows, laadDagtypeKalender, logActivity, saveMatrixRowAssignments } from "./storage.js";
+import { getLeaveData, getPlanningCodesData, getPlanningMatrixRows, getServiceSegments, getServicesData, getShiftsOnDate, getSwapsData, getUsersData, insertPlanningRows, laadDagtypeKalender, logActivity, saveMatrixRowAssignments } from "./storage.js";
 
 // --- Onbemande dienst toewijzen (vanuit Dekking) ----------------------------
 //
@@ -55,10 +56,9 @@ export async function wijsDienstToeIntern(invoer: { date: unknown; serviceNumber
 
     // De dienst moet écht onbemand zijn (tussen openen en klikken kan een
     // collega hem al ingevuld hebben) en de chauffeur mag die dag niets rijden.
-    const alBemand = dayRows.find((r) => toLookupToken(r.line) === dienstToken);
-    if (alBemand) {
-      const naam = users.find((u) => String(u.id) === String(alBemand.driverId))?.name ?? "iemand";
-      return { fout: { status: 409, error: `Dienst ${service.serviceNumber} is op ${date} intussen al ingevuld door ${naam}, vernieuw de pagina.` } };
+    const houders = dayRows.filter((r) => toLookupToken(r.line) === dienstToken).map((r) => r.driverId);
+    if (houders.length > 0) {
+      return { fout: { status: 409, error: await alBemandFout({ dienst: String(service.serviceNumber), date, houders, users }) } };
     }
     // DE regel (api/_lib/dubbeleInplanning.ts): wie een dienst krijgt, mag die
     // dag geen andere hebben. Eerst wat in de planning-rijen staat, dan de
@@ -129,4 +129,34 @@ export async function wijsDienstToeIntern(invoer: { date: unknown; serviceNumber
       url: viewUrl("rooster"),
     });
     return { rows: nieuweRijen.length, serviceNumber: String(service.serviceNumber), driverName: driver.name, date };
+}
+
+/**
+ * Waarom een dienst die al op iemands naam staat niet toegewezen wordt. Rijdt
+ * de houder echt, dan was iemand anders sneller en helpt vernieuwen. Is de
+ * houder afwezig of uit dienst, dan toont de dekking de dienst als open en
+ * blijft ze dat na het vernieuwen doen: dan zegt de melding wie wat moet doen.
+ * Dezelfde regel als de dekking: alleen goedgekeurd, en niet op een voorbije dag.
+ */
+async function alBemandFout({ dienst, date, houders, users }: {
+  dienst: string; date: string; houders: unknown[]; users: { id: string; name: string; isActive?: boolean }[];
+}): Promise<string> {
+    const leave = date < brusselsDay(new Date().toISOString()) ? []
+      : (await getLeaveData({ endOnOrAfter: date })) as any[];
+    const wie = houders.map((id) => {
+      const account = users.find((u) => String(u.id) === String(id));
+      return {
+        naam: account?.name,
+        // Een rij zonder chauffeur is geen verwijderd account: die blijft "iemand".
+        weg: !!id && (!account || account.isActive === false),
+        afwezig: !!id && !!afwezigOp(leave, String(id), date),
+      };
+    });
+    const rijdt = wie.find((h) => !h.weg && !h.afwezig);
+    if (rijdt) return `Dienst ${dienst} is op ${date} intussen al ingevuld door ${rijdt.naam ?? "iemand"}, vernieuw de pagina.`;
+    const { naam, weg } = wie[0];
+    const staatOp = `Dienst ${dienst} op ${DAG_DMJ(date)} staat nog op naam van`;
+    return naam
+      ? `${staatOp} ${naam}, die ${weg ? "uit dienst" : "er dan niet"} is. Een admin kan hem overzetten in Openstaande diensten, vernieuw daar eerst de pagina.`
+      : `${staatOp} een verwijderd account. ${WISSEL_EERST_TERUG}`;
 }

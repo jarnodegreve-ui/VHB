@@ -1,9 +1,10 @@
-import { computeDayGap, normalizeCode, REDEN_ACCOUNT_VERWIJDERD, REDEN_UIT_DIENST, type DayGap } from "../../shared/coverageGaps.js";
+import { computeDayGap, normalizeCode, REDEN_ACCOUNT_VERWIJDERD, REDEN_UIT_DIENST, WISSEL_EERST_TERUG, type DayGap, type Uitval } from "../../shared/coverageGaps.js";
 import { isIsoDag } from "../../shared/rapporten/periode.js";
+import { maakCodeDienstToets } from "./codeDienst.js";
 import { naGrens } from "./dagenTotGrens.js";
 import { dekkingNamen } from "./dekkingsControle.js";
 import { afwezigOp, brusselsDay, nameIdIndex, normalizeSwapType, sortedNameToken, toLookupToken } from "./helpers.js";
-import { getCoverageExpectations, getLeaveData, getPlanningMatrixGrenzen, getPlanningMatrixRows, getSwapsData, getUsersData } from "./storage.js";
+import { getCoverageExpectations, getLeaveData, getPlanningCodesData, getPlanningData, getPlanningMatrixGrenzen, getPlanningMatrixRows, getServicesData, getSwapsData, getUsersData } from "./storage.js";
 
 /**
  * Welke verwachte diensten staan er op een dag open, wie viel er uit en wie nam
@@ -37,11 +38,25 @@ export const leesDekkingsGrens = async (): Promise<string | null> => {
  *  na de grens van de planning (`leesDekkingsGrens`; welke dag erna valt zegt
  *  `naGrens`, dezelfde regel als de rapporten en het maandoverzicht). */
 export async function berekenDekkingsGaten(from: string, to: string): Promise<DayGap[]> {
-  return (await berekenDekking(from, to)).days;
+  return (await rekenDekking(from, to)).days;
 }
 
-/** De dagen van de dekking plus de grens waarop ze afgekapt zijn (`planningTot`, null = niet afgekapt). */
+/** De dagen van de dekking plus de grens waarop ze afgekapt zijn (`planningTot`, null = niet afgekapt).
+ *  Voor het scherm, dat een open dienst ook weggeeft: `uitval` zegt daarom ook langs welke weg dat kan. */
 export async function berekenDekking(from: string, to: string): Promise<{ days: DayGap[]; planningTot: string | null }> {
+  const { days, planningTot, accounts } = await rekenDekking(from, to);
+  try {
+    await bepaalOverzetten(days, accounts);
+  } catch (err) {
+    // De open diensten zelf zijn berekend en blijven staan. Zonder te weten wie er
+    // rijen heeft, biedt het scherm geen overzetten aan: het toewijzen zegt dan wat er moet.
+    console.warn("[dekking] planning van de afwezigen niet gelezen, geen overzetten aangeboden:", (err as { message?: unknown })?.message ?? err);
+    for (const d of days) for (const u of Object.values(d.uitval ?? {})) delete u.id;
+  }
+  return { days, planningTot };
+}
+
+async function rekenDekking(from: string, to: string): Promise<{ days: DayGap[]; planningTot: string | null; accounts: any[] }> {
     const [stored, rows, usersForLeave, leaveAll, swapsAll, grens] = await Promise.all([
       getCoverageExpectations(),
       // Alleen de matrixrijen van [from, to]: de berekening hieronder gebruikt
@@ -89,11 +104,11 @@ export async function berekenDekking(from: string, to: string): Promise<{ days: 
     // voor een eigenaar die zeker is (via de ruil, op id); een Excel-kolom
     // van een naam zonder actief account blijft bewust buiten schot, want
     // naamherkenning gaf eerder fantoomgaten (20-08).
-    const buitenDienst = (eigenaarId: string | undefined): { name: string; reason: string } | null => {
+    const buitenDienst = (eigenaarId: string | undefined): Uitval | null => {
       if (!eigenaarId) return null;
       const account = accountById.get(eigenaarId);
-      if (!account) return { name: "Onbekend", reason: REDEN_ACCOUNT_VERWIJDERD };
-      return account.isActive === false ? { name: String(account.name ?? ""), reason: REDEN_UIT_DIENST } : null;
+      if (!account) return { id: eigenaarId, name: "Onbekend", reason: REDEN_ACCOUNT_VERWIJDERD };
+      return account.isActive === false ? { id: eigenaarId, name: String(account.name ?? ""), reason: REDEN_UIT_DIENST } : null;
     };
     const UITVAL_REDEN: Record<string, string> = { ziekte: "ziek", betaald_verlof: "verlof", klein_verlet: "klein verlet" };
 
@@ -137,7 +152,7 @@ export async function berekenDekking(from: string, to: string): Promise<{ days: 
       // weggefilterde code wie uitviel en waarom — de reden reist mee naar de
       // tegel ("4407 · Pascal · ziek"). afwezigOp geeft ziekte voorrang bij
       // overlappende records en negeert kapotte datums.
-      const uitvalByCode = new Map<string, { name: string; reason: string }>();
+      const uitvalByCode = new Map<string, Uitval>();
       const opgevangenByCode = new Map<string, { name: string; reason: string; door: string }>();
       const assignmentValues: string[] = [];
       const entries = r.assignments && typeof r.assignments === "object" && !Array.isArray(r.assignments)
@@ -157,7 +172,8 @@ export async function berekenDekking(from: string, to: string): Promise<{ days: 
           uitvalByCode.set(normalizeCode(String(v)), uitDienst);
         } else if (id && afwezig) {
           uitvalByCode.set(normalizeCode(String(v)), {
-            name: userNameById.get(id) || String(naam),
+            id,
+            name: elkeNaamById.get(id) || String(naam),
             reason: UITVAL_REDEN[afwezig.type] ?? afwezig.type,
           });
         } else {
@@ -198,5 +214,34 @@ export async function berekenDekking(from: string, to: string): Promise<{ days: 
         ...(Object.keys(opgevangen).length > 0 ? { opgevangen } : {}),
       };
     });
-    return { days, planningTot: grens };
+    return { days, planningTot: grens, accounts: usersForLeave as any[] };
+}
+
+/**
+ * Hoe geraakt een dienst van zijn houder af? De dienstwissel verhuist rijen in
+ * de planning, of voor een schoolrit, bureau- of garagedienst de cel op het
+ * bord. Heeft de houder zo'n rij of cel, dan blijft zijn `id` staan en zet een
+ * admin de dienst over. Een gewone dienst zonder rijen (bij het inlezen had hij
+ * nog geen uren) is niet over te zetten: die wordt toegewezen als een dienst op
+ * niemand. Hoort de rij bij een verwijderd account, of staat de houder van een
+ * codedienst niet op het bord, dan kan geen van beide (`vast`).
+ */
+async function bepaalOverzetten(days: DayGap[], accounts: { id?: unknown; role?: unknown; isActive?: unknown }[]): Promise<void> {
+    const lezingen = new Map<string, Promise<{ date?: unknown; line?: unknown }[]>>();
+    const rijenVan = (driverId: string, monthIso: string) => {
+      const sleutel = `${driverId}|${monthIso}`;
+      if (!lezingen.has(sleutel)) lezingen.set(sleutel, getPlanningData({ driverId, monthIso }));
+      return lezingen.get(sleutel)!;
+    };
+    let toets: Promise<(code: unknown) => boolean> | undefined;
+    const isCodeDienst = async (code: string) => (await (toets ??= Promise.all([getServicesData(), getPlanningCodesData()])
+      .then(([services, codes]) => maakCodeDienstToets(services, codes))))(code);
+    await Promise.all(days.flatMap((d) => Object.entries(d.uitval ?? {}).map(async ([code, uitval]) => {
+      const account = accounts.find((u) => String(u.id) === uitval.id);
+      const rijen = await rijenVan(uitval.id!, d.date.slice(0, 7));
+      const heeftRijen = rijen.some((r) => String(r.date) === d.date && toLookupToken(String(r.line ?? "")) === toLookupToken(code));
+      if (heeftRijen ? account : account?.role === "chauffeur" && account.isActive !== false && await isCodeDienst(code)) return;
+      delete uitval.id;
+      if (heeftRijen || await isCodeDienst(code)) uitval.vast = WISSEL_EERST_TERUG;
+    })));
 }

@@ -28,7 +28,7 @@ import type { ReactNode } from 'react';
  * tot `stand.ok` waar is; zolang ze faalt loopt de fabriek bij elke poging
  * opnieuw, dus `stand.pogingen` telt de pogingen.
  */
-const stand = vi.hoisted(() => ({ ok: false, pogingen: 0, online: false }));
+const stand = vi.hoisted(() => ({ ok: false, pogingen: 0, online: false, gaten: [] as object[] }));
 vi.mock('../lib/useOnline', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/useOnline')>()),
   isOnlineNu: () => stand.online,
@@ -46,7 +46,7 @@ vi.mock('../lib/coverage', () => ({
     weekdays: ['zondag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'schooldag', 'zaterdag'],
     overrides: [],
   }),
-  fetchCoverageGaps: vi.fn().mockResolvedValue({ from: '', to: '', days: [] }),
+  fetchCoverageGaps: vi.fn(async () => ({ from: '', to: '', days: stand.gaten })),
   fetchExpectationCheck: vi.fn().mockResolvedValue({ from: '', to: '', dagen: 0, afwijkingen: [] }),
   saveCoverageConfig: vi.fn().mockResolvedValue({ success: true }),
 }));
@@ -68,6 +68,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
+  stand.gaten = [];
 });
 
 /**
@@ -278,5 +279,23 @@ describe('CoverageView, de chunk van het paneel Instellen komt niet binnen', () 
     expect(sessionStorage.getItem(VLAG)).toBeNull();
     expect(sessionStorage.getItem(PANEEL_HERLADEN)).toBeNull();
     expect(s.herlaad).not.toHaveBeenCalled();
+  });
+
+  it('het venster voor een hele dag komt met dezelfde chunk: zonder bereik zegt een melding dat, en een nieuwe tik opent het zodra het lukt', async () => {
+    stand.gaten = [{ date: '2027-01-07', dayType: 'schooldag', expected: 2, covered: 0, missing: ['4101', '4102'] }];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [], drivers: [], cells: {} })));
+    const s = await open({ online: false });
+    const venster = () => document.querySelector('[role="dialog"]');
+
+    await s.klik(/Vul alle gaten/);
+    await s.tot(() => expect(s.toasts).toEqual(['Dit venster kon niet laden. Probeer het opnieuw.']));
+    expect(stand.pogingen).toBe(3);
+    expect([venster(), s.herlaad.mock.calls.length]).toEqual([null, 0]);
+    expect(s.beeld()).toMatchObject({ foutkaart: false, schermWeg: false, restVanHetScherm: true });
+
+    stand.ok = true;
+    await s.klik(/Vul alle gaten/);
+    await s.tot(() => expect(venster()?.textContent).toContain('2 openstaande diensten'));
+    expect(s.toasts).toHaveLength(1);
   });
 });
