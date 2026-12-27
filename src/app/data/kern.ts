@@ -455,10 +455,14 @@ export function useDataKern(basis: DataBasis): DataCtx {
         captureRevision(kind, response);
         applyLocal(data?.leave ?? data?.swap ?? { status });
         if (currentUser?.role === 'admin') void fetchActivityLog();
+        // Wat er bij een teruggedraaide dienstruil echt gebeurde, weet alleen de server.
+        if (data?.melding) showToast(data.melding, data.duurMs ? 'info' : 'success', undefined, data);
         return true;
       }
       if (response.status === 409 || response.status === 404) {
-        showToast(data.error || 'Dit is intussen al behandeld door een collega, de lijst is ververst.', 'info');
+        // Een ruil die niet kan: de melding zegt wat de planner eerst moet doen, dus even lang als een fout.
+        const uitleg = kind === 'swaps' && response.status === 409 && !data.currentStatus;
+        showToast(data.error || 'Dit is intussen al behandeld door een collega, de lijst is ververst.', 'info', undefined, uitleg ? { duurMs: 10_000 } : undefined);
         void refetch();
         return false;
       }

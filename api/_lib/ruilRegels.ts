@@ -11,9 +11,9 @@
  */
 
 // Gedeelde API-contracten (zod) — zelfde schemas als de formulieren in src/.
-import { DAG_DMJ, afwezigOp, normalizeSwapType, toLookupToken } from "./helpers.js";
+import { DAG_DMJ, afwezigOp, normalizeSwapType } from "./helpers.js";
 // Excel-werk (xlsx lui geladen, daarom async): zie api/_lib/matrixXlsx.ts.
-import { getLeaveData, getUsersData, getShiftById, getShiftsOnDate, swapHasReturnShift } from "./storage.js";
+import { getLeaveData, getUsersData, getShiftById, getShiftsOnDate } from "./storage.js";
 import { ISO_DAY_RE } from "./collectie.js";
 import type { BordVast } from "./codeDienst.js";
 import { bijBeidenFout, dienstBijBeiden, dubbeleInplanningen, laadDagStanden, onbekendeCodeFout, type Ontvangst } from "./dubbeleInplanning.js";
@@ -27,12 +27,14 @@ export const TERMINAL_SWAP_STATES = RUIL_EINDSTATUSSEN;
  *  van applySwapToPlanning/revertSwapFromPlanning; null = geen dienst-info op
  *  de swap (aanvraag van vóór de shift_info-migratie). `bord` = de benen die
  *  alleen op het bord leven (code-dienst, api/_lib/codeDienst.ts): daar valt
- *  in de planning niets te verplaatsen, dus 0 rijen is er geen waarschuwing. */
+ *  in de planning niets te verplaatsen, dus 0 rijen is er geen waarschuwing.
+ *  `uitleg` = waarom een been 0 rijen verplaatste, als de aanroeper dat weet. */
 export const describeSwapCarry = (
   swap: any,
   r: { offeredMoved: number; returnMoved: number | null } | null,
   richting: "doorgevoerd" | "teruggedraaid",
   bord?: { aangeboden: boolean; terug: boolean },
+  uitleg?: { aangeboden?: string; terug?: string },
 ): string => {
   if (!r) {
     return "Planning NIET automatisch bijgewerkt (aanvraag zonder dienst-info), pas de planning handmatig aan.";
@@ -45,6 +47,7 @@ export const describeSwapCarry = (
       ? `dienst ${swap.shiftLine} op ${DAG_DMJ(swap.shiftDate)}: ${r.offeredMoved} rij(en) ${richting}`
       : bord?.aangeboden
         ? opBord(`dienst ${swap.shiftLine}`, swap.shiftDate)
+        : uitleg?.aangeboden ? `dienst ${swap.shiftLine} op ${DAG_DMJ(swap.shiftDate)}: ${uitleg.aangeboden}`
         : `LET OP: dienst ${swap.shiftLine} op ${DAG_DMJ(swap.shiftDate)} niet gevonden in de planning, controleer handmatig`,
   );
   if (r.returnMoved !== null) {
@@ -53,6 +56,7 @@ export const describeSwapCarry = (
         ? `terugruil ${swap.returnCode} op ${DAG_DMJ(swap.returnDate)}: ${r.returnMoved} rij(en) ${richting}`
         : bord?.terug
           ? opBord(`terugruil ${swap.returnCode}`, swap.returnDate)
+          : uitleg?.terug ? `terugruil ${swap.returnCode} op ${DAG_DMJ(swap.returnDate)}: ${uitleg.terug}`
           : `LET OP: terugruil ${swap.returnCode} op ${DAG_DMJ(swap.returnDate)} niet gevonden, controleer handmatig`,
     );
   }
@@ -152,14 +156,15 @@ export const dubbeleDienstInRijen = async (swap: Parameters<typeof ontvangstenVa
  *
  *  `vooraf`: wat de aanroeper al las. Wie een lijst ruilen goedkeurt geeft
  *  `vast` mee (laadBordVast, één keer vóór de lus): per ruil blijven dan
- *  alleen de rijen en de matrixrij van zijn dag (en zijn terugdag) te lezen. */
+ *  alleen de rijen en de matrixrij van zijn dag (en zijn terugdag) te lezen.
+ *  Wie die dagen net las (ruilBenen.ts) geeft `standen` mee. */
 export const dubbeleInplanningFout = async (swap: {
   requesterId?: unknown; targetDriverId?: unknown; shiftDate?: unknown; shiftLine?: unknown;
   returnDate?: unknown; returnCode?: unknown; swapType?: unknown;
-}, vooraf?: { swaps?: any[]; vast?: BordVast }): Promise<string | null> => {
+}, vooraf?: { swaps?: any[]; vast?: BordVast; standen?: Awaited<ReturnType<typeof laadDagStanden>> }): Promise<string | null> => {
   const ontvangsten = ontvangstenVanRuil(swap);
   if (ontvangsten.length === 0) return null;
-  const { vast, standOp } = await laadDagStanden(ontvangsten.map((o) => o.date), vooraf);
+  const { vast, standOp } = vooraf?.standen ?? await laadDagStanden(ontvangsten.map((o) => o.date), vooraf);
   const [conflict] = dubbeleInplanningen(standOp, ontvangsten);
   if (!conflict) return null;
   if (conflict.bijBeiden) return bijBeidenFout(conflict);
@@ -168,46 +173,6 @@ export const dubbeleInplanningFout = async (swap: {
   return conflict.bron === "onbekend"
     ? onbekendeCodeFout(naam, conflict)
     : `${naam} rijdt op ${DAG_DMJ(conflict.date)} al dienst ${conflict.dienst}, deze ruil zou een dubbele inplanning geven. Zet die dienst eerst weg.`;
-};
-
-/**
- * Welke benen van een ruil het bord zelf al toont zoals de ruil ze zou zetten:
- * de aangeboden dienst in de cel van de collega op de dienstdag, de terugdienst
- * in de cel van de aanvrager op de terugdag (`terug` is null zonder dienst als
- * tegenprestatie).
- *
- * Het bord is hier de matrixcel met de doorgevoerde ruilen erover, zonder de
- * afwezigheden. Een ruil die nog niet goedgekeurd is ligt er niet over, dus
- * toont het bord zijn been toch al, dan staat de dienst daar door de Excel
- * (de planner verwerkte de ruil al in de import) of door een andere
- * doorgevoerde ruil, en niet door een halve doorvoer van deze aanvraag. Wie
- * zo'n ruil afwijst, mag dat been dus niet terugzetten: dat zou de Excel
- * tegenspreken (01-10).
- *
- * Vergeleken wordt de code in de cel, los van haar soort: ook als het
- * dienstoverzicht leeg terugkwam blijft "de Excel geeft deze dienst aan deze
- * chauffeur" een feit. Geen matrixrij voor die dag, of een chauffeur die niet
- * op het bord staat = niet getoond, en dan blijft het oude gedrag gelden.
- */
-export const bordToontRuilAl = async (swap: {
-  requesterId?: unknown; targetDriverId?: unknown; shiftDate?: unknown; shiftLine?: unknown;
-  returnDate?: unknown; returnCode?: unknown; swapType?: unknown;
-}, vooraf?: { swaps?: any[]; vast?: BordVast }): Promise<{ aangeboden: boolean; terug: boolean | null }> => {
-  const targetId = String(swap.targetDriverId ?? "").trim();
-  const requesterId = String(swap.requesterId ?? "").trim();
-  const dienstDag = String(swap.shiftDate ?? "").trim();
-  const terugDag = String(swap.returnDate ?? "").trim();
-  const metTerug = swapHasReturnShift(swap as any);
-  const { standOp } = await laadDagStanden(metTerug ? [dienstDag, terugDag] : [dienstDag], vooraf);
-  const toont = (dag: string, driverId: string, code: unknown): boolean => {
-    const token = toLookupToken(String(code ?? ""));
-    const cel = driverId ? standOp(dag)?.bord.celVan(driverId) : undefined;
-    return !!token && !!cel && toLookupToken(cel.code) === token;
-  };
-  return {
-    aangeboden: toont(dienstDag, targetId, swap.shiftLine),
-    terug: metTerug ? toont(terugDag, requesterId, swap.returnCode) : null,
-  };
 };
 
 /**

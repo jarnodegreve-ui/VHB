@@ -372,11 +372,14 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
         cancelled: 'Aanvraag ingetrokken.',
         completed: 'Afgehandeld, de wissel staat nu onder Afgehandeld.',
       };
+      const gezien = seenStatus ?? swaps.find((s) => s.id === swapId)?.status;
       setBeslisBezig(swapId);
-      return onDecide(swapId, newStatus, seenStatus ?? swaps.find((s) => s.id === swapId)?.status)
+      return onDecide(swapId, newStatus, gezien)
         .then((ok) => {
           const tekst = toastTekst ?? toastFor[newStatus];
-          if (ok && tekst) notify(tekst, 'success');
+          // Een goedgekeurde ruil terugdraaien: de datalaag toont wat er volgens de server gebeurde.
+          const zegtServer = gezien === 'approved' && newStatus !== 'completed';
+          if (ok && tekst && !zegtServer) notify(tekst, 'success');
           return ok;
         })
         .finally(() => setBeslisBezig((h) => (h === swapId ? null : h)));
@@ -572,7 +575,7 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     const seen = swaps.find((s) => s.id === swapId)?.status;
     setConfirmAction({
       title: 'Dienstruil annuleren',
-      message: 'Deze goedgekeurde dienstruil annuleren? De oorspronkelijke planning geldt dan weer.',
+      message: 'Deze goedgekeurde dienstruil annuleren? Daarna zie je bij wie elke dienst staat.',
       confirmText: 'Annuleren',
       variant: 'danger',
       run: () => handleStatusUpdate(swapId, 'cancelled', seen),

@@ -9,18 +9,19 @@
  */
 import { ruilVoertDoor } from "../../shared/ruilOvergangen.js";
 import { laadBordVast, type BordVast } from "./codeDienst.js";
-import type { RuilFout } from "./ruilDoorvoer.js";
-import { dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import type { RuilBenen } from "./ruilBenen.js";
+import { doorvoerControle, type RuilFout } from "./ruilDoorvoer.js";
 import { swapToestandInPlanning } from "./storage.js";
 import type { SwapRecord } from "./types.js";
 
 /** Waarom een goedkeuring in `recordsToWrite` niet kan. Kan alles, dan de ruilen
- *  die al in de planning staan en, als er iets goed te keuren was, het bord. */
+ *  die al in de planning staan, waar de diensten van de andere staan en, als er
+ *  iets goed te keuren was, het bord. */
 export const goedkeurControle = async ({ recordsToWrite, previousSwaps, previousById }: {
   recordsToWrite: any[];
   previousSwaps: SwapRecord[];
   previousById: ReadonlyMap<string, SwapRecord>;
-}): Promise<{ fout: RuilFout } | { alDoorgevoerdIds: Set<string>; bordVast: BordVast | undefined }> => {
+}): Promise<{ fout: RuilFout } | { alDoorgevoerdIds: Set<string>; benenPerRuil: Map<string, RuilBenen>; bordVast: BordVast | undefined }> => {
   // Exclusiviteit bij goedkeuren: de aanvrager moet de dienst op dat moment
   // nog écht hebben (zie staleApprovalError). Over recordsToWrite (niet
   // newData): een stale echo die niet weggeschreven wordt mag geen vals 409
@@ -33,6 +34,7 @@ export const goedkeurControle = async ({ recordsToWrite, previousSwaps, previous
   // (ruilVoertDoor): goedkeuren, en het rechtstreeks afhandelen van een
   // open ruil door een admin. Die tweede weg loopt dezelfde controles af.
   const alDoorgevoerdIds = new Set<string>();
+  const benenPerRuil = new Map<string, RuilBenen>();
   const wordtGoedgekeurd = (next: any) => ruilVoertDoor(previousById.get(String(next.id))?.status, next.status);
   // Gebruikers, dienstoverzicht en planningscodes voor de bordcontrole:
   // één keer vóór de lus, en alleen als er iets goed te keuren valt. Per
@@ -41,21 +43,12 @@ export const goedkeurControle = async ({ recordsToWrite, previousSwaps, previous
   for (const next of recordsToWrite) {
     const prev = previousById.get(String(next.id));
     if (!wordtGoedgekeurd(next)) continue;
-    if (prev && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-      const dubbelFout = await dubbeleDienstInRijen(prev);
-      if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
-      alDoorgevoerdIds.add(String(next.id));
-      continue;
-    }
-    const stale = await staleApprovalError(next, previousSwaps);
-    if (stale) return { fout: { status: 409, error: stale } };
-    // Tussen indienen en goedkeuren kan iemand ziek gemeld zijn — bij het
-    // goedkeuren opnieuw toetsen, op de ópgeslagen voorwaarden.
-    const afwFout = await ruilAfwezigheidsFout(prev ?? next);
-    if (afwFout) return { fout: { status: 409, error: afwFout } };
-    // …en de collega kan intussen een dienst gekregen hebben.
-    const dubbelFout = await dubbeleInplanningFout(prev ?? next, { swaps: previousSwaps, vast: bordVast });
-    if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
+    const alInRooster = !!prev && (await swapToestandInPlanning(prev)) === "doorgevoerd";
+    // Op de ópgeslagen voorwaarden; `aanvraag` is wat de client als dienst en aanvrager opgaf.
+    const controle = await doorvoerControle(prev ?? next, alInRooster, { swaps: previousSwaps, vast: bordVast, aanvraag: next });
+    if ("fout" in controle) return { fout: { status: 409, error: controle.fout } };
+    if (alInRooster) alDoorgevoerdIds.add(String(next.id));
+    if (controle.benen) benenPerRuil.set(String(next.id), controle.benen);
   }
-  return { alDoorgevoerdIds, bordVast };
+  return { alDoorgevoerdIds, benenPerRuil, bordVast };
 };

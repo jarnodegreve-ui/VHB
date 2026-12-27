@@ -145,17 +145,33 @@ describe('wissel terugdraaien', () => {
     expect(nu().terugdraaien).toBe(true);
     expect(apiFetch).not.toHaveBeenCalled();
 
-    apiFetch.mockResolvedValueOnce(antwoord({ ok: true }));
+    apiFetch.mockResolvedValueOnce(antwoord({ success: true, melding: 'Wissel teruggedraaid. Dienst 2101 op 15/10/2026 staat weer bij Alex De Paepe.' }));
     await act(async () => { await nu().uitvoerenTerugdraai(); });
     expect(apiFetch).toHaveBeenCalledWith('/api/swaps/swp%201', {
       method: 'PATCH',
       body: JSON.stringify({ status: 'cancelled', ifStatus: 'approved' }),
     });
-    expect(notify).toHaveBeenCalledWith('Wissel teruggedraaid, de dienst staat weer op de oorspronkelijke chauffeur.', 'success');
+    // Het scherm beweert zelf niets over wie de dienst heeft: dat is de zin van de server.
+    expect(notify.mock.calls).toEqual([['Wissel teruggedraaid. Dienst 2101 op 15/10/2026 staat weer bij Alex De Paepe.', 'success', { opties: { duurMs: undefined } }]]);
     expect(sluit).toHaveBeenCalledTimes(1);
     expect(herlaad).toHaveBeenCalledTimes(1);
     expect(sluit.mock.invocationCallOrder[0]).toBeLessThan(herlaad.mock.invocationCallOrder[0]);
     expect(nu().isTerugdraaien).toBe(false);
+  });
+
+  it('klopt de planning niet met de Excel, dan blijft de melding van de server 20 seconden staan', async () => {
+    const melding = 'Wissel teruggedraaid. De Excel toont dienst 2101 op 15/10/2026 nog bij Rudy Declercq. Pas dat aan voor je volgende import, anders gaat de dienst terug naar Rudy Declercq.';
+    const { nu } = opzet(cel('7', geruild));
+    apiFetch.mockResolvedValueOnce(antwoord({ success: true, melding, duurMs: 20000 }));
+    await act(async () => { await nu().uitvoerenTerugdraai(); });
+    expect(notify.mock.calls).toEqual([[melding, 'info', { opties: { duurMs: 20000 } }]]);
+  });
+
+  it('zonder zin van de server zegt het scherm alleen dat de wissel teruggedraaid is', async () => {
+    const { nu } = opzet(cel('7', geruild));
+    apiFetch.mockResolvedValueOnce(antwoord({ success: true }));
+    await act(async () => { await nu().uitvoerenTerugdraai(); });
+    expect(notify.mock.calls).toEqual([['Wissel teruggedraaid.', 'success', { opties: { duurMs: undefined } }]]);
   });
 
   it('zonder ruil op de cel vertrekt er niets', async () => {

@@ -35,7 +35,7 @@ vi.mock('../../lib/tik', () => ({ tik: () => {} }));
 const { useDataKern } = await import('./kern');
 const { useRuilData } = await import('./ruil');
 
-type Toast = { tekst: string; toon?: string };
+type Toast = { tekst: string; toon?: string; duurMs?: number };
 
 const aanvraag: SwapRequest = {
   id: 'r-1',
@@ -70,7 +70,7 @@ describe('saveSwaps en een 409 van de server', () => {
       const ctx = useDataKern({
         session: null,
         currentUser: { id: 'u-bart', role: 'chauffeur' },
-        showToast: (tekst: string, toon?: string) => { toasts.push({ tekst, toon }); },
+        showToast: (tekst: string, toon?: string, _actie?: unknown, opties?: { duurMs?: number }) => { toasts.push({ tekst, toon, ...(opties?.duurMs ? { duurMs: opties.duurMs } : {}) }); },
         meldLaadfout: () => {},
         fetchActivityLog: async () => {},
       } as unknown as Parameters<typeof useDataKern>[0]);
@@ -123,6 +123,46 @@ describe('saveSwaps en een 409 van de server', () => {
     await act(async () => { await data!.saveSwaps([aanvraag]); });
     expect(toasts).toHaveLength(1);
     expect(toasts[0].toon).toBe('info');
+    expect(gets()).toHaveLength(1);
+  });
+
+  // Wat er met de diensten gebeurde bij het terugdraaien, weet alleen de server.
+  it.each([
+    ['alles staat terug', { melding: 'Dienstruil geannuleerd. Dienst 2704 op 08/11/2026 staat weer bij Bart Voorbeeld.' }, 'success'],
+    ['de Excel spreekt het tegen', { melding: 'Dienstruil geannuleerd. De Excel toont dienst 2704 op 08/11/2026 nog bij Danny Voorbeeld.', duurMs: 20000 }, 'info'],
+  ])('annuleren van een goedgekeurde ruil toont de zin van de server: %s', async (_wat, uit, toon) => {
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { body: { success: true, swap: { ...aanvraag, status: 'cancelled' }, ...uit } } : { body: [{ ...aanvraag, status: 'approved' }] });
+    await act(async () => { await data!.fetchSwaps(); });
+    let ok: boolean | undefined;
+    await act(async () => { ok = await data!.decideSwap('r-1', 'cancelled', 'approved'); });
+    expect(ok).toBe(true);
+    expect(toasts).toEqual([{ tekst: uit.melding, toon, ...('duurMs' in uit ? { duurMs: 20000 } : {}) }]);
+  });
+
+  it('een beslissing zonder zin van de server geeft hier geen toast: die zet het scherm', async () => {
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { body: { success: true, swap: { ...aanvraag, status: 'approved' } } } : { body: [{ ...aanvraag, status: 'accepted' }] });
+    await act(async () => { await data!.fetchSwaps(); });
+    await act(async () => { await data!.decideSwap('r-1', 'approved', 'accepted'); });
+    expect(toasts).toEqual([]);
+  });
+
+  it('was een collega eerder, dan verdwijnt de korte melding even snel als vroeger', async () => {
+    const error = "Deze ruil is intussen al 'completed', de lijst is ververst.";
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { status: 409, body: { error, currentStatus: 'completed' } } : { body: [{ ...aanvraag, status: 'approved' }] });
+    await act(async () => { await data!.fetchSwaps(); });
+    await act(async () => { await data!.decideSwap('r-1', 'cancelled', 'approved'); });
+    expect(toasts).toEqual([{ tekst: error, toon: 'info' }]);
+  });
+
+  it('een weigering met uitleg blijft tien seconden staan, en de lijst wordt ververst', async () => {
+    const error = 'Dienst 2704 op 08/11/2026 ging daarna verder. Annuleer eerst die ruil.';
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { status: 409, body: { error } } : { body: [{ ...aanvraag, status: 'approved' }] });
+    await act(async () => { await data!.fetchSwaps(); });
+    net.verzoeken = [];
+    let ok: boolean | undefined;
+    await act(async () => { ok = await data!.decideSwap('r-1', 'cancelled', 'approved'); });
+    expect(ok).toBe(false);
+    expect(toasts).toEqual([{ tekst: error, toon: 'info', duurMs: 10000 }]);
     expect(gets()).toHaveLength(1);
   });
 });

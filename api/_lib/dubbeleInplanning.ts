@@ -177,4 +177,4 @@ export const onbekendeCodeFout = (naam: string, c: Pick<DubbeleInplanning, "date
 };
 
 /** Tekst van hoogstens `max` tekens, met een beletselteken als ze korter moest. */
-const kort = (tekst: string, max: number) => (tekst.length > max ? `${tekst.slice(0, max - 1)}…` : tekst);
+export const kort = (tekst: string, max: number) => (tekst.length > max ? `${tekst.slice(0, max - 1)}…` : tekst);

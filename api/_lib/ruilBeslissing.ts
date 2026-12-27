@@ -12,23 +12,24 @@
  * manier, in ruilRoutes.ts, ruilBewaarGoedkeuren.ts en ruilBewaarWissels.ts.
  */
 import { RUIL_WEIGERING, STAF_BESLIS_STATUSSEN, beoordeelStafOvergang, magRuilOvergang, ruilLogStappen, ruilVoertDoor } from "../../shared/ruilOvergangen.js";
-import { bordBenenVan } from "./codeDienst.js";
 import { type BeslisActor, actorReq } from "./collectie.js";
-import { DAG_KORT, isActieveStaf } from "./helpers.js";
+import { isActieveStaf } from "./helpers.js";
 import { recordUrl } from "./meldingen.js";
 import { meldingenPerTekst, naamVoorMelding, ruilBeslisMelding, ruilValidatieMelding } from "./meldingTeksten.js";
 import { sendPushToUsers } from "./push.js";
 import { mailRuilBeslissing } from "./ruilBeslisMail.js";
-import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, type PlanningBeweging } from "./ruilDoorvoer.js";
-import { TERMINAL_SWAP_STATES, describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
-import { getSwapsData, getUsersData, logActivity, revertSwapFromPlanning, schrijfSwapAlsStatus, swapToestandInPlanning } from "./storage.js";
+import { STOND_AL_IN_PLANNING, doorvoerControle, draaiHalveDoorvoerTerug, draaiRuilTerug, naVerlorenStatuswissel, voerRuilDoor, type Doorvoer, type RuilFout, type RuilMelding } from "./ruilDoorvoer.js";
+import { laterRuilFout } from "./ruilKeten.js";
+import { TERMINAL_SWAP_STATES } from "./ruilRegels.js";
+import { getSwapsData, getUsersData, logActivity, schrijfSwapAlsStatus, swapToestandInPlanning } from "./storage.js";
 import { isStafRol } from "./types.js";
 
 /** De ruil-beslissing zelf (rolregels, state-machine, planning-doorvoer,
  *  opslag, log en pushes) achter PATCH /api/swaps/:id. Gedrag identiek aan
- *  de oude route-body. */
+ *  de oude route-body. `melding` is er alleen als de planning een goedgekeurde
+ *  ruil terugdraaide. */
 export async function beslisRuilIntern(opts: { id: string; status: string; ifStatus: string | null; actor: BeslisActor }): Promise<
-  { fout: { status: number; error: string; currentStatus?: string } } | { swap: any; melding: string }
+  { fout: RuilFout } | ({ swap: any } & Partial<RuilMelding>)
 > {
     const { id, status, ifStatus, actor } = opts;
     const all = await getSwapsData();
@@ -84,6 +85,13 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
       return { fout: { status: 409, error: "Deze dienstruil is al afgehandeld en kan niet meer van status veranderen." } };
     }
 
+    // Gaf een latere ruil dezelfde dienst door, dan gaat die eerst weg
+    // (ruilKeten.ts). Voor er iets verhuist, en alleen voor de planning.
+    if (staf && current.status === "approved" && (status === "cancelled" || status === "rejected")) {
+      const later = await laterRuilFout(current, all);
+      if (later) return { fout: { status: 409, error: later } };
+    }
+
     // Halve doorvoer (planning al gewisseld, status nooit opgeslagen — DB-hik
     // tussen de twee writes): de checks hieronder zagen de dienst dan bij de
     // collega en gaven 409 op élke nieuwe poging, terwijl afwijzen niets
@@ -104,24 +112,13 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
     // melding. Geen enkele weg schrijft 'completed' zonder die doorvoer.
     const voertDoor = ruilVoertDoor(current.status, status);
     const stafWijstAf = staf && status === "rejected" && current.status !== "approved";
-    const alDoorgevoerd = staf && (voertDoor || stafWijstAf)
-      ? (await swapToestandInPlanning(current)) === "doorgevoerd"
-      : false;
+    const toestand = staf && (voertDoor || stafWijstAf) ? await swapToestandInPlanning(current) : null;
+    const alDoorgevoerd = toestand === "doorgevoerd";
 
-    if (voertDoor && alDoorgevoerd) {
-      const dubbelFout = await dubbeleDienstInRijen(current);
-      if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
-    } else if (voertDoor) {
-      // Exclusiviteit: de aanvrager moet de dienst nog hebben.
-      const stale = await staleApprovalError(current, all);
-      if (stale) return { fout: { status: 409, error: stale } };
-      // Zelfde afwezigheids-hercheck als de array-route: wie ziek gemeld is
-      // sinds het indienen, mag de dienst niet alsnog toegeschoven krijgen.
-      const afwFout = await ruilAfwezigheidsFout(current);
-      if (afwFout) return { fout: { status: 409, error: afwFout } };
-      const dubbelFout = await dubbeleInplanningFout(current, { swaps: all });
-      if (dubbelFout) return { fout: { status: 409, error: dubbelFout } };
-    }
+    // De controles vóór er iets verhuist (doorvoerControle): dezelfde als die
+    // van de lijstroute. Wat ze van de planning las, gaat mee naar de doorvoer.
+    const controle = voertDoor ? await doorvoerControle(current, alDoorgevoerd, { swaps: all }) : null;
+    if (controle && "fout" in controle) return { fout: { status: 409, error: controle.fout } };
 
     // Planning-doorvoer VÓÓR de statuswijziging. movePlanningRows filtert op
     // de huidige eigenaar en is daardoor idempotent: een tweede poging
@@ -138,34 +135,19 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
     //
     // `beweging`: wat deze beslissing zelf verplaatste, voor als de
     // statuswissel hieronder verliest van een gelijktijdige beslissing.
-    let carry: string | undefined;
-    let beweging: PlanningBeweging | null = null;
-    if (voertDoor) {
-      if (alDoorgevoerd) {
-        carry = "wissel stond al in de planning (herstel na een eerdere halve doorvoer)";
-      } else {
-        const { r, aangebodenNietGevonden } = await voerRuilDoor(current);
-        // Zelfde concurrency-vangnet als de array-route: 0 verplaatste rijen
-        // mét dienst-info = planning wijzigde tussen check en doorvoer → 409
-        // i.p.v. half goedkeuren met een logwaarschuwing. De terugdienst is
-        // dan niet aangeraakt (voerRuilDoor): de planning staat zoals ervoor.
-        if (aangebodenNietGevonden) {
-          return { fout: { status: 409, error: "De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw." } };
-        }
-        carry = describeSwapCarry(current, r, "doorgevoerd", await bordBenenVan(current, r));
-        beweging = bewegingVan("doorgevoerd", r);
-      }
-    } else if (staf && (status === "cancelled" || status === "rejected")) {
-      if (current.status === "approved") {
-        const r = await revertSwapFromPlanning(current);
-        carry = describeSwapCarry(current, r, "teruggedraaid", await bordBenenVan(current, r));
-        beweging = bewegingVan("teruggedraaid", r);
-      } else if (alDoorgevoerd) {
-        // Afwijzen van een ruil die nooit goedgekeurd raakte maar al in de
-        // rijen staat: alleen wat het bord niet zelf zo toont gaat terug.
-        ({ carry, beweging } = await draaiHalveDoorvoerTerug(current, { swaps: all }));
-      }
+    let door: Doorvoer & Partial<RuilMelding> = { beweging: null, planning: null };
+    if (controle) {
+      const uit = alDoorgevoerd ? STOND_AL_IN_PLANNING : await voerRuilDoor(current, controle.benen);
+      if ("fout" in uit) return uit;
+      door = uit;
+    } else if (staf && current.status === "approved" && (status === "cancelled" || status === "rejected")) {
+      door = await draaiRuilTerug(current, status, { swaps: all });
+    } else if (toestand) {
+      // Afwijzen van een ruil die nooit goedgekeurd raakte: alleen wat een
+      // halve goedkeuring verhuisde en het bord niet zelf zo toont gaat terug.
+      door = await draaiHalveDoorvoerTerug(current, toestand, { swaps: all });
     }
+    const { carry, beweging } = door;
 
     // 'accepted' is een tussenstap (collega akkoord), nog géén beslismoment —
     // decidedAt hoort pas bij een definitieve beslissing (zelfde semantiek
@@ -207,7 +189,7 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
     // er voor hem verandert. Wie een melding krijgt, de soort en de url zijn
     // die van altijd; `action` blijft de logactie.
     const meldingNamen = { aanvrager: naamVoorMelding(usersForLog, current.requesterId), collega: naamVoorMelding(usersForLog, current.targetDriverId) };
-    const meldingPlanning = planningVoorMelding(voertDoor && alDoorgevoerd, beweging);
+    const meldingPlanning = door.planning;
     // Eén stap per overgang; rechtstreeks afhandelen zet er twee (goedkeuring,
     // daarna afhandeling), zie ruilLogStappen. De doorvoer hoort bij de eerste.
     let action = "Dienstruil bijgewerkt";
@@ -258,5 +240,5 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
       });
     }
 
-    return { swap: updated, melding: `${action}, ${userName(String(current.requesterId))}${current.shiftLine ? ` · dienst ${current.shiftLine} op ${current.shiftDate ? DAG_KORT(String(current.shiftDate)) : "?"}` : ""}.` };
+    return { swap: updated, melding: door.melding, duurMs: door.duurMs };
 }
