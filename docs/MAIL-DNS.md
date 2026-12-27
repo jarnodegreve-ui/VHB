@@ -1,6 +1,6 @@
 # Mail-DNS van vhbportaal.com: SPF, DKIM en DMARC
 
-Het portaal mailt als `noreply@vhbportaal.com` via Resend (zie CLAUDE.md › Mails).
+Het portaal mailt als `noreply@vhbportaal.com` via Resend (zie CLAUDE.md › Mails en `docs/regels/mails.md`).
 Een ontvangende mailserver stelt drie vragen: mag deze server voor dit domein
 versturen (SPF), is de mail onderweg ongewijzigd en echt van dit domein (DKIM),
 en wat moet ik doen als dat niet klopt (DMARC). Zonder DMARC kan iedereen een

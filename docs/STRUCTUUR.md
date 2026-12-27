@@ -1,6 +1,6 @@
 # Waar wat woont
 
-De kaart van de code na de structurele opsplitsing van december 2026. Lees de rij van een scherm of een adres voor je er iets aan wijzigt. Wat een onderdeel doet en waarom, staat in de uitleg bovenaan het bestand zelf en in `CLAUDE.md`.
+De kaart van de code na de structurele opsplitsing van december 2026. Lees de rij van een scherm of een adres voor je er iets aan wijzigt. Wat een onderdeel doet en waarom, staat in de uitleg bovenaan het bestand zelf, kort in `CLAUDE.md` en volledig in `docs/regels/`.
 
 ## Zo zit het in elkaar
 
@@ -24,7 +24,7 @@ De kaart van de code na de structurele opsplitsing van december 2026. Lees de ri
 | Dashboard van de staf | `src/views/PlannerDashboardWidgets.tsx` | `src/components/dashboard/` | `useZiekmelding` hoort in het scherm, vóór het laadskelet. Een nieuwe tegel is een id in `PLANNER_TEGELS` en een ingang in `STRIP_TEGEL` (`StatusStrip.tsx`), een nieuw paneel ook een ingang in `PANEEL`. |
 | Dashboard van de chauffeur | `src/views/DashboardView.tsx` | `src/components/dashboard/` | `KomendeDienstenPaneel`, `OmleidingenPaneel` en `RuilWachtPaneel` krijgen alles van het scherm en onthouden zelf niets. |
 | Rooster | `src/views/ScheduleView.tsx` | `src/components/rooster/` | De lijst en de maandkalender werken met dezelfde `GroupedShift` uit `roosterDienst.ts`. |
-| Maandplanning | `src/views/CapacityView.tsx` | `src/components/maandplanning/` | De stappen staan in `CLAUDE.md` bij de splitsing van App.tsx. |
+| Maandplanning | `src/views/CapacityView.tsx` | `src/components/maandplanning/` | De stappen staan in `docs/regels/routing-en-schil.md` bij de splitsing van App.tsx. |
 | Beheer planning | `src/views/admin/ManageSchedulesView.tsx` | `src/components/planningbeheer/` | `useMatrixImport` houdt de stappen van de Excel-import: het scherm roept hem aan, nooit het venster. `ActievePlanning` en `ImportGeschiedenis` schrijven zelf. |
 | Planningsoverzicht | `src/views/admin/PlanningMatrixView.tsx` | `src/components/planningmatrix/` | De stukken (`tekenControlepunten`, `tekenGeuploadeDagen`, `tekenGekozenDag`, `tekenNieuweCodeVenster`) zijn gewone functies zonder hooks. Zo blijft een fout binnen het ene vangnet van het scherm. `useDienstenPerDag` haalt de diensten op die op de ingelezen dagen gelden (`api/_lib/dienstenPerPeriode.ts`): een code wordt nagekeken tegen haar eigen dag, niet tegen vandaag. |
 | Dienstoverzicht | `src/views/ServicesView.tsx` | `src/components/dienstoverzicht/` | Alles wat bewaart, gaat door `opslaan` van het scherm en komt zo in de getoonde versie terecht. Hooks: `useDienstregelingen`, `useVersieBeheer`, `useDienstLijst`, `useRecordLink`, `useDienstFormulier`, `useDienstImport`. |
@@ -49,7 +49,7 @@ De kaart van de code na de structurele opsplitsing van december 2026. Lees de ri
 | Dienstruilen | `ruilRoutes.ts` | `ruilLopend.ts`, `ruilBewaarChauffeur.ts`, `ruilBewaarRegels.ts`, `ruilBewaarGoedkeuren.ts`, `ruilBewaarRecords.ts`, `ruilBewaarWissels.ts`, `ruilBewaarBerichten.ts`, `ruilBeslissing.ts` | De volgorde telt: alle controles voor de eerste schrijfactie, en per ruil eerst de planning, dan de status, dan het bericht. |
 | Verlof en ziekte | `verlofRoutes.ts` | `verlofControle.ts`, `verlofBeslissing.ts`, `verlofLogboek.ts`, `ziekmelding.ts` | Eerst alle controles, dan bewaren, dan het logboek en de berichten. |
 | Loon | `loonRoutes.ts` | `loonCodes.ts`, `loonMedewerkers.ts`, `loonDagafsluiting.ts`, `loonExport.ts` | `loonGereedschap.ts` is gedeeld. `src/apiIntegratie/loonOpbouw.test.ts` legt de samenhang vast. |
-| Planning | `planningRoutes.ts` | `planningImport.ts`, `importVoorbeeld.ts`, `planningTerugzetten.ts` (*Zet terug*), `planningHeropbouw.ts`, `maandbord.ts` (met `maandoverzicht.ts`), `dienstToewijzen.ts` | Zie `CLAUDE.md` bij de import, het voorbeeld en het heropbouwen. |
+| Planning | `planningRoutes.ts` | `planningImport.ts`, `importVoorbeeld.ts`, `planningTerugzetten.ts` (*Zet terug*), `planningHeropbouw.ts`, `maandbord.ts` (met `maandoverzicht.ts`), `dienstToewijzen.ts` | Zie `docs/regels/planning.md` bij de import, het voorbeeld en het heropbouwen. |
 | Openstaande diensten | `coverageRoutes.ts` | `dekkingsControle.ts`, `dekkingsGaten.ts`, `dekkingsAdvies.ts` | Een lezer van de dekking gaat door `dekkingNamen`, zonder eigen lijstkeuze. Een open dienst toewijzen staat bij de planning. |
 | Laadplein | `ocpi.ts` | `ocpiVerbinding.ts`, `ocpiClient.ts`, `ocpiSync.ts`, `ocpiMetingen.ts`, `ocpiVerbruik.ts`, `ocpiRapporten.ts`, `ocpiDashboard.ts` | De ingang meldt de rapporten en het dashboard als laatste aan, in die volgorde. |
 | Automatische taken en back-up | `cronRoutes.ts` | `cron/`: `handmatigeBackup.ts`, `nachtelijkeBackup.ts`, `herstelproef.ts`, `roosterMeldingen.ts`, `dagoverzicht.ts`, `herstellen.ts` | De handmatige en de nachtelijke back-up delen `backupInhoud.ts`. `cronRoutes.ts` geeft `buildBackupPayload` en `overzichtVerzending` door. |
