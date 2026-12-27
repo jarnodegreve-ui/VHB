@@ -1,18 +1,22 @@
 import { variantenTekst } from "../../shared/dagtype.js";
-import { versieLabel } from "../../shared/dienstregeling.js";
+import { versieLabel, versieVoorDatum } from "../../shared/dienstregeling.js";
 import type express from "express";
 import type { AuthenticatedRequest } from "./types.js";
 import { COLLECTION_REVISION_HEADER, detectMassDelete, massDeleteResponse, revisionCheck, revisionOf, revisionProbleemResponse } from "./collectie.js";
+import { brusselsDay } from "./helpers.js";
 import { dienstenVerschillenVoorPlanning, heropbouwNaDienstoverzicht, planningUitkomstVoorAntwoord } from "./planningHeropbouw.js";
 import { DienstregelingOnbekend, MigratieOntbreektError, diffServiceChanges, getDienstregelingen, getServicesData, logActivity, saveServicesData, summarizeServiceChanges } from "./storage.js";
+import { dienstenPerPeriode } from "./dienstenPerPeriode.js";
 
 /** `?versie=<id>` op /api/services: de gevraagde dienstregelingversie, of undefined (vandaag). */
 const versieUitQuery = (req: express.Request): string | undefined => String(req.query.versie ?? "").trim() || undefined;
 
+// `?van=<dag>&tot=<dag>`: welke diensten er op welke dag gelden (dienstenPerPeriode.ts).
 // `?versie=<id>`: het dienstoverzicht van die dienstregelingversie (08-10);
 // zonder parameter de versie die vandaag geldt, zoals elk ander scherm ze ziet.
 export const dienstoverzichtLezen: express.RequestHandler = async (req, res) => {
   try {
+    if (req.query.van !== undefined || req.query.tot !== undefined) return await dienstenPerPeriode(req, res);
     const data = await getServicesData({ versieId: versieUitQuery(req) });
     res.setHeader(COLLECTION_REVISION_HEADER, revisionOf(data));
     res.json(data);
@@ -33,11 +37,21 @@ const versieOmschrijving = async (versieId: string): Promise<string> => {
   }
 };
 
+/**
+ * De lijst op het scherm is niet (zeker) die van de dienstregeling die nu geldt. Eigen `conflict`, geen 'revision': dan toont ook een
+ * scherm van voor deze regel (26-12) de reden, in plaats van te verversen en te vragen het nog eens te proberen.
+ */
+const andereDienstregeling = (res: express.Response, error: string, reden: string) =>
+  res.status(409).json({ error, details: `${reden} Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.`, conflict: "dienstregeling" });
+
 export const dienstoverzichtBewaren: express.RequestHandler = async (req: AuthenticatedRequest, res) => {
   try {
     const newData = req.body;
     if (Array.isArray(newData)) {
-      const versieId = versieUitQuery(req);
+      // Zonder gevraagde versie: die van vandaag. Eén keer bepaald en daarna overal op id, zodat middernacht nooit tussen het nakijken
+      // en het bewaren valt. Zonder versies blijft het de hele tabel.
+      const gevraagd = versieUitQuery(req);
+      const versieId = gevraagd ?? versieVoorDatum(await getDienstregelingen(), brusselsDay(new Date().toISOString()))?.id;
       const previousServices = await getServicesData({ versieId });
       // De import-flow in dienstoverzicht-beheer vervangt legitiem de hele
       // collectie (verse ids per upload) en meldt dat expliciet via header.
@@ -47,13 +61,24 @@ export const dienstoverzichtBewaren: express.RequestHandler = async (req: Authen
       if (isBulkReplace && req.appUser?.role !== "admin") {
         return res.status(403).json({ error: "Bulk-import van het dienstoverzicht is alleen voor admins." });
       }
+      // Voor welke dienstregeling is de lijst op het scherm (X-Dienstregeling)? Een scherm dat al open stond van voor een nieuwe
+      // dienstregeling, zou anders de nieuwe lijst vervangen door de oude.
+      const voor = gevraagd ?? req.headers["x-dienstregeling"];
+      if (voor && voor !== versieId) return andereDienstregeling(res, "De dienstregeling is intussen gewijzigd", "Intussen geldt een andere dienstregeling dan die op je scherm.");
+      // Zegt het scherm het niet (het stond al open van voor deze regel, of zijn versies laadden niet), dan mag alleen een gewone
+      // bewaring door, en alleen op de lijst van nu. Een import nooit. Ook geen gewoon revisieconflict: daarop ververst zo'n scherm
+      // zijn lijst, en dan komt de tweede klik in de nieuwe dienstregeling terwijl het scherm de oude noemt.
+      const revisie = revisionCheck(req, previousServices);
+      const zegtNiets = versieId && !voor && (isBulkReplace || revisie);
+      if (zegtNiets || (isBulkReplace && revisie === "ontbreekt")) return andereDienstregeling(res, "Onbekend voor welke dienstregeling", "Je scherm zegt niet voor welke dienstregeling deze lijst is.");
       // Eén diff, vóór de opslag: voor de autorisatie hieronder én voor de
       // per-dienst logregels erna.
       const diff = diffServiceChanges(previousServices, newData);
+      // Ook voor een import: die neemt de afwijkende uren per dagtype over van de lijst op het scherm.
+      if (revisie) return revisionProbleemResponse(res, "Het dienstoverzicht", revisie);
       if (!isBulkReplace) {
-        // Bulk-import vervangt bewust de hele collectie → revisie-/wipe-checks
+        // Bulk-import vervangt bewust de hele collectie → de wipe-check
         // alleen voor gewone bewerkingen.
-        { const rp = revisionCheck(req, previousServices); if (rp) return revisionProbleemResponse(res, "Het dienstoverzicht", rp); }
         // Diensten verwijderen is in de UI admin-only (ManageServicesView:
         // geen "Verwijderen" in het rijmenu voor een planner). De server
         // hield dat tot 22-09 niet tegen: een planner kon met een
@@ -72,7 +97,7 @@ export const dienstoverzichtBewaren: express.RequestHandler = async (req: Authen
 
       // Global summary entry (zoals voorheen), met de versie erbij als die
       // niet de huidige is.
-      const versieTekst = versieId ? await versieOmschrijving(versieId) : "";
+      const versieTekst = gevraagd ? await versieOmschrijving(gevraagd) : "";
       await logActivity(
         req,
         "services",

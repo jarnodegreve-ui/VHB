@@ -13,6 +13,11 @@ import type { User, View } from '../../types';
  *  in de datacontext. */
 export type Uitgesteld = 'services' | 'planningCodes' | 'planningMatrix' | 'activityLog' | 'users' | 'swaps' | 'documenten' | 'diversions' | 'updates' | 'meldingen';
 
+/** Alles waarvan een scherm de laadstaat leest en opnieuw kan laden
+ *  (useCollectieStaat): de uitgestelde collecties, en wat in de poort zit of
+ *  door een scherm zelf gehaald wordt. */
+export type Collectie = Uitgesteld | 'planning' | 'leave' | 'importHistoriek' | 'notities' | 'logins' | 'aanwezigheid';
+
 /** Wat per rol uitgesteld laadt. Staf: de zware beheercollecties (het
  *  dashboard heeft ze niet nodig voor zijn eerste beeld). Chauffeur en
  *  technieker: gebruikers, ruilen en de documentenbadge (alleen badges en
