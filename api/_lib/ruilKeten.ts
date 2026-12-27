@@ -107,7 +107,7 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   const benen = await leesBenen(ruil, { swaps });
   const beenVan = (e: Stap) => [benen?.aangeboden, benen?.terug].find((b) => b && b.gever === e.van && b.dag === e.dag && toLookupToken(b.dienst) === toLookupToken(e.dienst));
   const vak = (e: Stap, id: string) => benen?.standen.standOp(e.dag)?.bord.celVan(id);
-  const toont = (e: Stap, id: string) => !vak(e, id)?.swapAway && !!dienstOpCel(vak(e, id), e.dienst);
+  const toont = (e: Stap, id: string) => !!dienstOpCel(vak(e, id), e.dienst);
   const eindeVan = (e: Stap) => gangVan(e).at(-1)?.naar ?? e.naar;
   // In het rooster terug is niet genoeg: de volgende import volgt het bord.
   const staatTerug = (e: Stap) => {

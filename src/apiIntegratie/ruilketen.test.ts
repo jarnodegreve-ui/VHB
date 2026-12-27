@@ -334,6 +334,20 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       expect([res.status, res.json.error]).toEqual([409, 'Celia Voorbeeld gaf dienst 2101 op 15/07/2026 door aan een verwijderd account en die ruil is afgehandeld. Zet hem in de Excel bij iemand buiten deze ruilen en lees die dag opnieuw in.']);
     });
 
+    it(`${weg}: is pas de vierde ruil in de rij afgehandeld, dan noemt de melding die`, async () => {
+      stand([R1(), R2(), overname('r-3', CELIA, EVI, '10'), overname('r-4', EVI, DORA, '11', { status: 'completed' })], rijen(DORA, '2101'));
+      expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toBe('Evi Voorbeeld gaf dienst 2101 op 15/07/2026 door aan Dora Vertrokken (uit dienst) en die ruil is afgehandeld. Een admin kan de dienst overzetten in Openstaande diensten. Er is niets gewijzigd.');
+    });
+
+    it(`${weg}: een afgehandelde ruil van vóór deze telt niet mee, dan kan de latere gewoon weg`, async () => {
+      zetExcel('vrij', 'vrij', '2101', 'vrij');
+      stand([overname('r-0', CELIA, ANNA, '07', { status: 'completed' }), R1(), R2()], rijen(CELIA, '2101'));
+      expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toBe('Bert Voorbeeld gaf dienst 2101 op 15/07/2026 door aan Celia Voorbeeld. Annuleer eerst die latere ruil. Er is niets gewijzigd.');
+      expect((await beslis(weg, 'r-2', 'cancelled')).status).toBe(200);
+      expect((await beslis(weg, 'r-1', 'cancelled')).status).toBe(200);
+      expect(rijdt('2101')).toEqual([ANNA, ANNA]);
+    });
+
     it(`${weg}: gaf Anna van een 1-op-1 de dienst die ze kreeg door, dan gaat de melding daarover en niet over die van Bert`, async () => {
       zetExcel('2101', '2102', 'vrij', 'vrij');
       stand([overname('r-1', ANNA, BERT, '08', { swapType: 'ruil', returnDate: DAG, returnCode: '2102' }), overname('r-2', ANNA, DORA, '09', { shiftLine: '2102', status: 'completed' })], rijen(BERT, '2101'), rijen(DORA, '2102'));
