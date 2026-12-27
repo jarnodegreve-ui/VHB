@@ -9,7 +9,7 @@ vi.mock('../lib/api', async (echt) => ({ ...(await echt<typeof import('../lib/ap
 import { ImportGeschiedenisRij } from './ImportGeschiedenisRij';
 
 /**
- * *Zet terug* vervangt de volledige planning. Twee dingen mag deze rij daarom nooit zelf: iets versturen, en
+ * *Zet terug* vervangt de planning van de dagen van die import. Twee dingen mag deze rij daarom nooit zelf: iets versturen, en
  * beslissen wie de knop ziet. Wat er in een rij staat, en de weg van de tik tot het terugzetten, staat in
  * ManageSchedulesView.test.tsx.
  */

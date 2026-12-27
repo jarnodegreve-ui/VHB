@@ -11,6 +11,8 @@ export async function controleerImport(
   bron: Awaited<ReturnType<typeof laadOpbouwBron>>,
   rows: PlanningMatrixRow[],
   opbouw: ReturnType<typeof bouwPlanningUitMatrix>,
+  /** Alleen Zet terug: zie reapplyApprovedSwaps. */
+  ookVoorbij = false,
 ) {
   const [leave, swaps] = await Promise.all([getLeaveData(), getSwapsData()]);
   const namen = new Map(bron.users.map(u => [String(u.id), u.name]));
@@ -22,7 +24,7 @@ export async function controleerImport(
   // Houd verlof in Excel apart van verlof dat pas na de ruil botst.
   // Alleen gepland verlof bij een dienst met uren blokkeert de import.
   const matrixConflicts = verlofConflictsIn(opbouw.shifts, gepland, naamVan);
-  const { reapplied, dienstConflicten, gedeeldeCodediensten } = await verwerkImportRuilen(opbouw, naamVan, swaps);
+  const { reapplied, dienstConflicten, gedeeldeCodediensten } = await verwerkImportRuilen(opbouw, naamVan, swaps, ookVoorbij);
   const verlofConflicts = verlofConflictsIn(opbouw.shifts, gepland, naamVan);
   const matrixKeys = new Set(matrixConflicts.map(verlofConflictKey));
   const replayConflicts = verlofConflicts.filter(c => !matrixKeys.has(verlofConflictKey(c)));
