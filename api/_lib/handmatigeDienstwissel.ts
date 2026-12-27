@@ -81,10 +81,10 @@ const zetTerug = async (swap: Wissel, { diensten, beeld }: Stand, verhuisd: Verh
     staat = `, maar ${diensten.map((line, i) => `dienst ${kort(line, 20)} ${i ? "" : "staat nu "}bij ${bij(line)}`).join(" en ")}`;
   } catch {
     if (terugKlaar && heenKlaar) return nietsGebeurd;
-    staat = `, en het rooster kon niet rechtgezet worden. Kijk ${diensten.map((line) => `dienst ${kort(line, 20)}`).join(" en ")} na`;
+    staat = `, en het is niet zeker of het rooster klopt. Kijk ${diensten.map((line) => `dienst ${kort(line, 20)}`).join(" en ")} na`;
   }
   const fout = `De wissel is niet bewaard${staat}. Zet dat recht met een import van ${DAG_DMJ(swap.shiftDate)}.`;
-  console.error(`LET OP, handmatige dienstwissel op ${swap.shiftDate}: de planning is gewijzigd zonder wissel en kon niet teruggezet worden.`);
+  console.error(`LET OP, handmatige dienstwissel op ${swap.shiftDate}: er is geen wissel bewaard, en het rooster staat anders dan ervoor of was niet te lezen.`);
   await meldInActiviteit(req, "Planning niet rechtgezet na dienstruil", fout);
   return fout;
 };
