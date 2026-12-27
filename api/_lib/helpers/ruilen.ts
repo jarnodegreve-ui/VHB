@@ -1,6 +1,7 @@
 import { HANDMATIGE_WISSEL_PREFIX } from "../../../shared/schemas/constanten.js";
 import type { SwapRecord, SwapType } from "../types.js";
 import { toLookupToken } from "./namen.js";
+import { LEAVE_TYPE_LABEL } from "./verlof.js";
 
 /**
  * Voorvoegsel van de reden bij een handmatige admin-dienstwissel. Eén bron:
@@ -31,6 +32,25 @@ export const isHandmatigeWissel = (swap: { reason?: unknown } | null | undefined
 /** Wat een chauffeur in de plaats van de naam van de uitvoerder leest. */
 export const UITVOERDER_VOOR_CHAUFFEUR = "de planner";
 
+/** Wat een chauffeur leest als een dienst overgezet is omdat iemand er niet is. */
+const AFWEZIG_VOOR_CHAUFFEUR = "Afwezig";
+
+const gaatOverAfwezigheid = (reden: string): boolean => {
+  const tekst = reden.toLowerCase();
+  return ["ziek", ...Object.values(LEAVE_TYPE_LABEL)].some((woord) => tekst.includes(woord.toLowerCase()));
+};
+
+/**
+ * De reden die een admin bij een handmatige wissel opgaf, zoals een chauffeur
+ * ze leest (Jarno 27-12). Gaat ze over een afwezigheid, dan staat er alleen
+ * "Afwezig", zonder de toelichting erachter. Dat is zo voor elk verloftype en
+ * voor elke tekst met "ziek" erin. Elke andere reden blijft letterlijk staan.
+ * Eén regel voor de melding en voor `redenVoorChauffeur`. De opslag, Activiteit
+ * en de schermen van de planning houden de volledige reden.
+ */
+export const wisselRedenVoorChauffeur = (reden: string): string =>
+  gaatOverAfwezigheid(reden) ? AFWEZIG_VOOR_CHAUFFEUR : reden;
+
 /**
  * De reden van een handmatige wissel zoals een chauffeur ze te zien krijgt:
  * "Handmatige wissel door <naam>, <reden>" wordt "Handmatige wissel door de
@@ -38,13 +58,23 @@ export const UITVOERDER_VOOR_CHAUFFEUR = "de planner";
  * planning het deed). De opslag blijft de naam dragen: staf, het weekblad en
  * het auditspoor hebben die attributie nodig. Het voorvoegsel blijft staan,
  * zodat `isHandmatigeWissel` en `kaleReden` op de client blijven werken.
- * Een gewone ruilreden, en een handmatige zonder ", <reden>", komt heel terug.
+ * Een gewone ruilreden komt heel terug, ook als er "ziek" in staat: dat zijn de
+ * eigen woorden van wie de ruil vroeg. De reden van een handmatige wissel volgt
+ * de regel van `wisselRedenVoorChauffeur`.
+ *
+ * De reden begint na het eerste scheidingsteken achter de naam: een komma, en
+ * tot 06-09 een streep. De naam zelf telt dus niet mee. Een andere reden die
+ * vlak achter zo'n streep staat, valt weg: dat was altijd al zo.
  */
 export const redenVoorChauffeur = (reason: unknown): string | undefined => {
   if (reason === undefined || reason === null) return undefined;
   const tekst = String(reason);
   if (!tekst.startsWith(HANDMATIGE_WISSEL_PREFIX)) return tekst;
   const rest = tekst.slice(HANDMATIGE_WISSEL_PREFIX.length);
+  const naNaam = rest.search(/,| \u2014 /);
+  if (naNaam !== -1 && gaatOverAfwezigheid(rest.slice(naNaam))) {
+    return `${HANDMATIGE_WISSEL_PREFIX}${UITVOERDER_VOOR_CHAUFFEUR}, ${AFWEZIG_VOOR_CHAUFFEUR}`;
+  }
   const komma = rest.indexOf(",");
   return komma === -1
     ? `${HANDMATIGE_WISSEL_PREFIX}${UITVOERDER_VOOR_CHAUFFEUR}`

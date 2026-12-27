@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, invalidateUsersCache, mem } from './harnas';
-import { ANNA, BERT, CELIA, DAG, NAMEN, importeer, opBord, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
+import { ANNA, BERT, CELIA, DAG, NAMEN, importeer, opBord, overname, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
 
 // Een admin zet een dienst rechtstreeks over (POST /api/admin/shift-swap). Vier schermen doen
 // dat: Maandplanning, Openstaande diensten, Ziekte en de ziekmelding op het dashboard. Alleen
@@ -36,11 +36,12 @@ const ziek = (userId: string) => ({ id: `l-${userId}`, userId, startDate: DAG, e
 describe('één dienst overzetten, zoals elk scherm het verstuurt', () => {
   // De inhoud van elk verzoek ligt aan de kant van het scherm vast in de proeven van dat scherm.
   describe.each([
-    ['Openstaande diensten', 'Afwezig', true],
-    ['Ziekte', 'Ziekte', true],
-    ['de ziekmelding op het dashboard', 'Ziekte', true],
-    ['Maandplanning, naar iemand die vrij is', 'Mondelinge dienstruil', false],
-  ])('%s', (_scherm, reason, afwezig) => {
+    // het scherm, de reden die het stuurt, wat de chauffeurs lezen, en of Anna die dag afwezig is
+    ['Openstaande diensten', 'Afwezig', 'Afwezig', true],
+    ['Ziekte', 'Ziekte', 'Afwezig', true],
+    ['de ziekmelding op het dashboard', 'Klein verlet', 'Afwezig', true],
+    ['Maandplanning, naar iemand die vrij is', 'Mondelinge dienstruil', 'Mondelinge dienstruil', false],
+  ])('%s', (_scherm, reason, leest, afwezig) => {
     beforeEach(() => { if (afwezig) mem.leave = [ziek(ANNA)]; });
 
     it('de dienst verhuist in één keer, met één wissel, één regel in Activiteit en één melding', async () => {
@@ -53,7 +54,7 @@ describe('één dienst overzetten, zoals elk scherm het verstuurt', () => {
       expect([mem.swaps.length, !!id, decidedAt === createdAt]).toEqual([1, true, true]);
       expect(wissel).toEqual({ shiftId: `${DAG}-2101-1`, requesterId: ANNA, targetDriverId: CELIA, status: 'approved', swapType: 'overname', shiftDate: DAG, shiftLine: '2101', reason: `Handmatige wissel door Annelies Admin, ${reason}` });
       expect(mem.activity.map((a: any) => [a.action, a.message])).toEqual([['Dienst handmatig overgezet', `Anna Voorbeeld → Celia Voorbeeld, dienst 2101 op 15/07/2026. Reden: ${reason}. Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd.`]]);
-      expect(mem.pushesSent.map((p: any) => [p.userIds, p.payload.body])).toEqual([[[ANNA, CELIA], `Dienst 2101 op 15/07/2026 is overgezet van Anna Voorbeeld naar Celia Voorbeeld. Reden: ${reason}.`]]);
+      expect(mem.pushesSent.map((p: any) => [p.userIds, p.payload.body])).toEqual([[[ANNA, CELIA], `Dienst 2101 op 15/07/2026 is overgezet van Anna Voorbeeld naar Celia Voorbeeld. Reden: ${leest}.`]]);
     });
 
     it('is de dienst net weg, dan is er niets gebeurd en zegt het antwoord dat', async () => {
@@ -297,5 +298,116 @@ describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () =
     stand([], rijen(BERT, '2102'));
     expect((await naarSchoolrit()).status).toBe(200);
     expect([rijdt('2102'), (await opBord(BERT)).code, (await opBord(ANNA)).code]).toEqual([[ANNA], 'EEK6', '2102']);
+  });
+});
+
+describe('de reden van een wissel: de planning leest ze heel, een chauffeur leest niet waarom iemand afwezig is', () => {
+  // Anna en Celia melden zich in deze proeven zelf aan.
+  const CHAUFFEURS = { 'tok-a': ANNA, 'tok-b': CELIA } as const;
+  beforeEach(() => {
+    const email: Record<string, string> = { [ANNA]: 'a@vhb.be', [CELIA]: 'b@vhb.be' };
+    mem.users = mem.users.map((u: any) => ({ ...u, email: email[u.id] ?? u.email }));
+    mem.devices = Object.values(CHAUFFEURS).map((userId) => ({ ...mem.devices[0], userId }));
+    invalidateUsersCache();
+  });
+  const lijst = async (token: string) => (await api('GET', '/api/swaps', { token })).json as any[];
+  const DOOR = 'Handmatige wissel door';
+
+  it.each([
+    ['Ziekte', 'Afwezig'],
+    ['Ziekte, griep sinds maandag', 'Afwezig'],
+    ['Betaald verlof', 'Afwezig'],
+    ['Klein verlet, begrafenis', 'Afwezig'],
+    ['Moest naar het ZIEKENHUIS', 'Afwezig'],
+    ['Afwezig', 'Afwezig'],
+    ['Ruil op papier ondertekend', 'Ruil op papier ondertekend'],
+    ['Mondelinge dienstruil, allebei akkoord', 'Mondelinge dienstruil, allebei akkoord'],
+    ['Rijdt liever de vroege dienst', 'Rijdt liever de vroege dienst'],
+  ])('%s', async (reason, leest) => {
+    const res = await zetOver({ reason });
+    expect(res.status).toBe(200);
+    const { id } = mem.swaps[0] as any;
+    // De chauffeurs: de melding op het toestel, dezelfde in het meldingencentrum, en de ruil zelf.
+    const melding = `Dienst 2101 op 15/07/2026 is overgezet van Anna Voorbeeld naar Celia Voorbeeld. Reden: ${leest}.`;
+    expect(mem.pushesSent.map((p: any) => p.payload.body)).toEqual([melding]);
+    for (const token of Object.keys(CHAUFFEURS)) {
+      expect((await api('GET', '/api/meldingen', { token })).json.meldingen.map((m: any) => m.tekst)).toEqual([melding]);
+      const een = await api('GET', `/api/swaps/${id}`, { token });
+      expect([(await lijst(token)).map((s) => s.reason), een.json.reason]).toEqual([[`${DOOR} de planner, ${leest}`], `${DOOR} de planner, ${leest}`]);
+    }
+    // De planning: het antwoord, de opslag, Activiteit en de lijst.
+    const heel = `${DOOR} Annelies Admin, ${reason}`;
+    expect([res.json.swap.reason, mem.swaps[0].reason]).toEqual([heel, heel]);
+    expect(mem.activity.map((a: any) => a.message)).toEqual([expect.stringContaining(`dienst 2101 op 15/07/2026. Reden: ${reason}. `)]);
+    for (const token of ['tok-planner', 'tok-admin']) expect((await lijst(token)).map((s) => s.reason)).toEqual([heel]);
+  });
+
+  it('ook als er twee diensten gewisseld worden', async () => {
+    zetExcel('2101', 'vrij', '2102', 'vrij');
+    stand([], rijen(ANNA, '2101'), rijen(CELIA, '2102'));
+    expect((await zetOver({ returnLine: '2102', reason: 'Ziekte, griep' })).status).toBe(200);
+    expect(mem.pushesSent.map((p: any) => p.payload.body)).toEqual(['Op 15/07/2026 zijn de diensten gewisseld: Celia Voorbeeld rijdt dienst 2101, Anna Voorbeeld rijdt dienst 2102. Reden: Afwezig.']);
+    expect(mem.swaps.map((s: any) => s.reason)).toEqual([`${DOOR} Annelies Admin, Ziekte, griep`]);
+    expect(mem.activity.map((a: any) => a.message)).toEqual([expect.stringContaining('dienst 2102 naar Anna Voorbeeld. Reden: Ziekte, griep. ')]);
+  });
+
+  it.each([
+    ['zoals ze nu bewaard wordt', `${DOOR} Annelies Admin, Ziekte, griep`],
+    ['uit de tijd van de streep', `${DOOR} Annelies Admin \u2014 Ziekte \u2014 griep, sinds maandag`],
+  ])('ook een wissel van vroeger, %s', async (_wat, reason) => {
+    const recent = overname('s-recent', ANNA, CELIA, '08', { reason });
+    const oud = overname('s-oud', ANNA, CELIA, '08', { reason, status: 'completed', shiftDate: '2025-11-12', createdAt: '2025-11-10T08:00:00Z', decidedAt: '2025-11-10T08:00:00Z' });
+    mem.swaps = [recent, oud];
+    const leest = `${DOOR} de planner, Afwezig`;
+    for (const token of Object.keys(CHAUFFEURS)) {
+      expect((await lijst(token)).map((s) => [s.id, s.reason])).toEqual([['s-recent', leest]]);
+      expect((await api('GET', '/api/swaps/s-oud', { token })).json.reason).toBe(leest);
+    }
+    expect((await api('GET', '/api/swaps/archief', { token: 'tok-a' })).json.ruilen.map((s: any) => [s.id, s.reason])).toEqual([['s-oud', leest]]);
+    expect((await api('GET', '/api/swaps/archief', { token: 'tok-planner' })).json.ruilen.map((s: any) => [s.id, s.reason])).toEqual([['s-oud', reason]]);
+    expect(mem.swaps).toEqual([recent, oud]);
+  });
+
+  describe('een chauffeur stuurt zijn lijst terug zoals hij ze kreeg', () => {
+    const wissel = overname('s-wissel', ANNA, CELIA, '08', { reason: `${DOOR} Annelies Admin, Ziekte, griep` });
+    const open = (extra: Record<string, unknown> = {}) => {
+      const { decidedAt: _nog, ...rest } = overname('s-open', ANNA, CELIA, '08', { status: 'pending', shiftId: `${DAG}-2102-1`, shiftLine: '2102', reason: 'Mijn kind is ziek, wil je ruilen?', ...extra });
+      return rest;
+    };
+    beforeEach(() => stand([wissel, open()], rijen(CELIA, '2101'), rijen(ANNA, '2102')));
+
+    it.each(Object.keys(CHAUFFEURS))('ongewijzigd (%s): het bewaren lukt en er verandert niets', async (token) => {
+      const terug = await lijst(token);
+      expect(terug.map((s) => s.reason)).toEqual([`${DOOR} de planner, Afwezig`, 'Mijn kind is ziek, wil je ruilen?']);
+      const res = await api('POST', '/api/swaps', { token, body: terug });
+      expect([res.status, res.json.error]).toEqual([200, undefined]);
+      expect(mem.swaps).toEqual([wissel, open()]);
+    });
+
+    it('trekt hij een aanvraag in, dan blijft de reden van de wissel heel', async () => {
+      const res = await api('POST', '/api/swaps', { token: 'tok-a', body: (await lijst('tok-a')).filter((s) => s.id !== 's-open') });
+      expect([res.status, res.json.error]).toEqual([200, undefined]);
+      expect(mem.swaps).toEqual([wissel]);
+    });
+
+    it('dient hij een nieuwe aanvraag in, dan komt ze erbij en blijft de reden van de wissel heel', async () => {
+      stand([wissel], rijen(CELIA, '2101'), rijen(ANNA, '2102'));
+      const { status, createdAt, shiftDate, shiftLine, ...nieuw } = open({ id: 's-nieuw' });
+      const res = await api('POST', '/api/swaps', { token: 'tok-a', body: [...await lijst('tok-a'), { ...nieuw, status: 'pending' }] });
+      expect([res.status, res.json.error]).toEqual([409, expect.stringContaining('Celia Voorbeeld')]);
+      // Celia rijdt die dag door de wissel al een dienst, Bert is vrij.
+      const naarBert = await api('POST', '/api/swaps', { token: 'tok-a', body: [...await lijst('tok-a'), { ...nieuw, targetDriverId: BERT, status: 'pending' }] });
+      expect([naarBert.status, naarBert.json.error]).toEqual([200, undefined]);
+      expect(mem.swaps.map((s: any) => [s.id, s.reason])).toEqual([['s-wissel', wissel.reason], ['s-nieuw', 'Mijn kind is ziek, wil je ruilen?']]);
+    });
+
+    // De eigen woorden van wie een ruil vraagt blijven staan, en de collega antwoordt zoals altijd.
+    it.each(['PATCH', 'POST'])('de collega aanvaardt een gewone aanvraag (%s)', async (weg) => {
+      const res = weg === 'PATCH'
+        ? await api('PATCH', '/api/swaps/s-open', { token: 'tok-b', body: { status: 'accepted', ifStatus: 'pending' } })
+        : await api('POST', '/api/swaps', { token: 'tok-b', body: (await lijst('tok-b')).map((s) => (s.id === 's-open' ? { ...s, status: 'accepted' } : s)) });
+      expect([res.status, res.json.error]).toEqual([200, undefined]);
+      expect(mem.swaps).toEqual([wissel, expect.objectContaining({ id: 's-open', status: 'accepted', reason: 'Mijn kind is ziek, wil je ruilen?' })]);
+    });
   });
 });
