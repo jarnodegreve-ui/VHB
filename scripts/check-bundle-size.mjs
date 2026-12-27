@@ -273,7 +273,16 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // openen en vooraf laadt, blijven gelijk, net als de Lighthouse-score van het
 // inlogscherm. Zelfde regel als hierboven: haalt een bewaker het nieuwe
 // plafond, dan kiest Jarno opnieuw.
-const BUDGET_KB = 785;
+// 27-12 (keuze Jarno, "Ja dat is ok"): 785 → 788. Het uur van de bouw zit in
+// de bundel, en daarmee verandert de naam van elk bestand: dezelfde code meet
+// daardoor tot 0,3 kB anders. Main bfdcecc0 met de twee wijzigingen die toen
+// openstonden mat in twaalf bouwsels 785,41 tot 785,64, op de afrondingsrand:
+// negen keer rood en drie keer groen, zonder dat er code veranderde. Meet met
+// Node 24, zoals CI: Node 22 weegt dezelfde bouw ±0,5 kB lichter. Alleen het
+// totaal gaat omhoog: index (83), chauffeur (88) en staf (161) blijven gelijk.
+// Zelfde regel als hierboven: haalt een bewaker het nieuwe plafond, dan kiest
+// Jarno opnieuw.
+const BUDGET_KB = 788;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {
@@ -791,6 +800,8 @@ const IN_PRECACHE = [
   // Wat bij het openen vanzelf in beeld komt (12-2026), per rol.
   'src/views/DashboardView.tsx', 'src/views/PlannerDashboardWidgets.tsx', 'src/views/MijnDagView.tsx', 'src/views/ScheduleView.tsx',
   'src/components/AanwezigheidStack.tsx', 'src/components/WerkvoorraadMenu.tsx', 'src/components/GeleBoekTegel.tsx', 'src/components/MeldingenPaneel.tsx',
+  // Het venster van beide dashboards, dat pas na een klik laadt (26-12).
+  'src/components/DashboardAanpassen.tsx',
 ];
 if (!fs.existsSync('dist/sw.js')) {
   fouten.push('dist/sw.js ontbreekt; de precache van de service worker is niet te controleren.');

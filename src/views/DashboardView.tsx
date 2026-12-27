@@ -2,6 +2,7 @@ import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { BusFront, Calendar, CalendarDays, Clock, MapPin, Plane, FileText, SlidersHorizontal, Users, Wrench } from 'lucide-react';
 import { RuilIcoon } from '../components/RuilIcoon';
+import { useLaadfouten } from '../app/collectieStaat';
 import { activeDiversions, lopendeDiversions, sorteerOmleidingen } from '../lib/diversions';
 import { OmleidingDetail } from '../components/OmleidingDetail';
 import { isRijdend } from '../types';
@@ -10,7 +11,6 @@ import { komendeDienstDagen } from '../lib/komendeDiensten';
 import { lijnLabel } from '../../shared/lijnen';
 import type { Diversion, LeaveRequest, Shift, SwapRequest, User, View } from '../types';
 import { ruilenDieOpMijWachten } from '../lib/ruilWachtOpMij';
-import { getDaypartGreeting } from '../lib/interactive';
 import { cn } from '../lib/ui';
 import { formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from '../lib/format';
 import { isoDate } from '../lib/availability';
@@ -21,12 +21,11 @@ import { formatDuration, hasShiftEnded, isShiftActiveAt, parseHHMM, shiftWindowM
 import { verlofBalans } from '../lib/leaveBalance';
 import { DashboardSkelet, KpiTegelSkelet } from '../components/ui';
 import { SlideOver } from '../components/SlideOver';
-import { OpsStat, QuickAction } from '../components/ops';
+import { getDaypartGreeting, OpsStat, QuickAction } from '../components/ops';
 import { Badge } from '../components/primitives';
 import { WatIsNieuwKaart } from '../components/WatIsNieuwKaart';
 import { DienstBalk } from '../components/DienstBalk';
 import { ActieMenu } from '../components/ActieMenu';
-import { DashboardAanpassen } from '../components/DashboardAanpassen';
 import { MededelingStrook } from '../components/MededelingStrook';
 import { kleineTegelSpan, pasVoorkeurenToe, tegelsVoorRol, useDashboardVoorkeuren } from '../lib/dashboardVoorkeuren';
 import { markeerBeeld } from '../lib/startMeting';
@@ -37,7 +36,12 @@ import { RuilWachtPaneel } from '../components/dashboard/RuilWachtPaneel';
 // Techniek (13-09): de defectmelding en de gele-boek-tegel laden pas bij
 // gebruik, zodat de chauffeurschunk niets van de techniekmodule draagt.
 const LazyDefectMeldenModal = lazyWithRetry(() => import('../components/DefectMeldenModal').then((m) => ({ default: m.DefectMeldenModal })));
+// Dashboard aanpassen: idem, het venster komt pas na een klik in het menu.
+const LazyDashboardAanpassen = lazyWithRetry(() => import('../components/DashboardAanpassen').then((m) => ({ default: m.DashboardAanpassen })));
 const LazyGeleBoekTegel = lazyWithRetry(() => import('../components/GeleBoekTegel').then((m) => ({ default: m.GeleBoekTegel })));
+
+/** Uit welke lijst een tegel komt. Laadde die lijst nooit, dan staat de tegel er niet: "Geen" of 0 is dan niet waar. */
+const UIT_LIJST: Record<string, 'planning' | 'leave'> = { 'volgende-dienst': 'planning', 'deze-maand': 'planning', 'komende-diensten': 'planning', verlofsaldo: 'leave' };
 
 /**
  * Chauffeursdashboard — zelfde Operations Center-taal als het planner/admin-
@@ -78,8 +82,11 @@ export function DashboardView({ notes = [],
   const [openDiversion, setOpenDiversion] = useState<Diversion | null>(null);
   // Dashboard op maat (06-09): verborgen tegels + volgorde per gebruiker.
   const { voorkeuren, opslaan: bewaarVoorkeuren } = useDashboardVoorkeuren(user);
-  const [aanpassen, setAanpassen] = useState(false);
+  // null = nog nooit geopend: dan wordt het venster ook niet opgehaald.
+  const [aanpassen, setAanpassen] = useState<boolean | null>(null);
   const [defectMelden, setDefectMelden] = useState(false);
+  // Laadfout ≠ leeg (26-12). Een technieker heeft geen diensten en geen notities.
+  const { mist, kaart } = useLaadfouten(...(isRijdend(user.role) ? ['planning', 'leave', 'notities'] as const : ['leave'] as const));
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60000);
@@ -108,6 +115,8 @@ export function DashboardView({ notes = [],
   const nachtdienstLoopt = myShifts.some((s) => s.date === gisteren && isShiftActiveAt(s, now));
   const dienstDag = nachtdienstLoopt ? gisteren : today;
   const todaysShift = myShifts.find((shift) => shift.date === dienstDag);
+  // Zonder planning, of zonder verlof op een dag zonder dienst, weet niemand of iemand vandaag vrij is.
+  const vandaagBekend = !mist('planning') && (!!todaysShift || !mist('leave'));
   // Alle delen van de dienst van vandaag (een gesplitste dienst = meerdere
   // planning-rijen), op starttijd. Al gereden delen blijven staan maar
   // worden gedempt getoond — zo zie je in één oogopslag wat nog komt.
@@ -203,7 +212,8 @@ export function DashboardView({ notes = [],
   // Catalogus per rol: een technieker heeft geen diensten, dus die tegels
   // bestaan voor hem niet.
   const tegelCatalogus = tegelsVoorRol(user.role);
-  const zichtbareTegels = pasVoorkeurenToe(tegelCatalogus, voorkeuren);
+  const zichtbareTegels = pasVoorkeurenToe(tegelCatalogus, voorkeuren)
+    .filter((t) => (t.id === 'vandaag' ? vandaagBekend : !mist(UIT_LIJST[t.id])));
   const toon = (id: string) => zichtbareTegels.some((t) => t.id === id);
   const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels');
   const GROOT = new Set(['vandaag', 'volgende-dienst']);
@@ -388,7 +398,7 @@ export function DashboardView({ notes = [],
         <div className="ml-auto hidden items-center gap-2 md:flex">
           {/* "Vrij/Dienst vandaag" gaat over rijden; voor een technieker
               blijft alleen de verlofstatus over (Jarno 09-09). */}
-          {(needsAttention || isRijdend(user.role)) && (
+          {(needsAttention || (isRijdend(user.role) && vandaagBekend)) && (
             <Badge tone={needsAttention ? 'amber' : 'emerald'} stil className="w-fit tabular-nums">
               {needsAttention
                 ? `${pendingLeaveMine.length} aanvraag${pendingLeaveMine.length === 1 ? '' : 'en'} in behandeling`
@@ -413,6 +423,8 @@ export function DashboardView({ notes = [],
       {wachtOpMij.length > 0 && (
         <RuilWachtPaneel wachtOpMij={wachtOpMij} users={users} />
       )}
+
+      {kaart}
 
       {/* === Status-strip ===
           Zelfde raster als het Operations Center: mobiel 2 kolommen, breed
@@ -464,13 +476,17 @@ export function DashboardView({ notes = [],
         {openDiversion && <OmleidingDetail diversion={openDiversion} />}
       </SlideOver>
 
-      <DashboardAanpassen
-        open={aanpassen}
-        onClose={() => setAanpassen(false)}
-        tegels={tegelCatalogus}
-        voorkeuren={voorkeuren}
-        onChange={bewaarVoorkeuren}
-      />
+      {aanpassen !== null && (
+        <Suspense fallback={null}>
+          <LazyDashboardAanpassen
+            open={aanpassen}
+            onClose={() => setAanpassen(false)}
+            tegels={tegelCatalogus}
+            voorkeuren={voorkeuren}
+            onChange={bewaarVoorkeuren}
+          />
+        </Suspense>
+      )}
       {defectMelden && (
         <Suspense fallback={null}>
           <LazyDefectMeldenModal open onClose={() => setDefectMelden(false)} currentUser={user} />

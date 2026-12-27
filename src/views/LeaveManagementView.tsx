@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarOff, ClipboardCheck, Plus, Printer, SlidersHorizontal, Users } from 'lucide-react';
 import type { LeaveRequest, Shift, User } from '../types';
+import { useLaadfouten } from '../app/collectieStaat';
 import { notify, openPdfInNewTab } from '../lib/ui';
 import { ConfirmationModal, PageHeader, PageShell } from '../components/ui';
 import { Button } from '../components/primitives';
@@ -34,6 +35,20 @@ import { useMinWidth } from '../lib/useMinWidth';
 import { BESLISREDEN_MAX } from '../components/VerlofBeoordeling';
 
 
+type VerlofProps = { user: User; leaveRequests: LeaveRequest[]; users: User[]; onSave: (l: LeaveRequest[] | VerlofOpdracht) => void | boolean | Promise<void | boolean>; onDecide?: (id: string, status: LeaveRequest['status'], seenStatus?: string, reden?: string) => Promise<boolean>; lastSeenDecisionAt?: string | null; onMarkDecisionsSeen?: () => void; shifts?: Shift[]; feestdagenExtra?: ExtraFeestdag[]; onFeestdagenSaved?: (extra: ExtraFeestdag[]) => void };
+
+/**
+ * Laadfout ≠ leeg (26-12): zolang de aanvragen nooit geladen zijn staat hier de Foutkaart, en bestaat het scherm
+ * eronder niet: geen "Geen openstaande aanvragen", geen saldo en geen knop om iets aan te vragen. Laadt de lijst
+ * daarna wel, dan start het scherm zoals bij een gewoon bezoek. Een technieker heeft geen diensten in de planning.
+ */
+export function LeaveManagementView(props: VerlofProps) {
+  const { mist, kaart } = useLaadfouten(...(props.user.role === 'technieker' ? ['leave'] as const : ['leave', 'planning'] as const));
+  return mist('leave')
+    ? <PageShell className="pb-20"><PageHeader title="Verlof" />{kaart}</PageShell>
+    : <VerlofScherm {...props} laadfout={kaart} />;
+}
+
 // Ziek melden zit BEWUST niet meer in deze view maar in de kop van het
 // planner-dashboard (PlannerDashboardWidgets). Het is geen verlofaanvraag maar
 // een registratie die de planning meteen raakt, en ze komt telefonisch binnen
@@ -44,7 +59,7 @@ import { BESLISREDEN_MAX } from '../components/VerlofBeoordeling';
 // De hooks staan in een vaste volgorde (limieten, maand, aanvraag, bezetting, beslissen), want hun effecten lopen in
 // die volgorde. Ze worden hier aangeroepen en niet in een onderdeel: het venster en de kalender delen de maand en de
 // periode, en wat iemand invulde blijft staan als het venster sluit.
-export function LeaveManagementView({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = [], onFeestdagenSaved }: { user: User; leaveRequests: LeaveRequest[]; users: User[]; onSave: (l: LeaveRequest[] | VerlofOpdracht) => void | boolean | Promise<void | boolean>; onDecide?: (id: string, status: LeaveRequest['status'], seenStatus?: string, reden?: string) => Promise<boolean>; lastSeenDecisionAt?: string | null; onMarkDecisionsSeen?: () => void; shifts?: Shift[]; feestdagenExtra?: ExtraFeestdag[]; onFeestdagenSaved?: (extra: ExtraFeestdag[]) => void }) {
+function VerlofScherm({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = [], onFeestdagenSaved, laadfout }: VerlofProps & { laadfout: ReactNode }) {
   const [showLimietenModal, setShowLimietenModal] = useState(false);
   const [showFeestdagenModal, setShowFeestdagenModal] = useState(false);
   const [showSaldoModal, setShowSaldoModal] = useState(false);
@@ -221,6 +236,8 @@ export function LeaveManagementView({ user, leaveRequests, users, onSave, onDeci
           </>
         )}
       />
+
+      {laadfout}
 
       {/* grid-cols-1 expliciet: de impliciete auto-track liet het breedste
           kind (een niet-krimpbare rij) de héle kolom oprekken, waardoor de
