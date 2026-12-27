@@ -154,6 +154,13 @@ describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
       expect(rijdt('2101')).toEqual([BERT, ANNA]);
     });
 
+    it(`${weg}: een 1-op-1 waarvan een deel van de aangeboden dienst bij Bert staat, dan zet afwijzen alleen dat deel terug`, async () => {
+      zetExcel('2101', '2102', 'vrij', 'vrij');
+      stand([overname('r-1', ANNA, BERT, '08', { status: 'accepted', decidedAt: undefined, swapType: 'ruil', returnDate: DAG, returnCode: '2102' })], [rijen(BERT, '2101')[0], rijen(ANNA, '2101')[1]], rijen(BERT, '2102'));
+      expect((await beslis(weg, 'r-1', 'rejected')).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, ANNA], [BERT]]);
+    });
+
     it(`${weg}: toont de Maandplanning de dag niet, dan belooft de melding geen terugzetting`, async () => {
       mem.planningMatrix = [];
       stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'));

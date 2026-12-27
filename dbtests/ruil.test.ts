@@ -94,6 +94,27 @@ describe('ruil doorvoeren in de planning', () => {
     // Half doorgevoerd is geen van beide eindstanden.
     expect(await swapToestandInPlanning(ruil)).toBe('onbekend');
   });
+
+  it('been per been doorvoeren en terugdraaien raakt telkens alleen dat been', async () => {
+    await planning();
+    const voor = await planningKort();
+    const [aangeboden, terug] = [{ aangeboden: true, terug: false }, { aangeboden: false, terug: true }];
+    await applySwapToPlanning(ruil, aangeboden);
+    expect(await applySwapToPlanning(ruil, terug)).toEqual({ offeredMoved: 0, returnMoved: 1 });
+    expect(await swapToestandInPlanning(ruil)).toBe('doorgevoerd');
+    expect(await revertSwapFromPlanning(ruil, terug)).toEqual({ offeredMoved: 0, returnMoved: 1 });
+    expect(await planningKort()).toEqual(['2026-11-10 2501 c2', '2026-11-10 2501 c2', '2026-11-12 2502 c2', '2026-11-12 2599 c3']);
+    expect(await revertSwapFromPlanning(ruil, aangeboden)).toEqual({ offeredMoved: 2, returnMoved: 0 });
+    expect(await planningKort()).toEqual(voor);
+  });
+
+  it('een dienst waarvan een deel bij de aanvrager en een deel bij de collega staat heet deels', async () => {
+    await replacePlanningData([
+      dienst({ id: 'a1', date: '2026-11-10', line: '2501', driverId: 'c1' }),
+      dienst({ id: 'a2', date: '2026-11-10', line: '2501', driverId: 'c2' }),
+    ]);
+    expect(await swapToestandInPlanning(ruil)).toBe('deels');
+  });
 });
 
 /**

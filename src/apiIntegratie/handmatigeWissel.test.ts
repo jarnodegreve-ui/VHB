@@ -144,6 +144,24 @@ describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () =
     expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
   });
 
+  it('verhuisde de tweede dienst toch, maar ging het antwoord van de database verloren, dan gaan ze allebei terug', async () => {
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      const uit = await gewoon(swap, benen);
+      return !benen || benen.terug ? stoort() : uit;
+    });
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2102 van Bert Voorbeeld kon niet verplaatst worden. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+  });
+
+  it('duurt de storing nog even, maar staat alles daarna zoals ervoor, dan komt er geen vals alarm', async () => {
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => (benen.terug ? stoort() : gewoon(swap, benen)));
+    await vervang('revertSwapFromPlanning', (gewoon) => async (swap, benen) => (benen.terug ? stoort() : gewoon(swap, benen)));
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2102 van Bert Voorbeeld kon niet verplaatst worden. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+  });
+
   describe('lukt terugzetten ook niet', () => {
     const tweedeStoort = () => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
       if (!benen) { await gewoon(swap, { aangeboden: true, terug: false }); stoort(); }
