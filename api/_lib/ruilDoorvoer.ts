@@ -10,10 +10,11 @@
  */
 import { isRuilDoorgevoerd } from "../../shared/ruilOvergangen.js";
 import { bordBenenVan, type BordVast } from "./codeDienst.js";
-import { DAG_DMJ } from "./helpers.js";
+import { DAG_DMJ, isHandmatigeWissel } from "./helpers.js";
 import type { RuilPlanningStand } from "./meldingTeksten.js";
-import { bordToontRuilAl, describeSwapCarry } from "./ruilRegels.js";
-import { applySwapToPlanning, getSwapsByIds, logActivity, revertSwapFromPlanning, type SwapBenen, type SwapCarryResult } from "./storage.js";
+import { AANGEBODEN_WEG, blijftDoor, bordToontAl, doorvoerVan, halfVerhuisd, helemaalBij, isHalfDoorgevoerd, leesBenen, metVersRooster, naTerugdraaien, onvolledigFout, tijdensGoedkeurenFout, type Been, type RuilBenen } from "./ruilBenen.js";
+import { describeSwapCarry, dubbeleDienstInRijen, dubbeleInplanningFout, ruilAfwezigheidsFout, staleApprovalError } from "./ruilRegels.js";
+import { applySwapToPlanning, getSwapsByIds, logActivity, revertSwapFromPlanning, swapHasReturnShift, type SwapBenen, type SwapCarryResult, type swapToestandInPlanning } from "./storage.js";
 import type { AuthenticatedRequest } from "./types.js";
 
 // --- Planning en status blijven samen kloppen (01-10) ------------------------
@@ -38,16 +39,6 @@ export const bewegingVan = (
   return benen.aangeboden || benen.terug ? { richting, benen } : null;
 };
 
-/**
- * Voor de TEKST van de melding (api/_lib/meldingTeksten.ts): wat na deze
- * beslissing aantoonbaar in de planning staat. Vond een goedkeuring de wissel
- * al in de rijen (halve doorvoer herkend), dan staan beide benen zo; anders
- * telt wat de beslissing zelf verplaatste. Null = niets aangetoond, en dan
- * zegt de melding niet wie welke dienst rijdt. Leest alleen, beslist niets.
- */
-export const planningVoorMelding = (stondAlInPlanning: boolean, beweging: PlanningBeweging | null): RuilPlanningStand | null =>
-  stondAlInPlanning ? { richting: "doorgevoerd", benen: { aangeboden: true, terug: true } } : beweging;
-
 type WisselVelden = Partial<Record<"requesterId" | "targetDriverId" | "shiftDate" | "shiftLine" | "returnDate" | "returnCode", unknown>>;
 
 /**
@@ -61,6 +52,53 @@ type WisselVelden = Partial<Record<"requesterId" | "targetDriverId" | "shiftDate
 export const zelfdeWisselInPlanning = (a: WisselVelden, b: WisselVelden): boolean =>
   (["requesterId", "targetDriverId", "shiftDate", "shiftLine", "returnDate", "returnCode"] as const)
     .every((veld) => String(a[veld] ?? "") === String(b[veld] ?? ""));
+
+/**
+ * Kan deze goedkeuring nog? De controles vóór er iets verhuist, voor beide
+ * adressen dezelfde: de aanvrager heeft de dienst nog, niemand van de twee is
+ * afwezig, niemand houdt twee diensten over, en elke dienst staat volledig bij
+ * wie hem geeft (ruilBenen.ts). `benen` gaat mee naar `voerRuilDoor`; null = een
+ * oude ruil zonder dienst-info.
+ *
+ * `alInRooster`: het rooster toont de wissel al (`swapToestandInPlanning`). Dan
+ * verhuist er niets meer, en telt alleen of hij er ook volledig staat.
+ *
+ * Bleef een eerdere goedkeuring halverwege steken, dan staat de aangeboden
+ * dienst al bij de collega. De controle op de aanvrager zou dat voor altijd
+ * weigeren en vervalt dan.
+ */
+export const doorvoerControle = async (swap: any, alInRooster: boolean, vooraf: { swaps: any[]; vast?: BordVast; aanvraag?: any }): Promise<{ fout: string } | { benen: RuilBenen | null }> => {
+  if (alInRooster) {
+    const dubbel = await dubbeleDienstInRijen(swap);
+    if (dubbel) return { fout: dubbel };
+    const benen = await leesBenen(swap, vooraf);
+    const onvolledig = benen && onvolledigFout(benen);
+    return onvolledig ? { fout: onvolledig } : { benen };
+  }
+  const benen = await leesBenen(swap, vooraf);
+  const stale = benen && isHalfDoorgevoerd(benen) ? null : await staleApprovalError(vooraf.aanvraag ?? swap, vooraf.swaps);
+  if (stale) return { fout: stale };
+  // Tussen indienen en goedkeuren kan iemand ziek gemeld zijn, en de collega
+  // kan intussen een dienst gekregen hebben.
+  const mens = await ruilAfwezigheidsFout(swap) ?? await dubbeleInplanningFout(swap, { swaps: vooraf.swaps, standen: benen?.standen });
+  if (mens) return { fout: mens };
+  // Een beheerder die in dezelfde beslissing een andere wissel opslaat: dan
+  // kijkt `voerRuilDoor` die na, vóór er iets verhuist.
+  if (vooraf.aanvraag && !zelfdeWisselInPlanning(swap, vooraf.aanvraag)) return { benen: null };
+  const plan = benen && doorvoerVan(benen);
+  return plan && "fout" in plan ? plan : { benen };
+};
+
+/** Wat een beslissing in de planning deed: `carry` voor het logboek, `beweging`
+ *  om het recht te zetten, `planning` voor de tekst van de melding. */
+export type Doorvoer = { carry?: string; beweging: PlanningBeweging | null; planning: RuilPlanningStand | null };
+
+/** Een goedkeuring van een ruil die het rooster al helemaal toont. */
+export const STOND_AL_IN_PLANNING: Doorvoer = {
+  carry: "wissel stond al in de planning (herstel na een eerdere halve doorvoer)",
+  beweging: null,
+  planning: { richting: "doorgevoerd", benen: { aangeboden: true, terug: true } },
+};
 
 /**
  * De doorvoer van een goedkeuring, been per been: eerst de aangeboden dienst,
@@ -80,18 +118,39 @@ export const zelfdeWisselInPlanning = (a: WisselVelden, b: WisselVelden): boolea
  * die niet verhuisd is. Wat nooit verplaatst is hoeft niemand terug te zetten,
  * en een terugzetting die kan mislukken is er niet.
  *
- * `aangebodenNietGevonden`: 0 rijen mét dienst-info, de route weigert. `r` is
- * null bij een oude ruil zonder dienst-info (dan verhuist er niets, zoals
- * voorheen).
+ * Een been dat al bij de ontvanger staat wordt niet meer verplaatst. Verdwijnt
+ * een dienst tussen de controle en de verplaatsing, dan is de ruil niet
+ * goedgekeurd: stond er al iets bij de collega, dan zegt de fout dat, en maakt
+ * een nieuwe poging het af of zet afwijzen het terug (`isHalfDoorgevoerd`).
  */
-export const voerRuilDoor = async (swap: any): Promise<{ r: SwapCarryResult | null; aangebodenNietGevonden: boolean }> => {
-  const aangeboden = await applySwapToPlanning(swap, { aangeboden: true, terug: false });
-  if (!aangeboden) return { r: null, aangebodenNietGevonden: false };
-  if (aangeboden.offeredMoved === 0) return { r: aangeboden, aangebodenNietGevonden: true };
-  // returnMoved null = geen dienst als tegenprestatie (overname of vrije dag).
-  if (aangeboden.returnMoved === null) return { r: aangeboden, aangebodenNietGevonden: false };
-  const terug = await applySwapToPlanning(swap, { aangeboden: false, terug: true });
-  return { r: { offeredMoved: aangeboden.offeredMoved, returnMoved: terug?.returnMoved ?? 0 }, aangebodenNietGevonden: false };
+export const voerRuilDoor = async (swap: any, benen: RuilBenen | null): Promise<{ fout: RuilFout } | Doorvoer> => {
+  const aangeboden = () => applySwapToPlanning(swap, { aangeboden: true, terug: false });
+  // Oude ruil zonder dienst-info: er verhuist niets, zoals voorheen.
+  if (!benen) return { carry: describeSwapCarry(swap, await aangeboden(), "doorgevoerd"), beweging: null, planning: null };
+  const plan = doorvoerVan(benen);
+  const weigering = (error: string) => ({ fout: { status: 409, error } });
+  if ("fout" in plan) return weigering(plan.fout);
+  const { aangeboden: a, terug: t } = benen;
+  // Zoveel rijen als verwacht, of een gelijktijdige beslissing zette ze er net al.
+  const verhuisd = async (b: Been, aantal: number) => b.code || aantal === b.bij.length || helemaalBij((await metVersRooster(b)).bij, b.ontvanger);
+  const r: SwapCarryResult = { offeredMoved: 0, returnMoved: t ? 0 : null };
+  if (plan.doen.aangeboden) {
+    r.offeredMoved = (await aangeboden())?.offeredMoved ?? 0;
+    if (r.offeredMoved === 0) return weigering(AANGEBODEN_WEG);
+    if (!(await verhuisd(a, r.offeredMoved))) return weigering(tijdensGoedkeurenFout(benen, a));
+  }
+  if (t && plan.doen.terug) {
+    r.returnMoved = (await applySwapToPlanning(swap, { aangeboden: false, terug: true }))?.returnMoved ?? 0;
+    if (!(await verhuisd(t, r.returnMoved))) return weigering(tijdensGoedkeurenFout(benen, t));
+  }
+  return {
+    carry: describeSwapCarry(swap, r, "doorgevoerd", { aangeboden: a.code, terug: !!t?.code }, {
+      aangeboden: "stond al bij de collega (een eerdere goedkeuring bleef halverwege steken)",
+      terug: "stond al bij de aanvrager",
+    }),
+    beweging: bewegingVan("doorgevoerd", r),
+    planning: { richting: "doorgevoerd", benen: { aangeboden: !a.code, terug: !!t && !t.code } },
+  };
 };
 
 export type RuilFout = { status: number; error: string; currentStatus?: string };
@@ -152,36 +211,117 @@ export const naVerlorenStatuswissel = async (opts: { swap: any; beweging: Planni
 
 /**
  * De planning wijst een ruil af die nog niet goedgekeurd is, terwijl de rijen
- * in de planning de wissel al tonen. Hetzelfde beeld heeft twee oorzaken:
+ * in de planning de wissel al (deels) tonen. Hetzelfde beeld heeft twee
+ * oorzaken:
  *
  *  - een halve doorvoer: de rijen verhuisden bij een goedkeuring, de status
- *    raakte nooit opgeslagen (controle-ronde 27-08, bevinding 8). Afwijzen
- *    zet de rijen terug;
+ *    raakte nooit opgeslagen (controle-ronde 27-08, bevinding 8), of alleen het
+ *    eerste been verhuisde. Afwijzen zet de rijen terug;
  *  - de planner verwerkte de ruil al in de Excel, of een andere doorgevoerde
  *    ruil zette de dienst bij de collega. Dan is er niets terug te zetten:
  *    terugdraaien zou de Excel tegenspreken (01-10).
  *
- * Het bord onderscheidt ze, been per been (`bordToontRuilAl`): alleen een been
- * dat het bord NIET zelf zo toont gaat terug. Toont het bord geen enkel been,
- * dan is dit de halve doorvoer van vroeger, met dezelfde logtekst.
+ * Het bord onderscheidt ze, been per been. Toont het rooster de hele wissel,
+ * dan gaat alleen een been terug dat het bord NIET zelf zo toont; toont het
+ * bord geen enkel been, dan is dit de halve doorvoer van vroeger. Toont het
+ * rooster maar een deel, dan gaat alleen terug wat het bord nog bij de gever
+ * toont (`halfVerhuisd`).
+ *
+ * `toestand` is wat het rooster toont (`swapToestandInPlanning`). Staat alles
+ * nog bij de gever, dan leest een overname het bord niet; een 1-op-1 wel, want
+ * een afwijzing kan zelf halverwege gestopt zijn.
  */
-export const draaiHalveDoorvoerTerug = async (swap: any, vooraf: { swaps: any[]; vast?: BordVast }): Promise<{ carry: string; beweging: PlanningBeweging | null }> => {
-  const opBord = await bordToontRuilAl(swap, vooraf);
-  if (!opBord.aangeboden && opBord.terug !== true) {
-    const r = await revertSwapFromPlanning(swap);
-    return { carry: describeSwapCarry(swap, r, "teruggedraaid", await bordBenenVan(swap, r)), beweging: bewegingVan("teruggedraaid", r) };
-  }
+export const draaiHalveDoorvoerTerug = async (
+  swap: any,
+  toestand: Awaited<ReturnType<typeof swapToestandInPlanning>>,
+  vooraf: { swaps: any[]; laadVast?: () => Promise<BordVast> },
+): Promise<Doorvoer> => {
+  const niets: Doorvoer = { beweging: null, planning: null };
+  if (toestand === "niet_doorgevoerd" && !swapHasReturnShift(swap)) return niets;
+  const benen = await leesBenen(swap, { swaps: vooraf.swaps, vast: await vooraf.laadVast?.() });
+  if (!benen) return niets;
   const dienst = `dienst ${swap.shiftLine} op ${DAG_DMJ(swap.shiftDate)}`;
   const terugruil = `terugruil ${swap.returnCode} op ${DAG_DMJ(swap.returnDate)}`;
-  const blijft = [opBord.aangeboden ? dienst : "", opBord.terug === true ? terugruil : ""].filter(Boolean).join(" en ");
-  const benen: SwapBenen = { aangeboden: !opBord.aangeboden, terug: opBord.terug === false };
-  if (!benen.aangeboden && !benen.terug) {
-    return { carry: `Planning niet teruggedraaid: de maandplanning (de Excel of een andere doorgevoerde ruil) toont ${blijft} zelf al zo.`, beweging: null };
-  }
-  const r = await revertSwapFromPlanning(swap, benen);
-  const terug = benen.aangeboden ? `${dienst}: ${r?.offeredMoved ?? 0} rij(en) teruggedraaid` : `${terugruil}: ${r?.returnMoved ?? 0} rij(en) teruggedraaid`;
-  return {
-    carry: `Planning teruggedraaid: ${terug}. Niet teruggedraaid: ${blijft}, de maandplanning (de Excel of een andere doorgevoerde ruil) toont dat zelf al zo.`,
-    beweging: bewegingVan("teruggedraaid", r),
+  const zet = async (gaan: SwapBenen, tekst: (r: SwapCarryResult | null, gedaan: string) => Promise<string> | string): Promise<Doorvoer> => {
+    const r = await revertSwapFromPlanning(swap, gaan);
+    const gedaan = [
+      gaan.aangeboden ? `${dienst}: ${r?.offeredMoved ?? 0} rij(en) teruggedraaid` : "",
+      gaan.terug ? `${terugruil}: ${r?.returnMoved ?? 0} rij(en) teruggedraaid` : "",
+    ].filter(Boolean).join("; ");
+    const beweging = bewegingVan("teruggedraaid", r);
+    return { carry: await tekst(r, gedaan), beweging, planning: beweging };
   };
+  if (toestand !== "doorgevoerd") {
+    const half = halfVerhuisd(benen);
+    return half.aangeboden || half.terug ? zet(half, (_r, gedaan) => `Planning teruggedraaid na een halve goedkeuring: ${gedaan}.`) : niets;
+  }
+  const blijft = bordToontAl(benen);
+  const gaan: SwapBenen = { aangeboden: !blijft.aangeboden, terug: !!benen.terug && !blijft.terug };
+  if (!blijft.aangeboden && !blijft.terug) return zet(gaan, async (r) => describeSwapCarry(swap, r, "teruggedraaid", await bordBenenVan(swap, r)));
+  const staatZo = [blijft.aangeboden ? dienst : "", blijft.terug ? terugruil : ""].filter(Boolean).join(" en ");
+  if (!gaan.aangeboden && !gaan.terug) return { ...niets, carry: `Planning niet teruggedraaid: de maandplanning (de Excel of een andere doorgevoerde ruil) toont ${staatZo} zelf al zo.` };
+  return zet(gaan, (_r, gedaan) => `Planning teruggedraaid: ${gedaan}. Niet teruggedraaid: ${staatZo}, de maandplanning (de Excel of een andere doorgevoerde ruil) toont dat zelf al zo.`);
+};
+
+/** Zo lang blijft een melding staan die de planner moet nakijken. */
+const NAKIJKEN_MS = 20_000;
+
+/** Wat de planner leest na het terugdraaien van een goedgekeurde ruil. */
+export type RuilMelding = { melding: string; duurMs?: number };
+
+/**
+ * De planning annuleert een goedgekeurde ruil of wijst ze af: de diensten gaan
+ * terug naar wie ze gaf. Dat gaat altijd door (keuze van de planning), maar het
+ * antwoord en het logboek zeggen wat er echt gebeurde, en wat er nog na te
+ * kijken is als de Maandplanning iets anders toont dan het rooster.
+ *
+ * De Maandplanning wordt daarvoor bekeken zonder deze ruil. Heeft de ontvanger
+ * een dienst ook door een andere ruil, dan blijft die bij hem. Mislukt dat
+ * lezen, dan gaat het terugdraaien door zoals altijd en zegt de melding dat
+ * er niets vergeleken is.
+ */
+export const draaiRuilTerug = async (
+  swap: any,
+  status: string,
+  vooraf: { swaps: any[]; laadVast?: () => Promise<BordVast> },
+): Promise<Doorvoer & RuilMelding> => {
+  const kop = isHandmatigeWissel(swap) ? "Wissel teruggedraaid." : status === "cancelled" ? "Dienstruil geannuleerd." : "Dienstruil afgewezen.";
+  const andere = vooraf.swaps.filter((s) => String(s.id) !== String(swap.id));
+  let benen: RuilBenen | null | undefined;
+  try {
+    benen = await leesBenen(swap, { swaps: andere, vast: await vooraf.laadVast?.() });
+  } catch (err) {
+    console.error(`Dienstruil ${String(swap.id)}: vergelijken met de Maandplanning mislukte, het terugdraaien gaat door.`, err);
+  }
+  const { aangeboden: a, terug: t } = benen ?? {};
+  const r = await revertSwapFromPlanning(swap, { aangeboden: !a || !blijftDoor(a), terug: !t || !blijftDoor(t) });
+  const beweging = bewegingVan("teruggedraaid", r);
+  const klaar = (carry: string, melding: string, nakijken: string[]) => ({
+    carry: [carry, ...nakijken].join(" "),
+    beweging,
+    planning: beweging,
+    melding: `${kop} ${melding}`,
+    ...(nakijken.length ? { duurMs: NAKIJKEN_MS } : {}),
+  });
+
+  if (!r) {
+    const zin = "De planning is niet aangepast, want deze oude ruil noemt geen dienst. Pas ze zelf aan.";
+    return { ...klaar(describeSwapCarry(swap, r, "teruggedraaid"), zin, []), duurMs: NAKIJKEN_MS };
+  }
+  if (!benen || !a) {
+    const dagen = [...new Set([swap.shiftDate, ...(r.returnMoved === null ? [] : [swap.returnDate])])].map((d) => DAG_DMJ(String(d))).join(" en ");
+    const verhuisd = [r.offeredMoved, r.returnMoved].filter((n) => n !== null).map((n) => Number(n) > 0);
+    const rooster = verhuisd.every(Boolean) ? "Het rooster is teruggezet." : verhuisd.some(Boolean) ? "Het rooster is maar voor een deel teruggezet." : "In het rooster viel niets terug te zetten.";
+    const zin = `Vergelijken met de Maandplanning lukte niet, kijk ${dagen} zelf na.`;
+    return klaar(describeSwapCarry(swap, r, "teruggedraaid", undefined, { aangeboden: "niets teruggezet", terug: "niets teruggezet" }), `${rooster} ${zin}`, [zin]);
+  }
+  const stappen = [naTerugdraaien(a, r.offeredMoved, benen.users, andere), ...(t ? [naTerugdraaien(t, r.returnMoved ?? 0, benen.users, andere)] : [])];
+  const zonderBord = [...new Set([a, ...(t ? [t] : [])].filter((b) => b.zonderBord).map((b) => DAG_DMJ(b.dag)))];
+  const nietVergeleken = zonderBord.length ? [`De Maandplanning toont ${zonderBord.join(" en ")} niet, dus vergelijken kon niet.`] : [];
+  const uitleg = (b: Been) => (helemaalBij(b.bij, b.gever) ? "stond al terug" : "niets teruggezet");
+  return klaar(
+    describeSwapCarry(swap, r, "teruggedraaid", { aangeboden: a.code, terug: !!t?.code }, { aangeboden: uitleg(a), terug: t ? uitleg(t) : undefined }),
+    [...stappen.flatMap((x) => [...x.gewoon, ...x.let]), ...nietVergeleken].join(" "),
+    [...stappen.flatMap((x) => x.let), ...nietVergeleken],
+  );
 };

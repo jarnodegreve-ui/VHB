@@ -31,7 +31,7 @@ const ACTIE_PER_STATUS: Record<string, string> = {
  *  afhandelen zet twee stappen (goedkeuring, daarna afhandeling), zie
  *  ruilLogStappen; de doorvoer hoort bij de eerste. `planning`: wat de
  *  wissel aantoonbaar in de planning zette, alleen voor de tekst van de
- *  melding (planningVoorMelding). */
+ *  melding (`Doorvoer` in ruilDoorvoer.ts). */
 export const logStatusWissel = async ({ req, prev, next, carry, planning, staf, actorId, usersForLog, userName }: {
   req: AuthenticatedRequest;
   prev: any;

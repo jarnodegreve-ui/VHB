@@ -218,6 +218,23 @@ describe('Dienstruil: beheertabel op desktop', () => {
     expect(onDecide).toHaveBeenCalledWith('r1', 'approved', 'pending');
   });
 
+  it('een goedgekeurde ruil annuleren: het scherm belooft vooraf niets, en laat de uitkomst aan de server', async () => {
+    const toasts: string[] = [];
+    const opToast = (e: Event) => { toasts.push((e as CustomEvent<{ message: string }>).detail.message); };
+    window.addEventListener('vhb-toast', opToast);
+    const { onDecide } = toonBeheer(PLANNER, [ruil({ status: 'approved' })]);
+    await klik(tabel().getByRole('button', { name: 'Annuleren' }));
+    const vraag = await screen.findByRole('dialog', { name: 'Dienstruil annuleren' });
+    expect(within(vraag).getByText('Deze goedgekeurde dienstruil annuleren? Daarna zie je bij wie elke dienst staat.')).toBeTruthy();
+    expect(vraag.textContent).not.toContain('oorspronkelijke planning');
+    const knoppen = within(vraag).getAllByRole('button', { name: 'Annuleren' });
+    await klik(knoppen[knoppen.length - 1]);
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith('r1', 'cancelled', 'approved'));
+    // Vroeger stond hier "Aanvraag ingetrokken.", wat er ook met de diensten gebeurde.
+    expect(toasts).toEqual([]);
+    window.removeEventListener('vhb-toast', opToast);
+  });
+
   it('een goedgekeurde ruil met een oud rust-veld toont de waarschuwing niet meer in de tabel', () => {
     // Na een goedkeuring houdt de lokale kopie het oude `rust`-veld tot de lijst ververst.
     toonBeheer(PLANNER, [ruil({ status: 'approved', rust: TE_KORT })]);

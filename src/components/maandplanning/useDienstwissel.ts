@@ -101,7 +101,8 @@ export function useDienstwissel({ selected, sluit, drivers, cells, herlaad }: {
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) { meldSchrijffout('Terugdraaien', { status: res.status, message: body.error }, () => void uitvoerenTerugdraai()); return; }
-      notify('Wissel teruggedraaid, de dienst staat weer op de oorspronkelijke chauffeur.', 'success');
+      // De server zegt bij wie elke dienst nu staat, en wat er nog na te kijken is.
+      notify(body.melding ?? 'Wissel teruggedraaid.', body.duurMs ? 'info' : 'success', { opties: { duurMs: body.duurMs } });
       sluit();
       herlaad();
     } catch (err) {

@@ -346,17 +346,16 @@ describe('ruilmeldingen, deel 2: wat er in de melding staat', () => {
         expect(gebreken()).toEqual([]);
       });
 
-      it(`${weg}: de terugdienst staat niet meer bij de collega: alleen wat verhuisde staat in de melding`, async () => {
+      // Tot december ging deze goedkeuring door en vertelde de melding alleen over de dienst die
+      // verhuisde. De terugdienst was dan weg zonder dat iemand het zag; nu gaat ze niet door.
+      it(`${weg}: de terugdienst staat niet meer bij de collega: geen goedkeuring, dus voor niemand een melding`, async () => {
         zaai('dienst', 'accepted');
-        // Dienst 14 van do 02/07 ging intussen naar een derde: de aangeboden dienst verhuist, de terugdienst niet.
+        // Dienst 14 van do 02/07 ging intussen naar een derde.
         mem.planning = mem.planning.map((p: any) => (p.id === 'sh-b' ? { ...p, driverId: '9' } : p));
-        expect((await wissel(weg, PLANNER, 'approved')).status).toBe(200);
-        expect(mem.planning.find((p: any) => p.id === 'sh-c')?.driverId).toBe(B);
-        expect(mem.planning.find((p: any) => p.id === 'sh-b')?.driverId).toBe('9');
-        expect(perOntvanger()).toEqual({
-          [A]: { titel: 'Dienstruil goedgekeurd', body: 'Goedgekeurd: Chauffeur B rijdt dienst 12 op wo 08/07. Bekijk je rooster.' },
-          [B]: { titel: 'Dienstruil goedgekeurd', body: 'Goedgekeurd: je rijdt dienst 12 op wo 08/07. Bekijk je rooster.' },
-        });
+        const voor = JSON.stringify(mem.planning);
+        expect((await wissel(weg, PLANNER, 'approved')).status).toBe(409);
+        expect(JSON.stringify(mem.planning)).toBe(voor);
+        expect(perOntvanger()).toEqual({});
         expect(gebreken()).toEqual([]);
       });
 

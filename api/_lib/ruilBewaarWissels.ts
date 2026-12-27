@@ -8,21 +8,22 @@
  * (ruilBeslissing.ts) doet dezelfde stappen op haar eigen manier.
  */
 import { ruilVoertDoor } from "../../shared/ruilOvergangen.js";
-import { bordBenenVan, laadBordVast, type BordVast } from "./codeDienst.js";
+import { laadBordVast, type BordVast } from "./codeDienst.js";
+import { leesBenen, metVersRooster, type RuilBenen } from "./ruilBenen.js";
 import { logStatusWissel } from "./ruilBewaarBerichten.js";
-import { bewegingVan, draaiHalveDoorvoerTerug, naVerlorenStatuswissel, planningVoorMelding, voerRuilDoor, zelfdeWisselInPlanning, type PlanningBeweging, type RuilFout } from "./ruilDoorvoer.js";
-import { describeSwapCarry } from "./ruilRegels.js";
-import { revertSwapFromPlanning, schrijfSwapAlsStatus, swapToestandInPlanning } from "./storage.js";
+import { STOND_AL_IN_PLANNING, draaiHalveDoorvoerTerug, draaiRuilTerug, naVerlorenStatuswissel, voerRuilDoor, zelfdeWisselInPlanning, type Doorvoer, type RuilFout } from "./ruilDoorvoer.js";
+import { schrijfSwapAlsStatus, swapToestandInPlanning } from "./storage.js";
 import type { AppUserIntern, AuthenticatedRequest, SwapRecord } from "./types.js";
 
-/** Null als alles geschreven is, anders waarom het stopte. `alDoorgevoerdIds` en
- *  `bordVast` komen uit de controle vooraf (ruilBewaarGoedkeuren.ts). */
-export const schrijfStatusWissels = async ({ req, finalRecords, previousSwaps, previousById, alDoorgevoerdIds, bordVast, staf, actorId, usersForLog, userName }: {
+/** Null als alles geschreven is, anders waarom het stopte. `alDoorgevoerdIds`,
+ *  `benenPerRuil` en `bordVast` komen uit de controle vooraf (ruilBewaarGoedkeuren.ts). */
+export const schrijfStatusWissels = async ({ req, finalRecords, previousSwaps, previousById, alDoorgevoerdIds, benenPerRuil, bordVast, staf, actorId, usersForLog, userName }: {
   req: AuthenticatedRequest;
   finalRecords: any[];
   previousSwaps: SwapRecord[];
   previousById: ReadonlyMap<string, SwapRecord>;
   alDoorgevoerdIds: ReadonlySet<string>;
+  benenPerRuil: ReadonlyMap<string, RuilBenen>;
   bordVast: BordVast | undefined;
   staf: boolean;
   actorId: string;
@@ -38,48 +39,47 @@ export const schrijfStatusWissels = async ({ req, finalRecords, previousSwaps, p
   // volledig geschreven en gelogd, wat erna komt is niet aangeraakt, en
   // het antwoord is nooit "gelukt".
   let afgebroken: RuilFout | null = null;
+  // De ruilen zoals ze na elke geschreven stap zijn: het bord van de volgende.
+  let swaps: any[] = previousSwaps;
   for (const next of finalRecords) {
     const prev = previousById.get(String(next.id));
     if (!prev || prev.status === next.status) continue;
-    let carry: string | undefined;
-    let beweging: PlanningBeweging | null = null;
+    let door: Doorvoer = { beweging: null, planning: null };
     if (staf && ruilVoertDoor(prev.status, next.status)) {
       if (alDoorgevoerdIds.has(String(next.id))) {
-        carry = "wissel stond al in de planning (herstel na een eerdere halve doorvoer)";
+        // Vastgesteld op `prev`; de melding mag dat alleen overnemen als `next`
+        // dezelfde wissel beschrijft.
+        door = zelfdeWisselInPlanning(prev, next) ? STOND_AL_IN_PLANNING : { ...STOND_AL_IN_PLANNING, planning: null };
       } else {
-        const { r, aangebodenNietGevonden } = await voerRuilDoor(next);
-        // Concurrency-vangnet: 0 verplaatste rijen mét dienst-info betekent
-        // dat de planning tussen de hercheck en de doorvoer nog wijzigde
-        // (bv. een gelijktijdige admin-wissel). Dan NIET half goedkeuren met
-        // enkel een logwaarschuwing: weigeren, zodat de planner met verse
-        // data opnieuw beoordeelt. De terugdienst is dan niet aangeraakt
-        // (voerRuilDoor). r === null (legacy zonder dienst-info) houdt het
-        // oude waarschuw-gedrag.
-        if (aangebodenNietGevonden) {
-          afgebroken = { status: 409, error: "De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw." };
+        // Het rooster hier opnieuw: een eerdere ruil in deze lijst, of iemand
+        // anders, kan het sinds de controle gewijzigd hebben. Zonder benen is
+        // `next` een andere wissel dan de opgeslagen aanvraag (of een oude ruil).
+        const gelezen = benenPerRuil.get(String(next.id));
+        const benen = gelezen
+          ? { ...gelezen, aangeboden: await metVersRooster(gelezen.aangeboden), terug: gelezen.terug && await metVersRooster(gelezen.terug) }
+          : await leesBenen(next, { swaps, vast: await laadVast() });
+        const uit = await voerRuilDoor(next, benen);
+        if ("fout" in uit) {
+          afgebroken = uit.fout;
           break;
         }
-        carry = describeSwapCarry(next, r, "doorgevoerd", await bordBenenVan(next, r));
-        beweging = bewegingVan("doorgevoerd", r);
+        door = uit;
       }
     } else if (staf && (next.status === "cancelled" || next.status === "rejected")) {
       if (prev.status === "approved") {
-        const r = await revertSwapFromPlanning(next);
-        carry = describeSwapCarry(next, r, "teruggedraaid", await bordBenenVan(next, r));
-        beweging = bewegingVan("teruggedraaid", r);
-      } else if (next.status === "rejected" && (await swapToestandInPlanning(prev)) === "doorgevoerd") {
-        // Afwijzen van een ruil die nooit goedgekeurd raakte maar al in de
-        // rijen staat: alleen wat het bord niet zelf zo toont gaat terug.
-        ({ carry, beweging } = await draaiHalveDoorvoerTerug(next, { swaps: previousSwaps, vast: await laadVast() }));
+        door = await draaiRuilTerug(next, next.status, { swaps, laadVast });
+      } else if (next.status === "rejected") {
+        // Afwijzen van een ruil die nooit goedgekeurd raakte: alleen wat een halve
+        // goedkeuring verhuisde en het bord niet zelf zo toont gaat terug.
+        door = await draaiHalveDoorvoerTerug(next, await swapToestandInPlanning(prev), { swaps, laadVast });
       }
     }
     if (!(await schrijfSwapAlsStatus(next, String(prev.status)))) {
-      afgebroken = await naVerlorenStatuswissel({ swap: next, beweging, logReq: req });
+      afgebroken = await naVerlorenStatuswissel({ swap: next, beweging: door.beweging, logReq: req });
       break;
     }
-    // "Stond al in de planning" is vastgesteld op `prev`; de tekst mag dat
-    // alleen overnemen als `next` dezelfde wissel beschrijft.
-    await logStatusWissel({ req, prev, next, carry, planning: planningVoorMelding(alDoorgevoerdIds.has(String(next.id)) && zelfdeWisselInPlanning(prev, next), beweging), staf, actorId, usersForLog, userName });
+    swaps = swaps.map((s) => (String(s.id) === String(next.id) ? next : s));
+    await logStatusWissel({ req, prev, next, carry: door.carry, planning: door.planning, staf, actorId, usersForLog, userName });
   }
   return afgebroken;
 };

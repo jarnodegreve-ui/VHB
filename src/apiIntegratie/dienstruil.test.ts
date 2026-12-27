@@ -1424,13 +1424,18 @@ describe('dienstruil: een geweigerde doorvoer laat de terugdienst waar ze stond 
     expect(mem.activity.find((a: any) => a.entityId === 's-half')?.message).toContain('dienst 12 op 08/07/2026: 1 rij(en) doorgevoerd; terugruil 14 op 02/07/2026: 1 rij(en) doorgevoerd');
   });
 
-  it('de terugdienst die de planning niet (meer) kent blijft een waarschuwing in het log, geen weigering', async () => {
-    mem.planning = [{ id: 'sh-weg', driverId: '3', date: DAG, line: '12' }];
-    const res = await beslis('PATCH', 'tok-planner', 'approved');
-    expect(res.status).toBe(200);
-    expect(mem.planning[0].driverId).toBe('4');
-    expect(mem.activity.find((a: any) => a.entityId === 's-half')?.message).toContain('LET OP: terugruil 14 op 02/07/2026 niet gevonden');
-  });
+  // Tot december was dit een goedkeuring met een waarschuwing in het log. Dat log leest niemand op
+  // het moment zelf: de ene chauffeur gaf zijn dienst af en kreeg er niets voor terug. Nu weigert
+  // het portaal en zegt het welke dienst ontbreekt.
+  for (const weg of ['PATCH', 'POST'] as const) {
+    it(`${weg}: de terugdienst die de planning niet (meer) kent houdt de goedkeuring tegen, met de dienst en de dag`, async () => {
+      mem.planning = [{ id: 'sh-weg', driverId: '3', date: DAG, line: '12' }];
+      const res = await beslis(weg, 'tok-planner', 'approved');
+      expect(res.status).toBe(409);
+      expect(res.json.error).toBe('Dienst 14 op 02/07/2026 staat niet meer in de planning bij Chauffeur B. Er is niets gewijzigd. Zet dat eerst recht met een import, of wijs deze ruil af.');
+      expect([mem.planning[0].driverId, mem.swaps[0].status, mem.activity]).toEqual(['3', 'accepted', []]);
+    });
+  }
 });
 
 // Scan 01-10, punt 11 (Jarno: "belangrijk"). Beide ruilroutes controleerden op

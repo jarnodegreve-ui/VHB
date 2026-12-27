@@ -37,6 +37,7 @@ import { goedkeurControle } from "./ruilBewaarGoedkeuren.js";
 import { ruilRecordsVoorOpslag } from "./ruilBewaarRecords.js";
 import { ruilStatusFout } from "./ruilBewaarRegels.js";
 import { schrijfStatusWissels } from "./ruilBewaarWissels.js";
+import { laterRuilFout } from "./ruilKeten.js";
 import { LOOPT_AL_FOUT, lopendeRuilen } from "./ruilLopend.js";
 import { beslisRuilIntern } from "./ruilBeslissing.js";
 import { zelfdeWisselInPlanning } from "./ruilDoorvoer.js";
@@ -194,7 +195,7 @@ export function mountRuilRoutes(app: express.Express) {
       // Kan elke goedkeuring nog? Alleen over wat echt geschreven wordt.
       const goedkeuring = await goedkeurControle({ recordsToWrite, previousSwaps, previousById });
       if ("fout" in goedkeuring) return res.status(goedkeuring.fout.status).json({ error: goedkeuring.fout.error });
-      const { alDoorgevoerdIds, bordVast } = goedkeuring;
+      const { alDoorgevoerdIds, benenPerRuil, bordVast } = goedkeuring;
 
       // State-machine: een afgehandelde ruil (geweigerd/geannuleerd/voltooid) kan
       // niet meer van status veranderen — ook niet door een planner via een
@@ -224,6 +225,22 @@ export function mountRuilRoutes(app: express.Express) {
         if (prev?.status !== "pending" || !ruilVoertDoor(prev.status, next.status) || zelfdeWisselInPlanning(prev, next)) continue;
         const dubbelFout = await dubbeleDienstInRijen(next);
         if (dubbelFout) return res.status(409).json({ error: dubbelFout });
+      }
+
+      // Een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde
+      // dienst doorgeeft (ruilKeten.ts). Wat deze lijst zelf goedkeurt telt
+      // mee, en alles wordt nagekeken vóór de eerste schrijfactie.
+      if (stafSave) {
+        const straksGoedgekeurd = new Map(finalRecords
+          .filter((n) => ruilVoertDoor(previousById.get(String(n.id))?.status, n.status))
+          .map((n) => [String(n.id), n]));
+        const straks = [...previousSwaps.filter((s) => !straksGoedgekeurd.has(String(s.id))), ...straksGoedgekeurd.values()];
+        for (const next of finalRecords) {
+          const prev = previousById.get(String(next.id));
+          if (prev?.status !== "approved" || (next.status !== "cancelled" && next.status !== "rejected")) continue;
+          const later = await laterRuilFout(prev, straks);
+          if (later) return res.status(409).json({ error: later });
+        }
       }
 
       // Rem per aanvrager (04-12): een chauffeur dient per uur een begrensd
@@ -271,7 +288,7 @@ export function mountRuilRoutes(app: express.Express) {
       const usersForLog = await getUsersData();
       const userName = (id: string) => usersForLog.find((u) => String(u.id) === String(id))?.name || `Onbekende gebruiker (${id})`;
 
-      const afgebroken = await schrijfStatusWissels({ req, finalRecords, previousSwaps, previousById, alDoorgevoerdIds, bordVast, staf, actorId, usersForLog, userName });
+      const afgebroken = await schrijfStatusWissels({ req, finalRecords, previousSwaps, previousById, alDoorgevoerdIds, benenPerRuil, bordVast, staf, actorId, usersForLog, userName });
       if (afgebroken) {
         return res.status(afgebroken.status).json({ error: afgebroken.error, ...(afgebroken.currentStatus ? { currentStatus: afgebroken.currentStatus } : {}) });
       }
@@ -340,7 +357,9 @@ export function mountRuilRoutes(app: express.Express) {
       // het verloop moet dus mee, anders toont het blok per persoon de nieuwe
       // status zonder moment en zonder wie besliste.
       const [metVerloop] = await metRuilRust(await metRuilVerloop([uit.swap], stafKijker), stafKijker, String(req.appUser!.id));
-      res.json({ success: true, swap: metVerloop });
+      // `melding`: wat er bij het terugdraaien echt gebeurde. Er staan namen in,
+      // en alleen planner en admin draaien een goedgekeurde ruil terug.
+      res.json({ success: true, swap: metVerloop, melding: uit.melding, duurMs: uit.duurMs });
     } catch (err: any) {
       console.error("Beslissing opslaan is mislukt", err);
       res.status(500).json({ error: "Beslissing opslaan is mislukt" });
