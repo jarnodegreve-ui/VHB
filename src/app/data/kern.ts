@@ -460,9 +460,8 @@ export function useDataKern(basis: DataBasis): DataCtx {
         return true;
       }
       if (response.status === 409 || response.status === 404) {
-        // Een ruil die niet kan: de melding zegt wat de planner eerst moet doen, dus even lang als een fout.
-        const uitleg = kind === 'swaps' && response.status === 409 && !data.currentStatus;
-        showToast(data.error || 'Dit is intussen al behandeld door een collega, de lijst is ververst.', 'info', undefined, uitleg ? { duurMs: 10_000 } : undefined);
+        // `data.duurMs`: zegt een weigering eerst wat er moet gebeuren, dan laat de server ze langer staan.
+        showToast(data.error || 'Dit is intussen al behandeld door een collega, de lijst is ververst.', 'info', undefined, data);
         void refetch();
         return false;
       }

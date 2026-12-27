@@ -146,23 +146,27 @@ describe('saveSwaps en een 409 van de server', () => {
     expect(toasts).toEqual([]);
   });
 
-  it('was een collega eerder, dan verdwijnt de korte melding even snel als vroeger', async () => {
-    const error = "Deze ruil is intussen al 'completed', de lijst is ververst.";
-    net.antwoord = (_url, method) => (method === 'PATCH' ? { status: 409, body: { error, currentStatus: 'completed' } } : { body: [{ ...aanvraag, status: 'approved' }] });
+  it.each([
+    ['was een collega eerder', 409, { error: "Deze ruil is intussen al 'completed', de lijst is ververst.", currentStatus: 'completed' }],
+    ['bestaat de aanvraag niet meer', 404, { error: 'Deze dienstruil bestaat niet (meer), mogelijk net ingetrokken.' }],
+  ])('%s, dan verdwijnt de korte melding even snel als vroeger', async (_wat, status, body) => {
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { status, body } : { body: [{ ...aanvraag, status: 'approved' }] });
     await act(async () => { await data!.fetchSwaps(); });
     await act(async () => { await data!.decideSwap('r-1', 'cancelled', 'approved'); });
-    expect(toasts).toEqual([{ tekst: error, toon: 'info' }]);
+    expect(toasts).toEqual([{ tekst: body.error, toon: 'info' }]);
   });
 
-  it('een weigering met uitleg blijft tien seconden staan, en de lijst wordt ververst', async () => {
+  // Hoe lang een weigering blijft staan, zegt de server (api/_lib/ruilRoutes.ts). De tweede
+  // duur stuurt hij nooit: die toont dat het scherm ze overneemt en zelf niets kiest.
+  it.each([10_000, 12_000])('een weigering met uitleg blijft zo lang staan als de server zegt (%i ms), en de lijst wordt ververst', async (duurMs) => {
     const error = 'Dienst 2704 op 08/11/2026 ging daarna verder. Annuleer eerst die ruil.';
-    net.antwoord = (_url, method) => (method === 'PATCH' ? { status: 409, body: { error } } : { body: [{ ...aanvraag, status: 'approved' }] });
+    net.antwoord = (_url, method) => (method === 'PATCH' ? { status: 409, body: { error, duurMs } } : { body: [{ ...aanvraag, status: 'approved' }] });
     await act(async () => { await data!.fetchSwaps(); });
     net.verzoeken = [];
     let ok: boolean | undefined;
     await act(async () => { ok = await data!.decideSwap('r-1', 'cancelled', 'approved'); });
     expect(ok).toBe(false);
-    expect(toasts).toEqual([{ tekst: error, toon: 'info', duurMs: 10000 }]);
+    expect(toasts).toEqual([{ tekst: error, toon: 'info', duurMs }]);
     expect(gets()).toHaveLength(1);
   });
 });

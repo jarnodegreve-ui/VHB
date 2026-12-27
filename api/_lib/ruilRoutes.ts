@@ -344,7 +344,10 @@ export function mountRuilRoutes(app: express.Express) {
         actor: { id: String(req.appUser!.id), name: req.appUser!.name || "Planning", role: req.appUser!.role as "chauffeur" | "planner" | "admin" },
       });
       if ("fout" in uit) {
-        return res.status(uit.fout.status).json({ error: uit.fout.error, ...(uit.fout.currentStatus ? { currentStatus: uit.fout.currentStatus } : {}) });
+        const { status: code, error, currentStatus } = uit.fout;
+        if (currentStatus) return res.status(code).json({ error, currentStatus });
+        // Een ruil die niet kan: de melding zegt wat de planner eerst moet doen, dus ze blijft even lang staan als een fout.
+        return res.status(code).json({ error, ...(code === 409 ? { duurMs: 10_000 } : {}) });
       }
 
       // Verse collectie-revisie meegeven zodat een volgende array-save van

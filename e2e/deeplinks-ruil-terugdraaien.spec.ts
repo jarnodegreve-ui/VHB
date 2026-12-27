@@ -79,7 +79,7 @@ for (const thema of ['light', 'dark'] as const) {
   const stand = thema === 'light' ? 'licht' : 'donker';
 
   test(`Dienstruil, ${stand}: annuleren wordt geweigerd zolang een latere ruil de dienst verder gaf`, async ({ page }) => {
-    const { verstuurd } = await open(page, `/dienstruil/${RUIL.id}`, thema, { status: 409, body: { error: WEIGERING } });
+    const { verstuurd } = await open(page, `/dienstruil/${RUIL.id}`, thema, { status: 409, body: { error: WEIGERING, duurMs: 10_000 } });
     await venster(page, 'Anna Voorbeeld').getByRole('button', { name: 'Annuleren', exact: true }).click();
     const vraag = venster(page, 'Dienstruil annuleren');
     await expect(vraag).toContainText('Deze goedgekeurde dienstruil annuleren? Daarna zie je bij wie elke dienst staat.');
@@ -104,7 +104,7 @@ for (const thema of ['light', 'dark'] as const) {
   });
 
   test(`Maandplanning, ${stand}: een wissel terugdraaien toont de weigering, en daarna wat na te kijken is`, async ({ page }) => {
-    const antwoord: Antwoord = { status: 409, body: { error: WEIGERING } };
+    const antwoord: Antwoord = { status: 409, body: { error: WEIGERING, duurMs: 10_000 } };
     const { verstuurd } = await open(page, `/maandplanning/2026-12/${DAG}`, thema, antwoord);
     // Dit venster heeft zelf geen naam, alleen een kop.
     const cel = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Bert Voorbeeld', exact: true }) });

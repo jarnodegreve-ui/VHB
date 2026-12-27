@@ -192,7 +192,8 @@ describe('meer dan één reden om niet goed te keuren', () => {
   ])('%s', async (_wat, zet, reden) => {
     mem.swaps = [ruil()];
     zet();
-    expect(await beslis('tok-planner', 'approved')).toEqual([409, { error: reden }]);
+    // Een weigering met uitleg: de melding blijft tien seconden staan, en dat zegt de server.
+    expect(await beslis('tok-planner', 'approved')).toEqual([409, { error: reden, duurMs: 10_000 }]);
     expect(mem.swaps).toEqual([ruil()]);
     expect(watGebeurde()).toEqual(NIETS);
   });

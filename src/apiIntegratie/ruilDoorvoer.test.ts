@@ -62,6 +62,9 @@ const anderWasEerst = (status: string | null, ookNog: () => void = () => {}) => 
   return ogenblik;
 };
 const INTUSSEN = (status: string) => [409, { error: `Deze ruil is intussen al '${status}', de lijst is ververst.`, currentStatus: status }];
+/** Een weigering met uitleg. Bij de knop zegt de server ook hoe lang de melding blijft staan;
+ *  de lijst toont een weigering als fout en kent die duur niet. */
+const WEIGERING = (weg: Weg, error: string) => [409, { error, ...(weg === 'PATCH' ? { duurMs: 10_000 } : {}) }];
 const AFGESTEMD = (status: string) => `Dienstruil s-d: de statuswissel verloor van een gelijktijdige beslissing (nu '${status}'), de planning is daarop afgestemd.`;
 const logregel = (action: string, message: string) => ({ domain: 'swaps', action, message, entityType: 'swap', entityId: 's-d', actorName: 'Pieter Planner', actorRole: 'planner', gelogdOp: KLOK_ISO });
 
@@ -203,7 +206,7 @@ describe.each(WEGEN)('%s: een beslissing die te laat komt', (weg) => {
 });
 
 describe.each(WEGEN)('%s: na een beslissing die te laat kwam lukt het rechtzetten niet', (weg) => {
-  const ANTWOORD = (dienst = '12') => [409, { error: `Deze ruil is intussen door iemand anders beslist, en de planning kon daarna niet rechtgezet worden. Controleer dienst ${dienst} op 08/07/2026 in de planning en zet ze zo nodig handmatig recht.` }];
+  const ANTWOORD = (dienst = '12') => WEIGERING(weg, `Deze ruil is intussen door iemand anders beslist, en de planning kon daarna niet rechtgezet worden. Controleer dienst ${dienst} op 08/07/2026 in de planning en zet ze zo nodig handmatig recht.`);
   const LET_OP = (wat: string) => `LET OP, dienstruil s-d: de statuswissel verloor van een gelijktijdige beslissing en de planning (${wat}) kon niet rechtgezet worden. Planning en status kunnen elkaar tegenspreken.`;
   const REGEL = (wat: string, dienst = '12') => logregel('Planning niet rechtgezet na dienstruil', `LET OP: een beslissing over dienst ${dienst} op 08/07/2026 verloor van een gelijktijdige beslissing, en wat ze in de planning al had ${wat} kon niet rechtgezet worden. Controleer de planning van die dag handmatig.`);
   const PLANNING_WEG = new Error('planning: connection failure');
@@ -263,7 +266,7 @@ describe.each(WEGEN)('%s: na een beslissing die te laat kwam lukt het rechtzette
     zetPlanning(NA);
     const logboek = volgLogboek();
     anderWasEerst('cancelled', lezenMislukt);
-    expect(await beslis(weg, 'completed')).toEqual([409, { error: 'Deze ruil is intussen door iemand anders gewijzigd, de lijst is ververst.' }]);
+    expect(await beslis(weg, 'completed')).toEqual(WEIGERING(weg, 'Deze ruil is intussen door iemand anders gewijzigd, de lijst is ververst.'));
     expect(wieRijdt()).toEqual(NA);
     expect(logboek()).toEqual([['error', 'Dienstruil s-d: de status na een gelijktijdige beslissing was niet te lezen.', RUILEN_WEG]]);
     expect(mem.activity).toEqual([]);
@@ -381,7 +384,7 @@ describe.each(WEGEN)('%s: goedkeuren verplaatst dienst na dienst', (weg) => {
   it('ging dienst 12 net naar een derde, dan blijft dienst 14 staan en gaat de goedkeuring niet door', async () => {
     mem.swaps = [ruil()];
     const aanroepen = await volgOpslag('applySwapToPlanning', () => zetPlanning(['5', '4']));
-    expect(await beslis(weg, 'approved')).toEqual([409, { error: 'De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw.' }]);
+    expect(await beslis(weg, 'approved')).toEqual(WEIGERING(weg, 'De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw.'));
     expect(stappen(aanroepen)).toEqual([['s-d', ALLEEN_12]]);
     expect(wieRijdt()).toEqual(['5', '4']);
     expect([mem.swaps, mem.activity]).toEqual([[ruil()], []]);
