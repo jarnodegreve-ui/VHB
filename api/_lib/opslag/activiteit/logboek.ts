@@ -45,6 +45,7 @@ export const getActivityLog = async (
     if (!opts?.metRuilBekeken) q = q.neq("action", RUIL_BEKEKEN_ACTIE);
     q = q
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(from, Math.min(to, max - 1));
     if (sinceIso) q = q.gte("created_at", sinceIso);
     return q;

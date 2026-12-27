@@ -88,7 +88,7 @@ export function OpenDienstenLijst({ visibleDays, dagParam, year, monthIndex, bro
             <button
               key={svc}
               type="button"
-              onClick={() => setPick({ date: d.date, code: svc })}
+              onClick={() => setPick({ date: d.date, code: svc, van: info })}
               title="Bekijk wie vrij is"
               className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg bg-red-100 text-red-800 px-2 py-1 text-xs font-semibold ring-1 ring-red-200 hover:bg-red-200 hover:ring-red-300 transition-colors cursor-pointer"
             >

@@ -157,6 +157,19 @@ export const isUitDienstReden = (reden: string): boolean => reden === REDEN_UIT_
  *  opmerking is geen gat: ze telt niet mee in de badge, de mail of de push. */
 export type DagOpmerking = { soort: 'herkend' | 'vast' | 'extra' | 'geenLijst'; tekst: string };
 
+/** Wie een opengevallen dienst nog op naam heeft, en waarom die persoon hem niet
+ *  rijdt. `id` is wie de dienst nu heeft, na eerdere ruilen: langs dat id zet
+ *  een admin hem over. `vast`: overzetten kan niet (het account is verwijderd,
+ *  of een dienst die alleen als code bestaat staat bij iemand die niet op het
+ *  bord staat), de zin voor het scherm zegt wat er eerst moet gebeuren. Geen van
+ *  beide: de dienst heeft geen rijen in de planning en wordt toegewezen als een
+ *  dienst op niemand. */
+export type Uitval = { id?: string; name: string; reason: string; vast?: string };
+
+/** Wat er moet gebeuren met een dienst die niemand kan overzetten. Alleen de
+ *  server gebruikt deze zin; het scherm krijgt ze mee in `vast`. */
+export const WISSEL_EERST_TERUG = 'Een admin draait eerst de wissel terug, in de Maandplanning bij de chauffeur die de dienst weggaf of via Dienstruil.';
+
 export type DayGap = {
   date: string;
   dayType: string;
@@ -172,7 +185,7 @@ export type DayGap = {
    *  staat van een account dat uit dienst is of verwijderd (reden "uit
    *  dienst", "account verwijderd"; 05-11). Een dienst die nooit toegewezen
    *  was, heeft geen uitval-info. */
-  uitval?: Record<string, { name: string; reason: string }>;
+  uitval?: Record<string, Uitval>;
   /** Per verwachte dienst (genormaliseerde code) die GEEN gat meer is doordat
    *  een collega hem overnam van een afwezige: wie viel uit, waarom, en wie
    *  rijdt hem nu (doorgevoerde ruil of handmatige wissel). Alleen voor vandaag

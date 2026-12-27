@@ -1,4 +1,5 @@
 import { UserCheck, UserX } from 'lucide-react';
+import { isUitDienstReden } from '../../../shared/coverageGaps';
 import { kandidaatMeta, segmentenLabel } from '../../lib/advisor';
 import { formatShortDay as dayLabel } from '../../lib/format';
 import { BrandSpinner } from '../BrandSpinner';
@@ -9,7 +10,7 @@ import { ConfirmationModal, ModalHeader } from '../ui';
 import type { useDienstToewijzen } from './useDienstToewijzen';
 
 /** Het venster met de kandidaten voor één openstaande dienst, en de bevestiging vóór het toewijzen. */
-export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, assignBusy, assignConfirm, setAssignConfirm, pickLoading, wijsToe }: ReturnType<typeof useDienstToewijzen>) {
+export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, assignBusy, assignConfirm, setAssignConfirm, pickLoading, wijsToe, over, waarom }: ReturnType<typeof useDienstToewijzen>) {
   return (
     <>
       {/* Advies voor het gekozen gat: wie is vrij én bij wie past de dienst? */}
@@ -23,7 +24,7 @@ export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, ass
             onClose={() => setPick(null)}
           />
           <div className="flex-1 overflow-y-auto overscroll-contain p-6">
-
+            {waarom && <p className="text-xs font-semibold text-amber-800">{waarom}</p>}
             {pickLoading ? (
               <div className="mt-5 flex items-center gap-3 text-slate-500">
                 <BrandSpinner size={16} />
@@ -59,7 +60,6 @@ export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, ass
                       <div className="mt-2 flex flex-col gap-1.5">
                         {passend.map((k, i) => (
                           <div key={k.id} className="flex min-h-11 items-center gap-2 rounded-xl bg-surface-row ring-1 ring-hairline px-3 py-2">
-
                             <UserCheck size={16} className="text-emerald-700 shrink-0" />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
@@ -68,15 +68,17 @@ export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, ass
                               </div>
                               <p className="truncate text-xs font-medium text-slate-500 tabular-nums">{kandidaatMeta(k)}</p>
                             </div>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              className="shrink-0"
-                              disabled={!!assignBusy}
-                              onClick={() => setAssignConfirm({ id: k.id, name: k.name, redenen: [] })}
-                            >
-                              {assignBusy === k.id ? 'Bezig…' : 'Wijs toe'}
-                            </Button>
+                            {!waarom && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                className="shrink-0"
+                                disabled={!!assignBusy}
+                                onClick={() => setAssignConfirm({ id: k.id, name: k.name, redenen: [] })}
+                              >
+                                {assignBusy === k.id ? 'Bezig…' : over ? 'Zet over' : 'Wijs toe'}
+                              </Button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -115,15 +117,17 @@ export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, ass
                               <span className="block truncate text-sm font-bold text-slate-800">{k.name}</span>
                               <p className="text-xs font-medium text-rose-700">{k.redenen.join(' · ')}</p>
                             </div>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="shrink-0"
-                              disabled={!!assignBusy}
-                              onClick={() => setAssignConfirm({ id: k.id, name: k.name, redenen: k.redenen })}
-                            >
-                              {assignBusy === k.id ? 'Bezig…' : 'Toch toewijzen'}
-                            </Button>
+                            {!waarom && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="shrink-0"
+                                disabled={!!assignBusy}
+                                onClick={() => setAssignConfirm({ id: k.id, name: k.name, redenen: k.redenen })}
+                              >
+                                {assignBusy === k.id ? 'Bezig…' : over ? 'Toch overzetten' : 'Toch toewijzen'}
+                              </Button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -145,11 +149,11 @@ export function DienstToewijzenVenster({ pick, setPick, advies, adviesError, ass
         open={!!assignConfirm}
         onClose={() => setAssignConfirm(null)}
         onConfirm={() => { const k = assignConfirm; setAssignConfirm(null); if (k) void wijsToe(k); }}
-        title="Dienst toewijzen?"
+        title={over ? 'Dienst overzetten?' : 'Dienst toewijzen?'}
         message={pick && assignConfirm
-          ? `Dienst ${pick.code} op ${dayLabel(pick.date)} wordt toegewezen aan ${assignConfirm.name}.${assignConfirm.redenen.length > 0 ? ` Let op, dit wijkt af van het advies: ${assignConfirm.redenen.join(', en ')}.` : ''} De planning wordt meteen bijgewerkt en de chauffeur krijgt een melding.`
+          ? `Dienst ${pick.code} op ${dayLabel(pick.date)} ${over ? `gaat van ${over.name} naar` : 'wordt toegewezen aan'} ${assignConfirm.name}.${assignConfirm.redenen.length > 0 ? ` Let op, dit wijkt af van het advies: ${assignConfirm.redenen.join(', en ')}.` : ''} De planning wordt meteen bijgewerkt en ${over && !isUitDienstReden(over.reason) ? 'beide chauffeurs krijgen' : 'de chauffeur krijgt'} een melding.`
           : ''}
-        confirmText="Toewijzen"
+        confirmText={over ? 'Overzetten' : 'Toewijzen'}
         cancelText="Annuleren"
         variant="warning"
       />

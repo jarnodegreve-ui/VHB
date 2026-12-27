@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useOptioneleAppData } from '../../app/AppDataContext';
-import { apiFetch } from '../../lib/api';
 import { useBordCellen } from '../../lib/bordCellen';
 import { bulkUitvoeren, meldBulkResultaat } from '../../lib/bulk';
 import type { DayGap } from '../../lib/coverage';
 import { meldSchrijffout } from '../../lib/fouten';
 import { adviesSleutel, haalBatchAdvies, vulVervangersVoor, type BatchAdvies } from '../../lib/herverdeel';
 import { notify } from '../../lib/ui';
+import { normalizeCode } from '../../../shared/coverageGaps';
+import { geefDienst, waaromNiet } from './geefDienst';
 import { kandidaatLabel, nietBeschikbaarUitMatrix, rangschikKandidaten, vrijOpDatum, werkdagenUitShifts } from '../../lib/vervangers';
 
 /**
@@ -15,7 +16,7 @@ import { kandidaatLabel, nietBeschikbaarUitMatrix, rangschikKandidaten, vrijOpDa
  * venster is `AllesToewijzenVenster`. `refetchGaps` ververst daarna de open
  * diensten.
  */
-export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
+export function useAllesToewijzen(refetchGaps: () => Promise<void>, isAdmin: boolean) {
   // --- Alle gaten van één dag in één keer (punt 16) ------------------------
   // Zelfde wizard als "Verdeel alles" in Beheer › Ziekte: het batch-advies
   // vult per gat de beste passende kandidaat voor (dag-bewust, zodat twee
@@ -30,7 +31,7 @@ export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
   // De matrix laadt ná de poort (useAppData); zonder context (tests) = klaar.
   const planningMatrixGeladen = appData?.planningMatrixGeladen ?? true;
   const werkdagen = useMemo(() => werkdagenUitShifts(alleShifts), [alleShifts]);
-  const [batch, setBatch] = useState<{ date: string; codes: string[] } | null>(null);
+  const [batch, setBatch] = useState<{ date: string; codes: string[]; uitval: DayGap['uitval'] } | null>(null);
   // Het bord van de dag in de wizard: dezelfde cellen als de Maandplanning.
   const bordVan = useBordCellen(batch ? [batch.date] : []);
   // Geen kandidaten tot de matrix én het bord van die dag er zijn (of het
@@ -44,13 +45,16 @@ export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
   const [batchFouten, setBatchFouten] = useState<Record<string, string>>({});
   const [batchKlaar, setBatchKlaar] = useState<Record<string, string>>({});
   const openBatch = async (d: DayGap) => {
-    const gaten = d.missing.map((code) => ({ date: d.date, code }));
-    setBatch({ date: d.date, codes: d.missing });
+    // Wat hier niet kan, vraagt geen advies: anders houdt die dienst de best passende chauffeur bezet.
+    const gaten = d.missing.filter((code) => !waaromNiet(d.uitval?.[normalizeCode(code)], isAdmin)).map((code) => ({ date: d.date, code }));
+    setBatch({ date: d.date, codes: d.missing, uitval: d.uitval });
     setBatchAdvies({}); setBatchKeuze({}); setBatchFouten({}); setBatchKlaar({});
+    if (gaten.length === 0) return;
     setBatchLaden(true);
     try {
       const per = await haalBatchAdvies(gaten);
-      setBatchAdvies(per);
+      // Erbij en niet in de plaats: tikt iemand intussen een andere dag open, dan blijft diens advies staan.
+      setBatchAdvies((cur) => ({ ...cur, ...per }));
       setBatchKeuze((cur) => vulVervangersVoor(gaten, {
         sleutelVan: (g) => adviesSleutel(g.date, g.code),
         dagVan: (g) => g.date,
@@ -74,6 +78,9 @@ export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
     }
     return (batchAdvies[adviesSleutel(date, code)]?.passend ?? []).map((k) => ({ id: String(k.id), label: k.name }));
   };
+  const uitvalVan = (code: string) => batch?.uitval?.[normalizeCode(code)];
+  /** Van wie de dienst overgezet wordt, zoals het stond toen het venster openging. Leeg: gewoon toewijzen. */
+  const vanWie = (code: string) => (uitvalVan(code)?.id ? uitvalVan(code) : undefined);
   const batchTeDoen = batch
     ? batch.codes.filter((code) => !batchKlaar[adviesSleutel(batch.date, code)] && batchKeuze[adviesSleutel(batch.date, code)])
     : [];
@@ -86,10 +93,7 @@ export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
       const driverId = batchKeuze[sleutel];
       let res: Response;
       try {
-        res = await apiFetch('/api/planning/assign-service', {
-          method: 'POST',
-          body: JSON.stringify({ date, serviceNumber: code, driverId }),
-        });
+        res = await geefDienst(date, code, driverId, vanWie(code));
       } catch {
         return { fout: 'Netwerkfout, deze dienst is niet toegewezen.' };
       }
@@ -111,6 +115,6 @@ export function useAllesToewijzen(refetchGaps: () => Promise<void>) {
   };
 
   return {
-    openBatch, batch, setBatch, batchAdvies, batchLaden, batchKeuze, setBatchKeuze, batchBezig, batchConfirm, setBatchConfirm, batchFouten, batchKlaar, batchTeDoen, lijstKlaar, optiesVoor, voerBatchUit,
+    openBatch, batch, setBatch, batchAdvies, batchLaden, batchKeuze, setBatchKeuze, batchBezig, batchConfirm, setBatchConfirm, batchFouten, batchKlaar, batchTeDoen, lijstKlaar, optiesVoor, voerBatchUit, vanWie, naamVanChauffeur, waarom: (code: string) => waaromNiet(uitvalVan(code), isAdmin),
   };
 }

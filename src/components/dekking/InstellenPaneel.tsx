@@ -36,6 +36,10 @@ import { InstellenUitzonderingen } from './InstellenUitzonderingen';
 import { InstellenVoorstel } from './InstellenVoorstel';
 import { InstellenWeekdagen } from './InstellenWeekdagen';
 
+// Het venster voor een hele dag reist mee in deze chunk: het scherm haalt haar
+// op zodra het openstaat (`AllesToewijzenPlek`), en zo weegt het niet in de warmup van de staf.
+export { AllesToewijzenVenster } from './AllesToewijzenVenster';
+
 export { voorrangVoor } from './voorrang';
 
 /** Een bewerkbare rij draagt een lokale sleutel `_k` (nooit opgeslagen). */

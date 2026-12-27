@@ -99,6 +99,11 @@ export const checkBackupIntegrity = (
   const users = Array.isArray((c as Record<string, unknown>).users) ? ((c as Record<string, unknown>).users as any[]) : [];
   if (users.length === 0) issues.push("geen gebruikers in de back-up");
   else if (!users.some((u) => u?.role === "admin")) issues.push("geen admin-account in de back-up (een restore zou geweigerd worden)");
+  // Een deel dat niet te lezen was: dat zegt het bestand zelf (niet in een
+  // bestand van vóór 27-12). Een collectie die ontbreekt staat hierboven al.
+  for (const [naam, deel] of Object.entries((payload.delen ?? {}) as Record<string, { ontbreekt?: string }>)) {
+    if (deel.ontbreekt && !issues.some((issue) => issue.includes(`'${naam}'`))) issues.push(`deel '${naam}' ontbreekt: ${deel.ontbreekt}`);
+  }
   // Serialisatie-round-trip: bewijst dat de payload parse-/schrijfbaar is.
   try {
     const rt = JSON.parse(JSON.stringify(payload)) as { collections?: { users?: unknown[] } };

@@ -80,7 +80,7 @@ describe('Documenten lezen en bewaren', () => {
     expect(await listUserDocuments()).toStrictEqual([document, {
       id: '15', userId: '9', filename: 't.pdf', storagePath: '9/t', uploadedAt: NU, category: null, sizeBytes: 0, uploadedBy: null, openedAt: null,
     }]);
-    expect(proef.queries).toEqual([[TABEL, ['select', '*'], ['order', 'uploaded_at', { ascending: false }], ['range', 0, 999]]]);
+    expect(proef.queries).toEqual([[TABEL, ['select', '*'], ['order', 'uploaded_at', { ascending: false }], ['order', 'id', { ascending: false }], ['range', 0, 999]]]);
   });
 
   it('vraagt ook voorbij duizend elke pagina voor dezelfde persoon op, nieuwste eerst', async () => {
@@ -95,7 +95,7 @@ describe('Documenten lezen en bewaren', () => {
     expect(uit.map(d => d.id)).toEqual(data.map(r => String(r.id)));
     expect(uit[1000]).toStrictEqual({ ...document, id: '1001', uploadedAt: data[1000].uploaded_at });
     expect(proef.queries).toEqual([0, 1000].map(van => [
-      TABEL, ['select', '*'], ['order', 'uploaded_at', { ascending: false }], ['range', van, van + 999], ['eq', 'user_id', '8'],
+      TABEL, ['select', '*'], ['order', 'uploaded_at', { ascending: false }], ['order', 'id', { ascending: false }], ['range', van, van + 999], ['eq', 'user_id', '8'],
     ]));
   });
 

@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import { metRetry } from '../../lib/lazyRetry';
 import { isOnlineNu } from '../../lib/useOnline';
+import { notify } from '../../lib/ui';
 import { Card } from '../Card';
 import { Skeleton } from '../Skeleton';
 import { Foutkaart } from '../ui';
 import type { InstellenActies, InstellenStaat } from './InstellenPaneel';
+import type { useAllesToewijzen } from './useAllesToewijzen';
 
 // Het paneel Instellen is een eigen chunk (14-12): zo zit het niet in de
 // warmup van de staf. Het scherm haalt het op zodra het zelf openstaat
 // (`laadInstellenPaneel` in een effect); is de module er, dan staat het
-// paneel er bij de klik zelf, zonder skelet.
+// paneel er bij de klik zelf, zonder skelet. Het venster voor een hele dag
+// zit in dezelfde chunk (27-12), om dezelfde reden.
 let geladenPaneel: typeof import('./InstellenPaneel') | null = null;
 /** Staat er zodra het vangnet voor dit paneel herlaadde, en gaat weg als het
  *  paneel binnen is. De vlag van het vangnet zelf volstaat hier niet: elke
@@ -82,4 +85,25 @@ export function InstellenPlek({ staat, acties, online }: { staat: InstellenStaat
       <Foutkaart compact titel="Dit kon niet laden" boodschap="De dekkingsinstellingen konden niet laden." offline={!online} onOpnieuw={haal} />
     </Card>
   );
+}
+
+/**
+ * De plaats van het venster voor een hele dag. Is het nog onderweg als iemand
+ * erop tikt, dan verschijnt het zodra het binnen is; komt het niet binnen, dan
+ * zegt een melding dat en doet een nieuwe tik een verse poging.
+ */
+export function AllesToewijzenPlek(props: ReturnType<typeof useAllesToewijzen>) {
+  const { batch, setBatch } = props;
+  const [, herteken] = useState(0);
+  useEffect(() => {
+    if (!batch || geladenPaneel) return;
+    let voorbij = false;
+    haalInstellenPaneel().then(
+      () => herteken((n) => n + 1),
+      () => { if (!voorbij) { setBatch(null); notify('Dit venster kon niet laden. Probeer het opnieuw.', 'error'); } },
+    );
+    return () => { voorbij = true; };
+  }, [batch, setBatch]);
+  const Venster = geladenPaneel?.AllesToewijzenVenster;
+  return Venster ? <Venster {...props} /> : null;
 }

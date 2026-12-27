@@ -1489,8 +1489,8 @@ describe('dekking: geen dagen na de grens van de planning (24-11)', () => {
   });
 
   it('planning gewist (de grens is niet te vertrouwen): de laatste matrixrij, dus zoals vroeger', async () => {
-    const vroeger = await zoalsVroeger('2031-01-01', '2031-01-31');
     mem.planning = [];
+    const vroeger = await zoalsVroeger('2031-01-01', '2031-01-31');
     const res = await api('GET', '/api/coverage-gaps?from=2031-01-01&to=2031-01-31', { token: 'tok-planner' });
     expect(res.json.days).toEqual(vroeger);
     expect(res.json.planningTot).toBe('2031-02-28');
