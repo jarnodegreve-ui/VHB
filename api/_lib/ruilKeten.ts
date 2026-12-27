@@ -10,7 +10,7 @@
  * POST /api/swaps) vragen ze hier, voor er iets verhuist.
  */
 import { isRuilDoorgevoerd } from "../../shared/ruilOvergangen.js";
-import { bordOpDag, dienstOpCel, type BordVanDag } from "./codeDienst.js";
+import { bordOpDag, dienstOpCel } from "./codeDienst.js";
 import { toLookupToken } from "./helpers.js";
 import { dienstMetDag, helemaalBij, leesBenen, naamVoorPlanning } from "./ruilBenen.js";
 import { ontvangstenVanRuil } from "./ruilRegels.js";
@@ -129,15 +129,20 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   const nog = doorgaf ?? over[0];
   const been = beenVan(nog);
   const einde = eindeVan(nog);
-  // Bureau en garage staan die dag gewoon bij meer dan één chauffeur. Staat zo'n
-  // code zonder de ruilen vaker op het bord dan met, dan is die van deze ruil
-  // verdwenen en hebben de anderen hun eigen dienst.
-  const verdwenen = async () => {
-    const { vast, standOp } = benen!.standen;
-    const aantal = (bord?: Pick<BordVanDag, "celVan">) => users.filter((u) => dienstOpCel(bord?.celVan(String(u.id)), nog.dienst)).length;
-    return aantal(standOp(nog.dag)?.bord) < aantal(await bordOpDag(nog.dag, vast.users, { ...vast, zonderAfwezigheid: true, swaps: [] }));
+  const { vast: lijsten, standOp } = benen!.standen;
+  const rijenNu: Array<{ driverId?: unknown; line?: unknown; startTime?: unknown; endTime?: unknown }> = standOp(nog.dag)?.rijen ?? [];
+  const delen = (id?: string) => new Set(rijenNu
+    .filter((r) => toLookupToken(String(r.line ?? "")) === toLookupToken(nog.dienst) && (!id || String(r.driverId) === id))
+    .map((r) => `${r.startTime}-${r.endTime}`)).size;
+  // Heeft wie hem het laatst kreeg hem niet, dan heeft een ander hem alleen als
+  // de Excel hem verplaatste. Noemt die nog altijd iemand uit deze keten, dan is
+  // hij onderweg verdwenen en is de garage of het bureau van een ander diens
+  // eigen dienst.
+  const verplaatst = async () => {
+    const kaal = await bordOpDag(nog.dag, lijsten.users, { ...lijsten, zonderAfwezigheid: true, swaps: [] });
+    return ![nog.van, nog.naar, ...gangVan(nog).map((s) => s.naar)].some((id) => dienstOpCel(kaal.celVan(id), nog.dienst));
   };
-  const houdersNu = !been ? [] : been.bij.includes(einde) ? [einde] : await verdwenen() ? [] : been.bij;
+  const houdersNu = !been ? [] : been.bij.includes(einde) && delen(einde) === delen() ? [einde] : await verplaatst() ? been.bij : [];
   const uitDienst = (id: string) => users.find((u) => String(u.id) === id)?.isActive === false;
   const scherm = houdersNu.length === 0 ? null
     : houdersNu.every((id) => toont(nog, id)) ? "Maandplanning"

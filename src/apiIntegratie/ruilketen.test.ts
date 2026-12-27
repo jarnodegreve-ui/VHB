@@ -219,6 +219,38 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       expect(await melding()).toMatch(/^Dienst EEK6 op 15\/07\/2026 staat al terug bij Anna Voorbeeld/);
     });
 
+    it.each([['Bert', 'vrij', 'GAR', 'vrij'], ['Celia', 'vrij', 'vrij', 'GAR']])(`${weg}: staat de garagedienst in de Excel al bij %s, dan wijst de melding ook niet naar die van Evi`, async (_wie, anna, bert, celia) => {
+      mem.planningCodes.push({ code: 'gar', category: 'service', description: 'Garage', countsAsShift: true } as any);
+      const shiftLine = 'GAR';
+      zetExcel(anna, bert, celia, 'GAR');
+      stand([overname('r-1', ANNA, BERT, '08', { shiftLine }), R2({ shiftLine, status: 'completed' }), overname('r-3', CELIA, DORA, '10', { shiftLine })]);
+      expect((await opBord(EVI)).code).toBe('GAR');
+      expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
+    });
+
+    it(`${weg}: gaf Evi haar eigen garagedienst ook weg, dan loopt de raad na de Excel toch af`, async () => {
+      mem.planningCodes.push({ code: 'gar', category: 'service', description: 'Garage', countsAsShift: true } as any);
+      const shiftLine = 'GAR';
+      zetExcel('GAR', 'vrij', 'vrij', 'GAR');
+      stand([overname('r-1', ANNA, BERT, '08', { shiftLine }), R2({ shiftLine, status: 'completed', targetDriverId: DORA }), overname('r-3', EVI, DORA, '10', { shiftLine })]);
+      const melding = async () => (await beslis(weg, 'r-1', 'cancelled')).json.error;
+      expect(await melding()).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
+      zetExcel('vrij', 'vrij', 'GAR', 'GAR');
+      expect((await opBord(CELIA)).code).toBe('GAR');
+      expect(await melding()).toContain('Een admin kan de dienst overzetten in Maandplanning.');
+      expect((await geef(CELIA, ANNA, shiftLine)).status).toBe(200);
+      expect(await melding()).toMatch(/^Dienst GAR op 15\/07\/2026 staat al terug bij Anna Voorbeeld/);
+    });
+
+    it(`${weg}: staat maar een deel bij wie hem het laatst kreeg, dan kan overzetten niet en zet de Excel het recht`, async () => {
+      const verdeeld = (a: string, b: string) => rijen(a, '2101').map((r, i) => (i ? { ...r, driverId: b } : r));
+      stand([R1(), overname('r-2', BERT, ANNA, '09', { status: 'completed' })], verdeeld(ANNA, EVI));
+      expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
+      stand([R1(), overname('r-2', BERT, ANNA, '09', { status: 'completed' }), overname('r-3', ANNA, BERT, '10')], verdeeld(BERT, ANNA));
+      expect((await geef(BERT, ANNA)).status).toBe(409);
+      expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
+    });
+
     it(`${weg}: staat hetzelfde nummer ook bij Evi, dan gaat de raad over de dienst van wie hem het laatst kreeg`, async () => {
       zetExcel('2101', 'vrij', 'vrij', '2101');
       stand([R1(), R2({ status: 'completed', targetDriverId: DORA })], rijen(DORA, '2101'), rijen(EVI, '2101').map((r) => ({ ...r, id: `${r.id}-evi` })));
