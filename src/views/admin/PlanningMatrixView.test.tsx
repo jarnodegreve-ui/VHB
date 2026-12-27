@@ -7,12 +7,13 @@ import type { PlanningCode, PlanningMatrixRow, Service, User } from '../../types
  * Het Planningsoverzicht, via het echte scherm: kloppen de tellingen, wijst elke kaart de juiste dag, code en naam aan, en doet
  * elke knop het hare? Alles is verzonnen.
  */
-const { stand, bestanden, kanOmvallen } = vi.hoisted(() => {
+const { stand, bestanden, kanOmvallen, apiJsonMock } = vi.hoisted(() => {
   const stand = { valtOm: '' };
   /** Elk stuk van het scherm gebruikt een hulpje dat we op vraag laten struikelen. */
   const kanOmvallen = <F extends (...wat: never[]) => unknown>(stuk: string, echt: F) => ((...wat: never[]) => { if (stand.valtOm === stuk) throw new Error(`${stuk} valt om.`); return echt(...wat); }) as F;
-  return { stand, kanOmvallen, bestanden: [] as Array<{ naam: string; blob: Blob }> };
+  return { stand, kanOmvallen, bestanden: [] as Array<{ naam: string; blob: Blob }>, apiJsonMock: vi.fn() };
 });
+vi.mock('../../lib/api', () => ({ apiJson: apiJsonMock }));
 vi.mock('../../lib/ui', async (echt) => ({ ...(await echt<typeof import('../../lib/ui')>()), downloadBlob: async (naam: string, blob: Blob) => { bestanden.push({ naam, blob }); return 'gedownload'; } }));
 vi.mock('../../lib/planning', async (echt) => { const m = await echt<typeof import('../../lib/planning')>(); return { ...m, suggestClosestName: kanOmvallen('Controlepunten', m.suggestClosestName) }; });
 vi.mock('../../lib/planningKind', async (echt) => { const m = await echt<typeof import('../../lib/planningKind')>(); return { ...m, celBadgeTone: kanOmvallen('Toewijzingen', m.celBadgeTone) }; });
@@ -40,6 +41,20 @@ const RIJEN = [
   rij('2027-01-07', {}),
 ];
 
+/** Welke diensten van dag tot dag gelden, zoals de server ze verdeelt. Zonder verdeling geeft hij de lijst van vandaag: dan geldt die overal. */
+let periodes: Array<{ van: string; tot: string; services: Service[] }>;
+let gevraagd: string[] = [];
+/** Wat het antwoord op een vraag ophoudt of laat mislukken; standaard niets. */
+let bijLezen: (url: string) => Promise<unknown> = async () => undefined;
+const leesServer = async (url: string, init?: RequestInit) => {
+  if (init?.method) throw new Error('dit scherm verstuurt zelf niets');
+  gevraagd.push(url);
+  const nu = periodes;
+  await bijLezen(url);
+  const [, van, tot] = /^\/api\/services\?van=([\d-]+)&tot=([\d-]+)$/.exec(url)!;
+  return { periodes: nu.filter((een) => een.van <= tot && een.tot >= van).map((een) => ({ ...een, van: een.van < van ? van : een.van, tot: een.tot > tot ? tot : een.tot })) };
+};
+
 let meldingen: string[] = [];
 const vangMelding = (e: Event) => { const { message, tone } = (e as CustomEvent).detail; meldingen.push(`${tone}: ${message}`); };
 const klachten = vi.fn();
@@ -51,6 +66,8 @@ const savePlanningCodes = (codes: PlanningCode[]) => new Promise<boolean>((klaar
 
 beforeEach(() => {
   meldingen = []; bewaar = []; bestanden.length = 0; stand.valtOm = '';
+  periodes = [{ van: '2000-01-01', tot: '2100-01-01', services: DIENSTEN }]; gevraagd = []; bijLezen = async () => undefined;
+  apiJsonMock.mockReset().mockImplementation(leesServer);
   vi.useFakeTimers({ now: new Date('2027-01-05T11:00:00Z'), toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('dit scherm verstuurt zelf niets'); }));
   for (const spion of [klachten, naarCodes, naarDiensten, naarGebruikers]) spion.mockReset();
@@ -78,6 +95,7 @@ const Scherm = ({ zonderSchil, ...anders }: Anders) => {
 const wacht = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const open = async (anders: Anders = {}) => {
   const scherm = render(<Scherm {...anders} />);
+  await wacht(0); // Eerst de dienstregelingen, dan pas staat de inhoud er en lopen de tellers.
   await wacht(2000);
   return { ververs: async (nieuw: Anders) => { await act(async () => { scherm.rerender(<Scherm {...anders} {...nieuw} />); }); await wacht(0); } };
 };
@@ -130,7 +148,9 @@ describe('Planningsoverzicht, de tellingen', () => {
     await ververs({ planningCodes: [...CODES, code('xq', 'service', '')] });
     expect(stand()).toEqual(['1 dienst', gewoon[1]]);
     await ververs({});
-    await ververs({ services: [...DIENSTEN, { ...DIENSTEN[0], id: 's3', serviceNumber: 'XQ' }] });
+    const metXq = [...DIENSTEN, { ...DIENSTEN[0], id: 's3', serviceNumber: 'XQ' }];
+    periodes = [{ ...periodes[0], services: metXq }];
+    await ververs({ services: metXq });
     expect(stand()).toEqual(['2 diensten', gewoon[1]]);
   });
 
@@ -411,5 +431,132 @@ describe('Planningsoverzicht, een onbekende code toevoegen', () => {
     await open({ zonderSchil: true });
     expect([...document.querySelectorAll('button')].filter((een) => een.getAttribute('aria-label')?.startsWith('Voeg '))).toEqual([]);
     expect(tabel()).toHaveLength(3);
+  });
+});
+
+describe('Planningsoverzicht, elke dag met haar eigen dienstregeling', () => {
+  const HERFST = { van: '2026-11-14', tot: '2026-12-31', services: DIENSTEN };
+  /** Vanaf 1 januari: 2101 rijdt later, 2607 is weg en 7108 is nieuw. */
+  const JANUARI = { van: '2027-01-01', tot: '2027-12-31', services: [{ ...DIENSTEN[0], id: 'n1', startTime: '05:20' }, { ...DIENSTEN[0], id: 'n2', serviceNumber: '7108', startTime: '15:00', endTime: '26:16' }] as Service[] };
+  const DAGEN = [
+    rij('2026-12-31', { 'Ada Voorbeeld': '2607', 'Bas Proefman': '2101', 'Cis Testers': 'bv' }),
+    rij('2027-01-01', { 'Ada Voorbeeld': '7108', 'Bas Proefman': '2101', 'Cis Testers': 'bv' }, 'feestdag'),
+  ];
+  const openDagen = (anders: Anders = {}) => open({ rows: DAGEN, ...anders });
+  const plussen = () => [...document.querySelectorAll('button')].filter((een) => een.getAttribute('aria-label')?.startsWith('Voeg '));
+  beforeEach(() => { periodes = [HERFST, JANUARI]; vi.setSystemTime(new Date('2026-12-27T11:00:00Z')); });
+
+  it('kent op een dag in december de diensten van december, en op een dag in januari die van januari', async () => {
+    await openDagen();
+    expect(dagen().map((een) => teksten(een))).toEqual([
+      ['do 31/12/2026', 'Dagtype schooldag', '3 codes', '2 diensten'],
+      ['vr 01/01/2027', 'Dagtype feestdag', '3 codes', '2 diensten'],
+    ]);
+    expect(teksten(document.querySelector('.kpi-raster')!)).toContain('alles herkend');
+    expect([teksten(kaart('Controlepunten')).includes('Geen onbekende codes gevonden.'), knop('Exporteer problemen').disabled, plussen()]).toEqual([true, true, []]);
+    expect(tabel()).toEqual([
+      ['Ada Voorbeeld', '2607', 'Dienst 2607', '06:15–09:00 | 14:30–18:45'],
+      ['Bas Proefman', '2101', 'Dienst 2101', '05:00–13:10'],
+      ['Cis Testers', 'bv', 'Betaald verlof', 'Gekoppeld als verlofcode.'],
+    ]);
+    await klik(dagen()[1]);
+    expect(tabel()).toEqual([
+      ['Ada Voorbeeld', '7108', 'Dienst 7108', '15:00–26:16'],
+      ['Bas Proefman', '2101', 'Dienst 2101', '05:20–13:10'],
+      ['Cis Testers', 'bv', 'Betaald verlof', 'Gekoppeld als verlofcode.'],
+    ]);
+  });
+
+  it('een dienst die op die dag niet meer of nog niet bestaat, is daar wel een onbekende code, ook in de export', async () => {
+    await openDagen({ rows: [rij('2026-12-31', { 'Ada Voorbeeld': '7108' }), rij('2027-01-01', { 'Ada Voorbeeld': '2607' })] });
+    expect(dagen().map((een) => teksten(een).slice(3))).toEqual([['0 diensten', 'controle nodig', '1 onbekend'], ['0 diensten', 'controle nodig', '1 onbekend']]);
+    expect(tabel()).toEqual([['Ada Voorbeeld', '7108', 'Onbekende code', 'Geen match gevonden in Dienstoverzicht of Planningscodes.']]);
+    await klik(knop('Exporteer problemen'));
+    expect((await bestanden[0].blob.text()).split('\r\n').slice(1).map((regel) => regel.replace(/"/g, '').split(';').slice(0, 5).join(';'))).toEqual([
+      '31/12/2026;schooldag;onbekende_code;Ada Voorbeeld;7108', '01/01/2027;schooldag;onbekende_code;Ada Voorbeeld;2607',
+    ]);
+  });
+
+  it('vraagt ze in één keer op, van de eerste tot de laatste ingelezen dag, en zonder import niet', async () => {
+    await openDagen({ rows: [DAGEN[1], DAGEN[0]] });
+    expect(gevraagd).toEqual(['/api/services?van=2026-12-31&tot=2027-01-01']);
+    cleanup(); gevraagd = [];
+    await openDagen({ rows: [] });
+    expect(gevraagd).toEqual([]);
+  });
+
+  it('wijzigt het dienstoverzicht terwijl het scherm openstaat, dan kijkt het opnieuw na, en de lijst blijft intussen staan', async () => {
+    const { ververs } = await openDagen();
+    periodes = [{ ...HERFST, services: [DIENSTEN[0]] }, JANUARI];
+    let laatDoor = () => {};
+    bijLezen = () => new Promise<void>((klaar) => { laatDoor = klaar; });
+    await ververs({ services: [DIENSTEN[0]] });
+    expect(dagen()).toHaveLength(2);
+    bijLezen = async () => undefined;
+    await act(async () => { laatDoor(); await vi.advanceTimersByTimeAsync(0); });
+    expect(teksten(dagen()[0]).slice(3)).toEqual(['1 dienst', 'controle nodig', '1 onbekend']);
+  });
+
+  it('ververst de planning op de achtergrond, dan blijft het scherm staan: van die dagen kent het de diensten al', async () => {
+    const { ververs } = await openDagen();
+    let laatDoor = () => {};
+    bijLezen = () => new Promise<void>((klaar) => { laatDoor = klaar; });
+    await ververs({ rows: DAGEN.map((een) => ({ ...een })) });
+    expect(dagen().map((een) => teksten(een).slice(3))).toEqual([['2 diensten'], ['2 diensten']]);
+    bijLezen = async () => undefined;
+    await act(async () => { laatDoor(); await vi.advanceTimersByTimeAsync(0); });
+    expect(dagen().map((een) => teksten(een).slice(3))).toEqual([['2 diensten'], ['2 diensten']]);
+  });
+
+  it('komt er een dag bij van een dienstregeling die het nog niet kent, dan wacht het daarop', async () => {
+    const { ververs } = await openDagen({ rows: [DAGEN[0]] });
+    let laatDoor = () => {};
+    bijLezen = (url) => (url.endsWith('tot=2027-01-01') ? new Promise<void>((klaar) => { laatDoor = klaar; }) : Promise.resolve());
+    await ververs({ rows: DAGEN });
+    expect([/onbekend/i.test(document.body.textContent!), kaarten()]).toEqual([false, []]);
+    await act(async () => { laatDoor(); await vi.advanceTimersByTimeAsync(0); });
+    expect(dagen().map((een) => teksten(een).slice(3))).toEqual([['2 diensten'], ['2 diensten']]);
+  });
+
+  it('zolang de dienstregelingen er niet zijn, noemt het geen enkele code onbekend', async () => {
+    let laatDoor = () => {};
+    bijLezen = (url) => (url.endsWith('tot=2027-01-01') ? new Promise<void>((klaar) => { laatDoor = klaar; }) : Promise.resolve());
+    await openDagen();
+    expect(document.body.textContent).toContain('Planningsoverzicht');
+    expect([/onbekend/i.test(document.body.textContent!), kaarten(), plussen(), document.querySelector('[aria-busy="true"]') !== null]).toEqual([false, [], [], true]);
+    await act(async () => { laatDoor(); await vi.advanceTimersByTimeAsync(0); });
+    expect(dagen()).toHaveLength(2);
+  });
+
+  it('lukt het ophalen niet, dan zegt het dat, zonder codes onbekend te noemen, en Opnieuw proberen haalt ze op', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    bijLezen = async () => { throw new Error('geen verbinding'); };
+    await openDagen();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('De diensten van deze dagen konden niet laden. De codes in de planning zijn dus nog niet nagekeken.');
+    expect([/onbekend/i.test(document.body.textContent!), kaarten(), plussen()]).toEqual([false, [], []]);
+    bijLezen = async () => undefined;
+    await klik(knop('Opnieuw proberen'));
+    await wacht(2000);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(dagen().map((een) => teksten(een).slice(3))).toEqual([['2 diensten'], ['2 diensten']]);
+  });
+
+  it.each([['niets', null], ['een lege verdeling', { periodes: null }], ['de lijst van vandaag (een oudere versie van de server)', DIENSTEN]])('geeft de server %s, dan is dat ook niet gelukt: geen laadscherm dat blijft staan', async (_wat, antwoord) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    apiJsonMock.mockResolvedValue(antwoord);
+    await openDagen();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('De diensten van deze dagen konden niet laden.');
+  });
+
+  it('komt er intussen een nieuwe import, dan telt een antwoord voor de vorige niet meer', async () => {
+    let laatDoor = () => {};
+    bijLezen = (url) => (url.endsWith('tot=2026-12-31') ? new Promise<void>((klaar) => { laatDoor = klaar; }) : Promise.resolve());
+    const { ververs } = await openDagen({ rows: [DAGEN[0]] });
+    const eerste = laatDoor;
+    await ververs({ rows: [DAGEN[1]] });
+    await wacht(2000);
+    expect(tabel()[0]).toEqual(['Ada Voorbeeld', '7108', 'Dienst 7108', '15:00–26:16']);
+    await act(async () => { eerste(); await vi.advanceTimersByTimeAsync(0); });
+    expect(tabel()[0]).toEqual(['Ada Voorbeeld', '7108', 'Dienst 7108', '15:00–26:16']);
   });
 });

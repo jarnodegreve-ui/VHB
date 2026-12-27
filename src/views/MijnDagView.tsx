@@ -3,6 +3,7 @@ import { lazyWithRetry } from '../lib/lazyRetry';
 import { BusFront, Calendar, FileText, WifiOff, Wrench } from 'lucide-react';
 import { RuilIcoon } from '../components/RuilIcoon';
 import { useOptioneleAppData } from '../app/AppDataContext';
+import { useLaadfouten } from '../app/collectieStaat';
 import { lopendeDiversions } from '../lib/diversions';
 import { addDays, isoDate } from '../lib/availability';
 import { formatDayLong, formatShortDay, formatSyncedTime, serviceNumberOf } from '../lib/format';
@@ -123,7 +124,11 @@ export function MijnDagView({
   const vandaag = isOffset(now, 0);
   const mijnShifts = useMemo(() => shifts.filter((s) => s.driverId === user.id), [shifts, user.id]);
   const leaveRequests = appData?.leaveRequests;
-  const codes = useEigenCodeDiensten(isInitialLoad || voorbeeld ? null : user, mijnShifts, leaveRequests, swaps, appData?.swapsGeladen === false);
+  // Laadfout ≠ leeg (26-12): zonder planning weet dit scherm niet of er een
+  // dienst is, zonder verlof niet of een dag zonder dienst echt vrij is.
+  const { mist, kaart } = useLaadfouten('planning', 'leave', 'notities');
+  const zonderPlanning = mist('planning');
+  const codes = useEigenCodeDiensten(isInitialLoad || voorbeeld || zonderPlanning ? null : user, mijnShifts, leaveRequests, swaps, appData?.swapsGeladen === false);
   // Nachtdienst over middernacht: zolang de dienst van gisteren nog loopt,
   // blijft dát de dag van dit scherm en telt "nu" door in busvak-tijd
   // (00:30 = 24:30) — anders viel de dienst om 00:00 weg (controle 05-09).
@@ -139,6 +144,7 @@ export function MijnDagView({
     [mijnShifts, peildag],
   );
   const opdracht = codes.diensten.find(d => d.date === peildag);
+  const vrijBekend = codes.bekend && !zonderPlanning && !mist('leave');
   const afwezig = leaveRequests?.filter(l => l.userId === user.id && l.status === 'approved' && l.startDate <= peildag && peildag <= l.endDate);
   const dienstnummers = opdracht ? [opdracht.code] : [...new Set(delen.map((p) => serviceNumberOf(p)).filter((n) => n !== '--'))];
   const notitie = notes.find((n) => n.date === peildag)?.note;
@@ -178,7 +184,7 @@ export function MijnDagView({
   const dagtypeTekst = dagtypeWoord(dagtypePeildag);
   const statuszin = afwezig?.length
     ? afwezig.some(l => l.type === 'ziekte') ? 'Ziek' : 'Verlof'
-    : codes.bekend ? `Vrij ${dagWoord}` : null;
+    : vrijBekend ? `Vrij ${dagWoord}` : null;
 
   // Volgende dienst ná de peildag (de dag zelf staat al in de tijdlijn).
   const volgendeDag = mijnShifts
@@ -197,11 +203,11 @@ export function MijnDagView({
       vanaf: vandaag,
       shifts: mijnShifts,
       codediensten: codes.diensten,
-      codesBekend: codes.bekend,
+      codesBekend: vrijBekend,
       leaves: (leaveRequests ?? []).filter((l) => l.userId === user.id),
       planningTot,
     }),
-    [vandaag, mijnShifts, user.id, leaveRequests, planningTot, codes.diensten, codes.bekend],
+    [vandaag, mijnShifts, user.id, leaveRequests, planningTot, codes.diensten, vrijBekend],
   );
   const laatsteWeekdag = isOffset(now, MIJN_WEEK_DAGEN - 1);
 
@@ -280,6 +286,8 @@ export function MijnDagView({
         )}
       </header>
 
+      {kaart}
+
       {/* Geheugensteuntje van de beheerder (08-10), rustig en pas als er iets is. */}
       <MededelingStrook />
 
@@ -325,7 +333,7 @@ export function MijnDagView({
         </Suspense>
       )}
       {/* === Tijdlijn === */}
-      {opdracht || (delen.length === 0 && !codes.bekend) ? null : rijen.length === 0 ? (
+      {opdracht || (delen.length === 0 && (zonderPlanning || !codes.bekend)) ? null : rijen.length === 0 ? (
         <Card tone="muted" padding="sm">
           <p className="text-md font-semibold text-slate-800">Geen dienst ingepland</p>
           <p className="mt-0.5 text-body-sm text-slate-500">
@@ -460,7 +468,7 @@ export function MijnDagView({
           "Volgende dienst" (22-09): dat toonde één dag, de strook toont ze
           allemaal. Alleen wanneer de eerstvolgende dienst verder weg ligt dan
           de strook (na verlof bijvoorbeeld) staat hij er nog onder. === */}
-      <MijnWeek dagen={week} vandaag={vandaag} gekozen={peildag} onRooster={onNavigate ? () => onNavigate('rooster') : undefined} />
+      {!zonderPlanning && <MijnWeek dagen={week} vandaag={vandaag} gekozen={peildag} onRooster={onNavigate ? () => onNavigate('rooster') : undefined} />}
       {codes.bekend && volgende && volgende.date > laatsteWeekdag && (
         <OpsRow
           tone="slate"
