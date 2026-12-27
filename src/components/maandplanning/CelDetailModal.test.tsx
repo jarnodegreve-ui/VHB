@@ -75,6 +75,17 @@ describe('CelDetailModal met de hooks', () => {
     expect(herlaad).toHaveBeenCalledTimes(1);
   });
 
+  // Alleen de server weet bij wie de dienst daarna staat: een latere ruil of de Excel kan anders zeggen.
+  it.each<[string, MonthCell]>([
+    ['bij wie hem kreeg', geruild],
+    ['bij wie hem weggaf', { code: '', kind: 'unknown', label: '', segments: [], swapId: 'swp1', swapAway: true, swapTo: 'Alex De Paepe' }],
+  ])('de vraag belooft niet wie de dienst krijgt, %s', async (_wie, cel) => {
+    await open('planner', cel);
+    fireEvent.click(screen.getByRole('button', { name: 'Wissel terugdraaien' }));
+    await screen.findByRole('heading', { name: 'Wissel terugdraaien?' });
+    screen.getByText('Je draait de wissel van donderdag 15 oktober terug. Daarna zie je bij wie elke dienst staat. Beide chauffeurs krijgen een melding.');
+  });
+
   it('admin: een chauffeur kiezen en overzetten opent de bevestiging met de reden; Doorvoeren doet de POST', async () => {
     await open('admin', dienst2101);
     expect((screen.getByRole('button', { name: 'Dienst overzetten…' }) as HTMLButtonElement).disabled).toBe(true);

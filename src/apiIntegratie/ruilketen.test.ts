@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest';
 import { api, invalidateUsersCache, mem } from './harnas';
-import { DAG, ANNA, BERT, CELIA, DORA, EVI, VERWIJDERD, WEGEN, alles, beslis, importeer, NAMEN, opBord, overname, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
+import { DAG, ANNA, BERT, CELIA, DORA, EVI, VERWIJDERD, WEGEN, alles, beslis, importeer, NAMEN, opBord, overname, rijdt, rijen, stand, status, zetExcel, zetKlaar } from './ruilproef';
 
 // Een dienst die na elkaar van hand tot hand gaat: Anna geeft hem aan Bert, Bert geeft hem
 // door aan Celia. Wat er dan kan en niet kan als de planning een van die ruilen annuleert.
@@ -51,6 +51,16 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       const res = await beslis(weg, 'r-1', naar);
       expect([res.status, res.json.error]).toEqual([409, LATER]);
       expect(alles()).toBe(voor);
+    });
+
+    it(`${weg}: de eerste ruil nog eens goedkeuren verandert niets, en de dienst blijft bij wie hem het laatst kreeg`, async () => {
+      stand([R1(), R2()], rijen(CELIA, '2101'));
+      const voor = alles();
+      expect((await beslis(weg, 'r-1', 'approved')).status).toBe(200);
+      expect(alles()).toBe(voor);
+      expect([(await opBord(CELIA)).code, (await opBord(BERT)).code, (await opBord(ANNA)).code]).toEqual(['2101', 'vrij', 'vrij']);
+      await importeer();
+      expect(rijdt('2101')).toEqual([CELIA, CELIA]);
     });
 
     it(`${weg}: van achter naar voor annuleren lukt, en de dienst eindigt met beide delen bij Anna`, async () => {
@@ -105,6 +115,48 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       expect(over.status).toBe(200);
       expect(rijdt('2101')).toEqual([ANNA, ANNA]);
       expect((await opBord(ANNA)).code).toBe('2101');
+    });
+
+    it(`${weg}: zette een admin hem daarna terug bij Anna, dan hoeft er niets meer en kan de ruil gewoon afgehandeld worden`, async () => {
+      stand([R1(), R2({ status: 'completed' }), overname('r-3', CELIA, ANNA, '10', { reason: 'Handmatige wissel door Admin, ziekte' })], rijen(ANNA, '2101'));
+      const voor = alles();
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 op 15/07/2026 staat al terug bij Anna Voorbeeld, er hoeft niets meer. Deze ruil annuleren kan niet, je kan ze gewoon afhandelen in Dienstruil.']);
+      expect(alles()).toBe(voor);
+      expect((await beslis(weg, 'r-1', 'completed')).status).toBe(200);
+      expect([status('r-1'), rijdt('2101'), (await opBord(ANNA)).code]).toEqual(['completed', [ANNA, ANNA], '2101']);
+      await importeer();
+      expect(rijdt('2101')).toEqual([ANNA, ANNA]);
+    });
+
+    it(`${weg}: een schoolrit die weer bij Anna is, dan ook`, async () => {
+      zetExcel('EEK6', 'vrij', 'vrij', 'vrij');
+      stand([['r-1', ANNA, BERT, '08', {}], ['r-2', BERT, CELIA, '09', { status: 'completed' }], ['r-3', CELIA, ANNA, '10', {}]].map(([id, van, naar, uur, extra]: any) => overname(id, van, naar, uur, { shiftLine: 'EEK6', ...extra })));
+      expect((await opBord(ANNA)).code).toBe('EEK6');
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst EEK6 op 15/07/2026 staat al terug bij Anna Voorbeeld, er hoeft niets meer. Deze ruil annuleren kan niet, je kan ze gewoon afhandelen in Dienstruil.']);
+    });
+
+    it(`${weg}: staat hij in het rooster bij Anna maar brengt de volgende import hem weer bij Celia, dan zegt de melding niet dat het klaar is`, async () => {
+      stand([R1(), R2({ status: 'completed' })], rijen(ANNA, '2101'));
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, AFGEHANDELD]);
+    });
+
+    it(`${weg}: een 1-op-1 met een terugdienst op een andere dag, die nog bij Anna staat: de melding zegt welke dienst er nog over moet`, async () => {
+      const terug = { swapType: 'ruil', returnDate: '2026-07-16', returnCode: '2102' };
+      const dag2 = (id: string) => rijen(id, '2102').map((r) => ({ ...r, id: 'dag2', date: '2026-07-16' }));
+      mem.planningMatrix.push({ ...mem.planningMatrix[0], id: 'm-dag2', source_date: '2026-07-16', assignments: { 'Anna Voorbeeld': 'vrij', 'Bert Voorbeeld': '2102', 'Celia Voorbeeld': 'vrij', 'Evi Voorbeeld': 'vrij' } });
+      stand([R1(), R2({ status: 'completed' }), overname('r-3', CELIA, ANNA, '10')].map((s) => (s.id === 'r-1' ? { ...s, ...terug } : s)), rijen(ANNA, '2101'), dag2(ANNA));
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 op 15/07/2026 staat al terug bij Anna Voorbeeld. Een admin kan ook dienst 2102 op 16/07/2026 overzetten in Maandplanning. Er is niets gewijzigd.']);
+
+      const over = await api('POST', '/api/admin/shift-swap', { token: 'tok-admin', body: { date: '2026-07-16', line: '2102', fromDriverId: ANNA, toDriverId: BERT, reason: 'Andere correctie' } });
+      expect(over.status).toBe(200);
+      const daarna = await beslis(weg, 'r-1', 'cancelled');
+      expect([daarna.status, daarna.json.error]).toEqual([409, 'Beide diensten van deze ruil staan al terug, er hoeft niets meer. Deze ruil annuleren kan niet, je kan ze gewoon afhandelen in Dienstruil.']);
+      expect((await beslis(weg, 'r-1', 'completed')).status).toBe(200);
+      expect([rijdt('2101'), mem.planning.find((r: any) => r.id === 'dag2')?.driverId]).toEqual([[ANNA, ANNA], BERT]);
     });
 
     it(`${weg}: staat hij dan bij iemand uit dienst, dan verwijst de melding naar Openstaande diensten, en die weg werkt`, async () => {
@@ -240,6 +292,16 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       stand([overname('r-1', ANNA, BERT, '08', { shiftLine, ...extra, status: 'approved', targetDriverId: BERT }), R2({ shiftLine, ...extra })], rijen(CELIA, shiftLine));
       const res = await beslis('PATCH', 'r-1', 'cancelled');
       expect(res.status).toBe(409);
+      expect(res.json.error.length).toBeLessThanOrEqual(240);
+    }
+    // Staat de dienst al terug bij wie hem gaf, dan noemt de melding soms twee diensten.
+    const keten = [overname('r-1', ANNA, BERT, '08', { shiftLine }), R2({ shiftLine, status: 'completed' }), overname('r-3', CELIA, ANNA, '10', { shiftLine })];
+    const terug = { swapType: 'ruil', returnDate: DAG, returnCode: `2102${shiftLine.slice(4)}` };
+    for (const [extra, houder] of [[{}, ANNA], [terug, BERT], [terug, ANNA], [terug, DORA], [terug, VERWIJDERD]] as const) {
+      stand(keten.map((s) => (s.id === 'r-1' ? { ...s, ...extra } : s)), rijen(ANNA, shiftLine), rijen(houder, terug.returnCode));
+      const res = await beslis('PATCH', 'r-1', 'cancelled');
+      expect(res.status).toBe(409);
+      expect(res.json.error).toMatch(/staat al terug bij A/);
       expect(res.json.error.length).toBeLessThanOrEqual(240);
     }
   });

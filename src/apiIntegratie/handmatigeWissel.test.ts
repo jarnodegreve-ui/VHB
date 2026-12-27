@@ -1,0 +1,220 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, invalidateUsersCache, mem } from './harnas';
+import { ANNA, BERT, CELIA, DAG, NAMEN, importeer, opBord, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
+
+// Een admin zet een dienst rechtstreeks over (POST /api/admin/shift-swap). Vier schermen doen
+// dat: Maandplanning, Openstaande diensten, Ziekte en de ziekmelding op het dashboard. Alleen
+// Maandplanning stuurt een terugdienst mee (`returnLine`), en dan verhuizen er twee diensten.
+type Haak = (gewoon: (...a: any[]) => Promise<any>) => (...a: any[]) => Promise<any>;
+const spionnen: Array<{ mockRestore: () => void }> = [];
+const vervang = async (stap: string, maak: Haak) => {
+  const opslag: any = await import('../../api/_lib/storage.js');
+  const gewoon = opslag[stap];
+  const spion = vi.spyOn(opslag, stap).mockImplementation(maak(gewoon));
+  spionnen.push(spion);
+  return spion;
+};
+/** Net voor een dienst verhuist, doet iemand anders dit. `keer`: bij de hoeveelste verplaatsing. */
+const voorVerplaatsing = (keer: number, wat: () => void) => {
+  let n = 0;
+  return vervang('applySwapToPlanning', (gewoon) => async (...a) => { n += 1; if (n === keer) wat(); return gewoon(...a); });
+};
+const stoort = () => { throw new Error('planning: connection failure'); };
+const naar = (id: string, welke: (r: any) => boolean) => { mem.planning = mem.planning.map((r: any) => (welke(r) ? { ...r, driverId: id } : r)); };
+const zetOver = (body: Record<string, unknown>) => api('POST', '/api/admin/shift-swap', { token: 'tok-admin', body: { date: DAG, line: '2101', fromDriverId: ANNA, toDriverId: CELIA, ...body } });
+/** Wat een overzetting achterlaat: ruilen, Activiteit, meldingen en mails. */
+const spoor = () => [mem.swaps, mem.activity, mem.pushesSent, mem.meldingen, mem.emailsSent];
+const NIETS = [[], [], [], [], []];
+
+let fouten: ReturnType<typeof vi.spyOn>;
+beforeEach(() => { zetKlaar(); fouten = vi.spyOn(console, 'error').mockImplementation(() => {}); });
+afterEach(() => { fouten.mockRestore(); for (const s of spionnen.splice(0)) s.mockRestore(); });
+
+const ziek = (userId: string) => ({ id: `l-${userId}`, userId, startDate: DAG, endDate: DAG, type: 'ziekte', status: 'approved', comment: '', createdAt: '2026-06-10T08:00:00Z', decidedAt: '2026-06-10T08:00:00Z' });
+
+describe('één dienst overzetten, zoals elk scherm het verstuurt', () => {
+  // De inhoud van elk verzoek ligt aan de kant van het scherm vast in de proeven van dat scherm.
+  describe.each([
+    ['Openstaande diensten', 'Afwezig', true],
+    ['Ziekte', 'Ziekte', true],
+    ['de ziekmelding op het dashboard', 'Ziekte', true],
+    ['Maandplanning, naar iemand die vrij is', 'Mondelinge dienstruil', false],
+  ])('%s', (_scherm, reason, afwezig) => {
+    beforeEach(() => { if (afwezig) mem.leave = [ziek(ANNA)]; });
+
+    it('de dienst verhuist in één keer, met één wissel, één regel in Activiteit en één melding', async () => {
+      const verplaats = await vervang('applySwapToPlanning', (gewoon) => gewoon);
+      const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+      const res = await zetOver({ reason });
+      expect([res.status, res.json.error, res.json.carry]).toEqual([200, undefined, 'Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd.']);
+      expect([rijdt('2101'), verplaats.mock.calls.length, zetTerug.mock.calls.length]).toEqual([[CELIA, CELIA], 1, 0]);
+      const { id, createdAt, decidedAt, ...wissel } = mem.swaps[0] as any;
+      expect([mem.swaps.length, !!id, decidedAt === createdAt]).toEqual([1, true, true]);
+      expect(wissel).toEqual({ shiftId: `${DAG}-2101-1`, requesterId: ANNA, targetDriverId: CELIA, status: 'approved', swapType: 'overname', shiftDate: DAG, shiftLine: '2101', reason: `Handmatige wissel door Annelies Admin, ${reason}` });
+      expect(mem.activity.map((a: any) => [a.action, a.message])).toEqual([['Dienst handmatig overgezet', `Anna Voorbeeld → Celia Voorbeeld, dienst 2101 op 15/07/2026. Reden: ${reason}. Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd.`]]);
+      expect(mem.pushesSent.map((p: any) => [p.userIds, p.payload.body])).toEqual([[[ANNA, CELIA], `Dienst 2101 op 15/07/2026 is overgezet van Anna Voorbeeld naar Celia Voorbeeld. Reden: ${reason}.`]]);
+    });
+
+    it('is de dienst net weg, dan is er niets gebeurd en zegt het antwoord dat', async () => {
+      await voorVerplaatsing(1, () => naar(BERT, (r) => r.line === '2101'));
+      const res = await zetOver({ reason });
+      expect([res.status, res.json.error]).toEqual([409, 'De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw.']);
+      expect([rijdt('2101'), spoor()]).toEqual([[BERT, BERT], NIETS]);
+    });
+
+    it('valt de database weg, dan blijft het de gewone storing', async () => {
+      await voorVerplaatsing(1, stoort);
+      const res = await zetOver({ reason });
+      expect([res.status, res.json.error]).toEqual([500, 'Handmatige dienstwissel is mislukt.']);
+      expect([rijdt('2101'), spoor()]).toEqual([[ANNA, ANNA], NIETS]);
+    });
+  });
+});
+
+describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () => {
+  // Anna geeft dienst 2101 (twee delen) aan Bert, en krijgt er 2102 voor terug.
+  const wissel = () => zetOver({ toDriverId: BERT, returnLine: '2102', reason: 'Mondelinge dienstruil' });
+  const NIET_GEWISSELD = 'Er is niets gewisseld. Vernieuw de pagina en probeer opnieuw.';
+  beforeEach(() => {
+    zetExcel('2101', '2102', 'vrij', 'vrij');
+    stand([], rijen(ANNA, '2101'), rijen(BERT, '2102'));
+  });
+
+  it('lukken ze allebei, dan is alles zoals het was: één wissel, één regel, één melding', async () => {
+    const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+    const res = await wissel();
+    const carry = 'Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd; terugruil 2102 op 15/07/2026: 1 rij(en) doorgevoerd.';
+    expect([res.status, res.json.carry, rijdt('2101'), rijdt('2102'), zetTerug.mock.calls.length]).toEqual([200, carry, [BERT, BERT], [ANNA], 0]);
+    expect(mem.swaps).toMatchObject([{ status: 'approved', swapType: 'ruil', shiftLine: '2101', returnDate: DAG, returnCode: '2102' }]);
+    expect(mem.activity.map((a: any) => a.message)).toEqual([`Anna Voorbeeld ⇄ Bert Voorbeeld op 15/07/2026: dienst 2101 naar Bert Voorbeeld, dienst 2102 naar Anna Voorbeeld. Reden: Mondelinge dienstruil. ${carry}`]);
+    expect(mem.pushesSent.map((p: any) => p.payload.body)).toEqual(['Op 15/07/2026 zijn de diensten gewisseld: Bert Voorbeeld rijdt dienst 2101, Anna Voorbeeld rijdt dienst 2102. Reden: Mondelinge dienstruil.']);
+    expect([(await opBord(ANNA)).code, (await opBord(BERT)).code]).toEqual(['2102', '2101']);
+  });
+
+  it('is de eerste dienst net weg, dan blijft de tweede staan waar hij stond', async () => {
+    await voorVerplaatsing(1, () => naar(CELIA, (r) => r.line === '2101'));
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, 'De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw.']);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[CELIA, CELIA], [BERT], NIETS]);
+  });
+
+  it('verhuist maar een deel van de eerste dienst, dan gaat dat terug en blijft de tweede staan', async () => {
+    await voorVerplaatsing(1, () => naar(CELIA, (r) => r.id.endsWith('2101-2')));
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2101 van Anna Voorbeeld kon niet volledig verplaatst worden, de planning is intussen gewijzigd. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, CELIA], [BERT], NIETS]);
+  });
+
+  it('is de tweede dienst net weg, dan gaat de eerste terug', async () => {
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      if (!benen || benen.terug) naar(CELIA, (r) => r.line === '2102');
+      return gewoon(swap, benen);
+    });
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2102 van Bert Voorbeeld kon niet verplaatst worden, de planning is intussen gewijzigd. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [CELIA], NIETS]);
+  });
+
+  it('verhuist maar een deel van de tweede dienst, dan gaan ze allebei terug', async () => {
+    // Nu geeft Bert de dienst in twee delen.
+    zetExcel('2102', '2101', 'vrij', 'vrij');
+    stand([], rijen(ANNA, '2102'), rijen(BERT, '2101'));
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      if (!benen || benen.terug) naar(CELIA, (r) => r.id.endsWith('2101-2'));
+      return gewoon(swap, benen);
+    });
+    const res = await zetOver({ line: '2102', toDriverId: BERT, returnLine: '2101', reason: 'Mondelinge dienstruil' });
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2101 van Bert Voorbeeld kon niet volledig verplaatst worden, de planning is intussen gewijzigd. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[BERT, CELIA], [ANNA], NIETS]);
+  });
+
+  it('valt de database weg tussen de twee diensten, dan gaat de eerste terug en is er niets gewisseld', async () => {
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      // De oude weg deed allebei in één keer: dan viel ze weg nadat de eerste verhuisd was.
+      if (!benen) { await gewoon(swap, { aangeboden: true, terug: false }); stoort(); }
+      return benen.terug ? stoort() : gewoon(swap, benen);
+    });
+    const res = await wissel();
+    expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2102 van Bert Voorbeeld kon niet verplaatst worden. ${NIET_GEWISSELD}`]);
+    // Opnieuw proberen lukt gewoon.
+    for (const s of spionnen.splice(0)) s.mockRestore();
+    expect((await wissel()).status).toBe(200);
+    expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
+  });
+
+  describe('lukt terugzetten ook niet', () => {
+    const tweedeStoort = () => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      if (!benen) { await gewoon(swap, { aangeboden: true, terug: false }); stoort(); }
+      return benen.terug ? stoort() : gewoon(swap, benen);
+    });
+    const RAAD = 'Zet dat recht met een import van 15/07/2026.';
+
+    it('dan zegt het antwoord bij wie elke dienst staat, komt er geen wissel, en zet opnieuw inlezen het recht', async () => {
+      await tweedeStoort();
+      await vervang('revertSwapFromPlanning', () => async () => stoort());
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, `De wissel is niet bewaard, maar dienst 2101 staat nu bij Bert Voorbeeld en dienst 2102 bij Bert Voorbeeld. ${RAAD}`]);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [BERT]]);
+      expect([mem.swaps, mem.pushesSent]).toEqual([[], []]);
+      expect(mem.activity.map((a: any) => [a.action, a.message])).toEqual([['Planning niet rechtgezet na dienstruil', `LET OP: ${res.json.error}`]]);
+      expect(fouten.mock.calls.some((c: unknown[]) => String(c[0]).startsWith('LET OP'))).toBe(true);
+      for (const s of spionnen.splice(0)) s.mockRestore();
+      await importeer();
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, ANNA], [BERT]]);
+    });
+
+    it('is het rooster ook niet te lezen, dan noemt het antwoord de twee diensten om na te kijken', async () => {
+      await tweedeStoort();
+      await vervang('revertSwapFromPlanning', () => async () => stoort());
+      let lezingen = 0;
+      await vervang('getShiftsOnDate', (gewoon) => async (...a) => { lezingen += 1; return lezingen > 1 ? stoort() : gewoon(...a); });
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, `De wissel is niet bewaard, en het rooster kon niet rechtgezet worden. Kijk dienst 2101 en dienst 2102 na. ${RAAD}`]);
+      expect(mem.swaps).toEqual([]);
+    });
+
+    it('elke melding past in de app, ook met lange namen en lange dienstcodes', async () => {
+      const lang = (naam: string) => `${naam[0].repeat(20)} ${naam[0].repeat(39)}`;
+      const [heen, terug] = ['2101-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM', '2102-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM'];
+      mem.users = mem.users.map((u: any) => (NAMEN[u.id] ? { ...u, name: lang(u.name) } : u));
+      invalidateUsersCache();
+      mem.planningMatrix = [];
+      // Gaat van elke dienst een deel naar iemand anders, dan noemt de melding vier namen.
+      const twee = (id: string, line: string) => rijen(id, '2101').map((r) => ({ ...r, line, id: `${line}-${r.id}` }));
+      const klaar = () => stand([], twee(ANNA, heen), twee(BERT, terug));
+      const probeer = () => zetOver({ line: heen, toDriverId: BERT, returnLine: terug, reason: 'Mondelinge dienstruil' });
+      let alles = false;
+      klaar();
+      await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+        if (benen.terug) naar(CELIA, (r) => r.id.endsWith('-2') && [terug, alles && heen].includes(r.line));
+        return gewoon(swap, benen);
+      });
+      const gewoon = await probeer();
+      alles = true;
+      klaar();
+      const half = await probeer();
+      for (const res of [gewoon, half]) {
+        expect(res.status).toBe(409);
+        expect(res.json.error.length).toBeLessThanOrEqual(240);
+      }
+      expect(gewoon.json.error).toContain('Er is niets gewisseld');
+      expect(half.json.error).toBe('De wissel is niet bewaard, maar dienst 2101-VROEG-EN-LAAT-… staat nu bij AAAAAAAAAAAAAAAAA… en CCCCCCCCCCCCCCCCC… en dienst 2102-VROEG-EN-LAAT-… bij BBBBBBBBBBBBBBBBB… en CCCCCCCCCCCCCCCCC…. Zet dat recht met een import van 15/07/2026.');
+    });
+  });
+
+  it('is een van de twee een schoolrit, dan verhuist alleen de andere, en gaat er ook niets half', async () => {
+    zetExcel('EEK6', '2102', 'vrij', 'vrij');
+    stand([], rijen(BERT, '2102'));
+    const naarSchoolrit = () => zetOver({ line: 'EEK6', toDriverId: BERT, returnLine: '2102', reason: 'Mondelinge dienstruil' });
+    await voorVerplaatsing(1, () => naar(CELIA, (r) => r.line === '2102'));
+    const res = await naarSchoolrit();
+    expect([res.status, res.json.error]).toEqual([409, `Dienst 2102 van Bert Voorbeeld kon niet verplaatst worden, de planning is intussen gewijzigd. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2102'), spoor()]).toEqual([[CELIA], NIETS]);
+    for (const s of spionnen.splice(0)) s.mockRestore();
+    stand([], rijen(BERT, '2102'));
+    expect((await naarSchoolrit()).status).toBe(200);
+    expect([rijdt('2102'), (await opBord(BERT)).code, (await opBord(ANNA)).code]).toEqual([[ANNA], 'EEK6', '2102']);
+  });
+});

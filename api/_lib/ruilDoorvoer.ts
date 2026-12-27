@@ -227,9 +227,11 @@ export const naVerlorenStatuswissel = async (opts: { swap: any; beweging: Planni
  * rooster maar een deel, dan gaat alleen terug wat het bord nog bij de gever
  * toont (`halfVerhuisd`).
  *
- * `toestand` is wat het rooster toont (`swapToestandInPlanning`). Staat alles
- * nog bij de gever, dan leest een overname het bord niet; een 1-op-1 wel, want
- * een afwijzing kan zelf halverwege gestopt zijn.
+ * `toestand` is wat het rooster toont (`swapToestandInPlanning`). Staat er niets
+ * bij de collega, dan leest een overname het bord niet; een 1-op-1 wel, want
+ * een afwijzing kan zelf halverwege gestopt zijn. Staat er een deel ('deels'),
+ * dan gaat dat deel terug als het bord het nog bij de gever toont, ook als de
+ * rest intussen weer bij de gever staat.
  */
 export const draaiHalveDoorvoerTerug = async (
   swap: any,

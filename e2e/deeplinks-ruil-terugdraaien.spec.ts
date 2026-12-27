@@ -110,6 +110,7 @@ for (const thema of ['light', 'dark'] as const) {
     const cel = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Bert Voorbeeld', exact: true }) });
     await page.locator('#hoofdinhoud').getByRole('button', { name: /2101/ }).filter({ visible: true }).first().click();
     await cel.getByRole('button', { name: 'Wissel terugdraaien' }).click();
+    await expect(venster(page, 'Wissel terugdraaien?')).toContainText('Je draait de wissel van donderdag 17 december terug. Daarna zie je bij wie elke dienst staat. Beide chauffeurs krijgen een melding.');
     await bevestig(venster(page, 'Wissel terugdraaien?'), 'Terugdraaien');
     await expect(page.getByRole('status').filter({ hasText: WEIGERING })).toBeVisible();
     // Het venster blijft open, want er veranderde niets.

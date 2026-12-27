@@ -270,12 +270,8 @@ export function CelDetailModal({ cel, wissel }: Props) {
         onClose={() => setTerugdraaien(false)}
         onConfirm={() => void uitvoerenTerugdraai()}
         title="Wissel terugdraaien?"
-        message={selected
-          ? selected.cell.swapAway
-            // Vanaf de kant die de dienst afstond: de dienst komt hier terug.
-            ? `De dienst die ${selected.driverName} op ${formatDayLong(selected.iso)} wegruilde, komt terug op naam van ${selected.driverName}. Beide chauffeurs krijgen een melding.`
-            : `Dienst ${selected.cell.code} op ${formatDayLong(selected.iso)} gaat terug naar ${selected.cell.swapFrom || 'de oorspronkelijke chauffeur'}. Beide chauffeurs krijgen een melding.`
-          : ''}
+        // Bij wie de dienst dan staat, weet alleen de server: dat zegt de melding erna.
+        message={selected ? `Je draait de wissel van ${formatDayLong(selected.iso)} terug. Daarna zie je bij wie elke dienst staat. Beide chauffeurs krijgen een melding.` : ''}
         confirmText="Terugdraaien"
         cancelText="Annuleren"
         variant="warning"

@@ -3,11 +3,85 @@ import crypto from "node:crypto";
 import type { AuthenticatedRequest } from "./types.js";
 import { sendPushToUsers } from "./push.js";
 import { DAG_DMJ, toLookupToken, HANDMATIGE_WISSEL_PREFIX } from "./helpers.js";
-import { applySwapToPlanning, revertSwapFromPlanning, getUsersData, logActivity, getShiftsOnDate, saveSwapsData } from "./storage.js";
+import { applySwapToPlanning, revertSwapFromPlanning, getUsersData, logActivity, getShiftsOnDate, saveSwapsData, type SwapCarryResult } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, viewUrl } from "./collectie.js";
 import { describeSwapCarry, ruilAfwezigheidsFout } from "./ruilRegels.js";
 import { bordOpDag, dienstOpCel } from "./codeDienst.js";
-import { bijBeidenFout, dubbeleInplanningen, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
+import { bijBeidenFout, dubbeleInplanningen, kort, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
+import { naamVoorPlanning } from "./ruilBenen.js";
+
+type Wissel = { requesterId: string; targetDriverId: string; shiftDate: string; shiftLine: string; returnCode?: string };
+
+/**
+ * Twee diensten wisselen, de ene na de andere: eerst de aangeboden dienst, dan
+ * pas de terugdienst. `moet` is hoeveel rijen de controles net zagen, 0 = alleen
+ * op het bord. Verhuist een dienst niet of maar voor een deel, dan gaat terug wat
+ * deze wissel zelf verplaatste, en alleen dat. Er komt dan geen wissel, dus na
+ * een herlaad kan het gewoon opnieuw.
+ *
+ * Lukt ook terugzetten niet, dan is er niets waarmee iemand dit later nog kan
+ * terugdraaien. Het antwoord zegt daarom bij wie elke dienst nu staat, en er
+ * komt een regel in Activiteit.
+ */
+const wisselNaElkaar = async (swap: Wissel, moet: { aangeboden: number; terug: number }, users: any[], req: AuthenticatedRequest): Promise<SwapCarryResult | { fout: string }> => {
+  const been = { aangeboden: { aangeboden: true, terug: false }, terug: { aangeboden: false, terug: true } };
+  const naam = (id: string) => naamVoorPlanning(users, id);
+
+  // Mislukt deze lezing of schrijfactie, dan is er nog niets anders verhuisd.
+  const heen = moet.aangeboden ? (await applySwapToPlanning(swap, been.aangeboden))?.offeredMoved ?? 0 : 0;
+  if (moet.aangeboden && !heen) return { fout: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." };
+
+  let terug = 0;
+  let storing = false;
+  if (heen >= moet.aangeboden && moet.terug) {
+    try {
+      terug = (await applySwapToPlanning(swap, been.terug))?.returnMoved ?? 0;
+    } catch (err) {
+      console.error("Handmatige dienstwissel: de terugdienst verplaatsen mislukte, de eerste dienst gaat terug.", err);
+      storing = true;
+    }
+  }
+  if (heen >= moet.aangeboden && terug >= moet.terug) return { offeredMoved: heen, returnMoved: terug };
+
+  const teruggezet = async (welk: "aangeboden" | "terug", verwacht: number | null) => {
+    try {
+      const r = await revertSwapFromPlanning(swap, been[welk]);
+      return verwacht === null || (welk === "aangeboden" ? r?.offeredMoved : r?.returnMoved) === verwacht;
+    } catch (err) {
+      console.error(`Handmatige dienstwissel: de dienst terugzetten (${welk}) mislukte.`, err);
+      return false;
+    }
+  };
+  // Na een storing is niet bekend of de terugdienst verhuisde: dan telt het aantal niet.
+  const terugKlaar = terug || storing ? await teruggezet("terug", storing ? null : terug) : true;
+  const heenKlaar = heen ? await teruggezet("aangeboden", heen) : true;
+  if (terugKlaar && heenKlaar) {
+    const [dienst, van, deel] = heen >= moet.aangeboden ? [swap.returnCode, swap.targetDriverId, terug] : [swap.shiftLine, swap.requesterId, heen];
+    return { fout: `Dienst ${kort(String(dienst), 20)} van ${naam(van)} kon niet ${deel ? "volledig " : ""}verplaatst worden${storing ? "" : ", de planning is intussen gewijzigd"}. Er is niets gewisseld. Vernieuw de pagina en probeer opnieuw.` };
+  }
+
+  const diensten = [...(moet.aangeboden ? [swap.shiftLine] : []), ...(moet.terug ? [String(swap.returnCode)] : [])];
+  const dag = DAG_DMJ(swap.shiftDate);
+  let staat: string;
+  try {
+    const rijen = await getShiftsOnDate(swap.shiftDate);
+    const bij = (line: string) => {
+      const ids = [...new Set(rijen.filter((r) => String(r.line) === line).map((r) => String(r.driverId)))];
+      return kort(ids.map((id) => naamVoorPlanning(users, id, ids.length > 1 ? 18 : 38)).join(" en ") || "niemand", 40);
+    };
+    staat = `, maar ${diensten.map((line, i) => `dienst ${kort(line, 20)} ${i ? "" : "staat nu "}bij ${bij(line)}`).join(" en ")}`;
+  } catch {
+    staat = `, en het rooster kon niet rechtgezet worden. Kijk ${diensten.map((line) => `dienst ${kort(line, 20)}`).join(" en ")} na`;
+  }
+  const fout = `De wissel is niet bewaard${staat}. Zet dat recht met een import van ${dag}.`;
+  console.error(`LET OP, handmatige dienstwissel op ${swap.shiftDate}: de planning is maar voor een deel gewisseld en kon niet teruggezet worden.`);
+  try {
+    await logActivity(req, "swaps", "Planning niet rechtgezet na dienstruil", `LET OP: ${fout}`);
+  } catch (err) {
+    console.error("Handmatige dienstwissel: ook de logregel over de niet rechtgezette planning mislukte.", err);
+  }
+  return { fout };
+};
 
 /**
  * Een beheerder zet een dienst rechtstreeks over of wisselt twee diensten.
@@ -207,15 +281,17 @@ export function handmatigeDienstwissel(vensterRevisie: () => Promise<string>) {
       //
       // Een been dat alleen op het bord leeft verplaatst hier niets: het
       // opgeslagen record is de wissel, het bord legt hem erover.
-      const carryResult = await applySwapToPlanning(swap);
-      if (!carryResult || (!aangebodenOpBord && carryResult.offeredMoved === 0)) {
-        return res.status(409).json({ error: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." });
-      }
-      if (terugLine && !terugOpBord && !carryResult.returnMoved) {
-        // Halve wissel: de aangeboden dienst is al verhuisd, de terugdienst
-        // niet. Terugdraaien en melden, anders staat de gever zonder dienst.
-        await revertSwapFromPlanning({ ...swap, swapType: "overname", returnDate: undefined, returnCode: undefined });
-        return res.status(409).json({ error: `Dienst ${terugLine} van ${toUser.name} kon niet verplaatst worden, de planning is intussen gewijzigd. Er is niets gewisseld. Vernieuw de pagina en probeer opnieuw.` });
+      let carryResult: SwapCarryResult | null;
+      if (terugLine) {
+        const aantal = (rijen: typeof dayRows, dienst: string) => rijen.filter((r) => String(r.line) === dienst).length;
+        const uit = await wisselNaElkaar(swap, { aangeboden: aantal(ownRows, dienstLine), terug: aantal(toRows, terugLine) }, users, req);
+        if ("fout" in uit) return res.status(409).json({ error: uit.fout });
+        carryResult = uit;
+      } else {
+        carryResult = await applySwapToPlanning(swap);
+        if (!carryResult || (!aangebodenOpBord && carryResult.offeredMoved === 0)) {
+          return res.status(409).json({ error: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." });
+        }
       }
       await saveSwapsData([swap], []);
 
