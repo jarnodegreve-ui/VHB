@@ -9,7 +9,7 @@ import type { buildPlanningFromMatrix } from './storage.js';
  * schrijft bij een geldige import precies deze gewijzigde regels weg. */
 export async function verwerkImportRuilen(
   opbouw: Awaited<ReturnType<typeof buildPlanningFromMatrix>>, naamVan: (id: string) => string,
-  swaps?: SwapRecord[],
+  swaps?: SwapRecord[], ookVoorbij = false,
 ) {
   const { shifts, codeStand } = opbouw;
   const excelHouder = new Map(codeStand.opdrachten.map(c => [c.sleutel, c.driverId]));
@@ -25,7 +25,7 @@ export async function verwerkImportRuilen(
     const reeks = perDeel.get(regelId) ?? [];
     reeks.push({ id: ruil.id, dienst, van: naamVan(van), naar: naamVan(naar) });
     perDeel.set(regelId, reeks);
-  }, swaps);
+  }, swaps, ookVoorbij);
 
   // Pas na de laatste ruil. Eén ruil van een gesplitste dienst wordt per
   // deel gemeld, maar de planner hoeft die ruil maar één keer te zien.

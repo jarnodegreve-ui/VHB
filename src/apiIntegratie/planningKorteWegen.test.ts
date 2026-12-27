@@ -198,7 +198,8 @@ describe('Het bord en de importhistoriek blijven aparte lijsten', () => {
     const db = await opslag();
     const matrix = vi.spyOn(db, 'getPlanningMatrixRows').mockRejectedValue(new Error('bord'));
     const r = await lees(HISTORIEK);
-    expect([r.status, r.json]).toEqual([200, lijst]);
+    // Bij een import met een herstelpunt hoort wat Zet terug doet, zie planningTerugzetten.test.ts.
+    expect([r.status, r.json]).toEqual([200, [{ ...lijst[0], terugzetUitleg: expect.any(String) }, lijst[1]]]);
     expect(matrix).not.toHaveBeenCalled();
     expect(mem.activity).toEqual([]);
   });

@@ -516,7 +516,7 @@ describe('wie een seintje krijgt', () => {
     expect(seintjes()).toEqual([[[DIRK], SEINTJE('Je rooster is gewijzigd op ma 02/11: dienst 12, 08:00–16:00.')], [[BO, AN, CAS], KLAAR]]);
   });
 
-  it('dezelfde Excel nog eens verandert niets en niemand hoort iets, en met het herstelpunt van de eerste keer komt de planning van ervoor terug', async () => {
+  it('dezelfde Excel nog eens verandert niets en niemand hoort iets, en met het herstelpunt van de eerste keer komt de planning van die dagen van ervoor terug', async () => {
     // Ook niet bij een dienst met een loopnummer, want dat telt mee.
     mem.services = mem.services.map((d: any) => (d.serviceNumber === '14' ? { ...d, loopnr: '3' } : d));
     await lukt();
@@ -529,8 +529,11 @@ describe('wie een seintje krijgt', () => {
     expect(mem.snapshots).toEqual({ 'snapshots/snap-1.json': HERSTELPUNT, 'snapshots/snap-2.json': { createdAt, matrixRows: eerst.matrix, planning: eerst.planning } });
 
     const res = await fetch(`${baseUrl}/api/planning-matrix/restore`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-admin' }, body: JSON.stringify({ historyId: HISTORIEK.id }) });
-    expect([res.status, await res.json()]).toEqual([200, { success: true, matrixDagen: 3, roosterregels: 5 }]);
-    expect([mem.planningMatrix, mem.planning]).toEqual([MATRIX, PLANNING]);
+    expect([res.status, await res.json()]).toEqual([200, { success: true, matrixDagen: 1, roosterregels: 2 }]);
+    // De vrijdag ervoor en de week erna stonden er al die tijd ongewijzigd, dus samen is dat de hele oude stand.
+    // Uren en loopnummer komen uit het dienstoverzicht van nu, zoals bij elke import.
+    const opId = (rijen: any[]) => [...rijen].sort((a, b) => a.id.localeCompare(b.id));
+    expect([opId(mem.planningMatrix), opId(mem.planning)]).toEqual([opId(MATRIX), opId(PLANNING.map((d) => (d.date === DI && d.line === '14' ? { ...d, loopnr: '3' } : d)))]);
   });
 });
 

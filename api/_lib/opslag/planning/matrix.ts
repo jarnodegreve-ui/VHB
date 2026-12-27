@@ -1,5 +1,6 @@
 import type { PlanningMatrixRow, ShiftRecord } from "../../types.js";
 import { maandGrenzen } from "../../helpers.js";
+import { verwijderInStukken } from "../activiteit.js";
 import { isEchteIsoDag, isMissingDbFunction, paginatedFetch, requireDb } from "../basis.js";
 
 /**
@@ -131,3 +132,8 @@ export const replacePlanningAndMatrix = async (rows: PlanningMatrixRow[], shifts
     if (planningInsertError) throw planningInsertError;
   }
 };
+
+/** Wist matrixrijen op id, en alleen zolang er niemand op staat: kreeg een van die
+ *  dagen intussen toch een dienst, dan blijft ze staan. */
+export const wisLegeMatrixRijen = (ids: string[]) =>
+  verwijderInStukken(requireDb(), 'planning_matrix_rows', 'id', ids, (q) => q.eq('assignments', '{}'));

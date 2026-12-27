@@ -1099,7 +1099,8 @@ const importRij = (id: string, createdAt: string, filename: string) => ({
 // De vorm van de server (PostgREST: microseconden en +00:00), het nieuwste eerst.
 const IMPORTS = [
   importRij('i3', '2026-11-09T07:15:00.123456+00:00', 'november v2.xlsx'),
-  importRij('i2', '2026-11-04T23:30:00.000000+00:00', 'november v1.xlsx'),
+  // Wat Zet terug doet, zegt de server er per import bij.
+  { ...importRij('i2', '2026-11-04T23:30:00.000000+00:00', 'november v1.xlsx'), terugzetUitleg: 'Alleen 01/11/2026 t/m 30/11/2026 gaat terug.' },
   importRij('i1', '2026-10-08T12:02:00.123456+00:00', 'oktober.xlsx'),
 ];
 
@@ -1133,15 +1134,15 @@ test('herstel: de importlijst, de bevestiging en de melding erna noemen hetzelfd
   // De bevestiging noemt de import waarnaar de planning teruggaat: exact dat moment.
   await rij('november v1.xlsx').getByRole('button', { name: 'Zet terug' }).click();
   const bevestiging = page.getByRole('dialog').filter({ hasText: 'Planning terugzetten?' });
-  await expect(bevestiging).toContainText(`de stand van vóór de import van ${moment} (november v1.xlsx).`);
-  await expect(bevestiging).toContainText('de import van do 5 nov, 00:30 (november v1.xlsx)');
+  await expect(bevestiging).toContainText(`Import van ${moment} (november v1.xlsx). Alleen 01/11/2026 t/m 30/11/2026 gaat terug.`);
+  await expect(bevestiging).toContainText('Import van do 5 nov, 00:30 (november v1.xlsx)');
 
   // En de melding na het herstel ook.
   await bevestiging.getByRole('button', { name: 'Zet terug' }).click();
   const melding = page.getByRole('status').filter({ hasText: 'Planning teruggezet' });
   await expect(melding).toContainText(`Planning teruggezet naar de stand van vóór de import van ${moment}.`);
   await expect(melding).toContainText('de import van do 5 nov, 00:30.');
-  expect(herstelVerzoeken).toEqual([{ historyId: 'i2' }]);
+  expect(herstelVerzoeken).toEqual([{ historyId: 'i2', uitleg: 'Alleen 01/11/2026 t/m 30/11/2026 gaat terug.' }]);
   await expect(bevestiging).toHaveCount(0);
 });
 
@@ -1191,7 +1192,7 @@ test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele
   await staan([false, false, false]);
   await knoppen.first().click({ force: true });
   await expect(venster).toHaveCount(0);
-  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2' }]);
+  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2', uitleg: 'Alleen 01/11/2026 t/m 30/11/2026 gaat terug.' }]);
 
   antwoord(500, { error: 'Het herstelpunt kon niet gelezen worden.' });
   await expect(page.getByRole('status').filter({ hasText: 'Terugzetten is mislukt.' })).toBeVisible();
@@ -1207,7 +1208,7 @@ test('herstel: annuleren zet het toetsenbord terug op dezelfde knop, een dubbele
   lijst = [importRij('i4', '2026-11-12T07:55:00.123456+00:00', 'december.xlsx'), ...IMPORTS];
   await knop.click();
   await bevestig.click();
-  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2' }, { historyId: 'i2' }]);
+  await expect.poll(() => verstuurd).toEqual([{ historyId: 'i2', uitleg: 'Alleen 01/11/2026 t/m 30/11/2026 gaat terug.' }, { historyId: 'i2', uitleg: 'Alleen 01/11/2026 t/m 30/11/2026 gaat terug.' }]);
   await staan([false, false, false]);
   antwoord(200, { success: true });
   await expect(knoppen).toHaveCount(4);
