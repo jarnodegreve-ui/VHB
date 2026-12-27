@@ -120,7 +120,7 @@ describe('Dienstoverzicht: één dienst', () => {
     await dicht('Dienst 2101');
     expect(window.location.pathname).toBe('/beheer/dienstoverzicht');
     expect(bewaard()[0]).toEqual([{ id: 'd1', serviceNumber: '2102', startTime: '06:36', endTime: '08:52', loopnr: '22', startTime2: '10:00', endTime2: '14:10', loopnr2: '24', startTime3: '16:05', endTime3: '24:20', loopnr3: '26' }, D2, D3]);
-    expect(bewaard()[1]).toBeUndefined();
+    expect(bewaard()[1]).toEqual({ voorVersie: 'v1' });
   });
 
   it('houdt het paneel met de invoer open als bewaren mislukt', async () => {
@@ -214,7 +214,7 @@ describe('Dienstoverzicht: verwijderen, geschiedenis en rechten', () => {
     await klik('Dienst 2101 verwijderen');
     expect(onSave).not.toHaveBeenCalled();
     await klik('Verwijderen', within(venster('Dienst 2101 verwijderen')!));
-    expect(bewaard()).toEqual([[D2, D3], { actie: 'Verwijderen van dienst 2101' }]);
+    expect(bewaard()).toEqual([[D2, D3], { actie: 'Verwijderen van dienst 2101', voorVersie: 'v1' }]);
     await dicht('Dienst 2101');
     expect(window.location.pathname).toBe('/beheer/dienstoverzicht');
   });
@@ -277,7 +277,7 @@ describe('Dienstoverzicht: de Excel-import', () => {
     expect(onSave).not.toHaveBeenCalled();
     await klik('Importeren', within(v));
     expect(bewaard()[0].map((s) => [s.serviceNumber, s.startTime, s.varianten])).toEqual([['2607', '05:10', D2.varianten], ['9001', '06:00', undefined]]);
-    expect(bewaard()[1]).toEqual({ bulkReplace: true });
+    expect(bewaard()[1]).toEqual({ bulkReplace: true, voorVersie: 'v1' });
     await dicht('Diensten importeren');
   });
 
@@ -301,6 +301,37 @@ describe('Dienstoverzicht: de Excel-import', () => {
     const v = await vraag();
     expect(v.textContent).toContain('Er zijn 1 diensten gevonden.');
     expect(v.textContent).toContain('Let op: dienst 2607 heeft afwijkingen');
+  });
+
+  it('ververst de lijst terwijl de vraag openstaat, dan volgen de afwijkende uren de lijst van nu, en niet die van bij het kiezen', async () => {
+    const onSave = vi.fn<Props['onSave']>(async () => true);
+    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride />;
+    const { rerender } = render(scherm([D1, D2, D3]));
+    await act(async () => {});
+    await kiesBestand(RIJEN);
+    expect((await vraag()).textContent).toContain('Eén dienst behoudt zijn afwijkingen per dagtype.');
+    // Een collega haalt de afwijking van 2607 weg en geeft 9001 er een.
+    const nieuw = [{ dagtypes: ['27'], startTime: '08:00', endTime: '15:00' }];
+    await act(async () => { rerender(scherm([D1, { ...D2, varianten: undefined }, dienst('d9', '9001', '06:30', '14:00', { varianten: nieuw })])); });
+    const v = venster('Diensten importeren')!;
+    expect(v.textContent).toContain('Kijk de afwijkingen van dienst 9001 daarna na');
+    await klik('Importeren', within(v));
+    expect(onSave.mock.calls[0][0].map((s) => [s.serviceNumber, s.varianten])).toEqual([['2607', undefined], ['9001', nieuw]]);
+    await dicht('Diensten importeren');
+  });
+
+  it('begint er een nieuwe dienstregeling terwijl het scherm openstaat, dan zegt het nog altijd de versie die je ziet', async () => {
+    const onSave = vi.fn<Props['onSave']>(async () => false);
+    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride />;
+    const { rerender } = render(scherm([D1, D2, D3]));
+    await act(async () => {});
+    vi.setSystemTime(new Date('2027-01-01T08:00:00Z'));
+    versies = [ZOMER, { ...HUIDIG, status: 'verlopen' }, { ...JANUARI, status: 'huidig' }];
+    await act(async () => { rerender(scherm(PER_VERSIE.v2)); }); // De lijst van de app is al ververst, de versies van dit scherm nog niet.
+    await kiesBestand(RIJEN);
+    await klik('Importeren', within(await vraag()));
+    expect(onSave.mock.calls[0][1]).toEqual({ bulkReplace: true, voorVersie: 'v1' });
+    await dicht('Diensten importeren');
   });
 
   it('meldt een leeg bestand en een bestand zonder diensten, en zet de knop weer aan', async () => {
@@ -394,6 +425,25 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     expect(stappen.slice(0, 2)).toEqual(['POST /api/dienstregelingen', 'GET /api/dienstregelingen']);
     expect(stappen).toContain('success: Versie Lente bewaard.');
     expect(screen.getByRole('button', { name: 'Lente' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('gaat een nieuwe versie vandaag al in, dan haalt het ook de lijst van vandaag opnieuw op, en anders niet', async () => {
+    const opnieuw = vi.fn();
+    laadstaat.nu = { ...laadstaat.nu, opnieuw };
+    await toon();
+    const maak = async (datum: string, na: Dienstregeling[]) => {
+      await klik('Nieuwe versie');
+      fireEvent.change(veld('versie-datum'), { target: { value: datum } }); fireEvent.blur(veld('versie-datum'));
+      versieAntwoord = () => { versies = na; return Response.json(na.at(-1)); };
+      await klik('Versie aanmaken');
+      await dicht('Nieuwe versie van de dienstregeling');
+    };
+    const lente = versie('v3', '2027-03-01', 'toekomstig'), vandaag = versie('v4', '2026-12-21', 'huidig');
+    PER_VERSIE.v3 = []; PER_VERSIE.v4 = [];
+    await maak('01/03/2027', [ZOMER, HUIDIG, JANUARI, lente]);
+    expect(opnieuw).not.toHaveBeenCalled();
+    await maak('21/12/2026', [ZOMER, { ...HUIDIG, status: 'verlopen' }, JANUARI, lente, vandaag]);
+    expect(opnieuw).toHaveBeenCalledTimes(1);
   });
 
   it('bewerkt de versie die gekozen is, en zegt wat de planning deed', async () => {

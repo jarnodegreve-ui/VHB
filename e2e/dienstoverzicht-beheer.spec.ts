@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import * as XLSX from 'xlsx';
 import { ADMIN, AXE_TAGS, CHAUFFEUR, seed, wachtOpAnimaties } from './helpers';
 import { TECHNIEKER } from '../scripts/audit-fixtures.mjs';
 import { logIn, zonderSessie } from './deeplinkHulp';
@@ -278,6 +279,66 @@ test.describe('verwijderen (admin, server-confirmed)', () => {
     await paneel(page, '2515').getByRole('button', { name: 'Annuleren' }).click();
     await expect(zichtbaar(page, '2515').first()).toBeVisible();
   });
+});
+
+test.describe('Excel-import (admin)', () => {
+  test('begon er intussen een nieuwe dienstregeling, dan staat er wat er is en blijft de lijst staan', async ({ page }) => {
+    const versie = { naam: null, opmerking: null, createdAt: '', createdBy: null, aantalDiensten: 3, geldigTot: null };
+    await seed(page, { user: ADMIN, view: 'dienstoverzicht', extra: (p) => (p.endsWith('/api/dienstregelingen') ? { vandaag: '2026-12-31', versies: [
+      { ...versie, id: 'v1', geldigVanaf: '2026-11-14', status: 'huidig' }, { ...versie, id: 'v2', geldigVanaf: '2027-01-01', status: 'toekomstig' },
+    ] } : undefined) });
+    await page.goto('/beheer/dienstoverzicht');
+    await expect(page.getByRole('button', { name: 'Vanaf 14/11/2026', exact: true })).toBeVisible({ timeout: 15_000 });
+    const boek = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(boek, XLSX.utils.json_to_sheet([{ Dienst: '9001', Start: '06:00', Eind: '14:00' }]), 'Blad1');
+    await page.locator('input[type="file"][accept=".xlsx, .xls"]').setInputFiles({ name: 'diensten.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(boek, { type: 'buffer', bookType: 'xlsx' }) });
+    const vraag = page.getByRole('dialog', { name: 'Diensten importeren' });
+    await expect(vraag).toContainText('Er zijn 1 diensten gevonden.');
+    const opslaan = await houdOpslaanVast(page);
+    const verzoek = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/services' && r.method() === 'POST');
+    await vraag.getByRole('button', { name: 'Importeren' }).click();
+    const koppen = (await verzoek).headers();
+    expect([koppen['x-bulk-replace'], koppen['x-dienstregeling']]).toEqual(['1', 'v1']);
+    opslaan.geef({ status: 409, body: { error: 'De dienstregeling is intussen gewijzigd', details: 'Intussen geldt een andere dienstregeling dan die op je scherm. Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.', conflict: 'dienstregeling' } });
+    await expect(page.getByText('Opslaan van diensten is mislukt. Intussen geldt een andere dienstregeling dan die op je scherm. Er is niets bewaard. Vernieuw de pagina en probeer het opnieuw.').first()).toBeVisible();
+    await expect(vraag).toHaveCount(0);
+    await expect(zichtbaar(page, '2101').first()).toBeVisible();
+    await expect(zichtbaar(page, '9001')).toHaveCount(0);
+  });
+});
+
+test('gaat een nieuwe versie vandaag al in, dan hoort de eerste import daarna meteen bij die versie', async ({ page }) => {
+  const versie = { naam: null, opmerking: null, createdAt: '', createdBy: null, aantalDiensten: 1, geldigTot: null };
+  const nu = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Brussels' });
+  const oud = { ...versie, id: 'v1', geldigVanaf: '2026-01-01', status: 'huidig' }, nieuw = { ...versie, id: 'v2', geldigVanaf: nu, status: 'huidig' };
+  let begonnen = false;
+  const bewaard: Array<Record<string, string>> = [];
+  await seed(page, { user: ADMIN, view: 'dienstoverzicht' });
+  const json = (route: Route, body: unknown, headers = {}) => route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(body) });
+  await page.route('**/api/dienstregelingen', (route) => {
+    if (route.request().method() === 'POST') { begonnen = true; return json(route, nieuw); }
+    return json(route, { vandaag: nu, versies: begonnen ? [{ ...oud, status: 'verlopen' }, nieuw] : [oud] });
+  });
+  await page.route('**/api/services', (route) => {
+    if (route.request().method() === 'POST') { bewaard.push(route.request().headers()); return json(route, { success: true }); }
+    const nummer = begonnen ? '7108' : '2101';
+    return json(route, [{ id: nummer, serviceNumber: nummer, startTime: '05:00', endTime: '13:00' }], { 'x-collection-revision': begonnen ? 'rev-v2' : 'rev-v1' });
+  });
+  await page.goto('/beheer/dienstoverzicht');
+  await expect(zichtbaar(page, '2101').first()).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Nieuwe versie' }).click();
+  const venster = page.getByRole('dialog', { name: 'Nieuwe versie van de dienstregeling' });
+  await venster.locator('#versie-datum').fill(nu.split('-').reverse().join('/'));
+  await venster.locator('#versie-datum').blur();
+  await venster.getByRole('button', { name: 'Versie aanmaken' }).click();
+  await expect(zichtbaar(page, '7108').first()).toBeVisible();
+  await expect(zichtbaar(page, '2101')).toHaveCount(0);
+
+  const boek = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(boek, XLSX.utils.json_to_sheet([{ Dienst: '9001', Start: '06:00', Eind: '14:00' }]), 'Blad1');
+  await page.locator('input[type="file"][accept=".xlsx, .xls"]').setInputFiles({ name: 'diensten.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(boek, { type: 'buffer', bookType: 'xlsx' }) });
+  await page.getByRole('dialog', { name: 'Diensten importeren' }).getByRole('button', { name: 'Importeren' }).click();
+  await expect.poll(() => bewaard.map((h) => [h['x-bulk-replace'], h['x-dienstregeling'], h['x-collection-revision']])).toEqual([['1', 'v2', 'rev-v2']]);
 });
 
 test.describe('toegankelijkheid', () => {

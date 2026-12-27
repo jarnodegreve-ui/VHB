@@ -153,7 +153,8 @@ export function useCollectieState<T>(initieel: T | (() => T)) {
   return [waarde, zet, zetUitAntwoord] as const;
 }
 
-export type BronMeting = { uitCache: number; vers: number; oudste: number | null };
+/** `mislukt`: de planning of het verlof kwam in deze ronde niet binnen. */
+export type BronMeting = { uitCache: number; vers: number; oudste: number | null; mislukt?: boolean };
 
 /**
  * Stabiele functie-identiteiten voor de acties van de datalaag (punt 19,
@@ -180,15 +181,15 @@ export function useStabieleActies<T extends Record<string, (...args: any[]) => a
 }
 
 export type DataCtx = DataBasis & {
-  /** Collectie markeren als aantoonbaar geladen (GET geslaagd). */
-  markCollectionLoaded: (key: string) => void;
   /** Is de collectie aantoonbaar geladen? Alleen lezen, zonder toast. */
   isGeladen: (key: string) => boolean;
   /** Herkomst van een GET-antwoord bijhouden (vers of uit de SW-cache), voor
    *  de versheid van de lopende dataload. */
   noteerAntwoord: (response: Response) => void;
-  /** Meting van de herkomst starten (telt vanaf nu). */
-  beginBronMeting: () => void;
+  /** Meting van de herkomst starten (telt vanaf nu). `zelf`: iemand start
+   *  deze ronde zelf (openen, opnieuw proberen, omlaag trekken), dus een
+   *  storing die blijft duren mag dan opnieuw gemeld worden. */
+  beginBronMeting: (zelf?: boolean) => void;
   /** Meting afsluiten: aantallen + het oudste gecachte antwoord. */
   sluitBronMeting: () => BronMeting;
   /** false (+ fout-toast) zolang de collectie nooit geladen is — opslaan
@@ -199,9 +200,15 @@ export type DataCtx = DataBasis & {
    *  lezen dit via `useCollectieStaat` en tonen bij een fout zonder
    *  geslaagde laad een Foutkaart in plaats van een lege staat. */
   collectieStaat: Record<string, CollectieStaat>;
-  /** Uitkomst van een GET melden: geslaagd of mislukt. De tekst van de
-   *  melding hoort bij de view (useCollectieStaat), niet in de startbundel. */
+  /** Uitkomst van een GET melden: geslaagd of mislukt. Geslaagd zet ook de
+   *  vangrail open: pas dan mag de collectie opgeslagen worden. De tekst van
+   *  de melding hoort bij de view (useCollectieStaat), niet in de startbundel. */
   noteerCollectie: (key: string, geslaagd: boolean) => void;
+  /** Een mislukte GET (26-12): `noteerCollectie(key, false)`, en met een
+   *  `bron` (planning, verlof) ook de toast, maar alleen de eerste keer. De
+   *  app ververst vaak uit zichzelf, en dezelfde storing hoort niet telkens
+   *  opnieuw in beeld. */
+  noteerLaadfout: (key: string, fout: unknown, bron?: string) => void;
   /** Collectie-revisie uit de responsheader bewaren, zonder respons wissen. */
   captureRevision: (key: string, response?: Response) => void;
   /** Header met de laatst geladen collectie-revisie (leeg als onbekend). */
@@ -238,16 +245,13 @@ export const replaceById = <T extends { id: string }>(prev: T[], record: T): T[]
 export const withoutId = <T extends { id: string }>(prev: T[], id: string): T[] => prev.filter((r) => r.id !== id);
 
 export function useDataKern(basis: DataBasis): DataCtx {
-  const { showToast, currentUser, fetchActivityLog } = basis;
+  const { showToast, currentUser, fetchActivityLog, meldLaadfout } = basis;
 
   // Vangrail tegen dataverlies: het write-model POST telkens de volledige
   // collectie — opslaan vanuit een nooit-geladen staat zou de server alle
   // "ontbrekende" records laten verwijderen. Een collectie is pas
   // beschrijfbaar nadat haar GET aantoonbaar geslaagd is.
   const loadedCollectionsRef = useRef<Set<string>>(new Set());
-  const markCollectionLoaded = (key: string) => {
-    loadedCollectionsRef.current.add(key);
-  };
   const isGeladen = (key: string) => loadedCollectionsRef.current.has(key);
   const guardCollectionLoaded = (key: string, label: string): boolean => {
     if (loadedCollectionsRef.current.has(key)) return true;
@@ -258,7 +262,12 @@ export function useDataKern(basis: DataBasis): DataCtx {
   // schrijven, deze staat stuurt wat de view toont (Foutkaart + retry, of
   // Opslaan uit). Eén object per collectie, alleen vervangen bij een wissel.
   const [collectieStaat, setCollectieStaat] = useState<Record<string, CollectieStaat>>({});
+  const gemeldRef = useRef(new Set<string>());
   const noteerCollectie = useCallback((key: string, geslaagd: boolean) => {
+    if (geslaagd) {
+      loadedCollectionsRef.current.add(key);
+      gemeldRef.current.delete(key);
+    }
     setCollectieStaat((vorige) => {
       const oud = vorige[key] ?? COLLECTIE_ONBEKEND;
       const g = geslaagd || oud.geslaagd;
@@ -267,6 +276,7 @@ export function useDataKern(basis: DataBasis): DataCtx {
   }, []);
   const clearLoadedCollections = () => {
     loadedCollectionsRef.current.clear();
+    gemeldRef.current.clear();
     setCollectieStaat({});
   };
 
@@ -281,7 +291,18 @@ export function useDataKern(basis: DataBasis): DataCtx {
     const t = antwoordDatum(response);
     if (t !== null && (b.oudste === null || t < b.oudste)) b.oudste = t;
   };
-  const beginBronMeting = () => { bronRef.current = { uitCache: 0, vers: 0, oudste: null }; };
+  const noteerLaadfout = (key: string, fout: unknown, bron?: string) => {
+    console.error(key, fout);
+    noteerCollectie(key, false);
+    if (!bron) return;
+    bronRef.current.mislukt = true;
+    if (!gemeldRef.current.has(key)) meldLaadfout(bron, fout);
+    gemeldRef.current.add(key);
+  };
+  const beginBronMeting = (zelf?: boolean) => {
+    if (zelf) gemeldRef.current.clear();
+    bronRef.current = { uitCache: 0, vers: 0, oudste: null };
+  };
   const sluitBronMeting = (): BronMeting => {
     const uit = bronRef.current;
     bronRef.current = { uitCache: 0, vers: 0, oudste: null };
@@ -453,7 +474,6 @@ export function useDataKern(basis: DataBasis): DataCtx {
 
   return {
     ...basis,
-    markCollectionLoaded,
     isGeladen,
     noteerAntwoord,
     beginBronMeting,
@@ -461,6 +481,7 @@ export function useDataKern(basis: DataBasis): DataCtx {
     guardCollectionLoaded,
     collectieStaat,
     noteerCollectie,
+    noteerLaadfout,
     captureRevision,
     revisionHeader,
     stripRecordRevisions,

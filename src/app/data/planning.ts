@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PlanningCode, PlanningMatrixImportHistory, PlanningMatrixRow, Service, Shift } from '../../types';
-import { apiFetch, apiLijst } from '../../lib/api';
+import { apiFetch, apiLijst, foutUitAntwoord } from '../../lib/api';
 import { fetchCoverageGaps, type DayGap } from '../../lib/coverage';
 import { addDays, isoDate } from '../../lib/availability';
 import { isRevisieConflict, useCollectieState, type DataCtx } from './kern';
@@ -56,23 +56,24 @@ export function usePlanningData(ctx: DataCtx) {
       const qs = params.toString();
       const url = qs ? `/api/planning?${qs}` : '/api/planning';
       const response = await apiFetch(url, { accessToken });
+      const data = response.ok ? await response.json() : null;
+      // Een fout van de server is geen lege lijst (26-12). Tot dan ging ze
+      // stil voorbij: de planning leek leeg ("Vrij vandaag") en de synctijd
+      // schoof op alsof ze vers was.
+      if (!Array.isArray(data)) throw await foutUitAntwoord(response);
       ctx.noteerAntwoord(response);
       // Revisie alleen bij een ongefilterde fetch (de server zet 'm ook
       // alleen dan) — een subset-revisie zou valse conflicten geven.
       if (!qs) ctx.captureRevision('planning', response);
       const tot = response.headers.get('x-planning-tot');
       if (tot && /^\d{4}-\d{2}-\d{2}$/.test(tot)) setPlanningTot(tot);
-      const data = await response.json();
       // Een lege lijst is een geldig resultaat (chauffeur zonder diensten, of
       // planning gewist) → die moet ook écht leeg tonen. Vroeger hield
       // `length > 0` de oude/mock-data staan; nu enkel guarden op array-vorm.
-      if (Array.isArray(data)) {
-        zetShiftsUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('planning');
-      }
+      zetShiftsUitAntwoord(response, data, data);
+      ctx.noteerCollectie('planning', true);
     } catch (error) {
-      console.error('Error fetching planning:', error);
-      meldLaadfout('de planning', error);
+      ctx.noteerLaadfout('planning', error, 'de planning');
     }
   };
 
@@ -113,16 +114,14 @@ export function usePlanningData(ctx: DataCtx) {
   const fetchServices = async (accessToken = session?.access_token) => {
     try {
       const { response, data } = await apiLijst('/api/services', { accessToken });
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetServicesUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('services');
         ctx.captureRevision('services', response);
         ctx.noteerCollectie('services', true);
       }
     } catch (error) {
-      console.error('Error fetching services:', error);
       meldLaadfout('het dienstoverzicht', error);
-      ctx.noteerCollectie('services', false);
+      ctx.noteerLaadfout('services', error);
     } finally {
       setServicesGeladen(true);
     }
@@ -135,18 +134,22 @@ export function usePlanningData(ctx: DataCtx) {
   // opslaan. Die lijst is geen collectie van de app (het scherm laadt ze
   // apart, mét haar revisie), dus de app-state blijft hier onaangeroerd en
   // het scherm laadt de versie na afloop opnieuw.
-  const saveServices = async (newServices: Service[], opts?: { bulkReplace?: boolean; actie?: string; versie?: { id: string; revisie: string | null } }): Promise<boolean> => {
+  // `voorVersie` (26-12): de versie die het scherm bij de lijst van vandaag toont.
+  // Geldt er intussen een andere, dan weigert de server en zegt hij waarom.
+  const saveServices = async (newServices: Service[], opts?: { bulkReplace?: boolean; actie?: string; voorVersie?: string; versie?: { id: string; revisie: string | null } }): Promise<boolean> => {
     const versie = opts?.versie;
     if (!versie && !ctx.guardCollectionLoaded('services', 'Het dienstoverzicht is')) return false;
     try {
       const response = await apiFetch(versie ? `/api/services?versie=${encodeURIComponent(versie.id)}` : '/api/services', {
         method: 'POST',
         // Import vervangt legitiem de hele collectie; de header laat de
-        // server z'n bulk-wipe-vangrail voor deze save overslaan. Bij een
-        // gewone bewerking sturen we de revisie mee voor conflictdetectie.
-        headers: opts?.bulkReplace
-          ? { 'x-bulk-replace': '1' }
-          : versie ? (versie.revisie ? { 'x-collection-revision': versie.revisie } : {}) : ctx.revisionHeader('services'),
+        // server z'n bulk-wipe-vangrail voor deze save overslaan. De revisie
+        // gaat altijd mee: ook een import bouwt voort op de lijst op het scherm.
+        headers: {
+          ...(opts?.bulkReplace && { 'x-bulk-replace': '1' }),
+          ...(versie ? versie.revisie && { 'x-collection-revision': versie.revisie } : ctx.revisionHeader('services')),
+          ...(opts?.voorVersie && { 'x-dienstregeling': opts.voorVersie }),
+        } as Record<string, string>,
         body: JSON.stringify(newServices),
       });
       if (response.ok) {
@@ -195,10 +198,9 @@ export function usePlanningData(ctx: DataCtx) {
   const fetchPlanningMatrix = async (accessToken = session?.access_token) => {
     try {
       const { response, data } = await apiLijst('/api/planning-matrix', { accessToken });
-      if (data && Array.isArray(data)) { zetMatrixUitAntwoord(response, data, data); ctx.noteerCollectie('planningMatrix', true); }
+      if (Array.isArray(data)) { zetMatrixUitAntwoord(response, data, data); ctx.noteerCollectie('planningMatrix', true); }
     } catch (error) {
-      console.error('Error fetching planning matrix:', error);
-      ctx.noteerCollectie('planningMatrix', false);
+      ctx.noteerLaadfout('planningMatrix', error);
     } finally {
       setPlanningMatrixGeladen(true);
     }
@@ -207,15 +209,13 @@ export function usePlanningData(ctx: DataCtx) {
   const fetchPlanningCodes = async (accessToken = session?.access_token) => {
     try {
       const { response, data } = await apiLijst('/api/planning-codes', { accessToken });
-      if (data && Array.isArray(data)) {
+      if (Array.isArray(data)) {
         zetCodesUitAntwoord(response, data, data);
-        ctx.markCollectionLoaded('planningCodes');
         ctx.captureRevision('planningCodes', response);
         ctx.noteerCollectie('planningCodes', true);
       }
     } catch (error) {
-      console.error('Error fetching planning codes:', error);
-      ctx.noteerCollectie('planningCodes', false);
+      ctx.noteerLaadfout('planningCodes', error);
     } finally {
       setPlanningCodesGeladen(true);
     }
@@ -223,13 +223,14 @@ export function usePlanningData(ctx: DataCtx) {
 
   const fetchPlanningMatrixHistory = async (accessToken = session?.access_token) => {
     try {
-      const response = await apiFetch('/api/planning-matrix/history', { accessToken });
-      const data = await response.json();
-      if (data && Array.isArray(data)) {
+      const { response, data } = await apiLijst('/api/planning-matrix/history', { accessToken });
+      if (Array.isArray(data)) {
         zetHistoryUitAntwoord(response, data, data);
+        ctx.noteerCollectie('importHistoriek', true);
       }
     } catch (error) {
-      console.error('Error fetching planning matrix history:', error);
+      // Zonder bereik blijft het stil, zoals bij de notities: deze lijst staat niet op het toestel.
+      if ((error as { status?: number }).status) ctx.noteerLaadfout('importHistoriek', error);
     }
   };
 
@@ -288,14 +289,19 @@ export function usePlanningData(ctx: DataCtx) {
     try {
       // Notities zijn per rijdende chauffeur; staf leest ze in het maandrooster.
       if (currentUser?.role !== 'chauffeur') return;
-      const from = new Date(); from.setDate(from.getDate() - 1);
-      const to = new Date(); to.setDate(to.getDate() + 45);
-      const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const response = await apiFetch(`/api/planning-notes?from=${iso(from)}&to=${iso(to)}`, { accessToken });
+      const nu = new Date();
+      const { response, data } = await apiLijst(`/api/planning-notes?from=${isoDate(addDays(nu, -1))}&to=${isoDate(addDays(nu, 45))}`, { accessToken });
       ctx.noteerAntwoord(response);
-      const data = await response.json();
-      if (Array.isArray(data)) zetMyNotesUitAntwoord(response, data, data.map((n: any) => ({ date: String(n.date), note: String(n.note) })));
-    } catch { /* notities zijn nice-to-have */ }
+      if (Array.isArray(data)) {
+        zetMyNotesUitAntwoord(response, data, data.map((n: any) => ({ date: String(n.date), note: String(n.note) })));
+        ctx.noteerCollectie('notities', true);
+      }
+    } catch (error) {
+      // Zonder bereik blijft het stil, zoals vroeger. Antwoordt de server met
+      // een fout (die draagt een status), dan zegt het scherm dat er een
+      // notitie kan zijn die het niet toont.
+      if ((error as { status?: number }).status) ctx.noteerCollectie('notities', false);
+    }
   };
 
   useEffect(() => {

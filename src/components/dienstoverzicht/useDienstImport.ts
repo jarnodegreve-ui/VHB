@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { notify } from '../../lib/ui';
 import type { Service } from '../../types';
 import { dienstenUitRijen, neemVariantenOver } from './dienstImport';
@@ -12,10 +12,12 @@ export function useDienstImport({ services, canAdminOverride, opslaan }: {
   canAdminOverride: boolean;
   opslaan: (lijst: Service[], opts: { bulkReplace: true }) => Promise<boolean | void>;
 }) {
-  const [pendingImportedServices, setPendingImportedServices] = useState<Service[] | null>(null);
-  // Wat de import met de afwijkingen per dagtype doet (10-10): overgenomen
-  // voor dezelfde nummers, en welke diensten mét afwijkingen verdwijnen.
-  const [importAfwijkingen, setImportAfwijkingen] = useState<{ overgenomen: number; tijdenGewijzigd: string[]; nietInBestand: string[] } | null>(null);
+  const [uitBestand, setUitBestand] = useState<Service[] | null>(null);
+  // De Excel van De Lijn kent geen afwijkingen per dagtype: die van de diensten
+  // van nu reizen mee op dienstnummer (10-10), en de vraag zegt welke diensten
+  // mét afwijkingen verdwijnen. Telkens uit de lijst op het scherm, niet uit die
+  // van toen het bestand gekozen werd: die kan intussen ververst zijn (26-12).
+  const importAfwijkingen = useMemo(() => (uitBestand ? neemVariantenOver(uitBestand, services) : null), [uitBestand, services]);
   const [isImporting, setIsImporting] = useState(false);
   // Verborgen file-input voor de Excel-import; het "…"-menu in de kop klikt hem aan.
   const importRef = useRef<HTMLInputElement>(null);
@@ -43,13 +45,8 @@ export function useDienstImport({ services, canAdminOverride, opslaan }: {
           return;
         }
         const geimporteerd = dienstenUitRijen(jsonData);
-        if (geimporteerd.length > 0) {
-          // De Excel van De Lijn kent geen afwijkingen per dagtype: die van de
-          // diensten van nu reizen mee op dienstnummer (neemVariantenOver).
-          const { diensten, overgenomen, tijdenGewijzigd, nietInBestand } = neemVariantenOver(geimporteerd, services);
-          setImportAfwijkingen({ overgenomen, tijdenGewijzigd, nietInBestand });
-          setPendingImportedServices(diensten);
-        } else notify('Geen geldige diensten gevonden in het bestand. Controleer de kolommen Dienst, Start en Eind.', 'error');
+        if (geimporteerd.length > 0) setUitBestand(geimporteerd);
+        else notify('Geen geldige diensten gevonden in het bestand. Controleer de kolommen Dienst, Start en Eind.', 'error');
       } catch (error) {
         console.error('Error parsing Excel:', error);
         notify('Het Excel-bestand kon niet verwerkt worden. Controleer of het een geldig Excel-bestand is.', 'error');
@@ -64,15 +61,14 @@ export function useDienstImport({ services, canAdminOverride, opslaan }: {
   const handleConfirmImport = () => {
     if (!canAdminOverride) {
       notify('Excel-import is alleen beschikbaar voor admins.', 'error');
-      setPendingImportedServices(null);
+      setUitBestand(null);
       return;
     }
-    if (!pendingImportedServices) return;
+    if (!importAfwijkingen) return;
     // Bewuste volledige vervanging (bevestigd in de dialoog): meld dat aan
     // de server zodat de bulk-wipe-vangrail niet blokkeert.
-    setImportAfwijkingen(null);
-    return Promise.resolve(opslaan(pendingImportedServices, { bulkReplace: true }));
+    return Promise.resolve(opslaan(importAfwijkingen.diensten, { bulkReplace: true }));
   };
 
-  return { pendingImportedServices, setPendingImportedServices, importAfwijkingen, setImportAfwijkingen, isImporting, importRef, handleFileUpload, handleConfirmImport };
+  return { importAfwijkingen, sluitImport: () => setUitBestand(null), isImporting, importRef, handleFileUpload, handleConfirmImport };
 }

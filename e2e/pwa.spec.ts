@@ -1125,6 +1125,8 @@ test.describe('pwa: onderweg zonder bereik', () => {
         later.on('requestfailed', (r) => { const deel = new URL(r.url()).pathname; if (deel.startsWith('/assets/')) ontbrak.push(deel); });
         await later.goto(pad);
         await schermStaatEr(later, pad);
+        // Wat uit het geheugen van het toestel komt is geen laadfout.
+        await expect(later.getByText('Dit kon niet laden'), pad).toHaveCount(0);
         expect(ontbrak, `${pad}: elk onderdeel stond op het toestel`).toEqual([]);
         await later.close();
       }
@@ -1149,6 +1151,26 @@ test.describe('pwa: onderweg zonder bereik', () => {
     await schermStaatEr(page, 'Contacten');
     expect(await zelfdePagina()).toBe(true);
   });
+
+  // Op het dashboard van een chauffeur of technieker laadt dit venster pas na de klik. Het staat vast in de offline lijst
+  // (PRECACHE_EXTRA_MODULE), dus een klik zonder bereik opent het, en na het sluiten nog eens.
+  for (const [rol, gebruiker] of [['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER], ['admin', ADMIN]] as const) {
+    test(`Dashboard aanpassen opent zonder bereik, sluit en opent opnieuw, ook als het op dit toestel nog nooit open was (${rol})`, async ({ page, context }) => {
+      await openZuinig(context, page, gebruiker, 'dashboard');
+      await page.evaluate(() => { (window as unknown as { __zelfde: boolean }).__zelfde = true; });
+      await zonderBereik(context);
+      const venster = page.getByRole('dialog', { name: 'Dashboard aanpassen' });
+      for (const keer of ['eerste keer', 'na het sluiten']) {
+        await page.getByRole('button', { name: 'Meer acties', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Dashboard aanpassen' }).click();
+        await expect(venster, keer).toBeVisible({ timeout: 15_000 });
+        await venster.getByRole('button', { name: 'Klaar' }).click();
+        await expect(venster, keer).toHaveCount(0);
+      }
+      expect(await page.evaluate(() => (window as unknown as { __zelfde?: boolean }).__zelfde === true), 'het portaal herlaadt zichzelf niet').toBe(true);
+      await context.setOffline(false);
+    });
+  }
 
   test('het ritblad van vandaag opent zonder bereik, ook als het op dit toestel nog nooit open was', async ({ page, context }) => {
     const pdf = await maakPdf('Ritblad dienst 2101', 1);
