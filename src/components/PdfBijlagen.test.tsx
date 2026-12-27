@@ -70,12 +70,16 @@ const bestandsveld = () => {
   Object.defineProperty(veld, 'value', { configurable: true, get: () => '', set: leeggemaakt });
   return { veld, leeggemaakt };
 };
-const kies = async (veld: HTMLInputElement, file: File) => {
+/** Kiest een bestand en wacht tot die keuze afgehandeld is: het veld leegmaken is altijd de laatste stap, ook na een weigering.
+ *  Niet op een vast moment wachten (26-12): jsdom leest een bestand in drie beurten, en hapert de machine net na het zetten van de
+ *  wachttijd, dan is de test eerder klaar dan het lezen. De upload kwam dan in de volgende test terecht. */
+const kies = async ({ veld, leeggemaakt }: ReturnType<typeof bestandsveld>, file: File) => {
   await act(async () => {
     fireEvent.change(veld, { target: { files: [file] } });
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() => expect(leeggemaakt).toHaveBeenCalled(), { timeout: 4000, interval: 5 });
+    // Vertrok er op de achtergrond toch een upload, dan is die nu ook gelezen: wat later begint, eindigt later.
+    await leesAlsDataUrl(pdf());
   });
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
 
 beforeEach(() => {
@@ -89,29 +93,29 @@ describe.each(SCHERMEN)('bijlagen bij een $naam', (scherm) => {
   it('een geweigerd bestand (geen PDF) meldt de fout, stuurt niets en maakt het veld leeg', async () => {
     const onGewijzigd = vi.fn();
     scherm.render(onGewijzigd);
-    const { veld, leeggemaakt } = bestandsveld();
-    await kies(veld, new File(['x'], 'foto.png', { type: 'image/png' }));
+    const gekozen = bestandsveld();
+    await kies(gekozen, new File(['x'], 'foto.png', { type: 'image/png' }));
     expect(notifyMock).toHaveBeenCalledExactlyOnceWith('Alleen PDF-bestanden.', 'error');
     expect(apiFetchMock).not.toHaveBeenCalled();
     expect(onGewijzigd).not.toHaveBeenCalled();
     // Zonder dit vuurt het veld geen change meer af bij hetzelfde bestand.
-    expect(leeggemaakt).toHaveBeenCalledWith('');
+    expect(gekozen.leeggemaakt).toHaveBeenCalledWith('');
   });
 
   it('een te groot bestand (boven 3,5 MB) wordt geweigerd met de bestaande melding en maakt het veld leeg', async () => {
     scherm.render(vi.fn());
-    const { veld, leeggemaakt } = bestandsveld();
-    await kies(veld, pdf('groot.pdf', PDF_MAX_BYTES + 1));
+    const gekozen = bestandsveld();
+    await kies(gekozen, pdf('groot.pdf', PDF_MAX_BYTES + 1));
     expect(notifyMock).toHaveBeenCalledExactlyOnceWith('PDF is te groot (max 4 MB).', 'error');
     expect(apiFetchMock).not.toHaveBeenCalled();
-    expect(leeggemaakt).toHaveBeenCalledWith('');
+    expect(gekozen.leeggemaakt).toHaveBeenCalledWith('');
   });
 
   it('een geldige PDF gaat naar de eerste vrije plaats van het record, meldt succes en maakt het veld leeg', async () => {
     const onGewijzigd = vi.fn();
     scherm.render(onGewijzigd);
-    const { veld, leeggemaakt } = bestandsveld();
-    await kies(veld, pdf('haltekaart.pdf'));
+    const gekozen = bestandsveld();
+    await kies(gekozen, pdf('haltekaart.pdf'));
     expect(apiFetchMock).toHaveBeenCalledTimes(1);
     const [pad, init] = apiFetchMock.mock.calls[0];
     expect(pad).toBe(`${scherm.pad}/bijlage`);
@@ -121,20 +125,20 @@ describe.each(SCHERMEN)('bijlagen bij een $naam', (scherm) => {
     expect(body.dataUrl).toMatch(/^data:application\/pdf;base64,/);
     expect(notifyMock).toHaveBeenCalledExactlyOnceWith('PDF toegevoegd.', 'success');
     expect(onGewijzigd).toHaveBeenCalledTimes(1);
-    expect(leeggemaakt).toHaveBeenCalledWith('');
+    expect(gekozen.leeggemaakt).toHaveBeenCalledWith('');
   });
 
   it('een geweigerde upload meldt de reden van de server, laadt niets opnieuw en maakt het veld leeg', async () => {
     apiFetchMock.mockResolvedValue(new Response(JSON.stringify({ error: 'Bestand is te groot (max 4 MB).' }), { status: 413 }));
     const onGewijzigd = vi.fn();
     scherm.render(onGewijzigd);
-    const { veld, leeggemaakt } = bestandsveld();
-    await kies(veld, pdf());
+    const gekozen = bestandsveld();
+    await kies(gekozen, pdf());
     expect(notifyMock).toHaveBeenCalledTimes(1);
     expect(notifyMock.mock.calls[0][0]).toMatch(/^Uploaden is mislukt\. Bestand is te groot \(max 4 MB\)\./);
     expect(notifyMock.mock.calls[0][1]).toBe('error');
     expect(onGewijzigd).not.toHaveBeenCalled();
-    expect(leeggemaakt).toHaveBeenCalledWith('');
+    expect(gekozen.leeggemaakt).toHaveBeenCalledWith('');
     // Het blok is daarna weer bruikbaar.
     expect(screen.getByText('PDF toevoegen…')).toBeTruthy();
   });
@@ -163,12 +167,12 @@ describe('wat per scherm verschilt blijft verschillen', () => {
     const onWachtrij = vi.fn();
     const eerste = pdf('plan.pdf');
     render(<OmleidingBijlagen diversion={null} wachtrij={[eerste]} onWachtrij={onWachtrij} onGewijzigd={() => {}} />);
-    const { veld, leeggemaakt } = bestandsveld();
+    const gekozen = bestandsveld();
     const tweede = pdf('haltes.pdf');
-    await kies(veld, tweede);
+    await kies(gekozen, tweede);
     expect(onWachtrij).toHaveBeenCalledExactlyOnceWith([eerste, tweede]);
     expect(apiFetchMock).not.toHaveBeenCalled();
-    expect(leeggemaakt).toHaveBeenCalledWith('');
+    expect(gekozen.leeggemaakt).toHaveBeenCalledWith('');
     expect(screen.getByText('Wordt toegevoegd bij het opslaan')).toBeTruthy();
   });
 
