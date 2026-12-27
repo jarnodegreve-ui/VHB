@@ -104,7 +104,11 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
 
   // Rechtzetten kan dan alleen nog met de diensten zelf. Waar staan ze nu, in
   // het rooster (een codedienst alleen op het bord) en in de Maandplanning?
-  const benen = await leesBenen(ruil, { swaps });
+  // Lukt een lezing niet, dan blijft het een weigering, zonder raad.
+  const zonderRaad = `${doorAan(vast(eigenStappen.find(vast)!)!)} en die ruil is afgehandeld. Er is niets gewijzigd.`;
+  const nietGelezen = (err: unknown) => { console.error("Latere ruil: nagaan waar de diensten nu staan mislukte.", err); return undefined; };
+  const benen = await leesBenen(ruil, { swaps }).catch(nietGelezen);
+  if (benen === undefined) return zonderRaad;
   const beenVan = (e: Stap) => [benen?.aangeboden, benen?.terug].find((b) => b && b.gever === e.van && b.dag === e.dag && toLookupToken(b.dienst) === toLookupToken(e.dienst));
   const vak = (e: Stap, id: string) => benen?.standen.standOp(e.dag)?.bord.celVan(id);
   const toont = (e: Stap, id: string) => !!dienstOpCel(vak(e, id), e.dienst);
@@ -137,12 +141,13 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   // de Excel hem verplaatste. Noemt die nog altijd iemand uit deze keten, dan is
   // hij onderweg verdwenen en is de garage of het bureau van een ander diens
   // eigen dienst.
-  const verplaatst = async () => {
-    const lijsten = benen!.standen.vast;
-    const kaal = await bordOpDag(nog.dag, lijsten.users, { ...lijsten, zonderAfwezigheid: true, swaps: [] });
-    return ![nog.van, nog.naar, ...gangVan(nog).map((s) => s.naar)].some((id) => dienstOpCel(kaal.celVan(id), nog.dienst));
-  };
-  const houdersNu = !been ? [] : been.bij.includes(einde) && delen(einde) === delen() ? [einde] : await verplaatst() ? been.bij : [];
+  let houdersNu = been?.bij.includes(einde) && delen(einde) === delen() ? [einde] : [];
+  if (benen && been && houdersNu.length === 0) {
+    const { vast: lijsten } = benen.standen;
+    const kaal = await bordOpDag(nog.dag, lijsten.users, { ...lijsten, zonderAfwezigheid: true, swaps: [] }).catch(nietGelezen);
+    if (!kaal) return zonderRaad;
+    if (![nog.van, nog.naar, ...gangVan(nog).map((s) => s.naar)].some((id) => dienstOpCel(kaal.celVan(id), nog.dienst))) houdersNu = been.bij;
+  }
   const uitDienst = (id: string) => users.find((u) => String(u.id) === id)?.isActive === false;
   const scherm = houdersNu.length === 0 ? null
     : houdersNu.every((id) => toont(nog, id)) ? "Maandplanning"

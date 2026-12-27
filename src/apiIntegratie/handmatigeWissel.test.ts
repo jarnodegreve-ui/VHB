@@ -162,6 +162,69 @@ describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () =
     expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
   });
 
+  it('zet terugzetten na een storing niets terug zonder dat te zeggen, dan telt wat er echt staat', async () => {
+    await vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      const uit = await gewoon(swap, benen);
+      return benen.terug ? stoort() : uit;
+    });
+    await vervang('revertSwapFromPlanning', (gewoon) => async (swap, benen) => (benen.terug ? { offeredMoved: 0, returnMoved: 0 } : gewoon(swap, benen)));
+    const res = await wissel();
+    expect([res.status, res.json.error]).toEqual([409, 'De wissel is niet bewaard, maar dienst 2101 staat nu bij Anna Voorbeeld en dienst 2102 bij Anna Voorbeeld. Zet dat recht met een import van 15/07/2026.']);
+  });
+
+  describe('een storing bij de eerste dienst', () => {
+    const EERSTE = `Dienst 2101 van Anna Voorbeeld kon niet verplaatst worden. ${NIET_GEWISSELD}`;
+    /** De database voert de eerste verplaatsing uit, maar haar antwoord gaat verloren. */
+    const antwoordWeg = () => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+      const uit = await gewoon(swap, benen);
+      return benen.aangeboden ? stoort() : uit;
+    });
+
+    it('verhuisde hij toch, dan gaat hij terug en is er niets gewisseld', async () => {
+      const verplaats = await antwoordWeg();
+      const res = await wissel();
+      expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+      expect([res.status, res.json.error]).toEqual([409, EERSTE]);
+      // De tweede dienst wordt dan niet meer geprobeerd, en opnieuw proberen lukt gewoon.
+      expect(verplaats.mock.calls.length).toBe(1);
+      for (const s of spionnen.splice(0)) s.mockRestore();
+      expect((await wissel()).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
+    });
+
+    it('verhuisde hij niet, dan staat alles zoals ervoor en zegt het antwoord hetzelfde', async () => {
+      await voorVerplaatsing(1, stoort);
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, EERSTE]);
+      expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+    });
+
+    it.each<[string, Haak]>([
+      ['mislukt terugzetten ook', () => async () => stoort()],
+      ['zet terugzetten niets terug zonder dat te zeggen', () => async () => ({ offeredMoved: 0, returnMoved: 0 })],
+    ])('%s, dan zegt het antwoord wat er echt staat, met een regel in Activiteit', async (_wat, terugzetten) => {
+      await antwoordWeg();
+      await vervang('revertSwapFromPlanning', terugzetten);
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, 'De wissel is niet bewaard, maar dienst 2101 staat nu bij Bert Voorbeeld en dienst 2102 bij Bert Voorbeeld. Zet dat recht met een import van 15/07/2026.']);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [BERT]]);
+      expect([mem.swaps, mem.pushesSent]).toEqual([[], []]);
+      expect(mem.activity.map((a: any) => [a.action, a.message])).toEqual([['Planning niet rechtgezet na dienstruil', `LET OP: ${res.json.error}`]]);
+    });
+
+    it('is het rooster daarna niet te lezen, dan zegt het antwoord alleen dat het rechtstaat als terugzetten lukte', async () => {
+      let lezingen = 0;
+      const tweedeLezingStoort = () => { lezingen = 0; return vervang('getShiftsOnDate', (gewoon) => async (...a) => { lezingen += 1; return lezingen > 1 ? stoort() : gewoon(...a); }); };
+      await antwoordWeg();
+      await tweedeLezingStoort();
+      expect((await wissel()).json.error).toBe(EERSTE);
+      expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+      lezingen = 0;
+      await vervang('revertSwapFromPlanning', () => async () => stoort());
+      expect((await wissel()).json.error).toBe('De wissel is niet bewaard, en het rooster kon niet rechtgezet worden. Kijk dienst 2101 en dienst 2102 na. Zet dat recht met een import van 15/07/2026.');
+    });
+  });
+
   describe('lukt terugzetten ook niet', () => {
     const tweedeStoort = () => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
       if (!benen) { await gewoon(swap, { aangeboden: true, terug: false }); stoort(); }

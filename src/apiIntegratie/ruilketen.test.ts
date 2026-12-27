@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, invalidateUsersCache, mem } from './harnas';
 import { DAG, ANNA, BERT, CELIA, DORA, EVI, VERWIJDERD, WEGEN, alles, beslis, importeer, NAMEN, opBord, overname, rijdt, rijen, stand, status, zetExcel, zetKlaar } from './ruilproef';
 
@@ -232,6 +232,24 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       stand([overname('r-1', ANNA, BERT, '08', { shiftLine: '', swapType: 'ruil', returnDate: DAG, returnCode: '2102' }), overname('r-2', ANNA, CELIA, '09', { shiftLine: '2102', status: 'completed' })], rijen(CELIA, '2102'));
       const res = await beslis(weg, 'r-1', 'cancelled');
       expect([res.status, res.json.error]).toEqual([409, 'Anna Voorbeeld gaf dienst 2102 op 15/07/2026 door aan Celia Voorbeeld en die ruil is afgehandeld. Zet hem in de Excel bij iemand buiten deze ruilen en lees die dag opnieuw in.']);
+    });
+
+    it.each([['de stand van de diensten', 1], ['de Excel zonder de ruilen', 2]])(`${weg}: mislukt de lezing van %s, dan blijft het een weigering, zonder raad`, async (_wat, welke) => {
+      mem.planningCodes.push({ code: 'gar', category: 'service', description: 'Garage', countsAsShift: true } as any);
+      const shiftLine = 'GAR';
+      zetExcel('GAR', 'vrij', 'vrij', 'GAR');
+      stand([overname('r-1', ANNA, BERT, '08', { shiftLine }), R2({ shiftLine, status: 'completed', targetDriverId: DORA })]);
+      const voor = alles();
+      const opslag: any = await import('../../api/_lib/storage.js');
+      const gewoon = opslag.getPlanningMatrixRows;
+      let n = 0;
+      const lezing = vi.spyOn(opslag, 'getPlanningMatrixRows').mockImplementation(async (...a: any[]) => { n += 1; if (n === welke) throw new Error('planning: connection failure'); return gewoon(...a); });
+      const fouten = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const res = await beslis(weg, 'r-1', 'cancelled');
+        expect([res.status, res.json.error]).toEqual([409, 'Bert Voorbeeld gaf dienst GAR op 15/07/2026 door aan Dora Vertrokken (uit dienst) en die ruil is afgehandeld. Er is niets gewijzigd.']);
+        expect([n, fouten.mock.calls.length, alles()]).toEqual([welke, 1, voor]);
+      } finally { lezing.mockRestore(); fouten.mockRestore(); }
     });
 
     it(`${weg}: gaf Evi haar eigen garagedienst ook weg, dan loopt de raad na de Excel toch af`, async () => {
