@@ -107,10 +107,29 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       expect((await opBord(ANNA)).code).toBe('2101');
     });
 
+    it(`${weg}: staat hij dan bij iemand uit dienst, dan verwijst de melding naar Openstaande diensten, en die weg werkt`, async () => {
+      stand([R1(), R2({ status: 'completed', targetDriverId: DORA })], rijen(DORA, '2101'));
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, 'Bert Voorbeeld gaf dienst 2101 op 15/07/2026 door aan Dora Vertrokken (uit dienst) en die ruil is afgehandeld. Een admin kan de dienst overzetten in Openstaande diensten. Er is niets gewijzigd.']);
+      // Wie uit dienst is heeft geen vak op het bord. Openstaande diensten kent de houder wel.
+      mem.coverageExpectations = { week: ['2101'] } as any;
+      const gaten = await api('GET', `/api/coverage-gaps?from=${DAG}&to=${DAG}`, { token: 'tok-admin' });
+      expect(gaten.json.days.find((d: any) => d.date === DAG).uitval).toEqual({ '2101': { id: DORA, name: 'Dora Vertrokken', reason: 'uit dienst' } });
+      const over = await api('POST', '/api/admin/shift-swap', { token: 'tok-admin', body: { date: DAG, line: '2101', fromDriverId: DORA, toDriverId: EVI, reason: 'Uit dienst' } });
+      expect([over.status, rijdt('2101')]).toEqual([200, [EVI, EVI]]);
+    });
+
     it(`${weg}: staat hij dan bij een verwijderd account, dan verwijst de melding naar de Excel`, async () => {
       stand([R1(), R2({ status: 'completed', targetDriverId: VERWIJDERD })], rijen(VERWIJDERD, '2101'));
       const res = await beslis(weg, 'r-1', 'cancelled');
       expect([res.status, res.json.error]).toEqual([409, 'Bert Voorbeeld gaf dienst 2101 op 15/07/2026 door aan een verwijderd account en die ruil is afgehandeld. Zet hem in de Excel bij iemand buiten deze ruilen en lees die dag opnieuw in.']);
+    });
+
+    it(`${weg}: rijdt iemand van de planning hem, dan ook, want die heeft geen vak in de Maandplanning`, async () => {
+      stand([R1(), R2({ status: 'completed', targetDriverId: '2' })], rijen('2', '2101'));
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect(res.status).toBe(409);
+      expect(res.json.error).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
     });
 
     it(`${weg}: een schoolrit bij iemand uit dienst, dan ook`, async () => {
@@ -217,7 +236,7 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
     mem.users = mem.users.map((u: any) => (NAMEN[u.id] ? { ...u, name: lang(u.name[0]) } : u));
     invalidateUsersCache();
     const shiftLine = '2101-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM-EN-NOG-WAT';
-    for (const extra of [{}, { status: 'completed' }, { status: 'completed', targetDriverId: DORA, shiftLine: 'EEK6' }, { status: 'accepted' }]) {
+    for (const extra of [{}, { status: 'completed' }, { status: 'completed', targetDriverId: DORA, shiftLine: 'EEK6' }, { status: 'completed', targetDriverId: DORA }, { status: 'accepted' }]) {
       stand([overname('r-1', ANNA, BERT, '08', { shiftLine, ...extra, status: 'approved', targetDriverId: BERT }), R2({ shiftLine, ...extra })], rijen(CELIA, shiftLine));
       const res = await beslis('PATCH', 'r-1', 'cancelled');
       expect(res.status).toBe(409);

@@ -26,8 +26,9 @@ export type Been = {
   code: boolean;
   /** Wie hem rijdt, één id per deel van de dienst. Leeg = niemand. */
   bij: string[];
-  /** Wie de Maandplanning toont. `via` = de ruil die hem daar bracht, zonder = de Excel. */
-  bord: Array<{ id: string; via?: string }>;
+  /** Wie de Maandplanning toont. `via` = de ruil die hem daar bracht, zonder = de
+   *  Excel. `afgehandeld` = die ruil kan niet meer weg. */
+  bord: Array<{ id: string; via?: string; afgehandeld?: boolean }>;
   /** De Maandplanning heeft voor die dag geen enkele cel. */
   zonderBord: boolean;
 };
@@ -50,13 +51,32 @@ export const naamVoorPlanning = (users: readonly Persoon[], id: string, max = 38
 /** "dienst 2101 op 15/07/2026", ingekort zodat een melding onder 240 tekens blijft. */
 export const dienstMetDag = (b: { dienst: string; dag: string }) => `dienst ${kort(b.dienst, 20)} op ${DAG_DMJ(b.dag)}`;
 
-/** Letterlijk vergeleken, zoals de verplaatsing zelf (movePlanningRows). */
-const rijders = (rijen: Array<{ driverId?: unknown; line?: unknown }>, dienst: string) =>
-  rijen.filter((r) => String(r.line) === dienst).map((r) => String(r.driverId));
+type Rij = { driverId?: unknown; line?: unknown; startTime?: unknown; endTime?: unknown };
+type VanNaar = Pick<Been, "dienst" | "gever" | "ontvanger">;
+
+/** Hetzelfde nummer kan die dag bij meer dan één chauffeur staan: bureau en
+ *  garage gewoon, een dienst als de Excel hem twee keer noemt. Heeft een van de
+ *  twee van deze ruil hem, dan gaat het niet over de anderen. */
+const vanDezeRuil = <T extends { id: string }>(wie: T[], b: VanNaar): T[] => {
+  const eigen = wie.filter(({ id }) => id === b.gever || id === b.ontvanger);
+  return eigen.length > 0 ? eigen : wie;
+};
+
+/** Per deel van de dienst (begin en einde) bij wie hij staat. Het nummer wordt
+ *  letterlijk vergeleken, zoals de verplaatsing zelf (movePlanningRows). */
+const rijders = (rijen: Rij[], b: VanNaar): string[] => {
+  const delen = new Map<string, Array<{ id: string }>>();
+  for (const r of rijen) {
+    if (String(r.line) !== b.dienst) continue;
+    const deel = `${String(r.startTime)}-${String(r.endTime)}`;
+    delen.set(deel, [...(delen.get(deel) ?? []), { id: String(r.driverId) }]);
+  }
+  return [...delen.values()].flatMap((wie) => vanDezeRuil(wie, b).map(({ id }) => id));
+};
 
 /** Hetzelfde been met het rooster van nu. Het bord wordt niet opnieuw gelezen. */
 export const metVersRooster = async (b: Been): Promise<Been> =>
-  (b.code ? b : { ...b, bij: rijders(await getShiftsOnDate(b.dag), b.dienst) });
+  (b.code ? b : { ...b, bij: rijders(await getShiftsOnDate(b.dag), b) });
 
 /** De benen van een ruil, of null bij een oude ruil zonder dienst-info. De
  *  Maandplanning legt er alleen de goedgekeurde ruilen in `swaps` over. */
@@ -67,18 +87,19 @@ export const leesBenen = async (swap: any, vooraf: { swaps: any[]; vast?: BordVa
   const users = standen.vast.users as Persoon[];
   const been = (gever: unknown, ontvanger: unknown, dag: unknown, line: unknown): Been => {
     const dienst = String(line);
+    const wie = { dienst, gever: String(gever), ontvanger: String(ontvanger) };
     const stand = standen.standOp(String(dag).trim());
     const cellen = users.flatMap((u) => {
       const id = String(u.id);
       const cel = stand?.bord.celVan(id);
       return cel ? [{ id, cel }] : [];
     });
-    const bord = cellen
+    const bord = vanDezeRuil(cellen
       .filter(({ cel }) => !cel.swapAway && toLookupToken(cel.code) === toLookupToken(dienst))
-      .map(({ id, cel }) => ({ id, ...(cel.swapId ? { via: cel.swapId } : {}) }));
-    const rijen = rijders(stand?.rijen ?? [], dienst);
+      .map(({ id, cel }) => ({ id, ...(cel.swapId ? { via: cel.swapId, afgehandeld: cel.swapDone } : {}) })), wie);
+    const rijen = rijders(stand?.rijen ?? [], wie);
     const code = rijen.length === 0 && !!stand?.bord.isCodeDienst(dienst);
-    return { dag: String(dag), dienst, gever: String(gever), ontvanger: String(ontvanger), code, bij: code ? bord.map((b) => b.id) : rijen, bord, zonderBord: cellen.length === 0 };
+    return { dag: String(dag), ...wie, code, bij: code ? bord.map((b) => b.id) : rijen, bord, zonderBord: cellen.length === 0 };
   };
   return {
     aangeboden: been(swap.requesterId, swap.targetDriverId, swap.shiftDate, swap.shiftLine),
@@ -109,15 +130,21 @@ const nietBij = (b: Been, id: string, users: Persoon[]): string => {
   const andere = b.bij.find((x) => x !== id);
   const wat = b.bij.some((x) => x !== andere) ? `Een deel van ${dienstMetDag(b)}` : `D${dienstMetDag(b).slice(1)}`;
   const waar = andere ? `staat bij ${naamVoorPlanning(users, andere)}, niet bij ${naamVoorPlanning(users, id)}` : `staat niet meer in de planning bij ${naamVoorPlanning(users, id)}`;
-  return `${wat} ${waar}. Er is niets gewijzigd. Zet die dienst eerst recht of wijs deze ruil af.`;
+  // Rechtzetten in de Maandplanning kan niet zolang deze aanvraag open staat.
+  const bracht = b.bord.find((x) => x.id === andere && x.via);
+  const raad = !bracht ? "Zet dat eerst recht met een import, of wijs deze ruil af."
+    : bracht.afgehandeld ? "Wijs deze ruil af."
+      : "Annuleer eerst de ruil die hem daar bracht, of wijs deze af.";
+  return `${wat} ${waar}. Er is niets gewijzigd. ${raad}`;
 };
 
 export const AANGEBODEN_WEG = "De planning is intussen gewijzigd, de dienst staat niet meer op naam van de aanvrager. Vernieuw de pagina en beoordeel opnieuw.";
 
 /**
  * Welke benen een goedkeuring nog moet verplaatsen, of waarom ze niet kan: elke
- * dienst moet volledig staan bij wie hem geeft. Wat al bij de ontvanger staat
- * (de Excel is bijgewerkt, of een halve goedkeuring) hoeft niet meer te verhuizen.
+ * dienst moet volledig staan bij wie hem geeft. Een terugdienst die al bij de
+ * aanvrager staat (de Excel is bijgewerkt) hoeft niet meer te verhuizen, een
+ * aangeboden dienst bij de collega alleen na een halve goedkeuring.
  */
 export const doorvoerVan = (benen: RuilBenen): { fout: string } | { doen: SwapBenen } => {
   const { aangeboden: a, terug: t, users } = benen;
@@ -136,10 +163,15 @@ export const onvolledigFout = ({ aangeboden, terug, users }: RuilBenen): string 
 };
 
 /** Een dienst verdween terwijl de goedkeuring liep. Wat al verhuisd is blijft
- *  staan: opnieuw goedkeuren maakt het af, afwijzen zet het terug. */
+ *  staan. Toont de Maandplanning hem nog bij de aanvrager, dan zet afwijzen het
+ *  terug, en maakt opnieuw goedkeuren het af als alleen de terugdienst ontbrak.
+ *  Zonder dat bewijs herkent niemand het later, dus dan belooft de melding niets. */
 export const tijdensGoedkeurenFout = ({ aangeboden: a, users }: RuilBenen, weg: Been): string => {
   const wat = weg === a ? `Een deel van dienst ${kort(a.dienst, 20)}` : `Dienst ${kort(a.dienst, 20)}`;
-  return `${wat} staat al bij ${naamVoorPlanning(users, a.ontvanger)}, maar ${weg === a ? "de rest" : dienstMetDag(weg)} werd net verplaatst. De ruil is niet goedgekeurd. Zet die recht en keur opnieuw goed, of wijs de ruil af.`;
+  const raad = !toontAlleenGever(a) ? "Wijs de ruil af en kijk die dag daarna zelf na."
+    : weg === a ? "Wijs de ruil af, dan gaat dat deel terug."
+      : "Wijs de ruil af, of keur opnieuw goed als die dienst terug is.";
+  return `${wat} staat al bij ${naamVoorPlanning(users, a.ontvanger)}, maar ${weg === a ? "de rest" : dienstMetDag(weg)} werd net verplaatst. De ruil is niet goedgekeurd. ${raad}`;
 };
 
 /** Per been: toont de Maandplanning de dienst zelf al bij wie hem krijgt (de

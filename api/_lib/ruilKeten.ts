@@ -92,16 +92,18 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   if (later.ruil.status === "approved") return `${zin}. Annuleer eerst die latere ruil. Er is niets gewijzigd.`;
 
   // Afgehandeld is een eindstatus: die ruil gaat niet meer weg. Overzetten kan
-  // nog wel, zolang wie de dienst nu heeft een account heeft; een codedienst
-  // staat alleen op het bord, dus daar moet de houder ook op het bord staan.
+  // nog wel: een chauffeur in dienst heeft een vak in de Maandplanning, en van
+  // wie uit dienst is staat de dienst in Openstaande diensten. Een codedienst
+  // bestaat alleen op het bord, dus daar moet de houder in dienst zijn. Anders
+  // blijft de Excel over.
   let bij = later.naar;
   for (const s of doorgegeven) if (plaatsVan(s.ruil) > plaatsVan(later.ruil) && s.van === bij && zelfdeDienst(s, later)) bij = s.naar;
   const inRooster = houders(later);
-  const account = (id: string) => users.find((u) => String(u.id) === id);
-  const teBereiken = inRooster.length > 0
-    ? inRooster.every((id) => !!account(id))
-    : account(bij)?.role === "chauffeur" && account(bij)?.isActive !== false;
-  return teBereiken
-    ? `${zin} en die ruil is afgehandeld. Een admin kan de dienst overzetten in Maandplanning. Er is niets gewijzigd.`
+  const accounts = (inRooster.length > 0 && !inRooster.includes(bij) ? inRooster : [bij]).map((id) => users.find((u) => String(u.id) === id));
+  const scherm = accounts.every((u) => u?.role === "chauffeur" && u.isActive !== false) ? "Maandplanning"
+    : inRooster.length > 0 && accounts.every((u) => u?.isActive === false) ? "Openstaande diensten"
+      : null;
+  return scherm
+    ? `${zin} en die ruil is afgehandeld. Een admin kan de dienst overzetten in ${scherm}. Er is niets gewijzigd.`
     : `${zin} en die ruil is afgehandeld. Zet hem in de Excel bij iemand buiten deze ruilen en lees die dag opnieuw in.`;
 };

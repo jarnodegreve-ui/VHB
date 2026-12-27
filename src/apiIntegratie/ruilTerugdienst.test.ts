@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, invalidateUsersCache, mem } from './harnas';
-import { ANNA, BERT, CELIA, DAG, NAMEN, WEGEN, alles, beslis, opBord, overname, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
+import { ANNA, BERT, CELIA, DAG, EVI, NAMEN, WEGEN, alles, beslis, opBord, overname, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
 
 // Goedkeuren en terugdraaien als de planning intussen iets anders toont: de terugdienst staat
 // niet meer waar de ruil hem zoekt, of een eerdere goedkeuring bleef halverwege steken.
@@ -25,14 +25,17 @@ const vervang = async (stap: string, maak: (gewoon: (...a: any[]) => Promise<any
   const gewoon = opslag[stap];
   spionnen.push(vi.spyOn(opslag, stap).mockImplementation(maak(gewoon)));
 };
-/** Net voor de terugdienst verhuist, doet iemand anders dit. */
-const voorHetTerugbeen = (wat: () => void) => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
-  if (benen?.terug) wat();
+/** Net voor een van de twee diensten verhuist, doet iemand anders dit. */
+const voorHetBeen = (been: 'aangeboden' | 'terug', wat: () => void) => vervang('applySwapToPlanning', (gewoon) => async (swap, benen) => {
+  if (benen?.[been]) wat();
   return gewoon(swap, benen);
 });
+const voorHetTerugbeen = (wat: () => void) => voorHetBeen('terug', wat);
+/** Dienst 2101 volledig bij Evi, naast wie hem ook heeft: de import laat dat toe. */
+const ookBijEvi = () => rijen(EVI, '2101').map((r) => ({ ...r, id: `${r.id}-evi` }));
 
 describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
-  const einde = 'Er is niets gewijzigd. Zet die dienst eerst recht of wijs deze ruil af.';
+  const einde = 'Er is niets gewijzigd. Zet dat eerst recht met een import, of wijs deze ruil af.';
   const gevallen: Array<[string, any[][], string]> = [
     ['de terugdienst staat bij iemand anders', [rijen(ANNA, '2101'), rijen(CELIA, '2102')], `Dienst 2102 op 15/07/2026 staat bij Celia Voorbeeld, niet bij Bert Voorbeeld. ${einde}`],
     ['de terugdienst staat nergens', [rijen(ANNA, '2101')], `Dienst 2102 op 15/07/2026 staat niet meer in de planning bij Bert Voorbeeld. ${einde}`],
@@ -99,7 +102,7 @@ describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
       stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'));
       await voorHetTerugbeen(() => { mem.planning = mem.planning.map((r: any) => (r.line === '2102' ? { ...r, driverId: CELIA } : r)); });
       const res = await beslis(weg, 'r-1', 'approved');
-      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 staat al bij Bert Voorbeeld, maar dienst 2102 op 15/07/2026 werd net verplaatst. De ruil is niet goedgekeurd. Zet die recht en keur opnieuw goed, of wijs de ruil af.']);
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 staat al bij Bert Voorbeeld, maar dienst 2102 op 15/07/2026 werd net verplaatst. De ruil is niet goedgekeurd. Wijs de ruil af, of keur opnieuw goed als die dienst terug is.']);
       expect([status(), rijdt('2101'), rijdt('2102')]).toEqual(['accepted', [BERT, BERT], [CELIA]]);
       expect([mem.activity, mem.pushesSent, mem.emailsSent]).toEqual([[], [], []]);
       for (const s of spionnen.splice(0)) s.mockRestore();
@@ -115,10 +118,56 @@ describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
       expect((await beslis(weg, 'r-1', 'approved')).status).toBe(200);
       expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
     });
+
+    it(`${weg}: verdwijnt dan een deel van de aangeboden dienst, dan zet afwijzen terug wat al verhuisde`, async () => {
+      stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'));
+      await voorHetBeen('aangeboden', () => { mem.planning = mem.planning.map((r: any) => (r.id.endsWith('2101-2') ? { ...r, driverId: CELIA } : r)); });
+      const res = await beslis(weg, 'r-1', 'approved');
+      expect([res.status, res.json.error]).toEqual([409, 'Een deel van dienst 2101 staat al bij Bert Voorbeeld, maar de rest werd net verplaatst. De ruil is niet goedgekeurd. Wijs de ruil af, dan gaat dat deel terug.']);
+      expect([status(), rijdt('2101'), rijdt('2102')]).toEqual(['accepted', [BERT, CELIA], [BERT]]);
+      for (const s of spionnen.splice(0)) s.mockRestore();
+      expect((await beslis(weg, 'r-1', 'rejected')).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, CELIA], [BERT]]);
+    });
+
+    it(`${weg}: toont de Maandplanning de dag niet, dan belooft de melding geen terugzetting`, async () => {
+      mem.planningMatrix = [];
+      stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'));
+      await voorHetTerugbeen(() => { mem.planning = mem.planning.map((r: any) => (r.line === '2102' ? { ...r, driverId: CELIA } : r)); });
+      const res = await beslis(weg, 'r-1', 'approved');
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 staat al bij Bert Voorbeeld, maar dienst 2102 op 15/07/2026 werd net verplaatst. De ruil is niet goedgekeurd. Wijs de ruil af en kijk die dag daarna zelf na.']);
+    });
+
+    it(`${weg}: gaf een andere ruil de terugdienst weg, dan zegt de melding dat die eerst weg moet, en dat werkt`, async () => {
+      stand([open(), overname('r-2', BERT, CELIA, '09', { shiftId: 'x', shiftLine: '2102' })], rijen(ANNA, '2101'), rijen(CELIA, '2102'));
+      const res = await beslis(weg, 'r-1', 'approved');
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2102 op 15/07/2026 staat bij Celia Voorbeeld, niet bij Bert Voorbeeld. Er is niets gewijzigd. Annuleer eerst de ruil die hem daar bracht, of wijs deze af.']);
+      const kopie = JSON.stringify(mem.swaps);
+      expect((await beslis(weg, 'r-2', 'cancelled')).status).toBe(200);
+      expect((await beslis(weg, 'r-1', 'approved')).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
+
+      // Een afgehandelde ruil gaat niet meer weg: dan blijft alleen afwijzen over.
+      stand(JSON.parse(kopie).map((s: any) => (s.id === 'r-2' ? { ...s, status: 'completed' } : s)), rijen(ANNA, '2101'), rijen(CELIA, '2102'));
+      expect((await beslis(weg, 'r-1', 'approved')).json.error).toBe('Dienst 2102 op 15/07/2026 staat bij Celia Voorbeeld, niet bij Bert Voorbeeld. Er is niets gewijzigd. Wijs deze ruil af.');
+    });
+
+    it(`${weg}: heeft nog iemand die dag hetzelfde dienstnummer, dan telt alleen of Anna hem volledig heeft`, async () => {
+      zetExcel('2101', '2102', 'vrij', '2101');
+      stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'), ookBijEvi());
+      expect((await beslis(weg, 'r-1', 'approved')).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT, EVI, EVI], [ANNA]]);
+
+      // Mist Anna een deel, dan maakt de volledige dienst van Evi dat niet goed.
+      stand([open()], [rijen(ANNA, '2101')[0], rijen(CELIA, '2101')[1]], rijen(BERT, '2102'), ookBijEvi());
+      const res = await beslis(weg, 'r-1', 'approved');
+      expect([res.status, res.json.error]).toEqual([409, `Een deel van dienst 2101 op 15/07/2026 staat bij Celia Voorbeeld, niet bij Anna Voorbeeld. ${einde}`]);
+    });
   }
 
   it('elke melding past in de app, ook met lange namen en een lange dienstcode', async () => {
-    mem.users = mem.users.map((u: any) => (NAMEN[u.id] ? { ...u, name: `${u.name[0].repeat(20)} ${u.name[0].repeat(39)}` } : u));
+    const langeNaam = (naam: string) => `${naam[0].repeat(20)} ${naam[0].repeat(39)}`;
+    mem.users = mem.users.map((u: any) => (NAMEN[u.id] ? { ...u, name: langeNaam(u.name) } : u));
     invalidateUsersCache();
     const lang = '2102-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM-EN-NOG-WAT';
     stand([open({ returnCode: lang })], rijen(ANNA, '2101'), rijen(CELIA, lang));
@@ -126,7 +175,15 @@ describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
     stand([open({ returnCode: lang })], rijen(ANNA, '2101'), rijen(BERT, lang));
     await voorHetTerugbeen(() => { mem.planning = rijen(BERT, '2101'); });
     const wedloop = await beslis('PATCH', 'r-1', 'approved');
-    for (const res of [weigering, wedloop]) {
+    for (const s of spionnen.splice(0)) s.mockRestore();
+    mem.services.push({ id: 'z', serviceNumber: lang, startTime: '07:00', endTime: '13:00' });
+    zetExcel('2101', lang, 'vrij', 'vrij');
+    const [excel] = mem.planningMatrix;
+    excel.assignments = Object.fromEntries(Object.entries(excel.assignments).map(([naam, code]) => [langeNaam(naam), code]));
+    stand([open({ returnCode: lang }), overname('r-2', BERT, CELIA, '09', { shiftId: 'x', shiftLine: lang })], rijen(ANNA, '2101'), rijen(CELIA, lang));
+    const doorRuil = await beslis('PATCH', 'r-1', 'approved');
+    expect(doorRuil.json.error).toContain('Annuleer eerst de ruil');
+    for (const res of [weigering, wedloop, doorRuil]) {
       expect(res.status).toBe(409);
       expect(res.json.error.length).toBeLessThanOrEqual(240);
     }
@@ -206,6 +263,27 @@ describe('annuleren zegt wat er echt gebeurde', () => {
     expect([res.status, res.json.melding, res.json.duurMs]).toEqual([200, `Dienstruil geannuleerd. ${TERUG} ${TERUG2}`, undefined]);
     expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, ANNA], [BERT]]);
     expect(logtekst()).toMatch(/2 rij\(en\) teruggedraaid; terugruil 2102 op 15\/07\/2026: 1 rij\(en\) teruggedraaid\.$/);
+  });
+
+  it('heeft nog iemand die dag hetzelfde nummer, dan is dat geen tegenspraak', async () => {
+    zetExcel('2101', '2102', 'vrij', '2101');
+    stand([goedgekeurd()], rijen(BERT, '2101'), rijen(ANNA, '2102'), ookBijEvi());
+    const res = await annuleer();
+    expect([res.json.melding, res.json.duurMs]).toEqual([`Dienstruil geannuleerd. ${TERUG} ${TERUG2}`, undefined]);
+    expect(rijdt('2101')).toEqual([ANNA, ANNA, EVI, EVI]);
+
+    // Garage rijden er gewoon meer dan een op dezelfde dag.
+    mem.planningCodes.push({ code: 'GAR', category: 'service', description: 'Garage', countsAsShift: true });
+    zetExcel('GAR', 'vrij', 'vrij', 'GAR');
+    stand([overname('r-1', ANNA, BERT, '08', { shiftLine: 'GAR', reason: 'Handmatige wissel door Admin, ziekte' })]);
+    const garage = await annuleer('tok-admin');
+    expect([garage.json.melding, garage.json.duurMs]).toEqual(['Wissel teruggedraaid. Dienst GAR op 15/07/2026 staat weer bij Anna Voorbeeld.', undefined]);
+  });
+
+  it('toont de Excel hem bij Bert en ook bij iemand anders, dan gaat de melding over Bert', async () => {
+    zetExcel('vrij', '2101', 'vrij', '2101');
+    stand([goedgekeurd({ swapType: 'overname', returnDate: undefined, returnCode: undefined })], rijen(BERT, '2101'), ookBijEvi());
+    expect((await annuleer()).json.melding).toContain('De Excel toont dienst 2101 op 15/07/2026 nog bij Bert Voorbeeld.');
   });
 
   it('afwijzen en een wissel van de planning zelf krijgen hun eigen kop', async () => {

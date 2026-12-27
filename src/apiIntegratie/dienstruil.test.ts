@@ -1432,7 +1432,7 @@ describe('dienstruil: een geweigerde doorvoer laat de terugdienst waar ze stond 
       mem.planning = [{ id: 'sh-weg', driverId: '3', date: DAG, line: '12' }];
       const res = await beslis(weg, 'tok-planner', 'approved');
       expect(res.status).toBe(409);
-      expect(res.json.error).toBe('Dienst 14 op 02/07/2026 staat niet meer in de planning bij Chauffeur B. Er is niets gewijzigd. Zet die dienst eerst recht of wijs deze ruil af.');
+      expect(res.json.error).toBe('Dienst 14 op 02/07/2026 staat niet meer in de planning bij Chauffeur B. Er is niets gewijzigd. Zet dat eerst recht met een import, of wijs deze ruil af.');
       expect([mem.planning[0].driverId, mem.swaps[0].status, mem.activity]).toEqual(['3', 'accepted', []]);
     });
   }
