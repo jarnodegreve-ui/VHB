@@ -228,6 +228,12 @@ describe('een goedgekeurde ruil gaat niet weg zolang een latere ruil dezelfde di
       expect((await beslis(weg, 'r-1', 'cancelled')).json.error).toContain('Zet hem in de Excel bij iemand buiten deze ruilen');
     });
 
+    it(`${weg}: een oude 1-op-1 zonder nummer van de aangeboden dienst krijgt een gewone weigering, geen storing`, async () => {
+      stand([overname('r-1', ANNA, BERT, '08', { shiftLine: '', swapType: 'ruil', returnDate: DAG, returnCode: '2102' }), overname('r-2', ANNA, CELIA, '09', { shiftLine: '2102', status: 'completed' })], rijen(CELIA, '2102'));
+      const res = await beslis(weg, 'r-1', 'cancelled');
+      expect([res.status, res.json.error]).toEqual([409, 'Anna Voorbeeld gaf dienst 2102 op 15/07/2026 door aan Celia Voorbeeld en die ruil is afgehandeld. Zet hem in de Excel bij iemand buiten deze ruilen en lees die dag opnieuw in.']);
+    });
+
     it(`${weg}: gaf Evi haar eigen garagedienst ook weg, dan loopt de raad na de Excel toch af`, async () => {
       mem.planningCodes.push({ code: 'gar', category: 'service', description: 'Garage', countsAsShift: true } as any);
       const shiftLine = 'GAR';

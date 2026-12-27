@@ -129,8 +129,7 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   const nog = doorgaf ?? over[0];
   const been = beenVan(nog);
   const einde = eindeVan(nog);
-  const { vast: lijsten, standOp } = benen!.standen;
-  const rijenNu: Array<{ driverId?: unknown; line?: unknown; startTime?: unknown; endTime?: unknown }> = standOp(nog.dag)?.rijen ?? [];
+  const rijenNu: Array<{ driverId?: unknown; line?: unknown; startTime?: unknown; endTime?: unknown }> = benen?.standen.standOp(nog.dag)?.rijen ?? [];
   const delen = (id?: string) => new Set(rijenNu
     .filter((r) => toLookupToken(String(r.line ?? "")) === toLookupToken(nog.dienst) && (!id || String(r.driverId) === id))
     .map((r) => `${r.startTime}-${r.endTime}`)).size;
@@ -139,6 +138,7 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   // hij onderweg verdwenen en is de garage of het bureau van een ander diens
   // eigen dienst.
   const verplaatst = async () => {
+    const lijsten = benen!.standen.vast;
     const kaal = await bordOpDag(nog.dag, lijsten.users, { ...lijsten, zonderAfwezigheid: true, swaps: [] });
     return ![nog.van, nog.naar, ...gangVan(nog).map((s) => s.naar)].some((id) => dienstOpCel(kaal.celVan(id), nog.dienst));
   };
