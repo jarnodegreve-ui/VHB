@@ -56,7 +56,7 @@ describe('het logboek van het scherm Activiteit', () => {
     expect(await getActivityLog()).toStrictEqual([omgezet('l-1'), omgezet('l-2', { entityType: null, entityId: null })]);
     expect(db.vragen).toEqual([[
       ['from', 'activity_log'], ['select', '*'], ['or', 'category.neq.auth,and(action.neq.Aangemeld,action.neq.Actief)'], ['neq', 'action', 'Dienstruil bekeken'],
-      ['order', 'created_at', { ascending: false }], ['range', 0, 99],
+      ['order', 'created_at', { ascending: false }], ['order', 'id', { ascending: false }], ['range', 0, 99],
     ]]);
   });
 
@@ -65,7 +65,7 @@ describe('het logboek van het scherm Activiteit', () => {
     expect((await getActivityLog({ sinceIso: VANAF, max: 1500, metRuilBekeken: true })).map((r) => r.id).slice(998)).toEqual(['a-998', 'a-999', 'b-0']);
     const vraag = (van: number, tot: number) => [
       ['from', 'activity_log'], ['select', '*'], ['or', 'category.neq.auth,and(action.neq.Aangemeld,action.neq.Actief)'],
-      ['order', 'created_at', { ascending: false }], ['range', van, tot], ['gte', 'created_at', VANAF],
+      ['order', 'created_at', { ascending: false }], ['order', 'id', { ascending: false }], ['range', van, tot], ['gte', 'created_at', VANAF],
     ];
     expect(db.vragen).toEqual([vraag(0, 999), vraag(1000, 1499)]);
   });

@@ -3,9 +3,9 @@ import { sendEmail } from "../email.js";
 import { bouwBackupIntegriteitMail, bouwBackupWeekkopieMail } from "../mailTeksten.js";
 import { isCronAuthorized } from "../middleware.js";
 import { encryptOpensslCompatible } from "../backupCrypto.js";
-import { storeBackup, checkBackupIntegrity, pruneOldRecords, logCronHeartbeat } from "../storage.js";
+import { storeBackup, checkBackupIntegrity, pruneOldRecords, logCronHeartbeat, logSysteemRegel } from "../storage.js";
 import { opruimBudget, ruimWeesBijlagenOp } from "../bijlagenOpruim.js";
-import { buildBackupPayload } from "./backupInhoud.js";
+import { buildBackupPayload, mistCollectie } from "./backupInhoud.js";
 import { systemMailRecipients } from "./systeemmail.js";
 
 export function mountNachtelijkeBackup(app: express.Express) {
@@ -79,7 +79,15 @@ export function mountNachtelijkeBackup(app: express.Express) {
       // database, Storage en het log; blijft daar iets hangen, dan mag dat
       // nooit lezen als "de back-up is mislukt". (Tot 05-11 liep de retentie
       // vóór deze regel, tegen het commentaar in.)
-      await logCronHeartbeat("backup", `${filename} opgeslagen (${stored.removedOld} oude opgeruimd${mailedOffsite ? ", off-site kopie gemaild" : ""}${integrity.ok ? "" : `, ⚠️ integriteit: ${integrity.issues.join(", ")}`}).`);
+      const delen = Object.values(payload.delen);
+      const gelezen = delen.filter((deel) => !("ontbreekt" in deel)).length;
+      const omvang = `${gelezen === delen.length ? gelezen : `${gelezen} van ${delen.length}`} delen, ${(Buffer.byteLength(json) / 1e6).toFixed(1).replace(".", ",")} MB in ${Math.round((performance.now() - gestart) / 1000)} s`;
+      const regel = `${filename} opgeslagen (${omvang}, ${stored.removedOld} oude opgeruimd${mailedOffsite ? ", off-site kopie gemaild" : ""}${integrity.ok ? "" : `, ⚠️ integriteit: ${integrity.issues.join(", ")}`}).`;
+      // Ontbreekt er een collectie, dan geen hartslag: de bewaking van de crons
+      // slaat dan aan, ook als de mail hierboven niet vertrok.
+      const geslaagd = !mistCollectie(payload.delen);
+      if (geslaagd) await logCronHeartbeat("backup", regel);
+      else await logSysteemRegel({ category: "system", action: "Back-up onvolledig", details: regel });
 
       // Retentie ná de back-up: de zojuist gemaakte back-up bevat de volledige
       // historiek nog, daarna mag oud grut weg (fouten 30 d, auditlog 1 jaar,
@@ -92,7 +100,12 @@ export function mountNachtelijkeBackup(app: express.Express) {
       // Aanwezigheid: het overzicht kijkt hoogstens 90 dagen terug, dus verder
       // bewaren levert niets op en is wél doorlopende registratie van gedrag.
       const aanwezigheidDays = Number(process.env.RETENTION_AANWEZIGHEID_DAYS) > 0 ? Number(process.env.RETENTION_AANWEZIGHEID_DAYS) : 90;
-      const pruned = await pruneOldRecords({ errorDays, logDays, noteDays, meldingDays, aanwezigheidDays });
+      // Ontbreekt in deze back-up iets waaruit de retentie wist, dan wacht ze een nacht.
+      const wacht = ["activityLog", "planning_notes", "meldingen"].filter((naam) => "ontbreekt" in payload.delen[naam]);
+      if (wacht.length > 0) await logCronHeartbeat("retentie", `Retentie overgeslagen, niet in de back-up: ${wacht.join(", ")}.`);
+      const pruned = wacht.length > 0
+        ? { clientErrors: 0, activityLog: 0, planningNotes: 0, pushSubscriptions: 0, meldingen: 0, aanwezigheid: 0, mailLog: 0 }
+        : await pruneOldRecords({ errorDays, logDays, noteDays, meldingDays, aanwezigheidDays });
       const prunedTotal = pruned.clientErrors + pruned.activityLog + pruned.planningNotes + pruned.pushSubscriptions + pruned.meldingen + pruned.aanwezigheid + pruned.mailLog;
       if (prunedTotal > 0) {
         const uitkomst = `${pruned.clientErrors} client-fouten (>${errorDays}d), ${pruned.activityLog} log-regels (>${logDays}d), ${pruned.planningNotes} dienstnotities (>${noteDays}d), ${pruned.meldingen} meldingen (>${meldingDays}d), ${pruned.aanwezigheid} aanwezigheidssessies (>${aanwezigheidDays}d), ${pruned.mailLog} mail-logregels (>${logDays}d) en ${pruned.pushSubscriptions} verweesde push-abonnementen opgeruimd`;
@@ -115,7 +128,7 @@ export function mountNachtelijkeBackup(app: express.Express) {
         await logCronHeartbeat("bijlagen-opruim", `Verweesde bijlagen: ${uitkomst}.`);
       }
 
-      res.json({ success: true, filename, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, integrity });
+      res.status(geslaagd ? 200 : 500).json({ success: geslaagd, filename, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, integrity });
     } catch (err: any) {
       console.error("[cron-backup] mislukt:", err?.message || err);
       console.error("Back-up mislukt", err);

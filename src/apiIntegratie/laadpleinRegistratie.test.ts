@@ -61,10 +61,13 @@ const toegang = async (...sleutels: string[]) => {
   return uit;
 };
 /** De registratie in de back-up, in de export en in die van de nacht. */
-const inBackup = async () => {
+const inBackup = async (leesbaar = true) => {
   const nu = await api('GET', '/api/backup', ADMIN);
   const nacht = await vraag('GET', '/api/cron/backup', CRON);
-  expect([nu.status, nacht.status, nacht.json.success, nacht.json.integrity]).toEqual([200, 200, true, { ok: true, issues: [] }]);
+  expect([nu.status, nacht.status, nacht.json.success, nacht.json.integrity.ok]).toEqual([200, 200, true, leesbaar]);
+  // Een lezing die mislukt is niet hetzelfde als geen rij: de nachtelijke controle noemt het deel.
+  if (leesbaar) expect(nacht.json.integrity.issues).toEqual([]);
+  else expect(nacht.json.integrity.issues).toContain("deel 'ocpiRegistration' ontbreekt: kon niet gelezen worden");
   const bewaard = JSON.parse(String(mem.laatsteBackup!.body));
   for (const inhoud of [nu.json, bewaard]) expect(inhoud).toHaveProperty('ocpiRegistration');
   expect(bewaard.ocpiRegistration).toEqual(nu.json.ocpiRegistration);
@@ -141,20 +144,24 @@ describe('registratie van het laadplein: er is geen rij', () => {
     ['een uitval', () => volgTabel((q) => Object.assign(q, { _run: async () => { throw new TypeError('fetch failed'); } }))],
     ['geen database', async () => { vi.spyOn(await import('../../api/_lib/db.js'), 'db', 'get').mockReturnValue(null); }],
   ])('ook bij %s liggen alle antwoorden vast', async (_naam, zet) => {
-    const antwoorden = async () => {
+    const antwoorden = async (leesbaar: boolean) => {
+      logboek = [];
+      const backup = await inBackup(leesbaar);
+      // De back-up noemt in het logboek wat ze niet kon lezen. Van al de rest blijft het logboek gelijk.
+      expect(logboek.some((regel) => regel.includes("deel 'ocpiRegistration' ontbreekt"))).toBe(!leesbaar);
       logboek = [];
       return {
-        backup: await inBackup(),
+        backup,
         stand: (await vraag('GET', '/api/ocpi/status', ADMIN)).json,
         toegang: await toegang(EERSTE, EIGEN, ANDERE),
         ophalen: [(await vraag('POST', '/api/ocpi/sync', ADMIN)).json, (await vraag('GET', '/api/cron/ocpi-sync', CRON)).json],
         logboek,
       };
     };
-    const zonderRij = await antwoorden();
+    const zonderRij = await antwoorden(true);
     zetRijen(RIJ);
     await zet();
-    expect(await antwoorden()).toEqual(zonderRij);
+    expect(await antwoorden(false)).toEqual(zonderRij);
     expect(buiten).toEqual([]);
   });
 });

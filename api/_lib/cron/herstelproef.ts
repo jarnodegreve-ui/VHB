@@ -4,7 +4,7 @@ import { sendEmail } from "../email.js";
 import { bouwRestoreProefMail } from "../mailTeksten.js";
 import { isCronAuthorized } from "../middleware.js";
 import { getUsersData, checkBackupIntegrity, logCronHeartbeat, getLatestBackup } from "../storage.js";
-import { buildBackupPayload } from "./backupInhoud.js";
+import { leesCollecties } from "./backupInhoud.js";
 import { systemMailRecipients } from "./systeemmail.js";
 
 export function mountHerstelproef(app: express.Express) {
@@ -46,7 +46,7 @@ export function mountHerstelproef(app: express.Express) {
             if (payload.collections && typeof payload.collections === "object") {
               const plan = bouwHerstelPlan({
                 backup: payload.collections,
-                live: (await buildBackupPayload()).collections as Record<string, unknown>,
+                live: await leesCollecties(),
                 exportedAt: typeof payload.exportedAt === "string" ? payload.exportedAt : null,
               });
               issues.push(...plan.blokkades.map((b) => `droge herstelrun: ${b}`));

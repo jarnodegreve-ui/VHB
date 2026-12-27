@@ -407,17 +407,17 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts }: { cur
         <CardHeader
           icon={<DownloadCloud size={16} />}
           title="Back-up"
-          description="Alle gegevens als één JSON-bestand, je herstelpad als er iets misgaat."
+          description="De gegevens als één JSON-bestand, je herstelpad als er iets misgaat."
           aside={(
             <InfoTip label="Wat zit er in de back-up?" align="right">
-              <p>Gebruikers, planning, diensten, omleidingen, updates, verlof, dienstruilen, planningscodes en de audit-log. Bewaar het bestand op een veilige plek.</p>
-              <p className="mt-2">De PDF-bestanden van omleidingen zitten er niet in; die staan apart in Supabase Storage.</p>
+              <p>Een herstel zet gebruikers, planning, planningscodes, diensten, dekking, omleidingen, updates, verlof en dienstruilen terug. Techniek, loon, laadplein en instellingen staan erin om op te zoeken. Bewaar het bestand op een veilige plek.</p>
+              <p className="mt-2">De PDF’s zelf zitten er niet in.</p>
             </InfoTip>
           )}
         />
         <div className="mt-4">
           <Button variant="secondary" onClick={downloadBackup} disabled={isExporting} icon={<DownloadCloud size={16} />}>
-            {isExporting ? 'Exporteren…' : 'Download volledige back-up'}
+            {isExporting ? 'Exporteren…' : 'Download back-up'}
           </Button>
         </div>
       </Card>
