@@ -146,7 +146,6 @@ describe('de planning geeft dezelfde stand nog eens op', () => {
 
   it.each<[string, string, Rijders, string]>([
     ['accepted', 'Dienstruil geaccepteerd', VOOR, EERDER],
-    ['approved', 'Dienstruil goedgekeurd', NA, KLOK_ISO],
     ['rejected', 'Dienstruil afgewezen', VOOR, KLOK_ISO],
     ['cancelled', 'Dienstruil geannuleerd', VOOR, KLOK_ISO],
     ['completed', 'Dienstruil voltooid', NA, EERDER],
@@ -157,6 +156,18 @@ describe('de planning geeft dezelfde stand nog eens op', () => {
     expect(mem.swaps).toEqual([ruil({ status: stand, decidedAt: beslismoment })]);
     expect(wieRijdt()).toEqual(planning);
     expect(mem.activity).toEqual([logregel(actie, `Chauffeur A, dienstruil (${stand} → ${stand}).`)]);
+  });
+
+  // Tot 27-12 schreef dit een nieuw beslismoment, een tweede logregel en een tweede melding. Dat
+  // moment bepaalt welke van twee ruilen over dezelfde dienst de latere is.
+  it.each(['tok-planner', 'tok-admin'])('%s keurt goed wat al goedgekeurd is: er gebeurt niets', async (token) => {
+    mem.swaps = [ruil({ status: 'approved', decidedAt: EERDER })];
+    zetPlanning(NA);
+    const [code, body] = await beslis(token, 'approved');
+    expect([code, body.success, body.swap.status, body.swap.decidedAt]).toEqual([200, true, 'approved', EERDER]);
+    expect(mem.swaps).toEqual([ruil({ status: 'approved', decidedAt: EERDER })]);
+    expect(wieRijdt()).toEqual(NA);
+    expect(watGebeurde()).toEqual(NIETS);
   });
 
   it('een akkoord dat de planner nog eens bewaart, gaat ook naar de andere beslissers, niet naar de planner zelf', async () => {
@@ -181,7 +192,8 @@ describe('meer dan één reden om niet goed te keuren', () => {
   ])('%s', async (_wat, zet, reden) => {
     mem.swaps = [ruil()];
     zet();
-    expect(await beslis('tok-planner', 'approved')).toEqual([409, { error: reden }]);
+    // Een weigering met uitleg: de melding blijft tien seconden staan, en dat zegt de server.
+    expect(await beslis('tok-planner', 'approved')).toEqual([409, { error: reden, duurMs: 10_000 }]);
     expect(mem.swaps).toEqual([ruil()]);
     expect(watGebeurde()).toEqual(NIETS);
   });

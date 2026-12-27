@@ -3,11 +3,95 @@ import crypto from "node:crypto";
 import type { AuthenticatedRequest } from "./types.js";
 import { sendPushToUsers } from "./push.js";
 import { DAG_DMJ, toLookupToken, HANDMATIGE_WISSEL_PREFIX } from "./helpers.js";
-import { applySwapToPlanning, revertSwapFromPlanning, getUsersData, logActivity, getShiftsOnDate, saveSwapsData } from "./storage.js";
+import { applySwapToPlanning, revertSwapFromPlanning, getUsersData, logActivity, getShiftsOnDate, saveSwapsData, type SwapCarryResult } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, viewUrl } from "./collectie.js";
 import { describeSwapCarry, ruilAfwezigheidsFout } from "./ruilRegels.js";
 import { bordOpDag, dienstOpCel } from "./codeDienst.js";
-import { bijBeidenFout, dubbeleInplanningen, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
+import { bijBeidenFout, dubbeleInplanningen, kort, onbekendeCodeFout, type DubbeleInplanning, type Ontvangst } from "./dubbeleInplanning.js";
+import { naamVoorPlanning } from "./ruilBenen.js";
+
+type Wissel = { requesterId: string; targetDriverId: string; shiftDate: string; shiftLine: string; returnCode?: string };
+type Rooster = Awaited<ReturnType<typeof getShiftsOnDate>>;
+
+/**
+ * Twee diensten wisselen, de ene na de andere: eerst de aangeboden dienst, dan
+ * pas de terugdienst. `voor` is het rooster van die dag zoals de controles het
+ * net zagen; een dienst zonder rijen staat alleen op het bord. Verhuist een
+ * dienst niet of maar voor een deel, dan gaat terug wat al verhuisde. Er komt
+ * dan geen wissel, dus na een herlaad kan het gewoon opnieuw.
+ *
+ * Staat het rooster daarna niet zoals ervoor, dan is er niets waarmee iemand dit
+ * later nog kan terugdraaien. Het antwoord zegt daarom bij wie elke dienst nu
+ * staat, en er komt een regel in Activiteit.
+ */
+const wisselNaElkaar = async (swap: Wissel, voor: Rooster, users: any[], req: AuthenticatedRequest): Promise<SwapCarryResult | { fout: string }> => {
+  const aantal = (line: unknown, id: string) => voor.filter((r) => String(r.line) === String(line) && String(r.driverId) === id).length;
+  const moet = { aangeboden: aantal(swap.shiftLine, swap.requesterId), terug: aantal(swap.returnCode, swap.targetDriverId) };
+  const diensten = [...(moet.aangeboden ? [swap.shiftLine] : []), ...(moet.terug ? [String(swap.returnCode)] : [])];
+  const beeld = (rijen: Rooster) => rijen.filter((r) => diensten.includes(String(r.line))).map((r) => `${r.line} ${r.driverId} ${r.endTime}`).sort().join("|");
+  const beeldVoor = beeld(voor);
+  const been = { aangeboden: { aangeboden: true, terug: false }, terug: { aangeboden: false, terug: true } };
+  const naam = (id: string) => naamVoorPlanning(users, id);
+
+  // Hoeveel delen er verhuisden. `null` = een storing: de database kan de
+  // verplaatsing uitgevoerd hebben terwijl haar antwoord verloren ging.
+  const verplaats = async (welk: "aangeboden" | "terug"): Promise<number | null> => {
+    if (!moet[welk]) return 0;
+    try {
+      const r = await applySwapToPlanning(swap, been[welk]);
+      return (welk === "aangeboden" ? r?.offeredMoved : r?.returnMoved) ?? 0;
+    } catch (err) {
+      console.error(`Handmatige dienstwissel: een dienst verplaatsen (${welk}) mislukte, wat verhuisde gaat terug.`, err);
+      return null;
+    }
+  };
+  const heen = await verplaats("aangeboden");
+  if (moet.aangeboden && heen === 0) return { fout: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." };
+  const eersteKlaar = heen !== null && heen >= moet.aangeboden;
+  const terug = eersteKlaar ? await verplaats("terug") : 0;
+  if (eersteKlaar && terug !== null && terug >= moet.terug) return { offeredMoved: heen, returnMoved: terug };
+
+  const teruggezet = async (welk: "aangeboden" | "terug", verwacht: number | null) => {
+    try {
+      const r = await revertSwapFromPlanning(swap, been[welk]);
+      return verwacht === null || (welk === "aangeboden" ? r?.offeredMoved : r?.returnMoved) === verwacht;
+    } catch (err) {
+      console.error(`Handmatige dienstwissel: de dienst terugzetten (${welk}) mislukte.`, err);
+      return false;
+    }
+  };
+  const terugKlaar = terug === 0 || await teruggezet("terug", terug);
+  const heenKlaar = heen === 0 || await teruggezet("aangeboden", heen);
+  const storing = heen === null || terug === null;
+  const [dienst, van, deel] = eersteKlaar ? [swap.returnCode, swap.targetDriverId, terug] : [swap.shiftLine, swap.requesterId, heen];
+  const nietGewisseld = { fout: `Dienst ${kort(String(dienst), 20)} van ${naam(van)} kon niet ${deel ? "volledig " : ""}verplaatst worden${storing ? "" : ", de planning is intussen gewijzigd"}. Er is niets gewisseld. Vernieuw de pagina en probeer opnieuw.` };
+  // Na een storing zegt het aantal niets: dan beslist het rooster hieronder.
+  if (terugKlaar && heenKlaar && !storing) return nietGewisseld;
+
+  const dag = DAG_DMJ(swap.shiftDate);
+  let staat: string;
+  try {
+    const rijen = await getShiftsOnDate(swap.shiftDate);
+    // Staat alles zoals ervoor, dan is er niets aan de hand.
+    if (beeld(rijen) === beeldVoor) return nietGewisseld;
+    const bij = (line: string) => {
+      const ids = [...new Set(rijen.filter((r) => String(r.line) === line).map((r) => String(r.driverId)))];
+      return kort(ids.map((id) => naamVoorPlanning(users, id, ids.length > 1 ? 18 : 38)).join(" en ") || "niemand", 40);
+    };
+    staat = `, maar ${diensten.map((line, i) => `dienst ${kort(line, 20)} ${i ? "" : "staat nu "}bij ${bij(line)}`).join(" en ")}`;
+  } catch {
+    if (terugKlaar && heenKlaar) return nietGewisseld;
+    staat = `, en het rooster kon niet rechtgezet worden. Kijk ${diensten.map((line) => `dienst ${kort(line, 20)}`).join(" en ")} na`;
+  }
+  const fout = `De wissel is niet bewaard${staat}. Zet dat recht met een import van ${dag}.`;
+  console.error(`LET OP, handmatige dienstwissel op ${swap.shiftDate}: de planning is maar voor een deel gewisseld en kon niet teruggezet worden.`);
+  try {
+    await logActivity(req, "swaps", "Planning niet rechtgezet na dienstruil", `LET OP: ${fout}`);
+  } catch (err) {
+    console.error("Handmatige dienstwissel: ook de logregel over de niet rechtgezette planning mislukte.", err);
+  }
+  return { fout };
+};
 
 /**
  * Een beheerder zet een dienst rechtstreeks over of wisselt twee diensten.
@@ -207,15 +291,16 @@ export function handmatigeDienstwissel(vensterRevisie: () => Promise<string>) {
       //
       // Een been dat alleen op het bord leeft verplaatst hier niets: het
       // opgeslagen record is de wissel, het bord legt hem erover.
-      const carryResult = await applySwapToPlanning(swap);
-      if (!carryResult || (!aangebodenOpBord && carryResult.offeredMoved === 0)) {
-        return res.status(409).json({ error: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." });
-      }
-      if (terugLine && !terugOpBord && !carryResult.returnMoved) {
-        // Halve wissel: de aangeboden dienst is al verhuisd, de terugdienst
-        // niet. Terugdraaien en melden, anders staat de gever zonder dienst.
-        await revertSwapFromPlanning({ ...swap, swapType: "overname", returnDate: undefined, returnCode: undefined });
-        return res.status(409).json({ error: `Dienst ${terugLine} van ${toUser.name} kon niet verplaatst worden, de planning is intussen gewijzigd. Er is niets gewisseld. Vernieuw de pagina en probeer opnieuw.` });
+      let carryResult: SwapCarryResult | null;
+      if (terugLine) {
+        const uit = await wisselNaElkaar(swap, dayRows, users, req);
+        if ("fout" in uit) return res.status(409).json({ error: uit.fout });
+        carryResult = uit;
+      } else {
+        carryResult = await applySwapToPlanning(swap);
+        if (!carryResult || (!aangebodenOpBord && carryResult.offeredMoved === 0)) {
+          return res.status(409).json({ error: "De dienst kon niet verplaatst worden, de planning is intussen gewijzigd. Vernieuw de pagina en probeer opnieuw." });
+        }
       }
       await saveSwapsData([swap], []);
 

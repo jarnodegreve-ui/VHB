@@ -661,7 +661,7 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       mem.planningToestandLezingen += 1;
       if (!swap.shiftDate || !swap.shiftLine || !swap.targetDriverId) return 'onbekend';
       const chauffeurs = new Set(mem.planning.filter((r: any) => r.date === swap.shiftDate && String(r.line) === String(swap.shiftLine)).map((r: any) => String(r.driverId)));
-      if (chauffeurs.has(String(swap.requesterId))) return 'niet_doorgevoerd';
+      if (chauffeurs.has(String(swap.requesterId))) return chauffeurs.has(String(swap.targetDriverId)) ? 'deels' : 'niet_doorgevoerd';
       if (!chauffeurs.has(String(swap.targetDriverId))) return 'onbekend';
       const hasReturn = swap.swapType !== 'overname' && swap.returnDate && swap.returnCode && String(swap.returnCode).toLowerCase() !== 'vrij';
       if (!hasReturn) return 'doorgevoerd';

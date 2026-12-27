@@ -546,7 +546,7 @@ describe('ruilmeldingen, deel 3: de planning draait een handmatige wissel terug 
 
 describe('ruilmeldingen, deel 3: een planner bewaart een ruil opnieuw met dezelfde status (PATCH zonder statuswissel)', () => {
   // De delta-route liet dat altijd toe en stuurt er ook een melding bij (alleen
-  // "afgehandeld" is stil). Dat gedrag is niet van deze wijziging; hier ligt
+  // "goedgekeurd" en "afgehandeld" zijn stil). Dat gedrag is niet van deze wijziging; hier ligt
   // alleen vast dat de ontvangers gelijk blijven en dat ook deze tekst klopt.
   const opnieuw = (status: string) => api('PATCH', '/api/swaps/s-m', { token: 'tok-planner', body: { status, ifStatus: status } });
   const validatie: Tekst = {
@@ -563,8 +563,8 @@ describe('ruilmeldingen, deel 3: een planner bewaart een ruil opnieuw met dezelf
         [ADMIN]: validatie,
       },
     },
-    // Niets verhuisde bij het opnieuw bewaren: de zin zegt niet wie rijdt.
-    { status: 'approved', ontvangers: [A, B], teksten: beide({ titel: 'Dienstruil goedgekeurd', body: 'De planning keurde de ruil van wo 08/07 (dienst 12) goed. Bekijk je rooster.' }) },
+    // Goedkeuren wat al goedgekeurd is doet niets meer (27-12), dus er vertrekt ook geen melding.
+    { status: 'approved', ontvangers: [], teksten: {} },
     { status: 'rejected', ontvangers: [A, B], teksten: AFGEWEZEN('dienst') },
     { status: 'cancelled', ontvangers: [A, B], teksten: GEANNULEERD('dienst') },
     { status: 'completed', ontvangers: [], teksten: {} },

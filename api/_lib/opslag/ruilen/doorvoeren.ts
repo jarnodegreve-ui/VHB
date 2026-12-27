@@ -233,11 +233,12 @@ export const revertSwapFromPlanning = async (swap: SwapCarryFields, benen?: Swap
 
 /** Staat de wissel van deze ruil al in de planning? 'doorgevoerd' = de
  *  aangeboden dienst staat bij de collega (en de eventuele terugdienst bij
- *  de aanvrager), 'niet_doorgevoerd' = nog bij de aanvrager, 'onbekend' =
- *  verlegd/verdwenen of geen dienst-info. Hiermee wordt goedkeuren
+ *  de aanvrager), 'niet_doorgevoerd' = nog bij de aanvrager, 'deels' = een deel
+ *  bij de aanvrager en een deel bij de collega, 'onbekend' = verlegd/verdwenen
+ *  of geen dienst-info. Hiermee wordt goedkeuren
  *  idempotent en kan afwijzen een halve doorvoer (planning al gewisseld,
  *  status nooit opgeslagen) terugdraaien — controle-ronde 27-08, bevinding 8. */
-export const swapToestandInPlanning = async (swap: SwapCarryFields): Promise<'doorgevoerd' | 'niet_doorgevoerd' | 'onbekend'> => {
+export const swapToestandInPlanning = async (swap: SwapCarryFields): Promise<'doorgevoerd' | 'niet_doorgevoerd' | 'deels' | 'onbekend'> => {
   const target = String(swap.targetDriverId ?? '');
   const requester = String(swap.requesterId);
   if (!swap.shiftDate || !swap.shiftLine || !target) return 'onbekend';
@@ -245,7 +246,7 @@ export const swapToestandInPlanning = async (swap: SwapCarryFields): Promise<'do
   const { data, error } = await client.from('planning').select('driverId').eq('date', swap.shiftDate).eq('line', String(swap.shiftLine));
   if (error) throw error;
   const chauffeurs = new Set((data ?? []).map((r: any) => String(r.driverId)));
-  if (chauffeurs.has(requester)) return 'niet_doorgevoerd';
+  if (chauffeurs.has(requester)) return chauffeurs.has(target) ? 'deels' : 'niet_doorgevoerd';
   if (!chauffeurs.has(target)) return 'onbekend';
   if (!swapHasReturnShift(swap)) return 'doorgevoerd';
   const { data: terug, error: terugError } = await client.from('planning').select('driverId').eq('date', String(swap.returnDate)).eq('line', String(swap.returnCode));

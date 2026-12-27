@@ -76,14 +76,18 @@ export const ruilStatusFout = ({ req, newData, previousById }: {
   // rechtstreeks afhandelen, en dat loopt daarna als een goedkeuring
   // (controles, doorvoer, beslismoment, log en melding).
   //
-  // Bewust NIET door de tabel: een record dat van status wisselt naar iets
-  // wat geen beslissing is (terug naar 'pending', of een onbekende status).
-  // Deze route liet dat altijd toe en PATCH niet; dat verschil blijft staan.
+  // Bewust NIET door de tabel: een open aanvraag die van status wisselt naar
+  // iets wat geen beslissing is (van 'accepted' terug naar 'pending', of een
+  // onbekende status). Deze route liet dat altijd toe en PATCH niet. Op 01-10
+  // bleef dat verschil bewust staan, ook voor een goedgekeurde ruil. Die gaat
+  // sinds 27-12 wel door de tabel (keuze van de planning): haar diensten zijn
+  // verhuisd, en terug op open bleven ze dat, zonder dat iemand het nog zag.
   if (isStafRol(req.appUser!.role)) {
     const partij = req.appUser!.role === "admin" ? "admin" : "planner";
     for (const next of newData) {
       const prev = previousById.get(String(next.id));
-      if (!prev || String(prev.status) === String(next.status) || !STAF_BESLIS_STATUSSEN.includes(String(next.status))) continue;
+      if (!prev || String(prev.status) === String(next.status)) continue;
+      if (prev.status !== "approved" && !STAF_BESLIS_STATUSSEN.includes(String(next.status))) continue;
       const oordeel = beoordeelStafOvergang(partij, prev.status, next.status);
       if (!oordeel.ok) return { status: oordeel.status, error: oordeel.error };
     }

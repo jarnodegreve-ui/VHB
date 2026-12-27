@@ -76,6 +76,13 @@ export async function beslisRuilIntern(opts: { id: string; status: string; ifSta
       // Geen wissel (zelfde status): deze route liet dat altijd door, behalve
       // voor een status die geen beslissing is.
       return { fout: { status: 400, error: RUIL_WEIGERING.ongeldig } };
+    } else if (status === "approved") {
+      // Goedkeuren wat al goedgekeurd is doet niets (27-12). Een nieuw
+      // `decidedAt` zou deze ruil de latere maken van twee over dezelfde
+      // dienst, en dan zetten het bord en een import de dienst bij de
+      // verkeerde. Nog eens afwijzen loopt wel door: dat zet een halve
+      // goedkeuring terug.
+      return { swap: current };
     }
 
     // State-machine: uit een afgehandelde status (geweigerd/geannuleerd/

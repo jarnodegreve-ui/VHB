@@ -252,6 +252,16 @@ describe('fetchLeave en een eigen beslissing onderweg', () => {
     expect(gets()).toHaveLength(1);
   });
 
+  it.each([
+    ['een collega was eerder', 409, { error: "Deze aanvraag is intussen al 'rejected', de lijst is ververst.", currentStatus: 'rejected' }],
+    ['de aanvraag is al afgehandeld', 409, { error: 'Deze verlofaanvraag is al afgehandeld en kan niet meer van status veranderen.' }],
+    ['de aanvraag is weg', 404, { error: 'Deze verlofaanvraag bestaat niet (meer), mogelijk net ingetrokken.' }],
+  ])('een geweigerde beslissing over verlof houdt haar gewone duur: %s', async (_wat, httpStatus, body) => {
+    net.antwoord = (_url, method) => (method === 'GET' ? { body: server } : { status: httpStatus, body });
+    await act(async () => { expect(await data!.decideLeave('w1', 'approved', 'pending')).toBe(false); });
+    expect(toon.mock.calls.map(([tekst, toonsoort, actie, opties]) => [tekst, toonsoort, actie, opties?.duurMs])).toEqual([[body.error, 'info', undefined, undefined]]);
+  });
+
   it('twee lezingen tegelijk onderweg (de echo en de verversing na een 409): geen van beide zet de beslissing terug', async () => {
     const voor = kopie();
     const eerste = uitgesteld();

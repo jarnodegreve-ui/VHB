@@ -88,7 +88,7 @@ describe.each(['PATCH', 'POST'])('Beslissing via %s', ingang => {
       const voor = structuredClone(mem.leave);
       const res = await beslis(naar);
       expect(res.status).toBe(409);
-      expect(res.json.error).toBe('Deze verlofaanvraag is al afgehandeld en kan niet meer van status veranderen.');
+      expect(res.json).toEqual({ error: 'Deze verlofaanvraag is al afgehandeld en kan niet meer van status veranderen.' });
       expect(mem.leave).toEqual(voor);
       expect(mem.activity).toEqual([]);
       await geenBericht();

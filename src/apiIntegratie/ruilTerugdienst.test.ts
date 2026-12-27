@@ -130,6 +130,37 @@ describe('goedkeuren kijkt eerst of de terugdienst er nog staat', () => {
       expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, CELIA], [BERT]]);
     });
 
+    it(`${weg}: komt de rest daarna terug bij Anna, dan zet afwijzen dat deel nog altijd terug`, async () => {
+      zetExcel('2101', 'vrij', 'vrij', 'vrij');
+      stand([overname('r-1', ANNA, BERT, '08', { status: 'accepted', decidedAt: undefined })], rijen(ANNA, '2101'));
+      const verleg = (naar: string) => { mem.planning = mem.planning.map((r: any) => (r.id.endsWith('2101-2') ? { ...r, driverId: naar } : r)); };
+      await voorHetBeen('aangeboden', () => verleg(CELIA));
+      expect((await beslis(weg, 'r-1', 'approved')).json.error).toContain('Wijs de ruil af, dan gaat dat deel terug.');
+      for (const s of spionnen.splice(0)) s.mockRestore();
+      verleg(ANNA);
+      expect(rijdt('2101')).toEqual([BERT, ANNA]);
+      expect((await beslis(weg, 'r-1', 'rejected')).status).toBe(200);
+      expect([status(), rijdt('2101')]).toEqual(['rejected', [ANNA, ANNA]]);
+      expect(logtekst()).toContain('Planning teruggedraaid na een halve goedkeuring: dienst 2101 op 15/07/2026: 1 rij(en) teruggedraaid.');
+    });
+
+    it.each<[string, () => void]>([
+      ['de Excel noemt 2101 bij allebei', () => zetExcel('2101', '2101', 'vrij', 'vrij')],
+      ['de Maandplanning toont die dag niet', () => { mem.planningMatrix = []; }],
+    ])(`${weg}: staat een deel bij Bert omdat %s, dan laat afwijzen het staan`, async (_wat, maak) => {
+      stand([overname('r-1', ANNA, BERT, '08', { status: 'accepted', decidedAt: undefined })], [rijen(BERT, '2101')[0], rijen(ANNA, '2101')[1]]);
+      maak();
+      expect((await beslis(weg, 'r-1', 'rejected')).status).toBe(200);
+      expect(rijdt('2101')).toEqual([BERT, ANNA]);
+    });
+
+    it(`${weg}: een 1-op-1 waarvan een deel van de aangeboden dienst bij Bert staat, dan zet afwijzen alleen dat deel terug`, async () => {
+      zetExcel('2101', '2102', 'vrij', 'vrij');
+      stand([overname('r-1', ANNA, BERT, '08', { status: 'accepted', decidedAt: undefined, swapType: 'ruil', returnDate: DAG, returnCode: '2102' })], [rijen(BERT, '2101')[0], rijen(ANNA, '2101')[1]], rijen(BERT, '2102'));
+      expect((await beslis(weg, 'r-1', 'rejected')).status).toBe(200);
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, ANNA], [BERT]]);
+    });
+
     it(`${weg}: toont de Maandplanning de dag niet, dan belooft de melding geen terugzetting`, async () => {
       mem.planningMatrix = [];
       stand([open()], rijen(ANNA, '2101'), rijen(BERT, '2102'));

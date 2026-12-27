@@ -160,7 +160,8 @@ describe('staat de wissel al in de planning', () => {
 
   it.each([
     ['nog bij de aanvrager', ['3'], ['4'], 'niet_doorgevoerd'],
-    ['een deel nog bij de aanvrager', ['3', '4'], ['3'], 'niet_doorgevoerd'],
+    ['een deel bij de aanvrager en een deel bij de collega', ['3', '4'], ['3'], 'deels'],
+    ['een deel bij de aanvrager en een deel bij iemand anders', ['3', '5'], ['3'], 'niet_doorgevoerd'],
     ['beide verhuisd', ['4'], ['3'], 'doorgevoerd'],
     ['alleen de aangeboden dienst verhuisd', ['4'], ['4'], 'onbekend'],
     ['de aangeboden dienst bij iemand anders', ['5'], ['3'], 'onbekend'],

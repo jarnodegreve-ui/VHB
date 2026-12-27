@@ -157,6 +157,42 @@ describe('een lijst met twee fouten: de eerste controle bepaalt het antwoord, en
   });
 });
 
+// Tot 27-12 kon dat langs de lijst, en niet met de knop (PATCH). De diensten bleven dan verhuisd
+// terwijl de ruil weer open stond: het bord toonde de ene, het rooster de andere.
+describe('een goedgekeurde ruil gaat niet terug naar open', () => {
+  const GOEDGEKEURD = { ...NIEUW, id: 's-g', status: 'approved', decidedAt: '2026-06-10T08:00:00Z', shiftDate: '2026-07-08', shiftLine: '12' };
+  const ONGELDIG = [400, { error: 'Ongeldige status.' }];
+  const wijzig = async (token: string, naar: string) => bewaar(token, (await venster(token)).map((s) => (s.id === 's-g' ? { ...s, status: naar } : s)));
+  const zaai = (naar: string) => {
+    mem.swaps = [mem.swaps[0], { ...GOEDGEKEURD, status: naar }];
+    mem.planning = mem.planning.map((r: any) => (r.id === 'sh-c' ? { ...r, driverId: naar === 'approved' ? '4' : '3' } : r));
+  };
+
+  it.each([['tok-planner', 'pending'], ['tok-admin', 'pending'], ['tok-admin', 'iets-anders']])('%s, naar "%s": geweigerd zoals bij de knop, en er verandert niets', async (token, naar) => {
+    zaai('approved');
+    const ervoor = stand();
+    expect(await wijzig(token, naar)).toEqual(ONGELDIG);
+    const knop = await api('PATCH', '/api/swaps/s-g', { token, body: { status: naar, ifStatus: 'approved' } });
+    expect([knop.status, knop.json]).toEqual(ONGELDIG);
+    expect(stand()).toEqual(ervoor);
+  });
+
+  it('de lijst met die goedgekeurde ruil erin bewaren kan gewoon, en annuleren zet de dienst terug', async () => {
+    zaai('approved');
+    const ervoor = stand();
+    expect(await wijzig('tok-planner', 'approved')).toEqual(GELUKT);
+    expect(stand()).toEqual(ervoor);
+    expect(await wijzig('tok-planner', 'cancelled')).toEqual(GELUKT);
+    expect([status('s-g'), mem.planning.find((r: any) => r.id === 'sh-c')?.driverId]).toEqual(['cancelled', '3']);
+  });
+
+  it('een aanvraag die nog niet goedgekeurd is kan langs de lijst nog altijd terug naar open: daar verhuisde niets', async () => {
+    zaai('accepted');
+    expect(await wijzig('tok-planner', 'pending')).toEqual(GELUKT);
+    expect(status('s-g')).toBe('pending');
+  });
+});
+
 describe('een lijst dienstruilen bewaren: een stap mislukt', () => {
   it('verwijderen lukt niet: het logboek zegt dan ook niet dat de ruil weg is', async () => {
     const lijst = (await venster('tok-admin')).filter((s) => s.id !== 's-2');
