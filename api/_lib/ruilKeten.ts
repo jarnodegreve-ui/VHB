@@ -10,6 +10,7 @@
  * POST /api/swaps) vragen ze hier, voor er iets verhuist.
  */
 import { isRuilDoorgevoerd } from "../../shared/ruilOvergangen.js";
+import { dienstOpCel } from "./codeDienst.js";
 import { toLookupToken } from "./helpers.js";
 import { dienstMetDag, helemaalBij, leesBenen, naamVoorPlanning } from "./ruilBenen.js";
 import { ontvangstenVanRuil } from "./ruilRegels.js";
@@ -53,7 +54,7 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
 
   const [users, ...dagen] = await Promise.all([
     getUsersData(),
-    ...[...new Set([...verderGegeven, ...eigenStappen].map((s) => s.dag))].map(async (dag) => [dag, await getShiftsOnDate(dag)] as const),
+    ...[...new Set(verderGegeven.map((s) => s.dag))].map(async (dag) => [dag, await getShiftsOnDate(dag)] as const),
   ]);
   const rijenPerDag = new Map(dagen);
   /** Bij wie de dienst in het rooster staat. Leeg voor een codedienst. */
@@ -101,18 +102,18 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
   const doorAan = (s: Stap) => `${naamVoorPlanning(users, s.van, 36)} gaf ${dienstMetDag(s)} door aan ${naamVoorPlanning(users, s.naar, 36)}`;
   if (!eigenStappen.some(vast)) return `${doorAan(later)}. Annuleer eerst die latere ruil. Er is niets gewijzigd.`;
 
-  // Rechtzetten kan dan alleen nog met de diensten zelf. Bij wie staat elke
-  // dienst nu? Een codedienst heeft geen rijen, daar zegt het bord het.
+  // Rechtzetten kan dan alleen nog met de diensten zelf. Waar staan ze nu, in
+  // het rooster (een codedienst alleen op het bord) en in de Maandplanning?
   const benen = await leesBenen(ruil, { swaps });
-  const nuBij = (eigen: Stap): string[] => {
-    const rooster = houders(eigen);
-    if (rooster.length > 0) return rooster;
-    const been = [benen?.aangeboden, benen?.terug].find((b) => b && b.gever === eigen.van && b.dag === eigen.dag && toLookupToken(b.dienst) === toLookupToken(eigen.dienst));
-    return been?.code ? been.bij : [];
+  const beenVan = (e: Stap) => [benen?.aangeboden, benen?.terug].find((b) => b && b.gever === e.van && b.dag === e.dag && toLookupToken(b.dienst) === toLookupToken(e.dienst));
+  const vak = (e: Stap, id: string) => benen?.standen.standOp(e.dag)?.bord.celVan(id);
+  const toont = (e: Stap, id: string) => !vak(e, id)?.swapAway && !!dienstOpCel(vak(e, id), e.dienst);
+  const eindeVan = (e: Stap) => gangVan(e).at(-1)?.naar ?? e.naar;
+  // In het rooster terug is niet genoeg: de volgende import volgt het bord.
+  const staatTerug = (e: Stap) => {
+    const been = beenVan(e);
+    return !!been && helemaalBij(been.bij, e.van) && (eindeVan(e) === e.van || toont(e, e.van));
   };
-  const eindeVan = (eigen: Stap) => gangVan(eigen).at(-1)?.naar ?? eigen.naar;
-  // In het rooster terug is niet genoeg: de volgende import volgt de ruilen.
-  const staatTerug = (eigen: Stap) => helemaalBij(nuBij(eigen), eigen.van) && (houders(eigen).length === 0 || eindeVan(eigen) === eigen.van);
   const terugBij = (eigen: Stap) => `D${dienstMetDag(eigen).slice(1)} staat al terug bij ${naamVoorPlanning(users, eigen.van)}`;
 
   const over = eigenStappen.filter((e) => !staatTerug(e));
@@ -120,17 +121,21 @@ export const laterRuilFout = async (ruil: SwapRecord, swaps: SwapRecord[]): Prom
     return `${eigenStappen.length > 1 ? "Beide diensten van deze ruil staan al terug" : terugBij(eigenStappen[0])}, er hoeft niets meer. Deze ruil annuleren kan niet, je kan ze gewoon afhandelen in Dienstruil.`;
   }
 
-  // Overzetten kan nog wel: een chauffeur in dienst heeft een vak in de
-  // Maandplanning, en van wie uit dienst is staat de dienst in Openstaande
-  // diensten. Een codedienst bestaat alleen op het bord, dus daar moet de
-  // houder in dienst zijn. Anders, of als niemand hem heeft, blijft de Excel over.
+  // Overzetten kan nog wel in de Maandplanning, als die de dienst toont bij wie
+  // hem heeft. Van wie uit dienst is staat hij in Openstaande diensten, een
+  // codedienst niet: die bestaat alleen op het bord. Anders, of als niemand hem
+  // heeft, blijft de Excel over.
   const doorgaf = over.find(vast);
   const nog = doorgaf ?? over[0];
-  const inRooster = houders(nog).length > 0;
-  const accounts = (inRooster && nuBij(nog).includes(eindeVan(nog)) ? [eindeVan(nog)] : nuBij(nog)).map((id) => users.find((u) => String(u.id) === id));
-  const scherm = accounts.length === 0 ? null
-    : accounts.every((u) => u?.role === "chauffeur" && u.isActive !== false) ? "Maandplanning"
-      : inRooster && accounts.every((u) => u?.isActive === false) ? "Openstaande diensten"
+  const been = beenVan(nog);
+  // Bureau en garage staan die dag gewoon bij meer dan één chauffeur. Is die van
+  // deze ruil van het bord verdwenen, dan zijn de andere hun eigen dienst.
+  const verdwenen = !!been?.code && !!vak(nog, nog.van)?.swapAway && !toont(nog, eindeVan(nog));
+  const houdersNu = been && !verdwenen ? been.bij : [];
+  const uitDienst = (id: string) => users.find((u) => String(u.id) === id)?.isActive === false;
+  const scherm = houdersNu.length === 0 ? null
+    : houdersNu.every((id) => toont(nog, id)) ? "Maandplanning"
+      : houdersNu.every(uitDienst) ? "Openstaande diensten"
         : null;
   // Is de doorgegeven dienst al terug, dan gaat het nog over de andere van de 1-op-1.
   const begin = doorgaf ? `${doorAan(vast(doorgaf)!)} en die ruil is afgehandeld.` : `${terugBij(eigenStappen.find(vast)!)}.`;
