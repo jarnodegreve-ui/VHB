@@ -2,7 +2,7 @@ import type { Response } from "express";
 import crypto from "node:crypto";
 import type { AuthenticatedRequest } from "./types.js";
 import { sendPushToUsers } from "./push.js";
-import { DAG_DMJ, toLookupToken, HANDMATIGE_WISSEL_PREFIX } from "./helpers.js";
+import { DAG_DMJ, toLookupToken, HANDMATIGE_WISSEL_PREFIX, wisselRedenVoorChauffeur } from "./helpers.js";
 import { applySwapToPlanning, revertSwapFromPlanning, getUsersData, logActivity, getShiftsOnDate, saveSwapsData, type SwapCarryResult } from "./storage.js";
 import { COLLECTION_REVISION_HEADER, ISO_DAY_RE, viewUrl } from "./collectie.js";
 import { describeSwapCarry, ruilAfwezigheidsFout } from "./ruilRegels.js";
@@ -315,12 +315,14 @@ export function handmatigeDienstwissel(vensterRevisie: () => Promise<string>) {
         { type: "swap", id: swap.id },
       );
 
+      // Hierboven staat de volledige reden, dit lezen de twee chauffeurs.
+      const leest = wisselRedenVoorChauffeur(reason);
       await sendPushToUsers([fromDriverId, toDriverId], {
         title: "Planning aangepast",
         soort: "planning",
         body: terugLine
-          ? `Op ${DAG_DMJ(date)} zijn de diensten gewisseld: ${toUser.name} rijdt dienst ${dienstLine}, ${fromUser.name} rijdt dienst ${terugLine}. Reden: ${reason}.`
-          : `Dienst ${dienstLine} op ${DAG_DMJ(date)} is overgezet van ${fromUser.name} naar ${toUser.name}. Reden: ${reason}.`,
+          ? `Op ${DAG_DMJ(date)} zijn de diensten gewisseld: ${toUser.name} rijdt dienst ${dienstLine}, ${fromUser.name} rijdt dienst ${terugLine}. Reden: ${leest}.`
+          : `Dienst ${dienstLine} op ${DAG_DMJ(date)} is overgezet van ${fromUser.name} naar ${toUser.name}. Reden: ${leest}.`,
         url: viewUrl("rooster"),
       });
 

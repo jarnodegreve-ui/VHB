@@ -154,7 +154,7 @@ describe('ruilmeldingen, deel 1: wie krijgt welke melding (ongewijzigd)', () => 
       expect(ontvangen()).toEqual(naarRooster(A, B));
       expect(mem.pushesSent).toHaveLength(1);
       expect(mem.pushesSent[0].payload.title).toBe('Planning aangepast');
-      expect(mem.pushesSent[0].payload.body).toBe('Dienst 12 op 22/07/2026 is overgezet van Chauffeur A naar Chauffeur B. Reden: Ziekte.');
+      expect(mem.pushesSent[0].payload.body).toBe('Dienst 12 op 22/07/2026 is overgezet van Chauffeur A naar Chauffeur B. Reden: Afwezig.');
     });
 
     it('twee diensten 1-op-1 wisselen', async () => {
@@ -163,7 +163,7 @@ describe('ruilmeldingen, deel 1: wie krijgt welke melding (ongewijzigd)', () => 
       expect(ontvangen()).toEqual(naarRooster(A, B));
       expect(mem.pushesSent).toHaveLength(1);
       expect(mem.pushesSent[0].payload.title).toBe('Planning aangepast');
-      expect(mem.pushesSent[0].payload.body).toBe('Op 22/07/2026 zijn de diensten gewisseld: Chauffeur B rijdt dienst 12, Chauffeur A rijdt dienst 14. Reden: Ziekte.');
+      expect(mem.pushesSent[0].payload.body).toBe('Op 22/07/2026 zijn de diensten gewisseld: Chauffeur B rijdt dienst 12, Chauffeur A rijdt dienst 14. Reden: Afwezig.');
     });
   });
 });

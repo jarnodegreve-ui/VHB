@@ -5,7 +5,7 @@ export {
 export { toLookupToken, sortedNameToken, nameIdIndex } from "./helpers/namen.js";
 export {
   HANDMATIGE_WISSEL_PREFIX, SWAP_UITVOERING_ACTIES, isHandmatigeWissel, UITVOERDER_VOOR_CHAUFFEUR, redenVoorChauffeur,
-  normalizeSwapType, toPublicSwap, toDatabaseSwap, TAKEOVER_CODES, isTakeoverCode,
+  wisselRedenVoorChauffeur, normalizeSwapType, toPublicSwap, toDatabaseSwap, TAKEOVER_CODES, isTakeoverCode,
 } from "./helpers/ruilen.js";
 export {
   vindOngeregistreerdeZiekte, toPublicLeave, toDatabaseLeave, LEAVE_TYPE_LABEL, afwezigOp,

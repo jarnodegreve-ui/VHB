@@ -344,14 +344,14 @@ describe('PII-scoping voor chauffeurs', () => {
     });
 
     it('handmatige wissel: de chauffeur leest "door de planner", staf houdt de naam (Jarno 21-09)', async () => {
-      const reden = 'Handmatige wissel door Jarno De Greve, Ziekte, vervanging';
+      const reden = 'Handmatige wissel door Annelies Admin, Mondelinge dienstruil, vervanging';
       mem.swaps = mem.swaps.map((s: any) => (s.id === 's-1' ? { ...s, status: 'approved', reason: reden } : s));
       for (const token of ['tok-a', 'tok-b']) {
         const res = await api('GET', '/api/swaps', { token });
         const eigen = res.json.find((s: any) => s.id === 's-1');
         // Het voorvoegsel blijft, zodat de client de wissel als handmatig herkent.
-        expect(eigen.reason).toBe('Handmatige wissel door de planner, Ziekte, vervanging');
-        expect(JSON.stringify(res.json)).not.toContain('Jarno De Greve');
+        expect(eigen.reason).toBe('Handmatige wissel door de planner, Mondelinge dienstruil, vervanging');
+        expect(JSON.stringify(res.json)).not.toContain('Annelies Admin');
       }
       const staf = await api('GET', '/api/swaps', { token: 'tok-planner' });
       expect(staf.json.find((s: any) => s.id === 's-1').reason).toBe(reden);
