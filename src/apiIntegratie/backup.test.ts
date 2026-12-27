@@ -291,18 +291,20 @@ describe('planning-import, herstelpunt en terugzetten (controle-ronde 27-08, nr.
     mem.planning = [{ id: 'sh-oud', driverId: '3', date: '2030-08-02', line: '12' }];
   };
 
-  it('een import legt een herstelpunt vast en een admin zet de vorige stand terug', async () => {
+  it('een import legt een herstelpunt vast en een admin zet de dag van die import terug, de andere dag blijft', async () => {
     oudeStand();
+    mem.periodeImportGetrouw = true;
     const res = await api('POST', '/api/planning-matrix/import', { token: 'tok-planner', body: { periode: { van: '2030-08-03', tot: '2030-08-03' }, xlsxBase64: await buildXlsx('2030-08-03', '14'), filename: 'aug.xlsx' } });
     expect(res.status).toBe(200);
     expect(mem.importHistory).toHaveLength(1);
     expect(mem.importHistory[0]).toMatchObject({ filename: 'aug.xlsx', importedBy: 'Pieter Planner' });
     expect(mem.importHistory[0].snapshotPath).toBeTruthy();
-    expect(mem.planningMatrix.map((r: any) => r.source_date)).toEqual(['2030-08-03']);
+    expect(mem.planningMatrix.map((r: any) => r.source_date)).toEqual(['2030-08-02', '2030-08-03']);
 
     const terug = await api('POST', '/api/planning-matrix/restore', { token: 'tok-admin', body: { historyId: mem.importHistory[0].id } });
     expect(terug.status).toBe(200);
-    expect(terug.json).toMatchObject({ success: true, matrixDagen: 1, roosterregels: 1 });
+    // Op 3 augustus stond er voor die import niets, dus die dag wordt weer leeg.
+    expect(terug.json).toMatchObject({ success: true, matrixDagen: 0, roosterregels: 0 });
     expect(mem.planningMatrix.map((r: any) => r.source_date)).toEqual(['2030-08-02']);
     expect(mem.planning.map((r: any) => r.id)).toEqual(['sh-oud']);
   });

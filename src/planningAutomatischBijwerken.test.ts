@@ -296,6 +296,18 @@ it('toont vanaf vandaag in België per dag de laatst besliste afwijking eerst', 
   ]);
 });
 
+it('noemt een voorbije dag alleen als de aanroeper dat vraagt, en dan achteraan', async () => {
+  const ruilen = [ruil('70', '2027-01-03', nu), ruil('71', dag, nu)];
+  const tel = async (ookVoorbij?: boolean) => {
+    const uit = bouw(ruilen.map(r => ({ ...dienst, id: r.shiftId, date: r.shiftDate!, line: r.shiftLine!, driverId: 'c' })));
+    const { nietToepasbaar, ...rest } = await reapplyApprovedSwaps(uit, undefined, undefined, ruilen, ookVoorbij);
+    return { ...rest, diensten: nietToepasbaar.map(r => r.dienst) };
+  };
+  const telling = { applied: 0, skipped: 2, alVerwerkt: 0, opBord: 0 };
+  expect(await tel()).toEqual({ ...telling, diensten: ['71'] });
+  expect(await tel(true)).toEqual({ ...telling, diensten: ['71', '70'] });
+});
+
 it('laat de optionele telling voor codediensten weg wanneer ze niet is meegegeven', () => {
   expect(replayTekst({ applied: 1, skipped: 0, alVerwerkt: 0 })).toBe('1 goedgekeurde ruil(en) opnieuw doorgevoerd');
 });

@@ -1041,6 +1041,10 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
       mem.planningMatrix = [...mem.planningMatrix.filter((r: any) => buiten(r.source_date)), ...rows];
       mem.planning = [...mem.planning.filter((s: any) => buiten(s.date)), ...shifts];
     },
+    // Zelfde voorwaarde als de echte: op id, en alleen zolang de rij leeg is.
+    wisLegeMatrixRijen: async (ids: string[]) => {
+      mem.planningMatrix = mem.planningMatrix.filter((r: any) => !ids.includes(r.id) || Object.keys(r.assignments).length > 0);
+    },
     // Herstelpunt-keten (import → historiek + snapshot → restore), in-memory.
     savePlanningMatrixHistoryEntry: async (entry: any) => {
       if (mem.historiekFaalt) return false;

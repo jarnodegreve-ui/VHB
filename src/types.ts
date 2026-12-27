@@ -239,6 +239,8 @@ export interface PlanningMatrixImportHistory {
   fileStart?: string | null;
   fileEnd?: string | null;
   snapshotPath?: string | null;
+  /** Wat *Zet terug* bij deze import doet, van de server: welke dagen teruggaan en wat er verdwijnt. */
+  terugzetUitleg?: string;
 }
 
 export type ActivityCategory =

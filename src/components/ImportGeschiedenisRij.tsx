@@ -13,8 +13,8 @@ type Props = {
   onVraagTerugzetten?: () => void;
 };
 
-/** Eén import in Beheer planning › Recente matriximports. *Zet terug* vervangt de volledige planning. Deze rij
- *  vraagt dat alleen: het scherm bepaalt wie de knop ziet, laat het bevestigen en verstuurt het verzoek. */
+/** Eén import in Beheer planning › Recente matriximports. *Zet terug* vervangt de planning van de dagen
+ *  van die import. Deze rij vraagt dat alleen: het scherm bepaalt wie de knop ziet, laat het bevestigen en verstuurt het verzoek. */
 export function ImportGeschiedenisRij({ gegevens, knopUit, onVraagTerugzetten }: Props) {
   const hasIssues = gegevens.unknownCodes.length > 0 || gegevens.unmatchedDrivers.length > 0;
   return (

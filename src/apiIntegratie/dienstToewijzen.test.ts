@@ -291,14 +291,45 @@ describe('wat geweigerd wordt, met de letterlijke tekst', () => {
     // Rijden er twee, dan noemt de tekst de eerste.
     mem.planning.push({ id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' }, { id: 'p-dirk', driverId: DIRK, date: DAG, line: 'L-14b', startTime: '15:45', endTime: '19:35' });
     await geweigerd({ serviceNumber: 'l.14b' }, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
-    // Ook op naam van iemand die niet meer in dienst is, telt de dienst als ingevuld.
-    mem.users = mem.users.map((u) => (u.id === CAS ? { ...u, isActive: false } : u));
-    await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
-    mem.users = mem.users.filter((u) => u.id !== CAS);
-    await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
     // Ook een rij zonder chauffeur telt als ingevuld.
     mem.planning = [{ id: 'p-zonder', driverId: null, date: DAG, line: 'L-14b', startTime: '06:45', endTime: '10:00' }];
     await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door iemand, vernieuw de pagina.');
+  });
+
+  describe('een dienst die nog op naam staat van iemand die er niet is', () => {
+    // Vernieuwen helpt daar niet: de dienst staat ook daarna nog open, op dezelfde naam.
+    const vanCas = { id: 'p-cas', driverId: CAS, date: DAG, line: 'L 14B', startTime: '06:45', endTime: '10:00' };
+    const OVER = 'Een admin kan hem overzetten in Openstaande diensten, vernieuw daar eerst de pagina.';
+    beforeEach(() => { mem.planning.push(vanCas); });
+
+    it.each(['ziekte', 'betaald_verlof', 'klein_verlet'])('afwezig: %s, zonder te zeggen waarom', async (type) => {
+      mem.leave = [verlof(CAS, GISTEREN, MORGEN, { type })];
+      await geweigerd({}, 409, `Dienst L-14b op 04/11/2026 staat nog op naam van Cas Evens, die er dan niet is. ${OVER}`);
+    });
+
+    it.each<[string, Record<string, unknown>]>([['nog niet goedgekeurd', { status: 'pending' }], ['tot de dag ervoor', { endDate: GISTEREN }], ['vanaf de dag erna', { startDate: MORGEN }]])('een afwezigheid die niet telt (%s): gewoon ingevuld', async (_wat, velden) => {
+      mem.leave = [verlof(CAS, GISTEREN, MORGEN, velden)];
+      await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
+    });
+
+    it('uit dienst, en een verwijderd account', async () => {
+      mem.users = mem.users.map((u) => (u.id === CAS ? { ...u, isActive: false } : u));
+      await geweigerd({}, 409, `Dienst L-14b op 04/11/2026 staat nog op naam van Cas Evens, die uit dienst is. ${OVER}`);
+      mem.users = mem.users.filter((u) => u.id !== CAS);
+      await geweigerd({}, 409, `Dienst L-14b op 04/11/2026 staat nog op naam van een verwijderd account. Een admin draait eerst de wissel terug, in de Maandplanning bij de chauffeur die de dienst weggaf of via Dienstruil.`);
+    });
+
+    it('staat de dienst ook bij iemand die er wel is, dan is hij ingevuld, in welke volgorde ze ook staan', async () => {
+      mem.leave = [verlof(CAS, DAG, DAG, { type: 'ziekte' })];
+      mem.planning.push({ ...vanCas, id: 'p-dirk', driverId: DIRK, line: 'L-14b' });
+      await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Dirk Evens, vernieuw de pagina.');
+    });
+
+    it('op een dag die voorbij is, telt een afwezigheid niet meer, zoals in de dekking', async () => {
+      vi.setSystemTime(new Date(`${MORGEN}T10:00:00Z`));
+      mem.leave = [verlof(CAS, DAG, DAG, { type: 'ziekte' })];
+      await geweigerd({}, 409, 'Dienst L-14b is op 2026-11-04 intussen al ingevuld door Cas Evens, vernieuw de pagina.');
+    });
   });
 
   it('een chauffeur die al een dienst rijdt', async () => {

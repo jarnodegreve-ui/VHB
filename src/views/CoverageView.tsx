@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AllesToewijzenVenster } from '../components/dekking/AllesToewijzenVenster';
 import { DienstToewijzenVenster } from '../components/dekking/DienstToewijzenVenster';
-import { InstellenPlek, laadInstellenPaneel } from '../components/dekking/InstellenPlek';
+import { AllesToewijzenPlek, InstellenPlek, laadInstellenPaneel } from '../components/dekking/InstellenPlek';
 import { OpenDienstenLijst } from '../components/dekking/OpenDienstenLijst';
 import { useAllesToewijzen } from '../components/dekking/useAllesToewijzen';
 import { useDekkingsInstellingen } from '../components/dekking/useDekkingsInstellingen';
@@ -43,7 +42,7 @@ const DAG_PARAM = /^\d{4}-\d{2}-\d{2}$/;
  * diensten, welk dag-type elke weekdag standaard is, en uitzonderingen
  * (datumreeksen die afwijken, bv. schoolvakantie of feestdag).
  */
-export function CoverageView() {
+export function CoverageView({ isAdmin = false }: { isAdmin?: boolean }) {
   const [maandParam, zetMaandParam] = useRouteParam(0);
   // De dag na de maand (ronde 6, punt 17): wie van het Overzicht, het
   // dashboard of Vandaag komt, landt op de rij van die dag. Zelfde plek in
@@ -76,7 +75,7 @@ export function CoverageView() {
   const [bronOpenDate, setBronOpenDate] = useState<string | null>(null);
 
   // `refetchGaps` staat verderop: pas na een toewijzing nodig.
-  const allesToewijzen = useAllesToewijzen(() => refetchGaps());
+  const allesToewijzen = useAllesToewijzen(() => refetchGaps(), isAdmin);
 
   const year = viewMonth.getFullYear();
   const monthIndex = viewMonth.getMonth();
@@ -161,7 +160,7 @@ export function CoverageView() {
     return () => { cancelled = true; };
   }, []);
 
-  const dienstToewijzen = useDienstToewijzen(refetchGaps);
+  const dienstToewijzen = useDienstToewijzen(refetchGaps, isAdmin);
 
   const { staat, acties, setVoorstellen } = useInstellenActies(instellingen, { from, to, year, monthIndex, refetchGaps });
 
@@ -358,7 +357,7 @@ export function CoverageView() {
 
       <DienstToewijzenVenster {...dienstToewijzen} />
 
-      <AllesToewijzenVenster {...allesToewijzen} />
+      <AllesToewijzenPlek {...allesToewijzen} />
     </PageShell>
   );
 }

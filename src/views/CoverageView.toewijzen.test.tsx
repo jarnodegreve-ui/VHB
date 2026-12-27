@@ -4,6 +4,7 @@ import { AppDataProvider } from '../app/AppDataContext';
 import type { AppData } from '../app/useAppData';
 import type { ToastEventDetail } from '../lib/ui';
 import type { Shift, User } from '../types';
+import type { Uitval } from '../../shared/coverageGaps';
 import { CoverageView } from './CoverageView';
 
 /**
@@ -30,24 +31,28 @@ const ADVIES = {
 let verzoeken: { adres: string; inhoud?: unknown }[];
 let antwoorden: Record<string, (inhoud: { serviceNumber: string }) => unknown>;
 let open: Record<string, string[]>;
+/** Wie een open dienst nog op naam heeft, per dag. */
+let uitval: Record<string, Record<string, Uitval>>;
 let toasts: string[];
 const opToast = (e: Event) => { const { message, tone } = (e as CustomEvent<ToastEventDetail>).detail; toasts.push(`${tone}: ${message}`); };
 const fout = (status: number, error: string) => new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json' } });
 const gevraagd = (deel: string) => verzoeken.filter((v) => v.adres.includes(deel));
 const TOEWIJZEN = '/api/planning/assign-service';
+const OVERZETTEN = '/api/admin/shift-swap';
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/openstaande-diensten/2027-01');
-  verzoeken = []; toasts = [];
+  verzoeken = []; toasts = []; uitval = {};
   open = { [DONDERDAG]: ['2102', '2607'], [VRIJDAG]: ['2203'] };
   antwoorden = {
     '/api/coverage-expectations': () => ({ services: ['2102', '2203', '2607'], dayTypes: [{ name: 'schooldag', services: ['2102', '2203', '2607'] }], weekdays: Array(7).fill('schooldag'), weekdayPeriods: [], overrides: [] }),
-    '/api/coverage-gaps': () => ({ from: '', to: '', planningTot: null, days: Object.entries(open).map(([date, missing]) => ({ date, dayType: 'schooldag', expected: 3, covered: 3 - missing.length, missing: [...missing] })) }),
+    '/api/coverage-gaps': () => ({ from: '', to: '', planningTot: null, days: Object.entries(open).map(([date, missing]) => ({ date, dayType: 'schooldag', expected: 3, covered: 3 - missing.length, missing: [...missing], ...(uitval[date] ? { uitval: uitval[date] } : {}) })) }),
     '/api/coverage-expectation-check': () => ({ afwijkingen: [] }),
     '/api/coverage-advisor/batch': () => ({ items: [{ date: DONDERDAG, code: '2102', samenvatting: 'Anna past op 2102.', passend: [ANNA, BERT] }, { date: DONDERDAG, code: '2607', samenvatting: 'Anna past op 2607.', passend: [ANNA, BERT] }] }),
     '/api/coverage-advisor': () => ADVIES,
     '/api/month-planning': () => ({ drivers: [], cells: {} }),
     [TOEWIJZEN]: () => ({ rows: 1 }),
+    [OVERZETTEN]: () => ({ success: true }),
   };
   vi.stubGlobal('fetch', vi.fn(async (adres: string, init?: RequestInit) => {
     const inhoud = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -75,8 +80,8 @@ const venster = () => within(vensters().at(-1)!);
 const knop = (naam: string) => venster().getByRole<HTMLButtonElement>('button', { name: naam });
 const tabel = () => screen.getByRole('table', { name: 'Openstaande diensten januari 2027' });
 const rij = (datum: string) => within(tabel().querySelector<HTMLElement>(`tr[data-record="${datum}"]`)!);
-const toon = async (data?: Partial<AppData>) => {
-  const scherm = (nu?: Partial<AppData>) => (nu ? <AppDataProvider value={nu as AppData}><CoverageView /></AppDataProvider> : <CoverageView />);
+const toon = async (data?: Partial<AppData>, isAdmin?: boolean) => {
+  const scherm = (nu?: Partial<AppData>) => (nu ? <AppDataProvider value={nu as AppData}><CoverageView isAdmin={isAdmin} /></AppDataProvider> : <CoverageView isAdmin={isAdmin} />);
   const { rerender } = render(scherm(data));
   await tot(() => tabel());
   return { daarna: (nu: Partial<AppData>) => rerender(scherm(nu)) };
@@ -189,6 +194,96 @@ describe('één openstaande dienst toewijzen', () => {
   });
 });
 
+describe('één dienst die nog op naam staat van iemand die er niet is', () => {
+  const ZIEK: Uitval = { id: 'z9', name: 'Zoë Voorbeeld', reason: 'ziek' };
+  const UIT_DIENST: Uitval = { id: 'z8', name: 'Yara Voorbeeld', reason: 'uit dienst' };
+  const VERWIJDERD: Uitval = { name: 'Onbekend', reason: 'account verwijderd', vast: 'Een admin draait eerst de wissel terug, in de Maandplanning bij de chauffeur die de dienst weggaf of via Dienstruil.' };
+  /** Opent het venster voor dienst 2102 op donderdag, op naam van `van`. */
+  const openVan = async (van: Uitval, isAdmin?: boolean) => {
+    uitval = { [DONDERDAG]: { 2102: van } };
+    await toon(undefined, isAdmin);
+    await klik(rij(DONDERDAG).getByRole('button', { name: new RegExp(`^2102.*${van.name}`) }));
+    await tot(() => expect(tekst()).toContain('Anna past het best.'));
+  };
+
+  it.each([['ziek', ZIEK], ['met verlof', { ...ZIEK, reason: 'verlof' }], ['uit dienst', UIT_DIENST]])('%s: een admin zet de dienst over, van wie hem heeft naar wie er gekozen is', async (_wat, van) => {
+    await openVan(van, true);
+    expect(tekst()).not.toContain('Een admin');
+    expect(venster().queryByRole('button', { name: 'Wijs toe' })).toBeNull();
+    await klik(venster().getAllByRole('button', { name: 'Zet over' })[1]);
+    expect(vensters().at(-1)!.textContent).toContain('Dienst overzetten?');
+    expect(tekst()).toContain(`Dienst 2102 op do 7 jan gaat van ${van.name} naar Bert Voorbeeld. De planning wordt meteen bijgewerkt en ${van === UIT_DIENST ? 'de chauffeur krijgt' : 'beide chauffeurs krijgen'} een melding.`);
+    expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+
+    const keren = gevraagd('/api/coverage-gaps').length;
+    antwoorden[OVERZETTEN] = () => { open = { ...open, [DONDERDAG]: ['2607'] }; return { success: true }; };
+    await klik(knop('Overzetten'));
+    // De reden gaat naar beide chauffeurs: ze zegt nooit waarom iemand er niet is.
+    expect(gevraagd(OVERZETTEN).map((v) => v.inhoud)).toEqual([{ date: DONDERDAG, line: '2102', fromDriverId: van.id, toDriverId: 'c2', reason: 'Afwezig' }]);
+    expect(gevraagd(TOEWIJZEN)).toHaveLength(0);
+    expect(toasts).toEqual([`success: Dienst 2102 overgezet van ${van.name} naar Bert Voorbeeld.`]);
+    expect(vensters()).toHaveLength(0);
+    // Eén keer vlak ervoor, alleen voor die dag, en één keer om de lijst te verversen.
+    expect(gevraagd('/api/coverage-gaps')).toHaveLength(keren + 2);
+    expect(gevraagd('/api/coverage-gaps')[keren].adres).toBe(`/api/coverage-gaps?from=${DONDERDAG}&to=${DONDERDAG}`);
+    expect(rij(DONDERDAG).queryByRole('button', { name: /^2102/ })).toBeNull();
+  });
+
+  it.each<[string, () => void]>([
+    ['is de afwezigheid intussen ingetrokken', () => { open = { ...open, [DONDERDAG]: ['2607'] }; uitval = {}; }],
+    ['heeft iemand anders de dienst intussen', () => { uitval = { [DONDERDAG]: { 2102: UIT_DIENST } }; }],
+  ])('%s, dan neemt het venster hem niemand af', async (_wat, intussen) => {
+    await openVan(ZIEK, true);
+    await klik(venster().getAllByRole('button', { name: 'Zet over' })[0]);
+    intussen();
+    await klik(knop('Overzetten'));
+    expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/^error: Overzetten .*Dienst 2102 staat niet meer open op naam van Zoë Voorbeeld, vernieuw de pagina\./);
+  });
+
+  it.each([['een admin', true], ['een planner', false]])('staat de dienst niet in de planning, dan is er niets over te zetten en wijst %s hem gewoon toe', async (_wie, isAdmin) => {
+    await openVan({ name: 'Zoë Voorbeeld', reason: 'ziek' }, isAdmin);
+    expect(tekst()).not.toContain('Een admin');
+    await klik(venster().getAllByRole('button', { name: 'Wijs toe' })[0]);
+    expect(tekst()).toContain('Dienst 2102 op do 7 jan wordt toegewezen aan Anna Voorbeeld. De planning wordt meteen bijgewerkt en de chauffeur krijgt een melding.');
+    await klik(knop('Toewijzen'));
+    expect(gevraagd(TOEWIJZEN).map((v) => v.inhoud)).toEqual([{ date: DONDERDAG, serviceNumber: '2102', driverId: 'c1' }]);
+    expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+    expect(toasts).toEqual(['success: Dienst 2102 toegewezen aan Anna Voorbeeld, de chauffeur krijgt een melding.']);
+  });
+
+  it('wie niet past kan toch, met de waarschuwing erbij; weigert de server, dan blijft het venster open met haar reden', async () => {
+    antwoorden[OVERZETTEN] = () => fout(409, 'Celia Voorbeeld is op 07/01/2027 met verlof.');
+    await openVan(ZIEK, true);
+    await klik(knop('Toch overzetten'));
+    expect(tekst()).toContain('gaat van Zoë Voorbeeld naar Celia Voorbeeld. Let op, dit wijkt af van het advies: maar 7u30 rust');
+    await klik(knop('Overzetten'));
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/^error: Overzetten .*Celia Voorbeeld is op 07\/01\/2027 met verlof\./);
+    expect(tekst()).toContain('Kandidaten voor dienst 2102');
+  });
+
+  it.each([['een planner', false], ['wie de rol niet meekrijgt', undefined]])('%s ziet dezelfde kandidaten en leest dat een admin het kan, zonder knop', async (_wie, isAdmin) => {
+    await openVan(ZIEK, isAdmin);
+    expect(tekst()).toContain('Deze dienst staat nog op naam van Zoë Voorbeeld (ziek). Een admin kan de dienst overzetten.');
+    for (const naam of ['Anna Voorbeeld', 'Bert Voorbeeld', 'Celia Voorbeeld']) expect(tekst()).toContain(naam);
+    expect(venster().queryByRole('button', { name: /Wijs toe|Zet over|Toch/ })).toBeNull();
+    // Een dienst op niemand wijst een planner toe zoals altijd.
+    await klik(knop('Sluiten'));
+    await klik(rij(DONDERDAG).getByRole('button', { name: '2607' }));
+    expect(venster().getAllByRole('button', { name: 'Wijs toe' })).toHaveLength(2);
+    expect(tekst()).not.toContain('Een admin');
+    expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+  });
+
+  it.each([['een admin', true], ['een planner', false]])('kan de dienst van daar niet over (verwijderd account), dan leest %s wat er eerst moet gebeuren', async (_wie, isAdmin) => {
+    await openVan(VERWIJDERD, isAdmin);
+    expect(tekst()).toContain('Deze dienst staat nog op naam van Onbekend (account verwijderd). Een admin draait eerst de wissel terug, in de Maandplanning bij de chauffeur die de dienst weggaf of via Dienstruil.');
+    expect(venster().queryByRole('button', { name: /Wijs toe|Zet over|Toch/ })).toBeNull();
+  });
+});
+
 describe('alle openstaande diensten van één dag toewijzen', () => {
   const VUL = 'Vul alle gaten van deze dag voor';
   const lijst = (nummer: string) => venster().getByRole<HTMLSelectElement>('combobox', { name: `Chauffeur voor dienst ${nummer}` });
@@ -273,6 +368,23 @@ describe('alle openstaande diensten van één dag toewijzen', () => {
     expect(vensters()).toHaveLength(0);
   });
 
+  it('komt het advies van een eerder geopende dag pas later, dan blijft dat van de dag in beeld staan', async () => {
+    open = { ...open, [VRIJDAG]: ['2203', '2204'] };
+    const donderdag = antwoorden['/api/coverage-advisor/batch'];
+    let los!: (uit: unknown) => void;
+    antwoorden['/api/coverage-advisor/batch'] = () => new Promise((klaar) => { los = klaar; });
+    await toon(gegevens());
+    await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+    await klik(venster().getAllByRole('button', { name: 'Sluiten' })[0]);
+    antwoorden['/api/coverage-advisor/batch'] = () => ({ items: ['2203', '2204'].map((code) => ({ date: VRIJDAG, code, samenvatting: `Bert past op ${code}.`, passend: [BERT, ANNA] })) });
+    await klik(rij(VRIJDAG).getByRole('button', { name: VUL }));
+    expect(tekst()).toContain('Bert past op 2203.');
+    await act(async () => { los(donderdag({ serviceNumber: '' })); });
+    await rust();
+    expect(tekst()).toContain('Bert past op 2203.');
+    expect([lijst('2203').value, lijst('2204').value]).toEqual(['c2', 'c1']);
+  });
+
   it('valt de verbinding weg, dan staat dat bij elke dienst', async () => {
     antwoorden[TOEWIJZEN] = () => { throw new TypeError('geen bereik'); };
     await toon(gegevens());
@@ -326,5 +438,86 @@ describe('alle openstaande diensten van één dag toewijzen', () => {
     expect(tekst()).not.toContain('Advies berekenen…');
     expect([lijst('2102').value, lijst('2607').value, knop('Wijs alles toe (0)').disabled]).toEqual(['', '', true]);
     expect(gevraagd(TOEWIJZEN)).toHaveLength(0);
+  });
+
+  describe('staat er een dienst op naam van iemand die er niet is', () => {
+    beforeEach(() => { uitval = { [DONDERDAG]: { 2102: { id: 'z9', name: 'Zoë Voorbeeld', reason: 'ziek' } } }; });
+
+    it('een admin doet alles in één keer: die dienst gaat over, de andere wordt toegewezen, één voor één', async () => {
+      await toon(gegevens(), true);
+      await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+      expect([lijst('2102').value, lijst('2607').value]).toEqual(['c1', 'c2']);
+      await klik(knop('Wijs alles toe (2)'));
+      expect(tekst()).toContain('2 diensten op do 7 jan worden in één keer toegewezen aan de gekozen chauffeurs. Dienst 2102 gaat van Zoë Voorbeeld naar Anna Voorbeeld. De planning');
+      expect(tekst()).not.toContain('Dienst 2607 gaat van');
+      const vanaf = verzoeken.length;
+      await klik(knop('Wijs alles toe'));
+      await tot(() => expect(vensters()).toHaveLength(0));
+      expect(verzoeken.slice(vanaf, vanaf + 3)).toEqual([
+        { adres: `/api/coverage-gaps?from=${DONDERDAG}&to=${DONDERDAG}`, inhoud: undefined },
+        { adres: OVERZETTEN, inhoud: { date: DONDERDAG, line: '2102', fromDriverId: 'z9', toDriverId: 'c1', reason: 'Afwezig' } },
+        { adres: TOEWIJZEN, inhoud: { date: DONDERDAG, serviceNumber: '2607', driverId: 'c2' } },
+      ]);
+      expect(toasts).toEqual(['success: 2 diensten toegewezen.']);
+    });
+
+    it('lukt het overzetten niet, dan staat de reden bij die dienst en gaat de tweede keer alleen die, weer langs dezelfde weg', async () => {
+      antwoorden[OVERZETTEN] = () => fout(409, 'Anna rijdt die dag al dienst 2101.');
+      await toon(gegevens(), true);
+      await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+      await klik(knop('Wijs alles toe (2)'));
+      // Na de eerste ronde geeft de server een nieuwe lijst; dit venster houdt wat het had.
+      open = { [DONDERDAG]: ['2102'], [VRIJDAG]: ['2203'] };
+      await klik(knop('Wijs alles toe'));
+      await tot(() => expect(venster().getByRole('alert').textContent).toBe('Anna rijdt die dag al dienst 2101.'));
+      antwoorden[OVERZETTEN] = () => ({ success: true });
+      fireEvent.change(lijst('2102'), { target: { value: 'c3' } });
+      await klik(knop('Wijs alles toe (1)'));
+      expect(tekst()).toContain('Dienst 2102 gaat van Zoë Voorbeeld naar Celia Voorbeeld.');
+      await klik(knop('Wijs alles toe'));
+      await tot(() => expect(vensters()).toHaveLength(0));
+      expect(gevraagd(OVERZETTEN).map((v) => v.inhoud)).toMatchObject([{ fromDriverId: 'z9', toDriverId: 'c1' }, { fromDriverId: 'z9', toDriverId: 'c3' }]);
+      expect(gevraagd(TOEWIJZEN)).toHaveLength(1);
+    });
+
+    it('staat de dienst niet in de planning, dan wijst een planner hem in dezelfde beweging toe', async () => {
+      uitval = { [DONDERDAG]: { 2102: { name: 'Zoë Voorbeeld', reason: 'ziek' } } };
+      await toon(gegevens());
+      await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+      expect(tekst()).not.toContain('Een admin');
+      await klik(knop('Wijs alles toe (2)'));
+      expect(tekst()).not.toContain('gaat van');
+      await klik(knop('Wijs alles toe'));
+      await tot(() => expect(vensters()).toHaveLength(0));
+      expect(gevraagd(TOEWIJZEN).map((v) => v.inhoud)).toMatchObject([{ serviceNumber: '2102', driverId: 'c1' }, { serviceNumber: '2607', driverId: 'c2' }]);
+      expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+    });
+
+    it('een planner doet de andere diensten gewoon; deze blijft staan met de uitleg, en houdt de best passende niet bezet', async () => {
+      antwoorden['/api/coverage-advisor/batch'] = () => ({ items: [{ date: DONDERDAG, code: '2607', samenvatting: 'Anna past op 2607.', passend: [ANNA, BERT] }] });
+      await toon(gegevens());
+      await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+      expect(gevraagd('/api/coverage-advisor/batch').map((v) => v.inhoud)).toEqual([{ items: [{ date: DONDERDAG, code: '2607' }] }]);
+      expect(tekst()).toContain('Dienst 2102Deze dienst staat nog op naam van Zoë Voorbeeld (ziek). Een admin kan de dienst overzetten.');
+      expect(venster().queryByRole('combobox', { name: 'Chauffeur voor dienst 2102' })).toBeNull();
+      expect(lijst('2607').value).toBe('c1');
+      await klik(knop('Wijs alles toe (1)'));
+      expect(tekst()).not.toContain('gaat van');
+      await klik(knop('Wijs alles toe'));
+      await tot(() => expect(vensters()).toHaveLength(0));
+      expect(gevraagd(TOEWIJZEN).map((v) => v.inhoud)).toEqual([{ date: DONDERDAG, serviceNumber: '2607', driverId: 'c1' }]);
+      expect(gevraagd(OVERZETTEN)).toHaveLength(0);
+    });
+
+    it('staan ze allemaal op naam van iemand die er niet is, dan leest een planner dat bij elke dienst en vraagt het venster geen advies', async () => {
+      uitval[DONDERDAG][2607] = { name: 'Onbekend', reason: 'account verwijderd', vast: 'Een admin draait eerst de wissel terug, in de Maandplanning bij de chauffeur die de dienst weggaf of via Dienstruil.' };
+      await toon(gegevens());
+      await klik(rij(DONDERDAG).getByRole('button', { name: VUL }));
+      expect(tekst()).toContain('Een admin kan de dienst overzetten.');
+      expect(tekst()).toContain('Een admin draait eerst de wissel terug');
+      expect([venster().queryByRole('combobox'), knop('Wijs alles toe (0)').disabled]).toEqual([null, true]);
+      expect(gevraagd('/api/coverage-advisor/batch')).toHaveLength(0);
+      expect(toasts).toEqual([]);
+    });
   });
 });

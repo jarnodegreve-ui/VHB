@@ -89,6 +89,8 @@ export const reapplyApprovedSwaps = async (
   bereik?: { van: string | null; tot: string | null },
   bijVerplaatsing?: Parameters<typeof applySwapsToPlanningRows<SwapRecord>>[3],
   swaps?: SwapRecord[],
+  /** Noem ook gemiste ruilen op voorbije dagen bij naam. Alleen Zet terug: dat zet geregeld dagen terug die al voorbij zijn. */
+  ookVoorbij = false,
 ) => {
   // Ook 'completed': een voltooide ruil is gereden zoals gewisseld (zelfde
   // regel als de maandplanning-weergave). Zonder 'completed' draaide een
@@ -121,8 +123,8 @@ export const reapplyApprovedSwaps = async (
   const vandaag = brusselsDay(new Date().toISOString());
   const komend = uit.nietToepasbaar
     .map((m) => ({ ...m, dag: String(m.been === "terug" ? m.ruil.returnDate : m.ruil.shiftDate) }))
-    .filter((m) => m.dag >= vandaag)
-    .sort((a, b) => a.dag.localeCompare(b.dag) || String(b.ruil.decidedAt ?? "").localeCompare(String(a.ruil.decidedAt ?? "")));
+    .filter((m) => ookVoorbij || m.dag >= vandaag)
+    .sort((a, b) => Number(a.dag < vandaag) - Number(b.dag < vandaag) || a.dag.localeCompare(b.dag) || String(b.ruil.decidedAt ?? "").localeCompare(String(a.ruil.decidedAt ?? "")));
   if (komend.length > 0) {
     const users = await getUsersData();
     const naam = (id: unknown) => users.find((u) => String(u.id) === String(id))?.name || `Onbekend (${String(id)})`;

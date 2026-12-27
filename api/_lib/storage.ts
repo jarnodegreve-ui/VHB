@@ -24,6 +24,7 @@ export {
   getPlanningMatrixRows,
   getPlanningBordRijen,
   replacePlanningAndMatrix,
+  wisLegeMatrixRijen,
   getPlanningCodesData,
   savePlanningCodesData,
   getPlanningMatrixHistory,
