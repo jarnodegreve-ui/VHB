@@ -9,7 +9,7 @@ import {
 import { formatDatumDMJ, formatDayLong, formatShortDay, formatSyncedTime } from '../lib/format';
 import type { LeaveRequest, User, View } from '../types';
 import { useAppDataContext } from '../app/AppDataContext';
-import { getDaypartGreeting } from '../lib/interactive';
+import { useLaadfouten } from '../app/collectieStaat';
 import { addDays, isoDate } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
 import { werkdagenUitShifts } from '../lib/vervangers';
@@ -17,7 +17,7 @@ import { isShiftActiveAt } from '../lib/shiftTime';
 import { fetchMonthPlanning } from '../lib/monthPlanning';
 import { Skeleton, SkeletonRow } from '../components/Skeleton';
 import { EmptyState, KpiTegelSkelet } from '../components/ui';
-import { OpsPanel, OpsRow } from '../components/ops';
+import { getDaypartGreeting, OpsPanel, OpsRow } from '../components/ops';
 import { Button, Segmented } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { DashboardAanpassen } from '../components/DashboardAanpassen';
@@ -33,6 +33,9 @@ import { PLANNER_TEGELS, pasVoorkeurenToe, stripKlassen, useDashboardVoorkeuren 
 import { Card } from '../components/Card';
 import { markeerBeeld } from '../lib/startMeting';
 import { cn } from '../lib/ui';
+
+/** Wat het maandbord over één dag zegt; `dag` leeg = (nog) geen bord. */
+const GEEN_BORD: { dag: string; absent: { name: string; label: string; isSick: boolean }[]; busyNames: string[] } = { dag: '', absent: [], busyNames: [] };
 
 /**
  * Operations Center — het planner/admin-dashboard als operationele cockpit.
@@ -92,10 +95,7 @@ export function PlannerDashboardWidgets({
   // bruikbare tijden, onbekende code…). Zonder dat onderscheid gold "niet in
   // de planning én niet als afwezig gemeld" als beschikbaar, waardoor iemand
   // in opleiding als inzetbare vervanger verscheen.
-  const [matrix, setMatrix] = useState<{
-    absent: { name: string; label: string; isSick: boolean }[];
-    busyNames: string[];
-  }>({ absent: [], busyNames: [] });
+  const [matrix, setMatrix] = useState(GEEN_BORD);
   // Popups bij de tegels: wie is er vandaag vrij ("Beschikbaar"), wie is
   // er ingepland met welke dienst ("Vandaag ingepland") en wie rijdt er
   // op dit moment ("Chauffeurs actief").
@@ -103,6 +103,10 @@ export function PlannerDashboardWidgets({
   const [showAbsent, setShowAbsent] = useState(false);
   const [showScheduled, setShowScheduled] = useState(false);
   const [showDriving, setShowDriving] = useState(false);
+  // Laadfout ≠ leeg (26-12): een cijfer uit een lijst die niet laadde is geen 0, dus die tegel staat er niet.
+  const { mist, kaart } = useLaadfouten('planning', 'leave', 'importHistoriek', 'users', 'swaps');
+  // Lag de server plat, dan is ook het bord niet gekomen: komt er een lijst terug, dan vragen we het opnieuw.
+  const watMist = kaart?.props.boodschap;
   useEffect(() => {
     let cancelled = false;
     // Peildag i.p.v. vandaag: de Vandaag|Morgen-schakelaar kijkt naar de
@@ -117,6 +121,7 @@ export function PlannerDashboardWidgets({
         // hoort niet in dit paneel (Jarno) en telt wél als beschikbaar.
         const isFreeDay = (label: string) => /geen dienst/i.test(label);
         setMatrix({
+          dag: peilDag,
           absent: cells
             .filter((x) => (x.cell!.kind === 'leave' || x.cell!.kind === 'absence') && !isFreeDay(x.cell!.label))
             .map(({ drv, cell }) => ({
@@ -127,14 +132,14 @@ export function PlannerDashboardWidgets({
           busyNames: cells.filter((x) => !isFreeDay(x.cell!.label)).map((x) => x.drv.name),
         });
       })
-      // Bij een fout niets laten staan van een vorige dag/fetch: verouderde
+      // Bij een fout niets laten staan van een andere dag: verouderde
       // afwezigheden zouden anders iemand blijven wegfilteren uit
       // "Beschikbaar" (en als afwezige blijven tonen).
       .catch(() => {
-        if (!cancelled) setMatrix({ absent: [], busyNames: [] });
+        if (!cancelled) setMatrix((m) => (m.dag === peilDag ? m : GEEN_BORD));
       });
     return () => { cancelled = true; };
-  }, [peilDag]);
+  }, [peilDag, watMist]);
 
   // De ziekmelding: toestand en schrijfacties in de hook, het venster staat onderaan.
   const ziekmelding = useZiekmelding(todayKey, userNameById);
@@ -187,7 +192,10 @@ export function PlannerDashboardWidgets({
   // tegels met dezelfde klassen (`stripKlassen`), zodat elk skeletvak op
   // de plek van zijn tegel staat (ronde 6, punt 3).
   const zichtbareTegels = pasVoorkeurenToe(PLANNER_TEGELS, dashboardVoorkeuren);
-  const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels');
+  const telbaar = (id: string) => isInitialLoad
+    || !(mist('planning') && ['chauffeurs-actief', 'ingepland', 'beschikbaar'].includes(id))
+    && !((mist('leave') || mist('users')) && ['beschikbaar', 'afwezig'].includes(id));
+  const stripZichtbaar = zichtbareTegels.filter((t) => t.groep === 'tegels' && telbaar(t.id));
   const strip = stripKlassen(stripZichtbaar.length);
 
   // LET OP: geen hooks meer onder deze regel — de skeleton-return hieronder
@@ -243,8 +251,9 @@ export function PlannerDashboardWidgets({
   // planning zeggen de tegels alleen maar 0 — dan is de volgende stap de
   // boodschap, niet het cijfer. De strip en Open taken blijven staan
   // (toestellen, vervaldata en aanvragen bestaan los van de planning).
+  // Laadde er iets niet, dan zegt de Foutkaart wat; een lege lijst is dan geen volgende stap.
   const setupStap: { titel: string; tekst: string; actie?: { label: string; view: View } } | null =
-    totalDrivers === 0
+    kaart ? null : totalDrivers === 0
       ? {
           titel: 'Nog geen chauffeurs',
           tekst: 'Zonder chauffeursaccounts valt er niets in te plannen. Maak eerst de gebruikers aan; daarna vullen de tegels zich vanzelf.',
@@ -260,7 +269,8 @@ export function PlannerDashboardWidgets({
 
   // Operations Center: het eerste zichtbare paneel staat links, de rest
   // stapelt rechts (zoals de vaste indeling Open taken | activiteit + week).
-  const paneelOpenTaken = (
+  // Zonder taken én met een lijst die niet laadde: geen "Alles ok", want dat weet niemand.
+  const paneelOpenTaken = kaart && werkvoorraad.attentionCount === 0 ? null : (
     <OpenTakenPaneel werkvoorraad={werkvoorraad} userNameById={userNameById} formatDay={formatDay} onNavigate={onNavigate} />
   );
   // Rechterflank: live activiteit. Het vroegere "Systeemstatus"-paneel
@@ -383,6 +393,7 @@ export function PlannerDashboardWidgets({
       {/* "Begin hier" bóven de strip, niet in de plaats ervan: de tegels
           blijven het vaste anker van dit scherm (ook voor de smoke-test);
           de lege staat zegt waarom ze op 0 staan en wat de volgende stap is. */}
+      {kaart}
       {setupStap && (
         <EmptyState
           icon={<CalendarCog size={24} />}

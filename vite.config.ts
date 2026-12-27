@@ -40,7 +40,7 @@ const PRECACHE_EXTRA_PATROON = /^assets\/pdf(\.worker)?[.-][^/]*\.js$/;
 // paneel van de bel gaat om die reden ook mee.
 // scripts/check-bundle-size.mjs (bewaker 7) faalt als er een uit de precache
 // verdwijnt.
-const PRECACHE_EXTRA_MODULE = /\/src\/(components\/(BijlageViewer|AanwezigheidStack|GeleBoekTegel|MeldingenPaneel|WerkvoorraadMenu)|views\/(FilmnummersView|DashboardView|MijnDagView|PlannerDashboardWidgets|ScheduleView))\.tsx$/;
+const PRECACHE_EXTRA_MODULE = /\/src\/(components\/(BijlageViewer|AanwezigheidStack|DashboardAanpassen|GeleBoekTegel|MeldingenPaneel|WerkvoorraadMenu)|views\/(FilmnummersView|DashboardView|MijnDagView|PlannerDashboardWidgets|ScheduleView))\.tsx$/;
 
 // Stempelt bij elke build twee placeholders in public/sw.js:
 //  - __VHB_BUILD_ID__ → commit-SHA (Vercel) of buildtijd (lokaal), als

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarPlus, ChevronDown, FileText } from 'lucide-react';
+import { useLaadfouten } from '../app/collectieStaat';
 import { useEigenCodeDiensten, zonderUren } from '../lib/useEigenCodeDiensten';
 import { isStaf, type LeaveRequest, type Shift, type SwapRequest, type User } from '../types';
 import { serviceNumberOf } from '../lib/format';
@@ -68,7 +69,10 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
     [allShifts, user.id],
   );
 
-  const codes = useEigenCodeDiensten(isInitialLoad ? null : user, myShifts, leaveRequests, swaps);
+  // Laadfout ≠ leeg (26-12): een planning die niet laadde is geen leeg rooster.
+  const { mist, kaart } = useLaadfouten('planning', 'leave', 'notities');
+  const zonderPlanning = mist('planning');
+  const codes = useEigenCodeDiensten(isInitialLoad || zonderPlanning ? null : user, myShifts, leaveRequests, swaps);
 
   // Set van shift-IDs met een verlofconflict (chauffeur staat ingepland
   // op een dag waarop hij goedgekeurd verlof heeft). Rendert als rode flag.
@@ -190,7 +194,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
             planningTot ? `Planning bijgewerkt t/m ${formatDatumDMJ(planningTot)}.` : '',
           ].filter(Boolean).join(' ')
         }
-        actions={
+        actions={!zonderPlanning && (
           /* Geen kopknop voor de agenda-koppeling: dat is een eenmalige
              instelling, geen dagelijkse handeling — ze zit in het actiemenu,
              samen met het ritblad van vandaag (afwerking 04-09, nr. 7). */
@@ -207,7 +211,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
               { label: 'Aan agenda toevoegen', icon: <CalendarPlus size={16} />, onClick: () => setCalendarOpen(true) },
             ]}
           />
-        }
+        )}
       />
 
       <div className="-mt-2 flex flex-wrap items-center justify-between gap-3 xl:justify-end">
@@ -251,11 +255,12 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
       <CalendarSubscribeModal open={calendarOpen} onClose={() => setCalendarOpen(false)} onDownload={exportToICS} />
 
       {codes.melding && <p role="status" className="text-body-sm text-slate-600">{codes.melding}</p>}
+      {!isInitialLoad && kaart}
       {isInitialLoad ? (
         // Dezelfde lijstkaart als de terugval van dit scherm (skeletVoor
         // → ViewLoader): één rijvorm van terugval tot scherm.
         <LijstSkelet />
-      ) : grouped.length === 0 && !codes.bekend ? null : grouped.length === 0 ? (
+      ) : zonderPlanning || (grouped.length === 0 && !codes.bekend) ? null : grouped.length === 0 ? (
         <EmptyState illustratie={<LegeLijst />} title="Nog geen diensten gepland" message="Zodra de planner het rooster publiceert, verschijnen je diensten hier, je krijgt er een melding van." />
       ) : (
         /* xl+: lijst links, maandkalender rechts (elk 50 %). De lijst gebruikt
@@ -306,7 +311,7 @@ export function ScheduleView({ notes = [], user, shifts: allShifts, users = [], 
           {toonMaand && (
             <MonthCalendar
               groups={grouped}
-              codesBekend={codes.bekend}
+              codesBekend={codes.bekend && !mist('leave')}
               today={today}
               leaves={leaveRequests.filter((l) => l.userId === user.id)}
               noteFor={(d) => notes.find((n) => n.date === d)?.note}

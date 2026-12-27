@@ -29,6 +29,17 @@ const STAT_TONES = {
 
 type StatTone = keyof typeof STAT_TONES;
 
+/**
+ * Dagdeel-greeting in NL, voor de kop van beide dashboards.
+ */
+export function getDaypartGreeting(date = new Date()): string {
+  const h = date.getHours();
+  if (h < 6) return 'Goedenacht';
+  if (h < 12) return 'Goedemorgen';
+  if (h < 18) return 'Goedemiddag';
+  return 'Goedenavond';
+}
+
 /** Compacte KPI voor de status-strip. `value` (getal) animeert via CountUp. */
 export function OpsStat({
   icon,

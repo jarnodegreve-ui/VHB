@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { cn } from '../../lib/ui';
 import { formatRelatief, WEEKDAY_SHORT_SUN } from '../../lib/format';
 import { Avatar } from '../Avatar';
@@ -6,8 +7,8 @@ import { dagKort, moment } from './activiteitsdag';
 
 export function AanwezigheidDagen({
   kpi, maxDaily, veertienDagen, setGekozenDag, setAlleBalken, setOmgezet, gekozenDag, vandaag, metPlaats,
-  buitenlandPerDag, recentLogins,
-}: Aanwezigheid['dagen']) {
+  buitenlandPerDag, recentLogins, laadfout,
+}: Aanwezigheid['dagen'] & { /** De Foutkaart als de aanmeldingen nooit geladen zijn. */ laadfout: ReactNode }) {
   return (
     <div className="mt-6 grid gap-6 lg:grid-cols-5">
       <div className="min-w-0 lg:col-span-3">
@@ -66,7 +67,7 @@ export function AanwezigheidDagen({
             De ondermarge (pb-6) is even hoog, dus aan het eind van
             het scrollen (en bij een korte lijst) staat de laatste rij
             volledig in beeld. */}
-        <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem),transparent)]" role="region" aria-label="Recente aanmeldingen" tabIndex={0}>
+        {laadfout ?? <div className="max-h-48 space-y-0.5 overflow-y-auto pr-1 pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem),transparent)]" role="region" aria-label="Recente aanmeldingen" tabIndex={0}>
           {recentLogins.length === 0 ? (
             <p className="text-sm text-slate-500">Nog geen aanmeldingen in de laatste 30 dagen.</p>
           ) : recentLogins.map((e) => (
@@ -78,7 +79,7 @@ export function AanwezigheidDagen({
               </div>
             </div>
           ))}
-        </div>
+        </div>}
       </div>
     </div>
   );
