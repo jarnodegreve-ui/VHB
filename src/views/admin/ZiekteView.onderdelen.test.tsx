@@ -294,6 +294,23 @@ describe('Ziekte: diensten overzetten vanuit het detail', () => {
     expect(detail()!.textContent).not.toContain('Celia past');
   });
 
+  it('raakt één wissel niet bewaard, dan gaat de volgende gewoon door en staat de melding in de juiste rij', async () => {
+    const NIET_BEWAARD = 'De wissel kon niet bewaard worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.';
+    wisselAntwoord = ({ line }) => (line === '2101' ? Response.json({ error: NIET_BEWAARD }, { status: 409 }) : Response.json({ success: true }));
+    await toon();
+    await open('Anna Voorbeeld');
+    await kiesVervanger('2101', 'c3');
+    await kiesVervanger('2607', 'c2');
+    stappen = [];
+    await klik('Verdeel alles (2)');
+    await klik('Verdeel alles');
+    await vi.waitFor(() => expect(stappen).toContain('ververs de planning'));
+    expect(stappen).toEqual(['wissel: 2101 naar c3', 'wissel: 2607 naar c2', 'melding: 1 van 2 diensten herverdeeld, 1 mislukt, zie de rijen.', 'ververs de planning']);
+    const melding = within(detail()!).getByText(NIET_BEWAARD);
+    // De rij van een dienst is de kaart rond de melding: 2101 staat erin, 2607 niet.
+    expect([melding.parentElement!.contains(keuze('2101')), melding.parentElement!.contains(keuze('2607'))]).toEqual([true, false]);
+  });
+
   it('laat een planner het aan de beheerder vragen: de mail gaat nooit naar een chauffeur', async () => {
     const naar: string[] = [];
     const echt = window.location;

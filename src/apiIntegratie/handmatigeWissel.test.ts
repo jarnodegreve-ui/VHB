@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, invalidateUsersCache, mem } from './harnas';
+import { isVeiligeFouttekst } from '../lib/fouten';
 import { ANNA, BERT, CELIA, DAG, NAMEN, importeer, opBord, overname, rijdt, rijen, stand, zetExcel, zetKlaar } from './ruilproef';
 
 // Een admin zet een dienst rechtstreeks over (POST /api/admin/shift-swap). Vier schermen doen
@@ -21,6 +22,9 @@ const voorVerplaatsing = (keer: number, wat: () => void) => {
   return vervang('applySwapToPlanning', (gewoon) => async (...a) => { n += 1; if (n === keer) wat(); return gewoon(...a); });
 };
 const stoort = () => { throw new Error('planning: connection failure'); };
+/** Het bewaren van de wissel stoort. `toch`: de database bewaarde ze, alleen haar antwoord ging verloren. */
+const bewarenStoort = (toch = false) => vervang('saveSwapsData', (gewoon) => async (...a) => { if (toch) await gewoon(...a); stoort(); });
+const gewoneOpslag = () => { for (const s of spionnen.splice(0)) s.mockRestore(); };
 const naar = (id: string, welke: (r: any) => boolean) => { mem.planning = mem.planning.map((r: any) => (welke(r) ? { ...r, driverId: id } : r)); };
 const zetOver = (body: Record<string, unknown>) => api('POST', '/api/admin/shift-swap', { token: 'tok-admin', body: { date: DAG, line: '2101', fromDriverId: ANNA, toDriverId: CELIA, ...body } });
 /** Wat een overzetting achterlaat: ruilen, Activiteit, meldingen en mails. */
@@ -47,7 +51,10 @@ describe('één dienst overzetten, zoals elk scherm het verstuurt', () => {
     it('de dienst verhuist in één keer, met één wissel, één regel in Activiteit en één melding', async () => {
       const verplaats = await vervang('applySwapToPlanning', (gewoon) => gewoon);
       const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+      const kijkNa = await vervang('getSwapsByIds', (gewoon) => gewoon);
+      const leesRooster = await vervang('getShiftsOnDate', (gewoon) => gewoon);
       const res = await zetOver({ reason });
+      expect([kijkNa.mock.calls.length, leesRooster.mock.calls.length]).toEqual([0, 1]);
       expect([res.status, res.json.error, res.json.carry]).toEqual([200, undefined, 'Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd.']);
       expect([rijdt('2101'), verplaats.mock.calls.length, zetTerug.mock.calls.length]).toEqual([[CELIA, CELIA], 1, 0]);
       const { id, createdAt, decidedAt, ...wissel } = mem.swaps[0] as any;
@@ -64,11 +71,160 @@ describe('één dienst overzetten, zoals elk scherm het verstuurt', () => {
       expect([rijdt('2101'), spoor()]).toEqual([[BERT, BERT], NIETS]);
     });
 
-    it('valt de database weg, dan blijft het de gewone storing', async () => {
-      await voorVerplaatsing(1, stoort);
+    it.each([
+      ['en de dienst verhuisde niet', false],
+      ['maar de dienst verhuisde toch', true],
+    ])('valt de database weg bij het verhuizen, %s, dan staat hij daarna bij de gever', async (_wat, toch) => {
+      await vervang('applySwapToPlanning', (gewoon) => async (...a) => { if (toch) await gewoon(...a); stoort(); });
       const res = await zetOver({ reason });
-      expect([res.status, res.json.error]).toEqual([500, 'Handmatige dienstwissel is mislukt.']);
+      expect([res.status, res.json.error]).toEqual([409, 'Dienst 2101 van Anna Voorbeeld kon niet verplaatst worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.']);
       expect([rijdt('2101'), spoor()]).toEqual([[ANNA, ANNA], NIETS]);
+      gewoneOpslag();
+      expect([(await zetOver({ reason })).status, rijdt('2101')]).toEqual([200, [CELIA, CELIA]]);
+    });
+
+    it('raakt de wissel niet bewaard, dan gaat de dienst terug en lukt het daarna gewoon', async () => {
+      await bewarenStoort();
+      const res = await zetOver({ reason });
+      expect([res.status, res.json.error]).toEqual([409, 'De wissel kon niet bewaard worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.']);
+      expect([rijdt('2101'), spoor()]).toEqual([[ANNA, ANNA], NIETS]);
+      gewoneOpslag();
+      await importeer();
+      expect(rijdt('2101')).toEqual([ANNA, ANNA]);
+      expect([(await zetOver({ reason })).status, rijdt('2101'), mem.swaps.length]).toEqual([200, [CELIA, CELIA], 1]);
+    });
+
+    it('is de wissel toch bewaard en ging alleen het antwoord verloren, dan is het gelukt zoals altijd', async () => {
+      const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+      await bewarenStoort(true);
+      const res = await zetOver({ reason });
+      expect([res.status, res.json.swap?.id, res.json.carry]).toEqual([200, mem.swaps[0]?.id, 'Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd.']);
+      expect([rijdt('2101'), mem.swaps.length, zetTerug.mock.calls.length]).toEqual([[CELIA, CELIA], 1, 0]);
+      expect(mem.activity.map((a: any) => [a.action, a.entityId])).toEqual([['Dienst handmatig overgezet', mem.swaps[0].id]]);
+      expect(mem.pushesSent.map((p: any) => p.payload.body)).toEqual([`Dienst 2101 op 15/07/2026 is overgezet van Anna Voorbeeld naar Celia Voorbeeld. Reden: ${leest}.`]);
+      gewoneOpslag();
+      await importeer();
+      expect(rijdt('2101')).toEqual([CELIA, CELIA]);
+    });
+  });
+
+  it('in Ziekte na elkaar: raakt er een niet bewaard, dan gaan de andere gewoon door en hoort de melding bij die ene', async () => {
+    // Drie diensten van Anna, op drie dagen. De tweede raakt niet bewaard.
+    const DAGEN = [DAG, '2026-07-16', '2026-07-17'];
+    mem.leave = [{ ...ziek(ANNA), endDate: DAGEN[2] }];
+    mem.planningMatrix = DAGEN.map((d) => ({ ...mem.planningMatrix[0], id: `m-${d}`, source_date: d }));
+    mem.planning = DAGEN.flatMap((date) => rijen(ANNA, '2101').map((r) => ({ ...r, id: r.id.replace(DAG, date), date })));
+    let n = 0;
+    await vervang('saveSwapsData', (gewoon) => async (...a) => { n += 1; if (n === 2) stoort(); return gewoon(...a); });
+    const antwoorden = [];
+    for (const date of DAGEN) antwoorden.push(await zetOver({ date, reason: 'Ziekte' }));
+    expect(antwoorden.map((r) => [r.status, r.json.error])).toEqual([
+      [200, undefined],
+      [409, 'De wissel kon niet bewaard worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.'],
+      [200, undefined],
+    ]);
+    expect(DAGEN.map((d) => mem.planning.filter((r: any) => r.date === d).map((r: any) => r.driverId))).toEqual([[CELIA, CELIA], [ANNA, ANNA], [CELIA, CELIA]]);
+    expect([mem.swaps.map((s: any) => s.shiftDate).sort(), mem.activity.length, mem.pushesSent.length]).toEqual([[DAGEN[0], DAGEN[2]], 2, 2]);
+  });
+});
+
+describe('de wissel raakt niet bewaard, en er loopt nog iets mis', () => {
+  const RAAD = 'Zet dat recht met een import van 15/07/2026.';
+  const regel = () => mem.activity.map((a: any) => [a.action, a.message]);
+  const terugStoort = () => vervang('revertSwapFromPlanning', () => async () => stoort());
+  const tweedeLezingStoort = () => { let lezingen = 0; return vervang('getShiftsOnDate', (gewoon) => async (...a) => { lezingen += 1; return lezingen > 1 ? stoort() : gewoon(...a); }); };
+
+  describe('één dienst', () => {
+    it.each<[string, Haak]>([
+      ['mislukt terugzetten ook', () => async () => stoort()],
+      ['zet terugzetten niets terug zonder dat te zeggen', () => async () => ({ offeredMoved: 0, returnMoved: null })],
+    ])('%s, dan zegt het antwoord bij wie de dienst staat, met een regel in Activiteit', async (_wat, terugzetten) => {
+      await bewarenStoort();
+      await vervang('revertSwapFromPlanning', terugzetten);
+      const res = await zetOver({ reason: 'Afwezig' });
+      expect([res.status, res.json.error]).toEqual([409, `De wissel is niet bewaard, maar dienst 2101 staat nu bij Celia Voorbeeld. ${RAAD}`]);
+      expect([rijdt('2101'), mem.swaps, mem.pushesSent, regel()]).toEqual([[CELIA, CELIA], [], [], [['Planning niet rechtgezet na dienstruil', `LET OP: ${res.json.error}`]]]);
+      gewoneOpslag();
+      await importeer();
+      expect(rijdt('2101')).toEqual([ANNA, ANNA]);
+    });
+
+    it('is het rooster dan ook niet te lezen, dan noemt het antwoord de dienst om na te kijken', async () => {
+      await bewarenStoort();
+      await terugStoort();
+      await tweedeLezingStoort();
+      const res = await zetOver({ reason: 'Afwezig' });
+      expect([res.status, res.json.error]).toEqual([409, `De wissel is niet bewaard, en het rooster kon niet rechtgezet worden. Kijk dienst 2101 na. ${RAAD}`]);
+    });
+
+    it('ging alleen het antwoord op terugzetten verloren, dan staat alles zoals ervoor en is er geen vals alarm', async () => {
+      await bewarenStoort();
+      await vervang('revertSwapFromPlanning', (gewoon) => async (...a) => { await gewoon(...a); stoort(); });
+      const res = await zetOver({ reason: 'Afwezig' });
+      expect([res.status, res.json.error]).toEqual([409, 'De wissel kon niet bewaard worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.']);
+      expect([rijdt('2101'), spoor()]).toEqual([[ANNA, ANNA], NIETS]);
+    });
+
+    it('zette een import de dienst intussen al terug, dan blijft het bij "niets overgezet"', async () => {
+      await vervang('saveSwapsData', () => async () => { naar(ANNA, (r) => r.line === '2101'); stoort(); });
+      const res = await zetOver({ reason: 'Afwezig' });
+      expect([res.status, res.json.error, rijdt('2101'), spoor()]).toEqual([409, 'De wissel kon niet bewaard worden. Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.', [ANNA, ANNA], NIETS]);
+    });
+  });
+
+  describe('of ze er staat is niet te lezen: er gaat niets terug en het antwoord belooft niets', () => {
+    // Een import zet het in beide gevallen recht: met de wissel naar Celia, zonder terug naar Anna.
+    it.each([
+      ['de wissel staat er niet', false, [ANNA, ANNA]],
+      ['de wissel staat er wel', true, [CELIA, CELIA]],
+    ])('%s', async (_wat, toch, naImport) => {
+      const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+      await bewarenStoort(toch);
+      mem.swapHerlezingFaalt = true;
+      const res = await zetOver({ reason: 'Afwezig' });
+      expect([res.status, res.json.error]).toEqual([409, 'Het is niet zeker of de wissel bewaard is. Dienst 2101 staat nu bij Celia Voorbeeld. Toont Maandplanning iets anders, zet het dan recht met een import van 15/07/2026.']);
+      expect([rijdt('2101'), zetTerug.mock.calls.length, mem.swaps.length, mem.pushesSent]).toEqual([[CELIA, CELIA], 0, toch ? 1 : 0, []]);
+      expect(regel()).toEqual([['Wissel mogelijk niet bewaard', `LET OP: ${res.json.error} De chauffeurs kregen geen melding.`]]);
+      // Wat het antwoord vraagt na te kijken, klopt: de Maandplanning toont of de wissel er staat.
+      expect([(await opBord(ANNA)).code === '2101', (await opBord(CELIA)).code === '2101']).toEqual([!toch, toch]);
+      mem.swapHerlezingFaalt = false;
+      gewoneOpslag();
+      await importeer();
+      expect(rijdt('2101')).toEqual(naImport);
+    });
+
+    it('raakt ook de regel in Activiteit niet bewaard, dan leest de admin nog altijd hetzelfde', async () => {
+      await bewarenStoort();
+      mem.swapHerlezingFaalt = true;
+      await vervang('logActivity', () => async () => stoort());
+      expect((await zetOver({ reason: 'Afwezig' })).json.error).toContain('Het is niet zeker of de wissel bewaard is.');
+    });
+  });
+
+  describe('een dienst die alleen op het bord staat: er is niets om terug te zetten', () => {
+    beforeEach(() => { zetExcel('EEK6', 'vrij', 'vrij', 'vrij'); stand([]); });
+    const naarCelia = () => zetOver({ line: 'EEK6', reason: 'Mondelinge dienstruil' });
+    const codes = async () => [(await opBord(ANNA)).code, (await opBord(CELIA)).code];
+
+    it.each<[string, () => Promise<unknown>, string]>([
+      ['de wissel raakt niet bewaard', () => bewarenStoort(), 'De wissel kon niet bewaard worden.'],
+      ['de storing zit ervoor, bij het verhuizen', () => vervang('applySwapToPlanning', () => async () => stoort()), 'Dienst EEK6 van Anna Voorbeeld kon niet verplaatst worden.'],
+    ])('%s: er is niets veranderd en opnieuw proberen lukt', async (_wat, storing, waarom) => {
+      const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+      await storing();
+      const res = await naarCelia();
+      expect([res.status, res.json.error]).toEqual([409, `${waarom} Er is niets overgezet. Vernieuw de pagina en probeer opnieuw.`]);
+      expect([spoor(), zetTerug.mock.calls.length, await codes()]).toEqual([NIETS, 0, ['EEK6', 'vrij']]);
+      gewoneOpslag();
+      expect([(await naarCelia()).status, await codes()]).toEqual([200, ['vrij', 'EEK6']]);
+    });
+
+    it('is niet te lezen of ze er staat, dan zegt het antwoord waar je dat ziet', async () => {
+      await bewarenStoort(true);
+      mem.swapHerlezingFaalt = true;
+      const res = await naarCelia();
+      expect([res.status, res.json.error]).toEqual([409, 'Het is niet zeker of de wissel bewaard is. Kijk in Maandplanning bij wie dienst EEK6 staat voor je opnieuw probeert.']);
+      expect([mem.pushesSent, await codes()]).toEqual([[], ['vrij', 'EEK6']]);
     });
   });
 });
@@ -84,7 +240,10 @@ describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () =
 
   it('lukken ze allebei, dan is alles zoals het was: één wissel, één regel, één melding', async () => {
     const zetTerug = await vervang('revertSwapFromPlanning', (gewoon) => gewoon);
+    const kijkNa = await vervang('getSwapsByIds', (gewoon) => gewoon);
+    const leesRooster = await vervang('getShiftsOnDate', (gewoon) => gewoon);
     const res = await wissel();
+    expect([kijkNa.mock.calls.length, leesRooster.mock.calls.length]).toEqual([0, 1]);
     const carry = 'Planning doorgevoerd: dienst 2101 op 15/07/2026: 2 rij(en) doorgevoerd; terugruil 2102 op 15/07/2026: 1 rij(en) doorgevoerd.';
     expect([res.status, res.json.carry, rijdt('2101'), rijdt('2102'), zetTerug.mock.calls.length]).toEqual([200, carry, [BERT, BERT], [ANNA], 0]);
     expect(mem.swaps).toMatchObject([{ status: 'approved', swapType: 'ruil', shiftLine: '2101', returnDate: DAG, returnCode: '2102' }]);
@@ -284,6 +443,89 @@ describe('twee diensten wisselen in de Maandplanning: de ene na de andere', () =
       expect(gewoon.json.error).toContain('Er is niets gewisseld');
       expect(half.json.error).toBe('De wissel is niet bewaard, maar dienst 2101-VROEG-EN-LAAT-… staat nu bij AAAAAAAAAAAAAAAAA… en CCCCCCCCCCCCCCCCC… en dienst 2102-VROEG-EN-LAAT-… bij BBBBBBBBBBBBBBBBB… en CCCCCCCCCCCCCCCCC…. Zet dat recht met een import van 15/07/2026.');
     });
+  });
+
+  describe('de wissel raakt niet bewaard', () => {
+    const NIET_BEWAARD = `De wissel kon niet bewaard worden. ${NIET_GEWISSELD}`;
+
+    it('dan gaan de twee diensten terug en lukt het daarna gewoon', async () => {
+      await bewarenStoort();
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, NIET_BEWAARD]);
+      expect([rijdt('2101'), rijdt('2102'), spoor()]).toEqual([[ANNA, ANNA], [BERT], NIETS]);
+      gewoneOpslag();
+      expect([(await wissel()).status, rijdt('2101'), rijdt('2102'), mem.swaps.length]).toEqual([200, [BERT, BERT], [ANNA], 1]);
+    });
+
+    it('staat ze er toch, dan is het gelukt zoals altijd', async () => {
+      await bewarenStoort(true);
+      const res = await wissel();
+      expect([res.status, rijdt('2101'), rijdt('2102'), mem.swaps.length]).toEqual([200, [BERT, BERT], [ANNA], 1]);
+      expect([mem.activity.map((a: any) => a.action), mem.pushesSent.length]).toEqual([['Diensten handmatig gewisseld'], 1]);
+      gewoneOpslag();
+      await importeer();
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[BERT, BERT], [ANNA]]);
+    });
+
+    it('gaat er maar een van de twee terug, dan zegt het antwoord bij wie elke dienst staat, met een regel in Activiteit', async () => {
+      await bewarenStoort();
+      await vervang('revertSwapFromPlanning', (gewoon) => async (swap, benen) => (benen.aangeboden ? stoort() : gewoon(swap, benen)));
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, 'De wissel is niet bewaard, maar dienst 2101 staat nu bij Bert Voorbeeld en dienst 2102 bij Bert Voorbeeld. Zet dat recht met een import van 15/07/2026.']);
+      expect([rijdt('2101'), rijdt('2102'), mem.swaps, mem.pushesSent]).toEqual([[BERT, BERT], [BERT], [], []]);
+      expect(mem.activity.map((a: any) => [a.action, a.message])).toEqual([['Planning niet rechtgezet na dienstruil', `LET OP: ${res.json.error}`]]);
+    });
+
+    it('is niet te lezen of ze er staat, dan blijft alles staan en noemt het antwoord de twee diensten', async () => {
+      await bewarenStoort();
+      mem.swapHerlezingFaalt = true;
+      const res = await wissel();
+      expect([res.status, res.json.error]).toEqual([409, 'Het is niet zeker of de wissel bewaard is. Dienst 2101 staat nu bij Bert Voorbeeld en dienst 2102 bij Anna Voorbeeld. Toont Maandplanning iets anders, zet het dan recht met een import van 15/07/2026.']);
+      expect([rijdt('2101'), rijdt('2102'), mem.swaps, mem.pushesSent]).toEqual([[BERT, BERT], [ANNA], [], []]);
+      mem.swapHerlezingFaalt = false;
+      gewoneOpslag();
+      await importeer();
+      expect([rijdt('2101'), rijdt('2102')]).toEqual([[ANNA, ANNA], [BERT]]);
+    });
+
+    it('elke melding past in de app, ook met lange namen en lange dienstcodes', async () => {
+      const [heen, terug] = ['2101-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM', '2102-VROEG-EN-LAAT-MET-EEN-LANGE-NAAM'];
+      mem.users = mem.users.map((u: any) => (NAMEN[u.id] ? { ...u, name: `${u.name[0].repeat(20)} ${u.name[0].repeat(39)}` } : u));
+      invalidateUsersCache();
+      mem.planningMatrix = [];
+      await bewarenStoort();
+      const klaar = () => stand([], rijen(ANNA, '2101').map((r) => ({ ...r, line: heen })), rijen(BERT, '2102').map((r) => ({ ...r, line: terug })));
+      const probeer = async (returnLine?: string) => {
+        klaar();
+        const res = await zetOver({ line: heen, toDriverId: returnLine ? BERT : CELIA, returnLine, reason: 'Mondelinge dienstruil' });
+        expect([res.status, isVeiligeFouttekst(res.json.error)]).toEqual([409, true]);
+        return res.json.error as string;
+      };
+      for (const returnLine of [undefined, terug]) {
+        mem.swapHerlezingFaalt = true;
+        expect(await probeer(returnLine)).toContain('niet zeker of de wissel bewaard is');
+        mem.swapHerlezingFaalt = false;
+        const niets = await vervang('revertSwapFromPlanning', () => async () => stoort());
+        expect(await probeer(returnLine)).toContain('De wissel is niet bewaard, maar dienst');
+        niets.mockRestore();
+        expect(await probeer(returnLine)).toContain('De wissel kon niet bewaard worden');
+        const verhuis = await vervang('applySwapToPlanning', () => async () => stoort());
+        expect(await probeer(returnLine)).toContain('kon niet verplaatst worden');
+        verhuis.mockRestore();
+      }
+    });
+  });
+
+  it('is een van de twee een schoolrit en raakt de wissel niet bewaard, dan gaat alleen de andere terug', async () => {
+    zetExcel('EEK6', '2102', 'vrij', 'vrij');
+    stand([], rijen(BERT, '2102'));
+    await bewarenStoort();
+    const naarSchoolrit = () => zetOver({ line: 'EEK6', toDriverId: BERT, returnLine: '2102', reason: 'Mondelinge dienstruil' });
+    const res = await naarSchoolrit();
+    expect([res.status, res.json.error]).toEqual([409, `De wissel kon niet bewaard worden. ${NIET_GEWISSELD}`]);
+    expect([rijdt('2102'), (await opBord(ANNA)).code, spoor()]).toEqual([[BERT], 'EEK6', NIETS]);
+    mem.swapHerlezingFaalt = true;
+    expect((await naarSchoolrit()).json.error).toBe('Het is niet zeker of de wissel bewaard is. Dienst 2102 staat nu bij Anna Voorbeeld. Toont Maandplanning iets anders, zet het dan recht met een import van 15/07/2026.');
   });
 
   it('is een van de twee een schoolrit, dan verhuist alleen de andere, en gaat er ook niets half', async () => {
