@@ -10,6 +10,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 - [Register van migraties](#register-van-migraties)
 - [Wat de browser rechtstreeks mag lezen](#wat-de-browser-rechtstreeks-mag-lezen)
 - [Staging en beleidsdrift](#staging-en-beleidsdrift)
+- [Wat er in de back-up zit](#wat-er-in-de-back-up-zit)
 - [Herstel uit een back-up](#herstel-uit-een-back-up)
 
 ## Elke migratie staat in volgorde.json
@@ -27,6 +28,10 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Staging en beleidsdrift
 
 - **Staging** = apart Supabase-project `vhb-portaal-staging` + Vercel-Preview-env; opzet, SQL-volgorde en env-vars in `supabase/staging/README.md`; testdata `supabase/staging/seed.sql` (idempotent, prefix `stg-`, e-mail `@staging.vhb.test`, vangrail tegen productie) + `node scripts/staging-accounts.mjs` (Auth-accounts + `users.authid`). Nieuwe migratie → ook op staging draaien en onderaan de README-lijst bijschrijven. **Beleidsdrift**: elke migratie die RLS, policies, grants of definer-functies raakt → na het draaien `node --env-file=.env.local scripts/beleid-drift.mjs --update` en `supabase/beleid-snapshot.json` mee committen (nachtelijke check in `.github/workflows/beleid-drift.yml`, README › Beleidssnapshot). Sinds 04-12 (beveiligingstest punt 9) bewaakt dezelfde check ook de buckets (privé of publiek, grenzen), de policies in schema `storage`, de tabellen in de publicatie `supabase_realtime` (alle drie uit `security_snapshot()`, `supabase/2026-12-04_security_snapshot_opslag.sql`) en de Auth-instellingen die van buitenaf leesbaar zijn (registreren, e-mailbevestiging, aanmeldwegen; het script leest `GET /auth/v1/settings`, vaste lijst velden in `authSectie`). Wie een bucket aanmaakt of publiek zet, een tabel aan Realtime hangt of een Auth-instelling wijzigt, draait dus ook `--update`. De kernsecties bestaan altijd, de vier nieuwe alleen als de bron ze heeft: een sectie die het gecommitte snapshot nog niet draagt is "nog niet bewaakt" (melding, geen drift), een sectie die het wel draagt en live ontbreekt is drift (`sectieVerschil`). Omdat de functie zelf in sectie `functies` staat, draait een wijziging aan `security_snapshot()` altijd in één avond: SQL draaien, `--update`, snapshot op main vóór 04:00 UTC. Nieuwe sectie = een eigen sleutel in het document, nooit een bestaande sectie verbreden (dat geeft drift tot het snapshot bijgewerkt is). Bewijs tegen een echte database en Storage in dbtests/beleidSnapshot.test.ts. `VITE_OMGEVING=staging` toont het stille label (`OmgevingLabel`) in topbar en login; leeg = productie.
+
+## Wat er in de back-up zit
+
+- **Nieuwe tabel = ook een regel in `api/_lib/cron/backupLijst.ts`** (27-12, #991): mee in de back-up met haar hele sleutel als sortering, of `niet` met de reden; `src/backupLijst.test.ts` faalt anders. Een nieuwe sleutel in `app_settings` krijgt een regel in `INSTELLINGEN` in hetzelfde bestand: alleen wat daar op `true` staat gaat mee. De back-up leest met `leesBackupTabel` (alles of een fout), of met een gewone lezer binnen `leesGeteld` (die legt de lijst naast de telling van de tabel), nooit met een kale lezer van een scherm: die vergeeft soms een fout of stopt op één antwoord van duizend rijen, en in een back-up ontbreekt dan stil een deel. De nieuwe delen staan onder `naslag` en dienen om op te zoeken: een herstel zet ze niet terug. De filmnummers gaan sinds #991 mee (als instelling); de zin "niet in de eigen back-up" bij Filmnummers in [offline-en-pwa.md](offline-en-pwa.md#filmnummers) is van daarvoor.
 
 ## Herstel uit een back-up
 
