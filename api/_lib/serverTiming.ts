@@ -16,6 +16,10 @@ import type express from "express";
  * segmenten die op een id of token lijken gemaskeerd.
  */
 const TRAAG_MS = 1500;
+/** Live voertuigen haalt telkens 5 MB bij De Lijn en wacht daar hoogstens 8 s op. Dat
+ *  is geen trage server van ons, en met iemand die kijkt zou het drie regels per
+ *  minuut geven. Erboven is het wel van ons. */
+const EIGEN_DREMPEL: Record<string, number> = { "/api/live-bussen": 10_000 };
 
 const lijktOpId = (segment: string): boolean =>
   /^\d+$/.test(segment) ||
@@ -91,7 +95,7 @@ export const serverTiming = (opts?: { traagMs?: number; now?: () => number; log?
     } as typeof res.writeHead;
     res.on("finish", () => {
       const ms = Math.round(now() - start);
-      if (ms > traagMs) {
+      if (ms > traagMs && ms > (EIGEN_DREMPEL[veiligPad(req)] ?? 0)) {
         const delen = stappen(timing, ms);
         const uitsplitsing = delen.length > 0 ? ` | ${delen.map(([naam, d]) => `${naam} ${d}`).join(" · ")}` : "";
         log(`[traag] ${req.method} ${veiligPad(req)} ${ms}ms${uitsplitsing} | instantie ${instantieS}s, request ${nr}`);

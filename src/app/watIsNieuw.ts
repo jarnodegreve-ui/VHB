@@ -24,6 +24,21 @@ export const WAT_IS_NIEUW_TONEN = false;
 
 export const WAT_IS_NIEUW: WatIsNieuwItem[] = [
   {
+    id: '2026-12-28',
+    titel: 'Live voertuigen',
+    regels: {
+      chauffeur: [
+        'Nieuw scherm Live voertuigen: waar onze bussen nu rijden, met de dienst, de loop en hoeveel een bus te laat is.',
+        'De bus met jouw dienst staat bovenaan.',
+      ],
+      staf: [
+        'Nieuw scherm Live voertuigen: waar onze bussen nu rijden, met de dienst, de loop, de vertraging en de volgende rit. Er staan geen namen bij.',
+        'Weten we de dienst niet zeker, dan staat er “dienst onbekend”.',
+      ],
+    },
+    bekijk: { chauffeur: 'live-bussen', staf: 'live-bussen' },
+  },
+  {
     id: '2026-09-20',
     titel: 'Rapporten, meer zicht in Activiteit, en een planning die zichzelf bijwerkt',
     regels: {

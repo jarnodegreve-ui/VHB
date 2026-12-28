@@ -35,10 +35,10 @@ const laad = async (env: Record<string, string> = {}): Promise<Mod> => {
   return import('../api/_lib/rateLimit');
 };
 
-const run = (mod: Mod, headers: Record<string, string>) =>
+const run = (mod: Mod, headers: Record<string, string>, path = '/swaps') =>
   new Promise<number>((resolve) => {
     const res: any = { setHeader: () => {}, status: (code: number) => ({ json: () => resolve(code) }) };
-    void mod.rateLimitMiddleware({ headers, ip: '10.0.0.1', socket: {} } as any, res, () => resolve(200));
+    void mod.rateLimitMiddleware({ headers, path, ip: '10.0.0.1', socket: {} } as any, res, () => resolve(200));
   });
 
 const teller = (prefix: string) => [...redis.entries()].filter(([k]) => k.startsWith(prefix)).reduce((n, [, v]) => n + v, 0);
@@ -122,6 +122,37 @@ describe('rateLimitMiddleware met gedeelde store', () => {
     expect(await run(mod, h)).toBe(200);
     expect(await run(mod, h)).toBe(429);
     expect(mod.laatsteEpochWaarneming()).toBeNull();
+  });
+});
+
+describe('Live voertuigen telt alleen in het geheugen van de server', () => {
+  // Dat scherm vraagt drie keer per minuut, zolang iemand kijkt.
+  const h = { authorization: 'Bearer abc', 'x-vercel-forwarded-for': '203.0.113.9' };
+
+  it('vraagt de store niet, en heeft nog altijd de limiet per token', async () => {
+    const mod = await laad({ RATE_LIMIT_MAX: '2' });
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push(await run(mod, h, '/live-bussen'));
+    expect(codes).toEqual([200, 200, 429, 429]);
+    expect(nepFetch).not.toHaveBeenCalled();
+  });
+
+  it('en de limiet per IP, ook met roterende tokens en zonder token', async () => {
+    const mod = await laad({ RATE_LIMIT_IP_MAX: '3', RATE_LIMIT_ANON_MAX: '2' });
+    const codes: number[] = [];
+    for (let i = 0; i < 5; i++) codes.push(await run(mod, { ...h, authorization: `Bearer roteer-${i}` }, '/live-bussen'));
+    expect(codes).toEqual([200, 200, 200, 429, 429]);
+    const anoniem: number[] = [];
+    for (let i = 0; i < 3; i++) anoniem.push(await run(mod, { 'x-vercel-forwarded-for': '203.0.113.10' }, '/live-bussen'));
+    expect(anoniem).toEqual([200, 200, 429]);
+    expect(nepFetch).not.toHaveBeenCalled();
+  });
+
+  it('elk ander adres en elke andere schrijfwijze gaat langs de gedeelde teller, met dezelfde vijf opdrachten', async () => {
+    const mod = await laad();
+    const paden = ['/swaps', '/live-bussen/', '/Live-Bussen', '/live%2Dbussen', '/live-bussen/x', '//live-bussen', '/live-bussen2'];
+    for (const pad of paden) expect(await run(mod, h, pad), pad).toBe(200);
+    expect(pipelines.map((p) => p.map((c) => c[0]))).toEqual(paden.map(() => ['INCR', 'EXPIRE', 'INCR', 'EXPIRE', 'GET']));
   });
 });
 

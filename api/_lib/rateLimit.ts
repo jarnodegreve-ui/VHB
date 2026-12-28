@@ -279,6 +279,9 @@ const clientIp = (req: express.Request): string => {
   return req.ip || (req.socket && req.socket.remoteAddress) || "unknown";
 };
 
+/** Precies dit pad onder /api; elke andere schrijfwijze gaat langs de store. */
+const ALLEEN_GEHEUGEN = "/live-bussen";
+
 /**
  * Globale limiter voor /api. Sleutel = het bearer-token wanneer aanwezig
  * (dus per ingelogde gebruiker — géén gedeelde limiet voor het hele
@@ -318,7 +321,11 @@ export const rateLimitMiddleware = async (req: express.Request, res: express.Res
 
   // Gedeelde store eerst, beide tellers (+ de users-epoch) in één trip;
   // null = niet geconfigureerd of storing → in-memory, exact zoals voorheen.
-  const samen = await sharedCheckSamen([{ key: sharedKey, max }, { key: guardKey, max: IP_GUARD_MAX }], WINDOW_MS);
+  // Live voertuigen vraagt drie keer per minuut zolang iemand kijkt: dat telt
+  // alleen in het geheugen, anders gaat de store over haar gratis grens.
+  const samen = req.path === ALLEEN_GEHEUGEN
+    ? null
+    : await sharedCheckSamen([{ key: sharedKey, max }, { key: guardKey, max: IP_GUARD_MAX }], WINDOW_MS);
   let eigen: Uitslag;
   let guard: Uitslag | null;
   if (samen) {

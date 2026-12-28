@@ -1,0 +1,187 @@
+// @vitest-environment node
+import { api, baseUrl, mem } from './harnas';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LiveBussenAntwoord } from '../../shared/liveBussen';
+import type { leesDagen as LeesDagen } from '../../api/_lib/liveBussen/bronnen';
+
+// Live voertuigen: wie het adres leest, wat er in het antwoord staat, en wat de
+// server daarvoor uit de database haalt. De Lijn is hier een nagemaakt
+// antwoord; er vertrekt nooit een echt verzoek. Alle bussen, loops, diensten en
+// plaatsen zijn verzonnen.
+const PAD = '/api/live-bussen';
+const DAG = '2026-06-16'; // een dinsdag
+const RIT = '900_12_345_6--260001P_1-9901VHO1234_55_abc';
+const u = (uur: number, min = 0) => uur * 60 + min;
+
+let feedVragen = 0;
+const echteFetch = globalThis.fetch;
+
+const segment = (o: Record<string, unknown>) => ({
+  id: `s-${mem.loonRijen.service_segments.length + 1}`, import_id: 'imp-1', volgorde: 1, type: 'RIT', duur_min: 50, loop: '9901', rit: '12', vertrek: 'Dorp A', aankomst: 'Dorp B', ...o,
+});
+const zet = (...rijen: Record<string, unknown>[]) => { for (const r of rijen) mem.loonRijen.service_segments.push(segment(r)); };
+
+beforeEach(() => {
+  vi.setSystemTime(new Date(`${DAG}T10:00:00Z`));
+  vi.stubEnv('DELIJN_REALTIME_KEY', 'geheime-proefsleutel');
+  feedVragen = 0;
+  mem.users.push({ id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
+  mem.devices.push({ ...mem.devices[0], userId: '5' });
+  mem.loonRijen.vehicles = [
+    { id: 'v1', busnr: '880 001', kort_nr: 1, status: 'actief', categorie: 'bus', type: 'standaard', nummerplaat: '1-PRO-001' },
+    { id: 'v2', busnr: '880002', kort_nr: 2, status: 'reserve', categorie: 'bus', type: 'standaard' },
+    { id: 'v3', busnr: '880003', kort_nr: 3, status: 'uit_dienst', categorie: 'bus', type: 'standaard' },
+    { id: 'v4', busnr: '880004', kort_nr: 4, status: 'actief', categorie: 'privewagen', type: 'standaard' },
+    { id: 'v5', busnr: '880005', kort_nr: 5, status: 'actief', categorie: 'bedrijfswagen', type: 'standaard' },
+  ];
+  mem.loonRijen.dagtype_codes = [];
+  mem.loonRijen.service_segment_imports = [{ id: 'imp-1', created_at: '2026-06-01T08:00:00Z', actief: true, dagtypes: ['21/0', '22/0', '31/0'] }];
+  mem.planningMatrix = [{ id: 'm', source_date: DAG, day_type: '22', assignments: { 'Chauffeur A': '901' }, raw_row: 'Chauffeur A' }];
+  mem.services = [
+    { id: 'd1', serviceNumber: '901', startTime: '06:00', endTime: '13:00', loopnr: '9901' },
+    { id: 'd2', serviceNumber: '931', startTime: '06:00', endTime: '13:00', loopnr: '9901' },
+  ];
+  mem.coverageExpectations = { schooldag: ['901'], vakantie: ['931'] };
+  zet({ service_number: '901', dagtype_code: '21/0', start_min: u(11, 30), einde_min: u(12, 20) }, { service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp Z' });
+  vi.stubGlobal('fetch', (async (input, init) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.startsWith(baseUrl)) return echteFetch(input, init);
+    feedVragen += 1;
+    const nu = Date.now() / 1000;
+    const trip = { tripId: RIT, startDate: DAG.replaceAll('-', '') };
+    const plaats = (id: string, t: object | undefined) => ({ vehicle: { trip: t, position: { latitude: 51.1, longitude: 3.5, bearing: 90 }, timestamp: nu - 30, vehicle: { id }, driver: { name: 'Chauffeur A' } } });
+    return new Response(JSON.stringify({
+      entity: [
+        plaats('880001', trip), plaats('880003', undefined), plaats('880004', undefined), plaats('880005', undefined), plaats('770001', undefined),
+        { tripUpdate: { trip, timestamp: nu, vehicle: { id: '880001' }, stopTimeUpdate: [{ stopSequence: 6, departure: { time: nu + 120, delay: 420 } }] } },
+      ],
+    }), { status: 200 });
+  }) satisfies typeof fetch);
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.stubGlobal('fetch', echteFetch); });
+
+describe('GET /api/live-bussen', () => {
+  it('elke rol krijgt hetzelfde antwoord, zonder één naam en met precies deze velden', async () => {
+    const antwoorden = await Promise.all(['tok-a', 'tok-tech', 'tok-planner', 'tok-admin'].map((token) => api('GET', PAD, { token })));
+    for (const { status, json, headers } of antwoorden) {
+      expect(status).toBe(200);
+      expect(headers.get('cache-control')).toBe('no-store');
+      expect(Object.keys(json).sort()).toEqual(['bussen', 'nu', 'opgehaald', 'staat', 'zonderPlaats']);
+      expect((json as LiveBussenAntwoord).bussen).toHaveLength(1);
+      expect(Object.keys(json.bussen[0]).sort()).toEqual([
+        'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'laatsteRit', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
+      ]);
+      expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7 });
+      expect(json.zonderPlaats).toEqual(['880002']);
+      const tekst = JSON.stringify(json);
+      for (const u2 of mem.users) expect(tekst).not.toContain(u2.name);
+      for (const verboden of ['Chauffeur', 'PRO', 'proefsleutel', 'driver']) expect(tekst).not.toContain(verboden);
+    }
+    // Vier keer gevraagd, één keer opgehaald.
+    expect(feedVragen).toBe(1);
+  });
+  it('zonder login: 401, en er vertrekt niets', async () => {
+    const res = await api('GET', PAD);
+    expect(res.status).toBe(401);
+    expect(JSON.stringify(res.json)).not.toContain('bussen');
+    expect(feedVragen).toBe(0);
+  });
+  it('zonder sleutel zegt de server netjes dat het niet gekoppeld is', async () => {
+    vi.stubEnv('DELIJN_REALTIME_KEY', '');
+    const { status, json } = await api('GET', PAD, { token: 'tok-a' });
+    expect([status, json.staat, json.bussen, json.zonderPlaats]).toEqual([200, 'niet_gekoppeld', [], []]);
+    expect(feedVragen).toBe(0);
+  });
+  it('leest nooit de planning of de bezetting van de matrix', async () => {
+    vi.setSystemTime(new Date(`${DAG}T10:30:00Z`));
+    mem.planningLezingen = 0;
+    mem.matrixMaandFilters = [];
+    expect((await api('GET', PAD, { token: 'tok-a' })).status).toBe(200);
+    expect([mem.planningLezingen, mem.matrixMaandFilters]).toEqual([0, []]);
+  });
+});
+
+describe('welke diensten rijden er op een dag', () => {
+  let leesDagen: typeof LeesDagen;
+  beforeEach(async () => { ({ leesDagen } = await import('../../api/_lib/liveBussen/bronnen')); });
+  const van = async (datum = DAG) => (await leesDagen([datum])).get(datum);
+
+  it('het dagtype uit de planning bepaalt de lijst van de dekking en de ritten', async () => {
+    const stand = (await van())!;
+    expect([...stand.verwacht!]).toEqual(['901']);
+    // Dinsdag (22) heeft hier geen eigen ritten: de maandag van dezelfde periode volgt.
+    expect(stand.ritten.map((l) => l.map((r) => r.dienst))).toEqual([[], ['901']]);
+    mem.planningMatrix[0].day_type = '32';
+    const vakantie = (await van())!;
+    expect([...vakantie.verwacht!]).toEqual(['931']);
+    expect(vakantie.ritten.map((l) => l.map((r) => r.dienst))).toEqual([[], ['931']]);
+  });
+  it('een naam in de planning telt ook, en anders de dagtypekalender', async () => {
+    mem.planningMatrix[0].day_type = 'vakantie';
+    expect([...(await van())!.verwacht!]).toEqual(['931']);
+    mem.planningMatrix = [];
+    mem.dagtypeKalender = [{ datum: DAG, typedag: '32', maxVerlof: null, bron: 'csv', updatedAt: '' }];
+    expect([...(await van())!.verwacht!]).toEqual(['931']);
+  });
+  it('een tekst in kolom B die geen code is en geen lijst van de dekking, telt niet als een schooldag', async () => {
+    for (const tekst of ['brugdag', '31/0', 'KV', 'schooldag extra']) {
+      mem.planningMatrix[0].day_type = tekst;
+      expect(await van(), tekst).toBeUndefined();
+    }
+    // Ook niet als de kalender die dag wel een code kent: de twee spreken elkaar tegen.
+    mem.dagtypeKalender = [{ datum: DAG, typedag: '22', maxVerlof: null, bron: 'csv', updatedAt: '' }];
+    expect(await van()).toBeUndefined();
+  });
+  it('niemand zei welk dagtype het is, of twee rijen spreken elkaar tegen: geen stand, dus geen dienst', async () => {
+    mem.planningMatrix[0].day_type = '';
+    expect(await van()).toBeUndefined();
+    mem.planningMatrix = [];
+    expect(await van()).toBeUndefined();
+    mem.planningMatrix = [{ source_date: DAG, day_type: '22' }, { source_date: DAG, day_type: '32' }] as never;
+    expect(await van()).toBeUndefined();
+  });
+  it('een lijst zonder diensten zegt niets', async () => {
+    mem.coverageExpectations = { schooldag: [], vakantie: ['931'] };
+    expect((await van())!.verwacht).toBeNull();
+  });
+  it('elke dag krijgt de dienstregeling die op die dag geldt, ook rond 1 januari', async () => {
+    mem.dienstregelingen = [
+      { id: 'oud', naam: null, geldigVanaf: '2026-01-01', opmerking: null, createdAt: '', createdBy: null },
+      { id: 'nieuw', naam: null, geldigVanaf: '2027-01-01', opmerking: null, createdAt: '', createdBy: null },
+    ];
+    mem.services = [
+      { id: 'd1', serviceNumber: '909', startTime: '17:00', endTime: '25:00', loopnr: '9901', dienstregelingId: 'oud' },
+      { id: 'd2', serviceNumber: '777', startTime: '00:10', endTime: '06:00', loopnr: '9901', dienstregelingId: 'nieuw' },
+    ];
+    mem.planningMatrix = [{ source_date: '2026-12-31', day_type: '34' }, { source_date: '2027-01-01', day_type: '28' }] as never;
+    const dagen = await leesDagen(['2026-12-31', '2027-01-01']);
+    expect(dagen.get('2026-12-31')!.diensten).toEqual([{ nummer: '909', delen: [{ loop: '9901', begin: u(17), einde: u(25) }] }]);
+    expect(dagen.get('2027-01-01')!.diensten.map((d) => d.nummer)).toEqual(['777']);
+  });
+  it('alleen ritten uit de actieve import tellen, en een rit zonder loopnummer blijft herkenbaar', async () => {
+    zet(
+      { service_number: '905', dagtype_code: '22/0', type: 'LED' }, { service_number: '906', dagtype_code: '22/0', loop: null }, { service_number: '907', dagtype_code: '22/0', rit: null },
+      { service_number: '908', dagtype_code: '22/0', import_id: 'imp-2' }, { service_number: '922', dagtype_code: '22/0', start_min: u(7), einde_min: u(8) },
+    );
+    const ritten = (await van())!.ritten[0]!;
+    expect(ritten.map((r) => [r.dienst, r.loop, r.rit])).toEqual([['906', '', '12'], ['907', '9901', ''], ['922', '9901', '12']]);
+    expect(ritten[2]).toEqual({ dienst: '922', loop: '9901', rit: '12', begin: u(7), einde: u(8), van: 'Dorp A', naar: 'Dorp B' });
+    mem.loonRijen.service_segment_imports = [];
+    expect((await van())!.ritten).toEqual([[], []]);
+  });
+  it('mislukt één lezing, dan mislukt alles: nooit een geraden dagtype', async () => {
+    const opslag = await import('../../api/_lib/storage.js');
+    for (const lezer of ['getServicesPerVersie', 'getCoverageExpectations', 'getDagtypeKalender', 'getDagtypeCodes', 'getMatrixDagtypes'] as const) {
+      const spion = vi.spyOn(opslag, lezer).mockRejectedValue(new Error('connection failure'));
+      await expect(leesDagen([DAG]), lezer).rejects.toThrow('connection failure');
+      spion.mockRestore();
+    }
+  });
+});
+
+describe('de eigen vloot', () => {
+  it('bussen in dienst en in reserve, geen bedrijfswagen, geen privéwagen, geen bus uit dienst', async () => {
+    const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
+    expect((await leesVloot()).lijst).toEqual(['880001', '880002']);
+  });
+});

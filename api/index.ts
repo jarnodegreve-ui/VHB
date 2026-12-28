@@ -34,6 +34,7 @@ import { mountRuilRoutes } from "./_lib/ruilRoutes.js";
 import { mountVerlofRoutes } from "./_lib/verlofRoutes.js";
 import { mountDocumentRoutes } from "./_lib/documentRoutes.js";
 import { mountFilmnummerRoutes } from "./_lib/filmnummerRoutes.js";
+import { mountLiveBussenRoutes } from "./_lib/liveBussenRoutes.js";
 import { mountDagtypeKalenderRoutes } from "./_lib/dagtypeKalenderRoutes.js";
 
 // dotenv alleen buiten Vercel (ronde 3): daar komen de env-vars van het
@@ -191,6 +192,8 @@ mountVerlofRoutes(app);
 mountDocumentRoutes(app);
 // Filmnummers (01-10): de bestemmingscodes voor de chauffeurs. Zie api/_lib/filmnummerRoutes.ts.
 mountFilmnummerRoutes(app);
+// Live voertuigen (28-12): de eigen vloot met de open data van De Lijn. Zie api/_lib/liveBussenRoutes.ts.
+mountLiveBussenRoutes(app);
 mountDagtypeKalenderRoutes(app);
 
 app.all("/api/*", (req, res) => {

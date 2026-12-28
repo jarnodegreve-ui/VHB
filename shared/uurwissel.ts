@@ -66,3 +66,12 @@ export const minutenTussenBrussel = (vanDag: string, vanMinuut: number, totDag: 
   const b = tijdstipBrussel(totDag, totMinuut);
   return a === null || b === null ? null : Math.round((b - a) / 60000);
 };
+
+/** Omgekeerd: de klokminuut van een tijdstip, geteld vanaf 00:00 van een
+ *  dienstdag. Na middernacht loopt ze door boven 1440 (busvak), ervoor is ze
+ *  negatief. null voor wat geen ISO-dag of geen tijdstip is. */
+export const klokMinuutOpDag = (epochMs: number, isoDag: string): number | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDag ?? '').trim());
+  if (!m || !Number.isFinite(epochMs)) return null;
+  return Math.round((klokOp(epochMs) - Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) / 60000);
+};

@@ -281,35 +281,25 @@ export function useAppData({
     meldingenData.resetMeldingen();
   };
 
-  const { shifts, services, myNotes, planningMatrixRows, planningCodes, planningMatrixHistory, coverageDays, dekkingTot, planningTot,
-    fetchPlanning, savePlanning, fetchServices, saveServices, fetchPlanningMatrix, fetchPlanningCodes, fetchPlanningMatrixHistory,
-    savePlanningCodes, refreshCoverageGaps, fetchMyNotes } = planning;
-  const { leaveRequests, lastSeenLeaveDecisionAt, fetchLeave, saveLeave, reportSick, decideLeave, markLeaveDecisionsSeen, feestdagenExtra, zetFeestdagenExtra } = verlof;
-  const { swaps, swapsGeladen, fetchSwaps, saveSwaps, decideSwap, confirmSwapSeen } = ruil;
-  const { servicesGeladen, planningMatrixGeladen, planningCodesGeladen } = planning;
-  const { users, usersGeladen, documentenGeladen, unseenDocuments, vervaldata, pendingDevices, fetchUsers, saveUsers, saveUser, createUser, deleteUser,
-    fetchUnseenDocuments, markDocumentsSeen } = mensen;
-  const { updates, diversions, updatesGeladen, diversionsGeladen, fetchUpdates, saveUpdates, sendUrgentEmail, saveUpdate, createUpdate, deleteUpdate,
-    fetchDiversions, saveDiversions, saveDiversion, createDiversion, deleteDiversion } = communicatie;
-  const { activityLog, activityLogGeladen, loginActivity, aanwezigheid, aanwezigheidMigratie, aanwezigheidLocatieMigratie, fetchActivityLog, fetchLoginActivity } = activiteit;
-  const { meldingen, ongelezenMeldingen, meldingenGeladen, fetchMeldingen, markeerMeldingenGelezen, markeerMeldingenGelezenVoorScherm, verwijderMelding, herstelMelding, wisMeldingen } = meldingenData;
-
   // Data: alleen een nieuwe referentie wanneer een van de velden wijzigt.
-  const data = useMemo(() => ({
-    shifts, users, diversions, services, updates, swaps, leaveRequests, lastSeenLeaveDecisionAt, unseenDocuments, myNotes,
-    planningMatrixRows, planningCodes, planningMatrixHistory, activityLog, loginActivity, aanwezigheid, aanwezigheidMigratie, aanwezigheidLocatieMigratie, coverageDays, vervaldata, pendingDevices,
-    isInitialLoad, lastSyncedAt, feestdagenExtra, meldingen, ongelezenMeldingen, planningTot, dekkingTot,
-    servicesGeladen, planningMatrixGeladen, planningCodesGeladen, activityLogGeladen, usersGeladen, swapsGeladen, documentenGeladen,
-    diversionsGeladen, updatesGeladen, meldingenGeladen,
+  const velden = {
+    shifts: planning.shifts, users: mensen.users, diversions: communicatie.diversions, services: planning.services, updates: communicatie.updates,
+    swaps: ruil.swaps, leaveRequests: verlof.leaveRequests, lastSeenLeaveDecisionAt: verlof.lastSeenLeaveDecisionAt,
+    unseenDocuments: mensen.unseenDocuments, myNotes: planning.myNotes,
+    planningMatrixRows: planning.planningMatrixRows, planningCodes: planning.planningCodes, planningMatrixHistory: planning.planningMatrixHistory,
+    activityLog: activiteit.activityLog, loginActivity: activiteit.loginActivity, aanwezigheid: activiteit.aanwezigheid,
+    aanwezigheidMigratie: activiteit.aanwezigheidMigratie, aanwezigheidLocatieMigratie: activiteit.aanwezigheidLocatieMigratie,
+    coverageDays: planning.coverageDays, vervaldata: mensen.vervaldata, pendingDevices: mensen.pendingDevices,
+    isInitialLoad, lastSyncedAt, feestdagenExtra: verlof.feestdagenExtra, meldingen: meldingenData.meldingen,
+    ongelezenMeldingen: meldingenData.ongelezenMeldingen, planningTot: planning.planningTot, dekkingTot: planning.dekkingTot,
+    servicesGeladen: planning.servicesGeladen, planningMatrixGeladen: planning.planningMatrixGeladen, planningCodesGeladen: planning.planningCodesGeladen,
+    activityLogGeladen: activiteit.activityLogGeladen, usersGeladen: mensen.usersGeladen, swapsGeladen: ruil.swapsGeladen,
+    documentenGeladen: mensen.documentenGeladen,
+    diversionsGeladen: communicatie.diversionsGeladen, updatesGeladen: communicatie.updatesGeladen, meldingenGeladen: meldingenData.meldingenGeladen,
     collectieStaat: ctx.collectieStaat,
-  }), [
-    shifts, users, diversions, services, updates, swaps, leaveRequests, lastSeenLeaveDecisionAt, unseenDocuments, myNotes,
-    planningMatrixRows, planningCodes, planningMatrixHistory, activityLog, loginActivity, aanwezigheid, aanwezigheidMigratie, aanwezigheidLocatieMigratie, coverageDays, vervaldata, pendingDevices,
-    isInitialLoad, lastSyncedAt, feestdagenExtra, meldingen, ongelezenMeldingen, planningTot, dekkingTot,
-    servicesGeladen, planningMatrixGeladen, planningCodesGeladen, activityLogGeladen, usersGeladen, swapsGeladen, documentenGeladen,
-    diversionsGeladen, updatesGeladen, meldingenGeladen,
-    ctx.collectieStaat,
-  ]);
+  };
+  // De waarden zelf zijn de afhankelijkheden: altijd evenveel, altijd in deze volgorde.
+  const data = useMemo(() => velden, Object.values(velden));
 
   // Acties: blijvende identiteiten die altijd de laatste implementatie aanroepen.
   const acties = useStabieleActies({
@@ -317,13 +307,25 @@ export function useAppData({
     // herlaadCollectie: retry vanuit een Foutkaart (useCollectieStaat), zelfde
     // lader en dezelfde bundeling van een lopend verzoek als de laadbeurt.
     loadAppData, refreshAll, resetAll, herlaadCollectie: laadUitgesteld, boekSync,
-    fetchUpdates, saveUpdates, sendUrgentEmail, fetchSwaps, saveSwaps, fetchLeave, fetchUnseenDocuments, markDocumentsSeen,
-    fetchPlanningMatrix, fetchPlanningCodes, fetchPlanningMatrixHistory, refreshCoverageGaps, fetchActivityLog, fetchLoginActivity,
-    savePlanningCodes, markLeaveDecisionsSeen, saveLeave, reportSick, decideLeave, decideSwap, confirmSwapSeen, fetchMyNotes,
-    zetFeestdagenExtra,
-    fetchServices, saveServices, fetchUsers, saveUsers, fetchPlanning, savePlanning, fetchDiversions, saveDiversions,
-    saveUser, createUser, deleteUser, saveDiversion, createDiversion, deleteDiversion, saveUpdate, createUpdate, deleteUpdate,
-    fetchMeldingen, markeerMeldingenGelezen, markeerMeldingenGelezenVoorScherm, verwijderMelding, herstelMelding, wisMeldingen,
+    fetchUpdates: communicatie.fetchUpdates, saveUpdates: communicatie.saveUpdates, sendUrgentEmail: communicatie.sendUrgentEmail,
+    fetchSwaps: ruil.fetchSwaps, saveSwaps: ruil.saveSwaps, fetchLeave: verlof.fetchLeave, fetchUnseenDocuments: mensen.fetchUnseenDocuments,
+    markDocumentsSeen: mensen.markDocumentsSeen,
+    fetchPlanningMatrix: planning.fetchPlanningMatrix, fetchPlanningCodes: planning.fetchPlanningCodes,
+    fetchPlanningMatrixHistory: planning.fetchPlanningMatrixHistory, refreshCoverageGaps: planning.refreshCoverageGaps,
+    fetchActivityLog: activiteit.fetchActivityLog, fetchLoginActivity: activiteit.fetchLoginActivity,
+    savePlanningCodes: planning.savePlanningCodes, markLeaveDecisionsSeen: verlof.markLeaveDecisionsSeen, saveLeave: verlof.saveLeave,
+    reportSick: verlof.reportSick, decideLeave: verlof.decideLeave, decideSwap: ruil.decideSwap, confirmSwapSeen: ruil.confirmSwapSeen,
+    fetchMyNotes: planning.fetchMyNotes,
+    zetFeestdagenExtra: verlof.zetFeestdagenExtra,
+    fetchServices: planning.fetchServices, saveServices: planning.saveServices, fetchUsers: mensen.fetchUsers, saveUsers: mensen.saveUsers,
+    fetchPlanning: planning.fetchPlanning, savePlanning: planning.savePlanning, fetchDiversions: communicatie.fetchDiversions,
+    saveDiversions: communicatie.saveDiversions,
+    saveUser: mensen.saveUser, createUser: mensen.createUser, deleteUser: mensen.deleteUser, saveDiversion: communicatie.saveDiversion,
+    createDiversion: communicatie.createDiversion, deleteDiversion: communicatie.deleteDiversion, saveUpdate: communicatie.saveUpdate,
+    createUpdate: communicatie.createUpdate, deleteUpdate: communicatie.deleteUpdate,
+    fetchMeldingen: meldingenData.fetchMeldingen, markeerMeldingenGelezen: meldingenData.markeerMeldingenGelezen,
+    markeerMeldingenGelezenVoorScherm: meldingenData.markeerMeldingenGelezenVoorScherm, verwijderMelding: meldingenData.verwijderMelding,
+    herstelMelding: meldingenData.herstelMelding, wisMeldingen: meldingenData.wisMeldingen,
   });
 
   return useMemo(() => ({ ...data, ...acties, acties }), [data, acties]);

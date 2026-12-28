@@ -56,6 +56,8 @@ export const ROUTES: readonly RouteDef[] = [
   { view: 'mijn-dag', pad: 'mijn-dag', label: 'Mijn dag', omschrijving: 'Je dienst van vandaag of morgen, blok voor blok.', icoon: Sunrise, sectie: 'algemeen', rollen: RIJDEND_EN_STAF },
   { view: 'rooster', pad: 'rooster', label: 'Rooster', omschrijving: 'Je komende diensten en export naar agenda.', icoon: Calendar, sectie: 'algemeen', rollen: RIJDEND_EN_STAF },
   { view: 'omleidingen', pad: 'omleidingen', label: 'Omleidingen', omschrijving: 'Actuele omleidingen.', icoon: MapPin, sectie: 'algemeen', rollen: RIJDEND_EN_STAF },
+  // 28-12 (Jarno): de eigen vloot op de kaart, voor iedereen; nooit een naam op dit scherm.
+  { view: 'live-bussen', pad: 'live-voertuigen', label: 'Live voertuigen', kort: 'Live', omschrijving: 'Waar onze bussen nu rijden.', icoon: MapIcon, sectie: 'algemeen', breed: true, rollen: IEDEREEN },
   { view: 'ritblaadjes', pad: 'ritbladen', label: 'Ritbladen', omschrijving: 'Actuele rit-informatie als PDF.', icoon: FileText, sectie: 'algemeen', rollen: RIJDEND_EN_STAF },
   // 01-10 (Jarno): voor iedereen, ook de technieker (die test de filmkast na een herstelling).
   // Icoon: de voorkant van de bus, met het bord boven de voorruit (keuze Jarno 01-10; de

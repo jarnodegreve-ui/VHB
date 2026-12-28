@@ -29,7 +29,7 @@ const adressen = [
       mededeling ritblaadje ritbladen documents diversions updates updates/read onderhoud
       user-expiries users swaps swaps/archief swaps/:id dagtypes
       verlof/limieten verlof/toegang verlof/feestdagen leave leave/bezetting
-      planning availability month-planning planning-notes filmnummers vehicles defecten
+      planning availability month-planning planning-notes filmnummers live-bussen vehicles defecten
       dienstopbouw/segmenten dienstopbouw/ritblad`,
     POST: `auth/session push/subscribe push/unsubscribe meldingen/gelezen
       me/toestellen/uitloggen-anderen me/toestellen/:id/uitloggen devices/register

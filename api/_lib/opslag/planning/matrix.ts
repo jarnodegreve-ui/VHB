@@ -63,6 +63,14 @@ export const getPlanningBordRijen = () =>
     requireDb().from('planning_matrix_rows').select('source_date,day_type,assignments')
       .order('source_date', { ascending: true }).range(from, to));
 
+/** Alleen welk dagtype de planning voor deze dagen draagt (kolom B), zonder de
+ *  bezetting: wie alleen het dagtype nodig heeft, krijgt geen namen te lezen. */
+export const getMatrixDagtypes = async (dagen: readonly string[]): Promise<{ datum: string; dagtype: string }[]> => {
+  const { data, error } = await requireDb().from('planning_matrix_rows').select('source_date,day_type').in('source_date', dagen.filter((d) => isEchteIsoDag(d)));
+  if (error) throw error;
+  return (data ?? []).map((r) => ({ datum: String(r.source_date ?? '').slice(0, 10), dagtype: String(r.day_type ?? '').trim() }));
+};
+
 // Replace-semantiek: wis alle bestaande rijen, dan insert. Vroeger werd
 // `upsert` gebruikt op `id`, maar omdat de ID-vorming verschilde tussen
 // CSV- en XLSX-imports (verschillende rij-nummering), stapelden oude

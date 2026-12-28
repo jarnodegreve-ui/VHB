@@ -282,7 +282,16 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // totaal gaat omhoog: index (83), chauffeur (88) en staf (161) blijven gelijk.
 // Zelfde regel als hierboven: haalt een bewaker het nieuwe plafond, dan kiest
 // Jarno opnieuw.
-const BUDGET_KB = 788;
+// 28-12 (keuze Jarno, "Ja, naar 840"): 788 → 840. Het nieuwe scherm Live
+// voertuigen heeft een kaart nodig, en die kaart (Leaflet) weegt ±43 kB. Ze zit
+// in een eigen stuk van 45 kB dat alleen dat scherm laadt, pas als de kaart in
+// beeld komt. Main a10595a8 mat 787 en met het scherm 837, zonder Leaflet ±794.
+// Alleen het totaal gaat omhoog: index (83), chauffeur (88) en staf (161), wat
+// bij het openen en vooraf laadt, blijven gelijk, net als de Lighthouse-score
+// van het inlogscherm. BUITEN_STARTBUNDEL bewaakt dat de kaart er niet in komt.
+// Zelfde regel als hierboven: haalt een bewaker het nieuwe plafond, dan kiest
+// Jarno opnieuw.
+const BUDGET_KB = 840;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {
@@ -456,8 +465,9 @@ const WARMUP_BUDGET_KB = { chauffeur: 75, staf: 141 };
 //  - herstel + herstelMelding: "Ongedaan maken" van een omleiding of update,
 //    geladen bij het verwijderen (src/app/data/communicatie.ts);
 //  - documentLink: alleen het scherm Documenten;
-//  - dataUrl: alleen de uploadschermen.
-const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts'];
+//  - dataUrl: alleen de uploadschermen;
+//  - kaart: Leaflet (±43 kB), alleen Live voertuigen, na het openen van dat scherm.
+const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
 
 const dir = 'dist/assets';
 if (!fs.existsSync(dir)) {

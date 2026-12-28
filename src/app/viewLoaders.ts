@@ -30,6 +30,7 @@ const VIEWS: Record<View, { pad: string; laad: Loader }> = {
   'mijn-dag': view('views/MijnDagView', () => import('../views/MijnDagView')),
   rooster: view('views/ScheduleView', () => import('../views/ScheduleView')),
   omleidingen: view('views/DiversionsView', () => import('../views/DiversionsView')),
+  'live-bussen': view('views/LiveBussenView', () => import('../views/LiveBussenView')),
   ritblaadjes: view('views/RitblaadjesView', () => import('../views/RitblaadjesView')),
   filmnummers: view('views/FilmnummersView', () => import('../views/FilmnummersView')),
   documenten: view('views/DocumentsView', () => import('../views/DocumentsView')),

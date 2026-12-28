@@ -65,6 +65,7 @@ describe('korte namen voor de balk (14-12)', () => {
     'beheer-debug': 'Status',
     dekking: 'Open diensten',
     'voertuig-werken': 'Per bus',
+    'live-bussen': 'Live',
   };
 
   it('elk scherm uit de lijst heeft zijn korte naam, en niets anders kreeg er een', () => {

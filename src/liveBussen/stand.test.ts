@@ -1,0 +1,373 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it } from 'vitest';
+import { FEED_URL, maakLiveBussen, type LiveAfhankelijk } from '../../api/_lib/liveBussen/stand';
+import type { DagStand } from '../../api/_lib/liveBussen/dienst';
+
+/** Alle nummers, loops, diensten en plaatsen in dit bestand zijn verzonnen. */
+const SLEUTEL = 'geheime-proefsleutel';
+const u = (uur: number, min = 0) => uur * 60 + min;
+let nu: number;
+let vragen: { url: string; init: RequestInit }[];
+let feed: () => Promise<Response>;
+let meldingen: string[];
+let tellingen: string[];
+let gevraagdeDagen: string[][];
+let dagen: () => Promise<Map<string, DagStand>>;
+let deps: LiveAfhankelijk;
+
+const RIT = '900_12_345_6--260001P_1-9901VHO1234_55_abc';
+const bus = (id: string, o: { rit?: string; dag?: string; min?: number } = {}) => ({
+  vehicle: { trip: { tripId: o.rit ?? RIT, startDate: o.dag ?? '20260615' }, position: { latitude: 51.1, longitude: 3.5, bearing: 90 }, timestamp: nu / 1000 - 60 * (o.min ?? 1), vehicle: { id } },
+});
+const uur = (verwachtMin: number, vertragingMin: number, o: { rit?: string; dag?: string; bus?: string; nr?: number } = {}) => ({
+  tripUpdate: {
+    trip: { tripId: o.rit ?? RIT, startDate: o.dag ?? '20260615' }, timestamp: nu / 1000,
+    stopTimeUpdate: [{ stopSequence: o.nr ?? 5, departure: { time: nu / 1000 + verwachtMin * 60, delay: vertragingMin * 60 } }],
+    ...(o.bus ? { vehicle: { id: o.bus } } : {}),
+  },
+});
+const antwoord = (...entity: unknown[]) => async () => new Response(JSON.stringify({ entity }), { status: 200 });
+const stand = (o: Partial<DagStand> = {}): DagStand => ({
+  diensten: [{ nummer: '901', delen: [{ loop: '9901', begin: u(6), einde: u(13) }] }],
+  verwacht: new Set(['901']),
+  ritten: [[
+    { dienst: '901', loop: '9901', rit: '12', begin: u(11, 30), einde: u(12, 20), van: 'Dorp A', naar: 'Dorp B' },
+    { dienst: '901', loop: '9901', rit: '14', begin: u(12, 40), einde: u(13), van: 'Dorp B', naar: 'Dorp A' },
+  ]],
+  ...o,
+});
+
+beforeEach(() => {
+  nu = Date.parse('2026-06-15T10:00:00Z'); // 12.00 uur in Brussel
+  vragen = []; meldingen = []; tellingen = []; gevraagdeDagen = [];
+  feed = antwoord(bus('880001'), uur(2, 7));
+  dagen = async () => new Map([['2026-06-15', stand()]]);
+  deps = {
+    sleutel: () => SLEUTEL,
+    haal: (url, init) => { vragen.push({ url, init }); return feed(); },
+    vloot: async () => ({ nummers: new Set(['880001', '880002']), lijst: ['880001', '880002'] }),
+    dagen: (d) => { gevraagdeDagen.push([...d]); return dagen(); },
+    nu: () => nu,
+    wacht: () => new Promise((klaar) => { setTimeout(klaar, 20); }),
+    meld: (r) => { meldingen.push(r); },
+    tel: (r) => { tellingen.push(r); },
+  };
+});
+
+describe('één bus in het antwoord', () => {
+  it('heeft precies deze velden, en geen andere', async () => {
+    const uit = await maakLiveBussen(deps)();
+    expect(uit).toEqual({
+      staat: 'vers', nu: '2026-06-15T10:00:00.000Z', opgehaald: '2026-06-15T10:00:00.000Z', zonderPlaats: ['880002'],
+      bussen: [{
+        bus: '880001', dag: '2026-06-15', lat: 51.1, lon: 3.5, richting: 90, gemeten: '2026-06-15T09:59:00.000Z',
+        loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertrek: '11:30', aankomst: '12:20', vertraging: 7, vertrektOm: null,
+        volgende: { vertrek: '12:40', naar: 'Dorp A' }, laatsteRit: false,
+      }],
+    });
+  });
+  it('een bus met een ritcode van een ander krijgt geen loop en geen dienst van ons', async () => {
+    const vreemd = RIT.replace('VHO', 'ABC');
+    feed = antwoord(bus('880001', { rit: vreemd }), uur(2, 0, { rit: vreemd }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ bus: '880001', loop: null, dienst: null, van: null, vertraging: 0 }]);
+  });
+  it('een onleesbare ritcode, geen rit, of geen gepland uur: de bus staat er, zonder dienst', async () => {
+    feed = antwoord(bus('880001', { rit: 'onzin' }), bus('880002'));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ bus: '880001', loop: null, dienst: null }, { bus: '880002', loop: '9901', dienst: null, vertraging: null }]);
+  });
+  it('wacht op zijn rit: het geplande vertrek staat erbij', async () => {
+    feed = antwoord(bus('880001'), uur(3, 0, { nr: 1 }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ vertrektOm: '12:03', dienst: '901' }]);
+    // Zonder eerste halte in de feed zegt de dienstopbouw het.
+    const straks = RIT.replace('_12_', '_14_');
+    feed = antwoord(bus('880001', { rit: straks }), uur(42, 0, { rit: straks }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ vertrektOm: '12:40', naar: 'Dorp A' }]);
+  });
+  it('een bus die na haar rit aangemeld blijft, houdt haar dienst en haar bestemming niet', async () => {
+    // De laatste halte van rit 14 was om 13.00 uur, en nu is het 14.00 uur.
+    nu = Date.parse('2026-06-15T12:00:00Z');
+    const rit14 = RIT.replace('_12_', '_14_');
+    feed = antwoord(bus('880001', { rit: rit14 }), uur(-60, 0, { rit: rit14 }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ bus: '880001', loop: '9901', dienst: null, van: null, naar: null, vertraging: null, volgende: null, laatsteRit: false }]);
+  });
+  it('dezelfde dienst bij twee bussen: bij geen van beide', async () => {
+    feed = antwoord(bus('880001'), bus('880002'), uur(2, 0));
+    expect((await maakLiveBussen(deps)()).bussen.map((b) => [b.bus, b.loop, b.dienst])).toEqual([['880001', '9901', null], ['880002', '9901', null]]);
+    // Zegt De Lijn bij de rit welke bus ze rijdt, dan houdt die haar dienst.
+    feed = antwoord(bus('880001'), bus('880002'), uur(2, 0, { bus: '880002' }));
+    expect((await maakLiveBussen(deps)()).bussen.map((b) => [b.bus, b.dienst])).toEqual([['880001', null], ['880002', '901']]);
+  });
+});
+
+describe('de volgende rit op het scherm', () => {
+  const rit14 = RIT.replace('_12_', '_14_');
+  it('is ze geschrapt, dan staat er niets', async () => {
+    const weg = (soort: unknown, dag = '20260615') => ({ tripUpdate: { trip: { tripId: rit14, startDate: dag, scheduleRelationship: soort } } });
+    feed = antwoord(bus('880001'), uur(2, 7), weg('CANCELED'));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dienst: '901', naar: 'Dorp B', volgende: null, laatsteRit: false }]);
+    // Die van gisteren is die van vandaag niet.
+    feed = antwoord(bus('880001'), uur(2, 7), weg('CANCELED', '20260614'));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ volgende: { vertrek: '12:40' } }]);
+  });
+  it('twee bussen op dezelfde loop: bij geen van beide een volgende of een laatste rit', async () => {
+    feed = antwoord(bus('880001'), uur(2, 0), bus('880002', { rit: rit14 }), uur(42, 0, { rit: rit14 }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([
+      { bus: '880001', dienst: null, naar: 'Dorp B', volgende: null, laatsteRit: false },
+      { bus: '880002', dienst: null, naar: 'Dorp A', volgende: null, laatsteRit: false },
+    ]);
+  });
+  it('een bus die al lang klaar is, telt daarbij niet mee', async () => {
+    const vroeg = RIT.replace('_12_', '_10_');
+    dagen = async () => new Map([['2026-06-15', stand({ ritten: [[...stand().ritten[0]!, { dienst: '901', loop: '9901', rit: '10', begin: u(8), einde: u(9), van: 'Dorp C', naar: 'Dorp A' }]] })]]);
+    feed = antwoord(bus('880001'), uur(2, 0), bus('880002', { rit: vroeg }), uur(-180, 0, { rit: vroeg }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ bus: '880001', dienst: '901', volgende: { vertrek: '12:40' } }, { bus: '880002', loop: '9901', dienst: null, volgende: null }]);
+  });
+});
+
+describe('de regel met aantallen', () => {
+  const rit = (nr: string, o: { code?: string; loop?: string } = {}) => RIT.replace('_12_', `_${nr}_`).replace('9901VHO', `${o.loop ?? '9901'}${o.code ?? 'VHO'}`);
+
+  it('zegt hoeveel bussen een dienst kregen en waarom de andere niet, zonder één nummer van een bus, loop, dienst of plaats', async () => {
+    const weg = [rit('77'), rit('12', { loop: '9977' }), rit('12', { code: 'ABC' })];
+    dagen = async () => new Map([['2026-06-15', stand({ diensten: [{ nummer: '901', delen: [{ loop: '9901', begin: u(6), einde: u(13) }] }, { nummer: '905', delen: [{ loop: '9905', begin: u(6), einde: u(13) }] }], verwacht: new Set(['901', '905']) })]]);
+    deps.vloot = async () => ({ nummers: new Set(['880006', '880007', '880008']), lijst: [] });
+    feed = antwoord(
+      bus('880001'), uur(2, 7),
+      ...weg.flatMap((r, i) => [bus(`88000${i + 2}`, { rit: r }), uur(2, 0, { rit: r })]),
+      bus('880005', { dag: '20260614' }), uur(2, 0, { dag: '20260614' }),
+      bus('880006', { rit: 'onzin' }), bus('880007', { rit: rit('14') }), bus('880008', { rit: rit('12', { code: 'ABC' }) }),
+      ...['880009', '880010'].map((b) => bus(b, { rit: rit('12', { loop: '9905' }) })), uur(2, 0, { rit: rit('12', { loop: '9905' }) }),
+    );
+    await maakLiveBussen(deps)();
+    expect(tellingen).toEqual(['Live voertuigen: 9 bussen, 8 met een leesbare rit, 1 met een dienst. Zonder dienst: 1 rit van een ander, 1 geen zeker dagtype, 1 geen uur, 1 loop niet gekend, 1 bronnen spreken elkaar tegen, 2 zelfde dienst twee keer.']);
+    expect(meldingen).toEqual([]);
+  });
+  it('hoogstens één keer per kwartier, alleen als er iemand kijkt, en niet bij een storing', async () => {
+    const lees = maakLiveBussen(deps);
+    for (let i = 0; i < 45; i += 1) { await lees(); nu += 20_000; }
+    expect(tellingen).toEqual(['Live voertuigen: 1 bussen, 1 met een leesbare rit, 1 met een dienst.']);
+    const goed = feed;
+    feed = async () => new Response('', { status: 503 });
+    await lees();
+    expect(tellingen).toHaveLength(1);
+    feed = goed;
+    nu += 15_000;
+    await lees();
+    expect(tellingen).toHaveLength(2);
+  });
+});
+
+describe('een antwoord dat er anders uitziet', () => {
+  it.each([['geen JSON', '<html>onderhoud</html>'], ['leeg', ''], ['null', 'null'], ['een foutobject', '{"statusCode":429,"message":"quota"}'], ['geen lijst', '{"entity":{}}']])('%s: een storing, geen lege weg en geen fout voor wie kijkt', async (_naam, tekst) => {
+    feed = async () => new Response(tekst, { status: 200 });
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'geen_antwoord', opgehaald: null, bussen: [], zonderPlaats: [] });
+    expect(meldingen).toEqual([expect.stringMatching(/^Live voertuigen: geen antwoord van De Lijn \((SyntaxError|Error)\)\.$/)]);
+  });
+  it('een lege lijst is geen storing: er rijdt niets', async () => {
+    feed = antwoord();
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: ['880001', '880002'] });
+    expect(meldingen).toEqual([]);
+  });
+});
+
+describe('de dienstdag', () => {
+  it('na middernacht telt de dienstdag van de rit, niet de kalenderdag', async () => {
+    nu = Date.parse('2026-06-15T22:20:00Z'); // 00.20 uur op 16 juni
+    const nacht = stand({ diensten: [{ nummer: '909', delen: [{ loop: '9901', begin: u(17), einde: u(25) }] }], verwacht: new Set(['909']), ritten: [[{ dienst: '909', loop: '9901', rit: '12', begin: u(24, 5), einde: u(24, 45), van: 'Dorp A', naar: 'Dorp B' }]] });
+    dagen = async () => new Map([['2026-06-15', nacht], ['2026-06-16', stand()]]);
+    feed = antwoord(bus('880001'), uur(2, 0));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dag: '2026-06-15', dienst: '909', vertrek: '00:05', aankomst: '00:45' }]);
+    expect(gevraagdeDagen).toEqual([['2026-06-15', '2026-06-16']]);
+  });
+  it('rond 1 januari: de rit van 31 december houdt de oude dienstregeling, die van 1 januari krijgt de nieuwe', async () => {
+    nu = Date.parse('2026-12-31T23:20:00Z'); // 00.20 uur op 1 januari
+    const oud = stand({ diensten: [{ nummer: '909', delen: [{ loop: '9901', begin: u(17), einde: u(25) }] }], verwacht: new Set(['909']), ritten: [] });
+    const nieuw = stand({ diensten: [{ nummer: '777', delen: [{ loop: '9901', begin: 0, einde: u(6) }] }], verwacht: new Set(['777']), ritten: [] });
+    dagen = async () => new Map([['2026-12-31', oud], ['2027-01-01', nieuw]]);
+    feed = antwoord(bus('880001', { dag: '20261231' }), uur(2, 0, { dag: '20261231' }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dag: '2026-12-31', dienst: '909' }]);
+    feed = antwoord(bus('880001', { dag: '20270101' }), uur(2, 0, { dag: '20270101' }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dag: '2027-01-01', dienst: '777' }]);
+  });
+  it('een dienstopbouw van de vorige dienstregeling geeft nooit een van, een naar of een foute dienst', async () => {
+    // Dezelfde loop en hetzelfde ritnummer bestaan in beide, maar bij een andere dienst.
+    dagen = async () => new Map([['2026-06-15', stand({ diensten: [{ nummer: '777', delen: [{ loop: '9901', begin: u(6), einde: u(13) }] }], verwacht: new Set(['777']) })]]);
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ loop: '9901', dienst: null, van: null, naar: null, volgende: null }]);
+  });
+  it('een dag die de server niet kent, of een leesfout: geen dienst, wel de bus', async () => {
+    dagen = async () => new Map();
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ loop: '9901', dienst: null }]);
+    dagen = async () => { throw new Error('connection failure'); };
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ loop: '9901', dienst: null }]);
+    expect(meldingen).toEqual(['Live voertuigen: de diensten van de dag niet gelezen (Error).']);
+  });
+});
+
+describe('ophalen en onthouden', () => {
+  it('zonder sleutel: niet gekoppeld, en er vertrekt niets', async () => {
+    deps.sleutel = () => '';
+    expect(await maakLiveBussen(deps)()).toEqual({ staat: 'niet_gekoppeld', nu: '2026-06-15T10:00:00.000Z', opgehaald: null, bussen: [], zonderPlaats: [] });
+    expect(vragen).toEqual([]);
+  });
+  it('de sleutel gaat alleen in de header mee, naar één vast adres', async () => {
+    await maakLiveBussen(deps)();
+    expect(vragen).toHaveLength(1);
+    expect(vragen[0].url).toBe(FEED_URL);
+    expect(vragen[0].url).not.toContain(SLEUTEL);
+    expect(vragen[0].init.headers).toMatchObject({ 'Ocp-Apim-Subscription-Key': SLEUTEL });
+    expect(vragen[0].init.redirect).toBe('error');
+  });
+  it('wie samen kijkt, deelt één verzoek; binnen 15 seconden komt er geen tweede', async () => {
+    const lees = maakLiveBussen(deps);
+    await Promise.all([lees(), lees(), lees()]);
+    nu += 14_000;
+    await lees();
+    expect(vragen).toHaveLength(1);
+    nu += 1_000;
+    await lees();
+    expect(vragen).toHaveLength(2);
+    // De dienstregeling van de dag is niet opnieuw gelezen.
+    expect(gevraagdeDagen).toHaveLength(1);
+  });
+  it('niemand kijkt: er vertrekt niets', async () => {
+    const lees = maakLiveBussen(deps);
+    await lees();
+    nu += 60 * 60_000;
+    expect(vragen).toHaveLength(1);
+  });
+  it('wie elke 20 seconden kijkt, krijgt elke keer een nieuwe stand', async () => {
+    const lees = maakLiveBussen(deps);
+    const uren: (string | null)[] = [];
+    // De vraag van het scherm komt om de 20 seconden, het antwoord van De Lijn telkens iets later.
+    for (let i = 0; i < 4; i += 1) {
+      feed = async () => { nu += 1_500; return antwoord(bus('880001'), uur(2, 0))(); };
+      uren.push((await lees()).opgehaald);
+      nu += 18_500;
+    }
+    expect(new Set(uren).size).toBe(4);
+  });
+  it('wie de stand laat ophalen wacht tot ze er is; wie intussen kijkt krijgt de jonge stand meteen', async () => {
+    const lees = maakLiveBussen(deps);
+    await lees();
+    nu += 25_000;
+    let klaar: (r: Response) => void = () => {};
+    feed = () => new Promise((r) => { klaar = r; });
+    const wachter = lees();
+    expect(await lees()).toMatchObject({ staat: 'vers', opgehaald: '2026-06-15T10:00:00.000Z' });
+    let binnen = false;
+    void wachter.then(() => { binnen = true; });
+    await new Promise((r) => { setTimeout(r, 40); });
+    // Antwoorden vóór de stand er is mag niet: daarna kan de functie stilvallen.
+    expect(binnen).toBe(false);
+    klaar(await antwoord(bus('880001'), uur(2, 9))());
+    expect(await wachter).toMatchObject({ opgehaald: '2026-06-15T10:00:25.000Z', bussen: [{ vertraging: 9 }] });
+    expect(vragen).toHaveLength(2);
+  });
+  it('een poging die nooit eindigt houdt niemand tegen: na 15 seconden begint er een nieuwe', async () => {
+    const lees = maakLiveBussen(deps);
+    await lees();
+    nu += 70_000;
+    feed = () => new Promise(() => {});
+    void lees();
+    nu += 15_000;
+    feed = antwoord(bus('880001'), uur(2, 3));
+    expect(await lees()).toMatchObject({ staat: 'vers', bussen: [{ vertraging: 3 }] });
+    expect(vragen).toHaveLength(3);
+    expect(meldingen).toEqual([]);
+  });
+  it('een lezing uit de database die blijft hangen houdt de bussen niet tegen', async () => {
+    dagen = () => new Promise(() => {});
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [{ bus: '880001', dienst: null }] });
+    expect(meldingen).toEqual(['Live voertuigen: de diensten van de dag niet gelezen (te traag).']);
+    deps.vloot = () => new Promise(() => {});
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [{ bus: '880001' }], zonderPlaats: [] });
+  });
+  it('een lezing uit de database die te laat komt, zet geen nieuwere terug', async () => {
+    const met = (nummer: string) => new Map([['2026-06-15', stand({ diensten: [{ nummer, delen: [{ loop: '9901', begin: u(6), einde: u(13) }] }], verwacht: new Set([nummer]), ritten: [stand().ritten[0]!.map((r) => ({ ...r, dienst: nummer }))] })]]);
+    let geefOud!: () => void;
+    dagen = () => new Promise((klaar) => { geefOud = () => klaar(met('701')); });
+    const lees = maakLiveBussen(deps);
+    expect((await lees()).bussen).toMatchObject([{ dienst: null }]);
+    nu += 20_000; dagen = async () => met('702'); feed = antwoord(bus('880001'), uur(2, 7));
+    expect((await lees()).bussen).toMatchObject([{ dienst: '702' }]);
+    geefOud(); await new Promise((r) => { setTimeout(r, 5); });
+    nu += 20_000; feed = antwoord(bus('880001'), uur(2, 7));
+    expect((await lees()).bussen).toMatchObject([{ dienst: '702' }]);
+  });
+  it('mislukt een poging die vervangen is, dan blijft het bij het ene verzoek dat loopt', async () => {
+    const vast: ((e: Error) => void)[] = [];
+    feed = () => new Promise((_geef, faal) => { vast.push(faal); });
+    const lees = maakLiveBussen(deps);
+    const a = lees();
+    nu += 20_000; void lees();
+    vast[0]!(new Error('te laat')); await a;
+    nu += 1_000; void lees();
+    expect(vragen).toHaveLength(2);
+  });
+  it('een poging die vervangen is, zet geen oudere stand terug en meldt geen storing', async () => {
+    const eerste: { geef: (r: Response) => void; faal: (e: Error) => void }[] = [];
+    feed = () => new Promise((geef, faal) => { eerste.push({ geef, faal }); });
+    const lees = maakLiveBussen(deps);
+    const a = lees();
+    nu += 20_000; const b = lees();
+    nu += 20_000; const laat = nu; feed = antwoord(bus('880002'), uur(2, 7));
+    expect((await lees()).bussen).toMatchObject([{ bus: '880002' }]);
+    // De eerste komt alsnog binnen, met een klok die intussen niet terugloopt: ze telt gewoon.
+    eerste[0]!.faal(new Error('te laat'));
+    expect(await a).toMatchObject({ staat: 'vers', bussen: [{ bus: '880002' }] });
+    nu = laat - 5_000; eerste[1]!.geef(await antwoord(bus('880001'))()); await b; nu = laat;
+    expect((await lees()).bussen).toMatchObject([{ bus: '880002' }]);
+    expect(meldingen).toEqual([]);
+  });
+  it('valt De Lijn weg: de laatste stand blijft vijf minuten staan met haar uur, daarna niets meer', async () => {
+    const lees = maakLiveBussen(deps);
+    await lees();
+    feed = async () => new Response('stuk', { status: 503 });
+    nu += 90_000;
+    expect(await lees()).toMatchObject({ staat: 'oud', opgehaald: '2026-06-15T10:00:00.000Z', bussen: [{ bus: '880001' }] });
+    nu += 3 * 60_000;
+    expect(await lees()).toMatchObject({ staat: 'oud' });
+    nu += 60_000;
+    expect(await lees()).toMatchObject({ staat: 'geen_antwoord', opgehaald: null, bussen: [], zonderPlaats: [] });
+    expect(meldingen).toEqual(['Live voertuigen: geen antwoord van De Lijn (status 503).']);
+    feed = antwoord(bus('880001'), uur(2, 0));
+    nu += 20_000;
+    expect(await lees()).toMatchObject({ staat: 'vers' });
+  });
+  it('na een mislukte poging komt er vijftien seconden geen nieuwe, en wie dan kijkt wacht niet', async () => {
+    feed = async () => new Response('nee', { status: 401 });
+    const lees = maakLiveBussen(deps);
+    await lees(); await lees(); await lees();
+    nu += 14_000;
+    await lees();
+    expect(vragen).toHaveLength(1);
+    nu += 1_000;
+    feed = () => new Promise(() => {});
+    void lees();
+    // Zolang de vorige poging mislukte, krijgt een tweede lezer meteen antwoord.
+    expect(await lees()).toMatchObject({ staat: 'geen_antwoord' });
+    expect(vragen).toHaveLength(2);
+  });
+  it('de tekst van een fout komt nooit in een logregel: daar kan de sleutel in staan', async () => {
+    feed = async () => { throw new TypeError(`Headers.append: "${SLEUTEL}" is an invalid header value.`); };
+    const uit = await maakLiveBussen(deps)();
+    expect(uit.staat).toBe('geen_antwoord');
+    expect(meldingen).toEqual(['Live voertuigen: geen antwoord van De Lijn (TypeError).']);
+    expect(JSON.stringify([uit, meldingen])).not.toContain(SLEUTEL);
+  });
+  it('een antwoord dat geen feed is telt als storing', async () => {
+    feed = async () => new Response('{"message":"ok"}', { status: 200 });
+    expect((await maakLiveBussen(deps)()).staat).toBe('geen_antwoord');
+    feed = async () => new Response('<html>', { status: 200 });
+    expect((await maakLiveBussen(deps)()).staat).toBe('geen_antwoord');
+  });
+  it('zonder de lijst van de voertuigen blijven de bussen met onze ritcode', async () => {
+    deps.vloot = async () => { throw new Error('connection failure'); };
+    feed = antwoord(bus('880001'), bus('880002', { rit: 'onzin' }), uur(2, 0));
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [{ bus: '880001', dienst: '901' }], zonderPlaats: [] });
+  });
+  it('geen enkele bus onderweg is een gewone stand', async () => {
+    feed = antwoord();
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: ['880001', '880002'] });
+  });
+});

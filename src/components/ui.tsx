@@ -42,7 +42,7 @@ export function PageHeader({
   /** Alleen nog voor koppen buiten de routetabel (print, subschermen). */
   eyebrow?: string;
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   actions?: React.ReactNode;
 }) {
   const eyebrow = eyebrowProp ?? (view ? sectieLabel(view) ?? undefined : undefined);
