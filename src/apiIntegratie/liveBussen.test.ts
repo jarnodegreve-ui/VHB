@@ -61,8 +61,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.stubGlobal('fetch', echteFetch); });
 
 describe('GET /api/live-bussen', () => {
-  it('elke rol krijgt hetzelfde antwoord, zonder één naam en met precies deze velden', async () => {
-    const antwoorden = await Promise.all(['tok-a', 'tok-tech', 'tok-planner', 'tok-admin'].map((token) => api('GET', PAD, { token })));
+  it('planner en admin krijgen hetzelfde antwoord, zonder één naam en met precies deze velden', async () => {
+    const antwoorden = await Promise.all(['tok-planner', 'tok-planner', 'tok-admin', 'tok-admin'].map((token) => api('GET', PAD, { token })));
     for (const { status, json, headers } of antwoorden) {
       expect(status).toBe(200);
       expect(headers.get('cache-control')).toBe('no-store');
@@ -80,6 +80,24 @@ describe('GET /api/live-bussen', () => {
     // Vier keer gevraagd, één keer opgehaald.
     expect(feedVragen).toBe(1);
   });
+  it('chauffeur en technieker: 403, en er wordt niets gevraagd of gelogd', async () => {
+    // Een half uur verder: de server heeft geen stand meer in het geheugen.
+    vi.setSystemTime(new Date(`${DAG}T10:30:00Z`));
+    mem.users.find((x) => x.id === '4').ookTechnieker = true;
+    const gelogd = (['log', 'warn', 'error'] as const).map((soort) => vi.spyOn(console, soort).mockImplementation(() => {}));
+    try {
+      for (const token of ['tok-a', 'tok-tech', 'tok-b']) {
+        // Een scherm dat nog openstaat blijft vragen.
+        for (let i = 0; i < 3; i += 1) {
+          const { status, json } = await api('GET', PAD, { token });
+          expect([token, status, json]).toEqual([token, 403, { error: 'Onvoldoende rechten.' }]);
+        }
+      }
+      expect([feedVragen, gelogd.flatMap((g) => g.mock.calls)]).toEqual([0, []]);
+    } finally {
+      for (const g of gelogd) g.mockRestore();
+    }
+  });
   it('zonder login: 401, en er vertrekt niets', async () => {
     const res = await api('GET', PAD);
     expect(res.status).toBe(401);
@@ -88,15 +106,15 @@ describe('GET /api/live-bussen', () => {
   });
   it('zonder sleutel zegt de server netjes dat het niet gekoppeld is', async () => {
     vi.stubEnv('DELIJN_REALTIME_KEY', '');
-    const { status, json } = await api('GET', PAD, { token: 'tok-a' });
+    const { status, json } = await api('GET', PAD, { token: 'tok-planner' });
     expect([status, json.staat, json.bussen, json.zonderPlaats]).toEqual([200, 'niet_gekoppeld', [], []]);
     expect(feedVragen).toBe(0);
   });
   it('leest nooit de planning of de bezetting van de matrix', async () => {
-    vi.setSystemTime(new Date(`${DAG}T10:30:00Z`));
+    vi.setSystemTime(new Date(`${DAG}T11:00:00Z`));
     mem.planningLezingen = 0;
     mem.matrixMaandFilters = [];
-    expect((await api('GET', PAD, { token: 'tok-a' })).status).toBe(200);
+    expect((await api('GET', PAD, { token: 'tok-planner' })).status).toBe(200);
     expect([mem.planningLezingen, mem.matrixMaandFilters]).toEqual([0, []]);
   });
 });

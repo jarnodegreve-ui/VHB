@@ -26,3 +26,8 @@ export const isTechnieker = (wie: Toegang): boolean =>
  *  technieker. De basis van requireRole (API) en magView (app). */
 export const heeftRol = (wie: Toegang, rollen: readonly string[]): boolean =>
   rollen.includes(wie.role) || (rollen.includes('technieker') && isTechnieker(wie));
+
+/** Wie Live voertuigen ziet, in het menu en op de server. Voorlopig alleen
+ *  planner en admin (Jarno 28-12); chauffeurs en techniekers pas als hij het
+ *  zegt. Hier en niet in liveBussen.ts, dat zou mee in de startbundel komen. */
+export const LIVE_BUSSEN_ROLLEN = ['planner', 'admin'] as const;
