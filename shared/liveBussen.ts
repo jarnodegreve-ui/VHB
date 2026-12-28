@@ -89,7 +89,7 @@ export const plaatsLeeftijd = (gemeten: string, nuMs: number): PlaatsLeeftijd =>
   return oud > PLAATS_OUD_MS ? 'oud' : 'vers';
 };
 
-/** Een busnummer om mee te vergelijken: alleen de cijfers, zonder nullen vooraan ("613 026" = "0613026"). */
+/** Een busnummer om mee te vergelijken: alleen de cijfers, zonder nullen vooraan ("880 001" = "0880001"). */
 export const busCijfers = (nummer: unknown): string => String(nummer ?? '').replace(/\D/g, '').replace(/^0+/, '');
 
 /** Een loop- of ritnummer om mee te vergelijken. */
