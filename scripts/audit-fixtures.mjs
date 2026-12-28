@@ -74,6 +74,35 @@ export const DAGTYPEKALENDER = {
   samenvatting: { aantal: 8, eerste: '2026-10-12', laatste: '2026-11-11', perRegime: [{ regime: 'school', aantal: 5 }, { regime: 'zaterdag', aantal: 1 }, { regime: 'zondag', aantal: 1 }, { regime: 'feestdag', aantal: 1 }] },
 };
 
+/** Live bussen (28-12): een verzonnen vloot. Elk antwoord is van nu, dus de
+ *  leeftijden kloppen op elk moment van de dag. */
+const LIVE_RITTEN = [
+  // [bus, loop, dienst, van, naar, vertraging, lat, lon, richting, volgende]
+  ['990001', '9901', '9101', 'Oosterdam Markt', 'Westhoek Station', 7, 51.105, 3.452, 200, null],
+  ['990002', '9908', '9108', 'Molenwijk', 'Lindedorp Sint-Pietersplein', 12, 51.112, 3.642, 170, null],
+  ['990003', '9913', '9105', 'Lindedorp Sint-Pietersplein', 'Molenwijk', 5, 51.068, 3.67, 300, ['17:25', 'Oosterdam Markt']],
+  ['990004', '9907', '9107', 'Noordkade', 'Oosterdam Markt', 2, 51.205, 3.446, 95, null],
+  ['990005', '9908', null, null, null, 1, 51.203, 3.462, 275, null],
+  ['990006', '4611', '2101', 'Westhoek Station', 'Lotenbrug', 0, 51.019, 3.392, 60, ['17:31', 'Westhoek Station']],
+  ['990007', '9910', '9115', 'Lotenbrug', 'Westhoek Station', 0, 51.004, 3.379, 245, ['17:40', 'Lotenbrug']],
+  ['990008', '9912', '9112', 'Westhoek Station', 'Lotenbrug', -3, 50.999, 3.327, 55, ['18:02', 'Westhoek Station']],
+  ['990009', '9909', '9104', 'Westhoek Station', 'Aarbeek', null, 50.986, 3.53, 150, ['17:25', 'Westhoek Station']],
+];
+export const liveBussen = (nu = Date.now()) => ({
+  staat: 'vers',
+  nu: new Date(nu).toISOString(),
+  opgehaald: new Date(nu - 4_000).toISOString(),
+  bussen: [
+    ...LIVE_RITTEN.map(([bus, loop, dienst, van, naar, vertraging, lat, lon, richting, volgende]) => ({
+      bus, dag: dayOffset(0), lat, lon, richting, gemeten: new Date(nu - (bus === '990007' ? 260_000 : 25_000)).toISOString(), loop, dienst, van, naar,
+      vertrek: van ? '16:31' : null, aankomst: van ? '17:18' : null, vertraging, vertrektOm: bus === '990009' ? '16:58' : null,
+      volgende: volgende ? { vertrek: volgende[0], naar: volgende[1] } : null,
+    })),
+    { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null },
+  ],
+  zonderPlaats: ['990010', '990011', '990012'],
+});
+
 export const FILMNUMMERS = {
   bijgewerktOp: '2026-10-01T13:30:00.000Z',
   items: [
@@ -461,6 +490,7 @@ export function apiFixtures(user, extra) {
     // Ritbladen per dienstregelingversie (13-10): zonder bundels.
     if (p.endsWith('/api/ritbladen')) return json({ datum: '2026-10-12', versie: null, bundel: null, vorige: null, bundels: [] });
     if (p.endsWith('/api/filmnummers')) return json(FILMNUMMERS);
+    if (p.endsWith('/api/live-bussen')) return json(liveBussen());
     if (p.endsWith('/api/dagtypekalender')) return json(DAGTYPEKALENDER);
     // Dagtype per dag voor Mijn dag (deel 2, 11-10): weekdag = schooldag, weekend = zaterdag/zondag.
     if (p.endsWith('/api/dagtypes')) {

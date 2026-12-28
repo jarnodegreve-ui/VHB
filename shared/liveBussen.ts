@@ -1,0 +1,94 @@
+/**
+ * Live bussen (28-12-2026): wat de server en het scherm delen. De vorm van het
+ * antwoord van `GET /api/live-bussen`, en op één plek de grenzen voor laat, te
+ * vroeg en verouderd. Zuiver: geen zod, geen I/O. Uitleg:
+ * docs/regels/live-bussen.md.
+ *
+ * In het antwoord staat nooit een naam: niet van wie rijdt en niet van wie de
+ * dienst in de planning heeft.
+ */
+
+/** Vanaf zoveel minuten te laat krijgt een bus kleur en een plaats bovenaan. */
+export const LAAT_VANAF_MIN = 5;
+/** Vanaf zoveel minuten te vroeg krijgt een bus dezelfde kleur. */
+export const VROEG_VANAF_MIN = 2;
+/** Een plaats die ouder is, staat er grijs met haar leeftijd. */
+export const PLAATS_OUD_MS = 3 * 60_000;
+/** Een plaats die ouder is, verdwijnt van de kaart. */
+export const PLAATS_WEG_MS = 15 * 60_000;
+/** Een stand die ouder is, is niet meer van nu: het scherm zegt van wanneer ze is. */
+export const STAND_OUD_MS = 60_000;
+/** Een stand die ouder is, tonen we niet meer. */
+export const STAND_WEG_MS = 5 * 60_000;
+/** Om de zoveel tijd vraagt het scherm nieuwe gegevens, zolang het in beeld is. */
+export const LIVE_VERVERS_MS = 20_000;
+
+export type VolgendeRit = { vertrek: string; naar: string | null };
+
+export type LiveBus = {
+  /** Het volledige busnummer, alleen cijfers. */
+  bus: string;
+  /** De dienstdag van de rit ('JJJJ-MM-DD'); na middernacht nog die van gisteren. */
+  dag: string | null;
+  lat: number;
+  lon: number;
+  /** Rijrichting in graden (0 = noord), of null als De Lijn ze niet meegeeft. */
+  richting: number | null;
+  /** Wanneer de bus zijn plaats doorgaf (ISO). */
+  gemeten: string;
+  loop: string | null;
+  /** Alleen als de server het zeker weet, anders null. */
+  dienst: string | null;
+  van: string | null;
+  naar: string | null;
+  /** Gepland vertrek en gepland einde van deze rit ('UU:MM'). */
+  vertrek: string | null;
+  aankomst: string | null;
+  /** Hele minuten: positief = te laat, negatief = te vroeg, null = onbekend. */
+  vertraging: number | null;
+  /** De bus staat klaar voor zijn rit: het geplande vertrek ('UU:MM'). */
+  vertrektOm: string | null;
+  volgende: VolgendeRit | null;
+};
+
+/**
+ * vers = net opgehaald, oud = De Lijn antwoordt niet en dit is de laatste stand
+ * die er was, geen_antwoord = er is ook geen stand meer, niet_gekoppeld = de
+ * server heeft geen sleutel.
+ */
+export type LiveStaat = 'vers' | 'oud' | 'geen_antwoord' | 'niet_gekoppeld';
+
+export type LiveBussenAntwoord = {
+  staat: LiveStaat;
+  /** Het uur van de server bij het antwoord: een telefoon kan voor- of achterlopen. */
+  nu: string;
+  /** Wanneer deze stand bij De Lijn opgehaald is. */
+  opgehaald: string | null;
+  bussen: LiveBus[];
+  /** Eigen bussen die nu geen plaats doorgeven. */
+  zonderPlaats: string[];
+};
+
+export type Stiptheid = 'laat' | 'vroeg' | 'op_tijd' | 'onbekend';
+
+export const stiptheid = (minuten: number | null): Stiptheid => {
+  if (minuten === null) return 'onbekend';
+  if (minuten >= LAAT_VANAF_MIN) return 'laat';
+  if (minuten <= -VROEG_VANAF_MIN) return 'vroeg';
+  return 'op_tijd';
+};
+
+export type PlaatsLeeftijd = 'vers' | 'oud' | 'weg';
+
+/** Hoe oud is de plaats van een bus? `nuMs` is het uur van de server. */
+export const plaatsLeeftijd = (gemeten: string, nuMs: number): PlaatsLeeftijd => {
+  const oud = nuMs - Date.parse(gemeten);
+  if (!Number.isFinite(oud) || oud > PLAATS_WEG_MS) return 'weg';
+  return oud > PLAATS_OUD_MS ? 'oud' : 'vers';
+};
+
+/** Een busnummer om mee te vergelijken: alleen de cijfers, zonder nullen vooraan ("613 026" = "0613026"). */
+export const busCijfers = (nummer: unknown): string => String(nummer ?? '').replace(/\D/g, '').replace(/^0+/, '');
+
+/** Een loop- of ritnummer om mee te vergelijken. */
+export const nummerSleutel = (v: unknown): string => String(v ?? '').trim().toLowerCase().replace(/^0+(?=\d)/, '');

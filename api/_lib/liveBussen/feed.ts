@@ -1,0 +1,138 @@
+import { busCijfers, PLAATS_WEG_MS } from "../../../shared/liveBussen.js";
+
+/**
+ * Uit het antwoord van De Lijn (alle bussen van Vlaanderen, ±5 MB) alleen onze
+ * eigen bussen halen. Zuiver: geen netwerk, geen klok, geen database. Wat hier
+ * niet uitkomt, houdt de server niet bij.
+ *
+ * De opbouw van de ritcode staat niet in de documentatie van De Lijn. Is ze
+ * niet te lezen, dan komt de bus er zonder loop en zonder dienst uit.
+ */
+
+/** De letters van onze ritten in de ritcode van De Lijn. */
+export const EIGEN_CODE = "VHO";
+
+export type Ritcode = { rit: string; loop: string; code: string };
+
+/** Rit, loop en vervoerder uit een ritcode (`…_<rit>_…-<loop><code><nummer>_…`), of null. */
+export const leesRitcode = (tripId: unknown): Ritcode | null => {
+  const t = String(tripId ?? "");
+  const loop = /-(\d{4})([A-Za-z]{3})\d{4}(?:_|$)/.exec(t);
+  const rit = /^[^_]*_(\d+)_/.exec(t);
+  return loop && rit ? { rit: rit[1]!, loop: loop[1]!, code: loop[2]!.toUpperCase() } : null;
+};
+
+export type FeedBus = {
+  bus: string;
+  tripId: string | null;
+  /** Dienstdag van de rit, 'JJJJ-MM-DD'. */
+  dag: string | null;
+  code: Ritcode | null;
+  lat: number;
+  lon: number;
+  richting: number | null;
+  gemetenMs: number;
+  /** Het geplande uur (epoch-ms) en de vertraging aan de halte die nu telt. */
+  gepland: number | null;
+  vertragingS: number | null;
+  /** De rit is nog niet vertrokken: het geplande vertrek aan de eerste halte. */
+  wachtTotMs: number | null;
+};
+
+// De feed is van een ander: elk veld kan ontbreken of van een ander soort zijn.
+type Los = Record<string, unknown> | null | undefined;
+const los = (v: unknown): Los => (v && typeof v === "object" ? (v as Record<string, unknown>) : undefined);
+const getal = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const isoDag = (startDate: unknown): string | null => {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(startDate ?? ""));
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+};
+const ritSleutel = (tripId: unknown, startDate: unknown) => `${String(tripId)}|${String(startDate ?? "")}`;
+
+type Halte = { nr: number | null; tijd: number; gepland: number | null; vertraging: number | null };
+
+/** De haltes van een rit in volgorde. Bij een halte telt het vertrek; waar de
+ *  rit eindigt is er alleen een aankomst. */
+const leesHaltes = (update: Los): Halte[] =>
+  (Array.isArray(update?.stopTimeUpdate) ? (update.stopTimeUpdate as unknown[]) : [])
+    .flatMap((ruw, i) => {
+      const s = los(ruw);
+      const moment = [los(s?.departure), los(s?.arrival)].find((m) => getal(m?.time) !== null);
+      const tijd = getal(moment?.time);
+      if (tijd === null) return [];
+      const vertraging = getal(moment?.delay);
+      const nr = getal(s?.stopSequence);
+      return [{ nr, plek: nr ?? i, tijd: tijd * 1000, vertraging, gepland: vertraging === null ? null : (tijd - vertraging) * 1000 }];
+    })
+    .sort((a, b) => a.plek - b.plek);
+
+const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "vertragingS" | "wachtTotMs"> => {
+  const haltes = leesHaltes(update);
+  // De eerste halte die nog komt, anders de laatste van de rit.
+  const nu = haltes.find((h) => h.tijd >= nuMs) ?? haltes.at(-1);
+  const eerste = haltes[0];
+  const wacht = eerste !== undefined && eerste.nr !== null && eerste.nr <= 1 && eerste.tijd > nuMs;
+  return { gepland: nu?.gepland ?? null, vertragingS: nu?.vertraging ?? null, wachtTotMs: wacht ? eerste.gepland : null };
+};
+
+/**
+ * De eigen bussen uit de feed. Eigen = het nummer staat in `eigenNummers`
+ * (alleen de cijfers tellen), of de rit draagt onze code. Staat een bus er meer
+ * dan één keer in, dan wint de nieuwste plaats. Gooit als het antwoord de vorm
+ * van een feed niet heeft: dat is een storing, geen lege weg.
+ */
+export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>, nuMs: number): FeedBus[] {
+  const entiteiten = los(antwoord)?.entity;
+  if (!Array.isArray(entiteiten)) throw new Error("onleesbaar antwoord");
+
+  const perBus = new Map<string, FeedBus & { startDate: unknown }>();
+  for (const e of entiteiten) {
+    const v = los(los(e)?.vehicle);
+    const plaats = los(v?.position);
+    const bus = busCijfers(los(v?.vehicle)?.id);
+    const lat = getal(plaats?.latitude);
+    const lon = getal(plaats?.longitude);
+    const gemeten = getal(v?.timestamp);
+    if (!bus || lat === null || lon === null || gemeten === null) continue;
+    const trip = los(v?.trip);
+    const code = leesRitcode(trip?.tripId);
+    if (!eigenNummers.has(bus) && code?.code !== EIGEN_CODE) continue;
+    const gemetenMs = Math.min(gemeten * 1000, nuMs);
+    if (nuMs - gemetenMs > PLAATS_WEG_MS) continue;
+    if ((perBus.get(bus)?.gemetenMs ?? -Infinity) >= gemetenMs) continue;
+    const richting = getal(plaats?.bearing);
+    perBus.set(bus, {
+      bus, lat, lon, gemetenMs, code,
+      tripId: trip?.tripId ? String(trip.tripId) : null,
+      startDate: trip?.startDate,
+      dag: isoDag(trip?.startDate),
+      richting: richting === null ? null : ((richting % 360) + 360) % 360,
+      gepland: null, vertragingS: null, wachtTotMs: null,
+    });
+  }
+
+  // De tweede ronde kijkt alleen naar de ritten van die bussen: het uur bij de
+  // haltes staat in een ander stuk van het antwoord dan de plaats.
+  const gezocht = new Set([...perBus.values()].filter((b) => b.tripId).map((b) => ritSleutel(b.tripId, b.startDate)));
+  const updates = new Map<string, { update: Los; op: number; bus: string }[]>();
+  for (const e of entiteiten) {
+    const update = los(los(e)?.tripUpdate);
+    const trip = los(update?.trip);
+    if (!update || !trip?.tripId || trip.scheduleRelationship === "CANCELED") continue;
+    const sleutel = ritSleutel(trip.tripId, trip.startDate);
+    if (!gezocht.has(sleutel)) continue;
+    updates.set(sleutel, [...(updates.get(sleutel) ?? []), { update, op: getal(update.timestamp) ?? 0, bus: busCijfers(los(update.vehicle)?.id) }]);
+  }
+
+  return [...perBus.values()].map(({ startDate, ...bus }) => {
+    // Hoort het uur bij een ándere bus op dezelfde rit, dan zegt het niets over deze.
+    const eigen = (bus.tripId ? updates.get(ritSleutel(bus.tripId, startDate)) ?? [] : []).filter((u) => !u.bus || u.bus === bus.bus);
+    const nieuwste = eigen.sort((a, b) => b.op - a.op)[0];
+    return nieuwste ? { ...bus, ...leesRitstand(nieuwste.update, nuMs) } : bus;
+  });
+}

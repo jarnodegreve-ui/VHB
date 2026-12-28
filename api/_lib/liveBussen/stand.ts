@@ -1,0 +1,188 @@
+import { STAND_OUD_MS, STAND_WEG_MS, type LiveBus, type LiveBussenAntwoord } from "../../../shared/liveBussen.js";
+import { formatHHMM } from "../../../shared/dienst/tijd.js";
+import { dagVoor } from "../../../shared/dienstregeling.js";
+import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
+import { brusselsDay } from "../helpers.js";
+import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
+import { koppel, type DagStand } from "./dienst.js";
+import { EIGEN_CODE, eigenBussen, type FeedBus } from "./feed.js";
+
+/**
+ * De stand van de eigen bussen, in het geheugen van de server. Er wordt niets
+ * bewaard: geen tabel, geen gedeelde store, geen logregel met een bus of een
+ * plaats. Haalt alleen iets op als iemand kijkt.
+ *
+ * - Een stand van minder dan 20 s oud gaat meteen terug.
+ * - Daarna haalt één verzoek tegelijk een nieuwe op; wie intussen vraagt, wacht
+ *   op hetzelfde antwoord.
+ * - Is de vorige stand nog jong, of ging de vorige poging mis, dan wacht een
+ *   lezer hooguit even: daarna krijgt hij de stand die er is. Zo houdt een
+ *   storing bij De Lijn niemand acht seconden op.
+ * - Lukt het niet, dan blijft de laatste stand nog 5 min staan, met haar uur, en
+ *   de volgende poging komt pas 20 s later.
+ */
+export const FEED_URL = "https://api.delijn.be/gtfs/v3/realtime?json=true&position=true&delay=true";
+const VERS_MS = 20_000;
+const FEED_LIMIET_MS = 8_000;
+const KORT_WACHTEN_MS = 1_200;
+/** De dienstregeling van de dag wijzigt zelden: vijf minuten in het geheugen. */
+const DIENSTEN_MS = 5 * 60_000;
+
+export type LiveAfhankelijk = {
+  sleutel: () => string;
+  haal: (url: string, init: RequestInit) => Promise<Response>;
+  vloot: () => Promise<EigenVloot>;
+  dagen: (dagen: readonly string[]) => Promise<Map<string, DagStand>>;
+  nu: () => number;
+  wacht: (ms: number) => Promise<void>;
+  meld: (regel: string) => void;
+};
+
+type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number };
+
+const klok = (minuut: number) => formatHHMM(minuut, { wrap24: true });
+
+/** Eén bus zoals ze de server verlaat. Veld per veld opgebouwd: zo komt er
+ *  nooit ongemerkt iets mee uit de feed, een voertuig of een dienst. */
+function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): LiveBus {
+  const eigenRit = b.code?.code === EIGEN_CODE ? b.code : null;
+  const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
+  const gekoppeld = eigenRit && stand && minuut !== null ? koppel(stand, eigenRit.loop, eigenRit.rit, minuut) : null;
+  const rit = gekoppeld?.rit ?? null;
+  const wachtTot = b.wachtTotMs !== null && b.dag ? klokMinuutOpDag(b.wachtTotMs, b.dag) : null;
+  const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
+  const vertrektOm = wachtTot ?? (rit && nuMinuut !== null && nuMinuut < rit.begin ? rit.begin : null);
+  return {
+    bus: b.bus,
+    dag: b.dag,
+    lat: b.lat,
+    lon: b.lon,
+    richting: b.richting,
+    gemeten: new Date(b.gemetenMs).toISOString(),
+    loop: eigenRit?.loop ?? null,
+    dienst: gekoppeld?.dienst ?? null,
+    van: rit?.van ?? null,
+    naar: rit?.naar ?? null,
+    vertrek: rit ? klok(rit.begin) : null,
+    aankomst: rit ? klok(rit.einde) : null,
+    vertraging: b.vertragingS === null ? null : Math.trunc(b.vertragingS / 60) || 0,
+    vertrektOm: vertrektOm === null ? null : klok(vertrektOm),
+    volgende: gekoppeld?.volgende ? { vertrek: klok(gekoppeld.volgende.begin), naar: gekoppeld.volgende.naar } : null,
+  };
+}
+
+/** Een dienst rijdt met één bus. Staat hij bij twee bussen (een wissel van bus,
+ *  of een bus die nog op haar vorige rit aangemeld is), dan weten we niet welke. */
+function elkeDienstEenKeer(bussen: LiveBus[]): LiveBus[] {
+  const keren = new Map<string, number>();
+  const sleutel = (b: LiveBus) => `${b.dag}|${b.dienst}`;
+  for (const b of bussen) if (b.dienst) keren.set(sleutel(b), (keren.get(sleutel(b)) ?? 0) + 1);
+  return bussen.map((b) => (b.dienst && keren.get(sleutel(b))! > 1 ? { ...b, dienst: null } : b));
+}
+
+/** Een lezing die vijf minuten in het geheugen blijft; een fout nooit. */
+function onthoud<T>(nu: () => number) {
+  let bewaard: { sleutel: string; op: number; waarde: T } | null = null;
+  return async (sleutel: string, lees: () => Promise<T>): Promise<T> => {
+    if (bewaard && bewaard.sleutel === sleutel && nu() - bewaard.op < DIENSTEN_MS) return bewaard.waarde;
+    const waarde = await lees();
+    bewaard = { sleutel, op: nu(), waarde };
+    return waarde;
+  };
+}
+
+/** Wat er in een logregel mag staan. Nooit de tekst van de fout: die kan het
+ *  verzoek met de sleutel herhalen. */
+const soortFout = (err: unknown) => (err instanceof FeedFout ? err.message : String((err as { name?: unknown })?.name ?? "fout"));
+class FeedFout extends Error {}
+
+export function maakLiveBussen(deps: LiveAfhankelijk) {
+  let laatste: Stand | null = null;
+  let onderweg: Promise<Stand | null> | null = null;
+  let mislukt = false;
+  let poging = -Infinity;
+  let dienstenGemeld = false;
+  const vlootGeheugen = onthoud<EigenVloot>(deps.nu);
+  const dagenGeheugen = onthoud<Map<string, DagStand>>(deps.nu);
+
+  const haalFeed = async (): Promise<unknown> => {
+    const res = await deps.haal(FEED_URL, {
+      headers: { "Ocp-Apim-Subscription-Key": deps.sleutel(), Accept: "application/json" },
+      signal: AbortSignal.timeout(FEED_LIMIET_MS),
+      redirect: "error",
+    });
+    if (!res.ok) throw new FeedFout(`status ${res.status}`);
+    return res.json();
+  };
+
+  const leesStand = async (): Promise<Stand> => {
+    const [feed, vloot] = await Promise.all([
+      haalFeed(),
+      // Zonder de lijst van de voertuigen blijven de bussen met onze ritcode over.
+      vlootGeheugen("vloot", deps.vloot).catch((): EigenVloot => ({ nummers: new Set(), lijst: [] })),
+    ]);
+    const nuMs = deps.nu();
+    const eigen = eigenBussen(feed, vloot.nummers, nuMs);
+    // Alleen de dienstdagen die nu kunnen lopen: vandaag, en gisteren voor de
+    // ritten na middernacht.
+    const vandaag = brusselsDay(new Date(nuMs).toISOString());
+    const dagen = [dagVoor(vandaag), vandaag];
+    const stand = await dagenGeheugen(dagen.join(), () => deps.dagen(dagen)).then(
+      (m) => { dienstenGemeld = false; return m; },
+      (err) => {
+        // Zonder zekerheid over de dag geen enkele dienst, wel de bussen.
+        if (!dienstenGemeld) deps.meld(`Live bussen: de diensten van de dag niet gelezen (${soortFout(err)}).`);
+        dienstenGemeld = true;
+        return new Map<string, DagStand>();
+      },
+    );
+    const bussen = elkeDienstEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, nuMs)));
+    const metPlaats = new Set(bussen.map((b) => b.bus));
+    return { op: nuMs, bussen, zonderPlaats: vloot.lijst.filter((n) => !metPlaats.has(n)) };
+  };
+
+  const ververs = (): Promise<Stand | null> => {
+    if (onderweg) return onderweg;
+    poging = deps.nu();
+    onderweg = leesStand()
+      .then((s) => { laatste = s; mislukt = false; return s; })
+      .catch((err) => {
+        // Eén regel per storing, niet één per twintig seconden.
+        if (!mislukt) deps.meld(`Live bussen: geen antwoord van De Lijn (${soortFout(err)}).`);
+        mislukt = true;
+        return null;
+      })
+      .finally(() => { onderweg = null; });
+    return onderweg;
+  };
+
+  return async (): Promise<LiveBussenAntwoord> => {
+    const antwoord = (staat: LiveBussenAntwoord["staat"], s: Stand | null): LiveBussenAntwoord => ({
+      staat,
+      nu: new Date(deps.nu()).toISOString(),
+      opgehaald: s ? new Date(s.op).toISOString() : null,
+      bussen: s?.bussen ?? [],
+      zonderPlaats: s?.zonderPlaats ?? [],
+    });
+    if (!deps.sleutel()) return antwoord("niet_gekoppeld", null);
+    const leeftijd = () => (laatste ? deps.nu() - laatste.op : Infinity);
+    // Na een mislukte poging even geen nieuwe, hoeveel mensen er ook kijken.
+    if (leeftijd() >= VERS_MS && (onderweg || !mislukt || deps.nu() - poging >= VERS_MS)) {
+      const nieuw = ververs();
+      await (mislukt || leeftijd() < STAND_OUD_MS ? Promise.race([nieuw, deps.wacht(KORT_WACHTEN_MS)]) : nieuw);
+    }
+    if (leeftijd() >= STAND_WEG_MS) laatste = null;
+    if (!laatste) return antwoord("geen_antwoord", null);
+    return antwoord(leeftijd() < STAND_OUD_MS ? "vers" : "oud", laatste);
+  };
+}
+
+export const liveBussen = maakLiveBussen({
+  sleutel: () => String(process.env.DELIJN_REALTIME_KEY ?? "").trim(),
+  haal: (url, init) => fetch(url, init),
+  vloot: leesVloot,
+  dagen: leesDagen,
+  nu: () => Date.now(),
+  wacht: (ms) => new Promise((klaar) => { setTimeout(klaar, ms).unref?.(); }),
+  meld: (regel) => console.warn(regel),
+});

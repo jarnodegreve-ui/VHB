@@ -17,6 +17,7 @@ export const PAD_PER_VIEW: Record<string, string> = {
   "mijn-dag": "mijn-dag",
   rooster: "rooster",
   omleidingen: "omleidingen",
+  "live-bussen": "live-bussen",
   ritblaadjes: "ritbladen",
   filmnummers: "filmnummers",
   documenten: "documenten",

@@ -74,6 +74,7 @@ export const LazyContactsView = scherm<typeof import('../views/ContactsView'), '
 export const LazyDashboardView = scherm<typeof import('../views/DashboardView'), 'DashboardView'>('dashboard', 'DashboardView');
 export const LazyMijnDagView = scherm<typeof import('../views/MijnDagView'), 'MijnDagView'>('mijn-dag', 'MijnDagView');
 export const LazyDiversionsView = scherm<typeof import('../views/DiversionsView'), 'DiversionsView'>('omleidingen', 'DiversionsView');
+export const LazyLiveBussenView = scherm<typeof import('../views/LiveBussenView'), 'LiveBussenView'>('live-bussen', 'LiveBussenView');
 export const LazyScheduleView = scherm<typeof import('../views/ScheduleView'), 'ScheduleView'>('rooster', 'ScheduleView');
 export const LazyUpdatesView = scherm<typeof import('../views/UpdatesView'), 'UpdatesView'>('updates', 'UpdatesView');
 export const LazyMeldingenView = scherm<typeof import('../views/MeldingenView'), 'MeldingenView'>('meldingen', 'MeldingenView');
