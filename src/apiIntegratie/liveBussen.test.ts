@@ -14,6 +14,7 @@ const RIT = '900_12_345_6--260001P_1-9901VHO1234_55_abc';
 const u = (uur: number, min = 0) => uur * 60 + min;
 
 let feedVragen = 0;
+let zonderUren = false;
 const echteFetch = globalThis.fetch;
 
 const segment = (o: Record<string, unknown>) => ({
@@ -25,6 +26,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(`${DAG}T10:00:00Z`));
   vi.stubEnv('DELIJN_REALTIME_KEY', 'geheime-proefsleutel');
   feedVragen = 0;
+  zonderUren = false;
   mem.users.push({ id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
   mem.devices.push({ ...mem.devices[0], userId: '5' });
   mem.loonRijen.vehicles = [
@@ -53,7 +55,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({
       entity: [
         plaats('880001', trip), plaats('880003', undefined), plaats('880004', undefined), plaats('880005', undefined), plaats('770001', undefined),
-        { tripUpdate: { trip, timestamp: nu, vehicle: { id: '880001' }, stopTimeUpdate: [{ stopSequence: 6, departure: { time: nu + 120, delay: 420 } }] } },
+        ...(zonderUren ? [] : [{ tripUpdate: { trip, timestamp: nu, vehicle: { id: '880001' }, stopTimeUpdate: [{ stopSequence: 6, departure: { time: nu + 120, delay: 420 } }] } }]),
       ],
     }), { status: 200 });
   }) satisfies typeof fetch);
@@ -109,6 +111,12 @@ describe('GET /api/live-bussen', () => {
     const { status, json } = await api('GET', PAD, { token: 'tok-planner' });
     expect([status, json.staat, json.bussen, json.zonderPlaats]).toEqual([200, 'niet_gekoppeld', [], []]);
     expect(feedVragen).toBe(0);
+  });
+  it('geeft De Lijn geen uren, dan staat de geplande dienst er zonder rit', async () => {
+    zonderUren = true;
+    vi.setSystemTime(new Date(`${DAG}T10:40:00Z`));
+    const { status, json } = await api('GET', PAD, { token: 'tok-planner' });
+    expect([status, json.bussen]).toMatchObject([200, [{ bus: '880001', loop: '9901', dienst: '901', van: null, naar: null, vertrek: null, volgende: null, laatsteRit: false }]]);
   });
   it('leest nooit de planning, en van de bezetting van de matrix komt er geen naam in het antwoord of in een logregel', async () => {
     const opslag = await import('../../api/_lib/storage.js');

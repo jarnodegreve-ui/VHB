@@ -4,7 +4,7 @@ import { dagVoor } from "../../../shared/dienstregeling.js";
 import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
 import { brusselsDay } from "../helpers.js";
 import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
-import { koppel, RIT_OUD_MIN, type DagStand, type Reden } from "./dienst.js";
+import { dienstOpNu, koppel, RIT_OUD_MIN, type DagStand, type Reden } from "./dienst.js";
 import { EIGEN_CODE, eigenBussen, geschrapteRitten, ritVanDag, type FeedBus } from "./feed.js";
 
 /**
@@ -75,7 +75,9 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
   const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
   const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
   const gekoppeld = eigenRit && stand && minuut !== null ? koppel(stand, eigenRit.loop, eigenRit.rit, minuut, b.klaar ? nuMinuut : null) : null;
-  const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom
+  // Geen uren van De Lijn: alleen de dienst, op het uur van nu.
+  const stil = eigenRit && stand && minuut === null && nuMinuut !== null ? dienstOpNu(stand, eigenRit.loop, nuMinuut) : null;
+  const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom : stil ? null
     : !b.code ? "geen leesbare rit" : !eigenRit ? "rit van een ander" : b.dag && !stand ? "geen zeker dagtype" : "geen uur";
   const rit = gekoppeld?.rit ?? null;
   // Is de volgende geschrapt, dan weten we niet welke dan wel komt.
@@ -91,7 +93,7 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
     richting: b.richting,
     gemeten: new Date(b.gemetenMs).toISOString(),
     loop: eigenRit?.loop ?? null,
-    dienst: gekoppeld?.dienst ?? null,
+    dienst: gekoppeld ? gekoppeld.dienst : stil,
     van: rit?.van ?? null,
     naar: rit?.naar ?? null,
     vertrek: rit ? klok(rit.begin) : null,
