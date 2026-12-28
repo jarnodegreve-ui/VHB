@@ -121,6 +121,21 @@ describe('het geplande uur en de vertraging', () => {
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], { vehicle: { id: '880009' } })])).toMatchObject([{ vertragingS: null, gepland: null }]);
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], { vehicle: { id: '0880001' } })])).toMatchObject([{ vertragingS: 600 }]);
   });
+  it('zegt van een bus of de uren van haar rit alleen op naam van een andere staan', () => {
+    const ander = uur([halte(4, 3, 600)], { vehicle: { id: '880009' } });
+    const leeg = (extra: Record<string, unknown> = {}) => uur([], extra);
+    const vanAndere = (...uren: unknown[]) => lees([plaats('880001'), ...uren]).map((b) => b.vanAndere);
+    expect(vanAndere(ander)).toEqual([true]);
+    // Geen uren, zonder busnummer, of van haar zelf: dan weten we dat niet.
+    expect(vanAndere()).toEqual([false]);
+    expect(vanAndere(leeg())).toEqual([false]);
+    expect(vanAndere(leeg({ vehicle: { id: '0880001' } }))).toEqual([false]);
+    expect(vanAndere(ander, leeg({ vehicle: { id: '880001' } }))).toEqual([false]);
+    expect(vanAndere(leeg(), ander)).toEqual([false]);
+    // De uren van een andere rit of een andere dag zeggen niets.
+    expect(vanAndere(uur([halte(4, 3, 600)], { vehicle: { id: '880009' } }, { tripId: RIT.replace('_12_', '_14_'), startDate: '20260615' }))).toEqual([false]);
+    expect(vanAndere(uur([halte(4, 3, 600)], { vehicle: { id: '880009' } }, { tripId: RIT, startDate: '20260614' }))).toEqual([false]);
+  });
   it('van twee antwoorden voor dezelfde rit wint het nieuwste', () => {
     expect(lees([plaats('880001'), uur([halte(4, 3, 60)], { timestamp: s(-4) }), uur([halte(4, 3, 300)], { timestamp: s(-1) })])).toMatchObject([{ vertragingS: 300 }]);
   });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { dienstDelen, koppel, type DagRit, type DagStand } from '../../api/_lib/liveBussen/dienst';
+import { dienstDelen, dienstOpNu, koppel, type DagRit, type DagStand } from '../../api/_lib/liveBussen/dienst';
 import { ritDagtypes } from '../../api/_lib/liveBussen/bronnen';
 import { klokMinuutOpDag } from '../../shared/uurwissel';
 
@@ -311,6 +311,34 @@ describe('de dienst uit de planning', () => {
   it('een rit na middernacht hoort bij de dienst van de avond ervoor', () => {
     const N = dienst('909', ['9901', u(17), u(25, 30)]);
     expect(koppel(op(['909'], [rit('909', '9901', '70', u(24, 40), u(25, 10))], { diensten: [N] }), '9901', '70', u(24, 50))).toMatchObject({ dienst: '909', rit: { naar: 'Dorp B' }, laatste: true });
+  });
+});
+
+describe('de dienst zonder uren van De Lijn', () => {
+  const D1 = dienst('901', ['9901', u(6), u(13)]);
+  const D2 = dienst('902', ['9901', u(15), u(21)]);
+  const D3 = dienst('931', ['9901', u(13), u(21)]);
+  const op = (nummers: string[], diensten = [D1, D2, D3], ritten: DagRit[] = []) => dag({ diensten, gepland: { nummers: new Set(nummers), ritten, onbekend: new Set() } });
+
+  it('de ene geplande dienst met deze loop, op het uur van nu', () => {
+    expect(dienstOpNu(op(['901', '955']), '9901', u(10))).toBe('901');
+    expect(dienstOpNu(op(['901']), '9977', u(10))).toBeNull();
+    expect(dienstOpNu(dag({ diensten: [D1], verwacht: new Set(['901']) }), '9901', u(10))).toBeNull();
+  });
+  it('twee geplande diensten met deze loop op één dag: geen van beide, ook niet op uren die niet overlappen', () => {
+    for (const minuut of [u(10), u(14), u(16)]) expect(dienstOpNu(op(['901', '902']), '9901', minuut)).toBeNull();
+    // Rijdt de tweede een andere loop, dan stoort die niet.
+    expect(dienstOpNu(op(['901', '902'], [D1, dienst('902', ['9977', u(15), u(21)])]), '9901', u(10))).toBe('901');
+    // Ook als de loop pas in een later deel van de andere dienst staat.
+    expect(dienstOpNu(op(['901', '902'], [D1, dienst('902', ['9977', u(6), u(13)], ['9901', u(15), u(21)])]), '9901', u(10))).toBeNull();
+  });
+  it('dezelfde regel als met uren: geen dienst op de minuut waarop een niet-geplande dienst hem aflost', () => {
+    expect(dienstOpNu(op(['901']), '9901', u(12, 59))).toBe('901');
+    expect(dienstOpNu(op(['901']), '9901', u(13))).toBeNull();
+    expect(dienstOpNu(op(['901'], [D1, D2]), '9901', u(13))).toBe('901');
+  });
+  it('wat er in de dienstopbouw staat verandert niets', () => {
+    for (const ritten of [[rit('955', '9901', '', u(9), u(11))], [rit('901', '9901', '12', u(12, 30), u(13, 30))]]) expect(dienstOpNu(op(['901'], [D1], ritten), '9901', u(10))).toBe('901');
   });
 });
 
