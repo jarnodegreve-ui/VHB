@@ -114,6 +114,22 @@ const overElkaar = (page: Page) => page.evaluate(() => {
   return uit;
 });
 
+/** Wacht tot de kaart stilstaat. Tijdens het inzoomen schuift een nummer heel even
+ *  over een knop, en op een trage machine duurt dat langer dan een vaste tijd.
+ *  Meet daarna één keer: wat dan nog over elkaar staat, blijft zo staan. */
+const kaartStil = async (page: Page) => {
+  await kaart(page).evaluate((vak) => new Promise<void>((klaar) => {
+    // Na de kaart zelf: haar waarnemer van de maat bestond eerder dan deze.
+    const maat = new ResizeObserver(() => {
+      maat.disconnect();
+      // De beweging begint pas in het beeld na de tik.
+      requestAnimationFrame(() => requestAnimationFrame(() => klaar()));
+    });
+    maat.observe(vak);
+  }));
+  await expect(kaart(page).locator('.leaflet-zoom-anim')).toHaveCount(0);
+};
+
 test('elke bus staat op de kaart en in de lijst, en geen twee nummers staan over elkaar', async ({ page }) => {
   const { buiten, fouten } = await open(page);
   await expect(kaart(page).getByRole('button')).toHaveCount(10);
@@ -126,7 +142,7 @@ test('elke bus staat op de kaart en in de lijst, en geen twee nummers staan over
   // Ook na inzoomen en uitzoomen niet.
   for (const knop of ['Dichterbij', 'Verder weg', 'Verder weg', 'Verder weg']) {
     await page.getByRole('button', { name: knop }).click();
-    await page.waitForTimeout(450);
+    await kaartStil(page);
     expect(await overElkaar(page), knop).toEqual([]);
   }
   // Het raakvlak is minstens 44 px, en de pagina schuift nooit opzij.
@@ -164,7 +180,7 @@ for (const [wat, stuk] of [
     await expect(beeld).toHaveCSS('filter', /invert\(1\) hue-rotate/);
     await expect(kaart(page).getByRole('button')).toHaveCount(10);
     await page.getByRole('button', { name: 'Dichterbij' }).click();
-    await page.waitForTimeout(450);
+    await kaartStil(page);
     expect(await overElkaar(page)).toEqual([]);
     expect(fouten).toEqual([]);
   });
@@ -248,17 +264,31 @@ test('op een groot scherm staan alle plaatsnamen er nog na verschuiven en een an
   await expect.poll(() => volledig(page)).toBe(true);
 });
 
-test('de naam van de bron past in de kaart, op elke breedte', async ({ page, isMobile }) => {
+test('de naam van de bron past in de kaart, op elke breedte en met elke letter', async ({ page, isMobile }) => {
   await open(page);
-  const buitenKaart = () => page.evaluate(() => {
+  /** Elke naam die niet volledig in de kaart staat, of waar iets anders bovenop ligt. */
+  const fout = () => page.evaluate(() => {
     const vak = document.querySelector('.live-kaart')!.getBoundingClientRect();
-    return [...document.querySelectorAll('[data-kaartbron] a')].filter((a) => a.getClientRects().length > 0 && a.getBoundingClientRect().left < vak.left).map((a) => a.textContent);
+    return [...document.querySelectorAll('[data-kaartbron] a')].filter((a) => a.getClientRects().length > 0).filter((a) => {
+      const r = a.getBoundingClientRect();
+      const binnen = r.left >= vak.left && r.right <= vak.right && r.top >= vak.top && r.bottom <= vak.bottom;
+      return !binnen || document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== a;
+    }).map((a) => a.textContent);
   });
-  for (const breed of isMobile ? [320, 360, 390] : [768, 1024, 1100, 1280, 1440]) {
-    await page.setViewportSize({ width: breed, height: 800 });
-    await expect(kaart(page)).toBeVisible();
-    expect(await buitenKaart(), `${breed}`).toEqual([]);
-    for (const naam of ['© OpenMapTiles', '© OpenStreetMap-bijdragers']) await expect(page.getByRole('link', { name: naam })).toBeVisible();
+  // Niet elk toestel tekent onze letter even breed: op Linux scheelt het 14 pixels.
+  for (const extra of ['0px', '0.6px']) {
+    await page.locator('[data-kaartbron]').evaluate((el, e) => { (el as HTMLElement).style.letterSpacing = e; }, extra);
+    for (const breed of isMobile ? [320, 360, 390] : [768, 1024, 1100, 1280, 1440]) {
+      const waar = `${breed}, letter ${extra} breder`;
+      await page.setViewportSize({ width: breed, height: 800 });
+      await expect(kaart(page)).toBeVisible();
+      await kaart(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await kaartStil(page);
+      expect(await fout(), waar).toEqual([]);
+      for (const naam of ['© OpenMapTiles', '© OpenStreetMap-bijdragers']) await expect(page.getByRole('link', { name: naam }), waar).toBeInViewport();
+      // Ook een vak van twee regels ligt over geen enkel nummer.
+      expect(await overElkaar(page), waar).toEqual([]);
+    }
   }
 });
 

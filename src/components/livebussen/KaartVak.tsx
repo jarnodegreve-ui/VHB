@@ -100,7 +100,8 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, geheugen, className }:
             <IconButton label="Verder weg" className="rounded-none" onClick={() => kaart?.zoom(-1)}><Minus size={18} aria-hidden="true" /></IconButton>
             <IconButton label="Toon alle bussen" className="rounded-none" onClick={() => kaart?.toonAlles()}><Maximize size={18} aria-hidden="true" /></IconButton>
           </div>
-          <div ref={bron} data-kaartbron className="absolute bottom-0 right-0 z-10 flex gap-x-1.5 rounded-tl-md bg-paper/85 px-2 py-0.5 text-xs text-slate-600">
+          {/* Past het niet op één regel (een smalle kaart, een bredere letter), dan komt er een tweede. */}
+          <div ref={bron} data-kaartbron className="absolute bottom-0 right-0 z-10 flex flex-wrap justify-end gap-x-1.5 rounded-tl-md bg-paper/85 px-1.5 py-0.5 text-xs text-slate-600">
             {KAART_BRONNEN[soort].map((b) => (
               <a key={b.link} href={b.link} target="_blank" rel="noopener noreferrer" className={cn('whitespace-nowrap', b.breed && 'hidden sm:inline lg:hidden xl:inline')}>{b.tekst}</a>
             ))}
