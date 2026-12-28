@@ -20,7 +20,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 
 ## Wat je ziet, en wat nooit
 
-- **Nooit een naam** (Jarno 28-12). Niet op het scherm en niet in het antwoord van de server, ook niet nu alleen planner en admin het zien: het scherm is bedoeld voor iedereen. Dienst en loop mogen wel. `naarLiveBus` (`api/_lib/liveBussen/stand.ts`) bouwt elke bus veld per veld op, nooit met een spread van een record. `src/apiIntegratie/liveBussen.test.ts` legt de volledige lijst van velden vast: komt er een veld bij, dan moet die proef mee veranderen.
+- **Nooit een naam** (Jarno 28-12). Niet op het scherm en niet in het antwoord van de server, ook niet nu alleen planner en admin het zien: het scherm is bedoeld voor iedereen. Dienst en loop mogen wel. `naarLiveBus` (`api/_lib/liveBussen/stand.ts`) bouwt elke bus veld per veld op, nooit met een spread van een record. De server leest wel welke diensten er gepland staan, nooit bij wie. `src/apiIntegratie/liveBussen.test.ts` legt de volledige lijst van velden vast: komt er een veld bij, dan moet die proef mee veranderen.
 - **Jouw dienst** staat bovenaan. De server weet dat niet: het toestel vergelijkt met het eigen rooster dat er al staat (`eigenRit` in `src/lib/liveBussen.ts`), op de dienstdag van de rit.
 - **Er wordt niets bewaard.** Geen tabel, geen gedeelde store, geen logregel met een bus of een plaats, niets op het toestel. De service worker laat `/api/live-bussen` altijd door naar het netwerk.
 - De bron is De Lijn, en dat staat er ook. Het scherm doet nooit alsof het van De Lijn zelf is.
@@ -38,32 +38,45 @@ Een eigen bus die een rit van een ander rijdt, staat er zonder loop en zonder di
 
 ## De dienst: liever geen dan een foute
 
-De ritcode van De Lijn bevat de loop en het ritnummer. Een loopnummer alleen zegt niets: hetzelfde nummer hoort op een schooldag bij een andere dienst dan in de vakantie, en rijdt in de voormiddag soms bij een andere dienst dan in de namiddag. `koppel` (`api/_lib/liveBussen/dienst.ts`) rekent daarom altijd met het dagtype en het geplande uur:
+De ritcode van De Lijn bevat de loop en het ritnummer. Een loopnummer alleen zegt niets: hetzelfde nummer hoort op een schooldag bij een andere dienst dan in de vakantie, en rijdt in de voormiddag soms bij een andere dienst dan in de namiddag. Loop en dagtype samen is ook niet genoeg: op een dag met een vervangdienst of een andere dagsoort dan voorspeld geeft dat een fout nummer. `koppel` (`api/_lib/liveBussen/dienst.ts`) kijkt daarom naar wat er die dag gepland staat.
 
-1. De kandidaten zijn de diensten met een deel met deze loop, waarin het geplande uur valt, op de tijden van dat dagtype (`tijdenOpDag`).
+### De planning noemt diensten voor die dag (Jarno 28-12)
+
+1. De server leest van de planningsmatrix de datum, het dagtype en **alleen de dienstnummers**. `getMatrixDagen` geeft nooit een naam terug, ook niet aan de rest van de server: `matrixDagZonderNamen` laat alleen door wat er als een dienstnummer uitziet. Nummers die het dienstoverzicht van die dag niet kent, tellen niet.
+2. De dienst is de ene geplande dienst met een deel met deze loop waarin het geplande uur valt, op de tijden van dat dagtype (`tijdenOpDag`). Geen of twee: geen dienst. Staat een dienst open, dan komt er dus geen andere in de plaats.
+3. **De dienstopbouw haalt een dienst nooit weg.** Ze vult alleen van, naar en de volgende rit aan. Een bestand van een vorige dienstregeling mag geen enkele dienst doen verdwijnen, en zonder bestand staan alle diensten er ook.
+4. De ritten zoeken we op het dienstnummer en niet op het dagtype: op een examendag rijden er ook diensten van een andere dagsoort. Staat een dienst in de dienstopbouw onder meer dan één dagtype, dan telt dat van de dag zelf, en anders alleen wat overal gelijk is. Een rit telt alleen als ze volledig in de uren van haar dienst past.
+5. Kennen we de bestemming niet, dan is de dienst de titel van de rij ("Dienst 901").
+
+Nagerekend op de echte planning van 28 september tot en met 31 januari: nooit twee geplande diensten op dezelfde loop en hetzelfde uur, en nooit een foute dienst, ook niet als er telkens één openstaat. Dat is de planning tegenover het dienstoverzicht: rijdt er iemand anders dan gepland, dan ziet deze code dat niet.
+
+### De planning noemt er geen
+
+Dan geldt de voorzichtige regel, met de dekking en de dienstopbouw als bronnen:
+
+1. De kandidaten zijn alle diensten met een deel met deze loop, waarin het geplande uur valt.
 2. Weet de dekking welke diensten die dag rijden (`dekkingDagtypeVanDag`), dan vallen de andere weg. Er moet er precies één overblijven.
 3. Kent de dienstopbouw de loop, dan moet ze voor deze rit op dit uur dezelfde dienst noemen, en maar één. Kent ze de loop niet, dan telt een dienst alleen als hij de enige kandidaat is én de dekking hem verwacht. Zegt de dekking niets, dan komt er zonder dienstopbouw geen dienst.
 4. Van, naar en de volgende rit staan er alleen als de dienstopbouw en het dienstoverzicht het eens zijn over de dienst, de loop, de rit en het uur.
 
 **Precies één kandidaat is dus niet genoeg.** Nagerekend op een volledige dienstregeling gaf die eenvoudige regel op bijna elk dagtype diensten die niet klopten, telkens omdat de juiste dienst net buiten de lijst viel.
 
-**De dekking kiest nooit alleen tussen twee diensten.** Sommige ritten staan onder twee of drie dienstnummers: dezelfde dienst met een extra rit draagt een eigen nummer. Welke van de twee vandaag rijdt, weet de dekking pas zeker als ze de dag herkent uit de bezetting (`dekkingNamen`), en die lezen we hier bewust niet, want daar staan namen in. Wat we hier hebben is de voorspelde lijst. Zo'n rit toont daarom geen dienst, wel haar loop, van en naar. Op een volledige dienstregeling zijn dat acht tot tien ritten per schooldag, en geen op woensdag, in het weekend of in de vakantie.
+**De dekking kiest nooit alleen tussen twee diensten.** Sommige ritten staan onder twee of drie dienstnummers: dezelfde dienst met een extra rit draagt een eigen nummer. De dekking is hier maar een voorspelde lijst. Zo'n rit toont daarom geen dienst, wel haar loop, van en naar. Noemt het dagtype zelf één dienst voor de rit, dan telt een ander nummer op het basisdagtype niet mee.
 
-**Een ander nummer op het basisdagtype telt daarbij niet mee.** Op woensdag draagt een derde van de ritten een eigen woensdagnummer, terwijl dezelfde rit op maandag een ander nummer heeft. Noemt het dagtype zelf één dienst voor de rit, en zeggen het dienstoverzicht en de dekking hetzelfde, dan zijn dat drie bronnen en staat de dienst er. Rijdt er die dag toch het maandagnummer, dan klopt dat niet. Dat kan alleen als alle drie verouderd zijn: bij een nieuwe dienstregeling valt een nummer dat verdwijnt al weg uit het dienstoverzicht van die datum.
+Een loop die het dagtype zelf kent, wordt nooit in het gewone dagtype gezocht: daar hoort hetzelfde nummer bij een andere dienst.
 
-Verder:
+### Altijd
 
-- Het dagtype komt alleen uit de planningsmatrix of de dagtypekalender, nooit uit een gok op de weekdag. Spreken de rijen van de matrix elkaar tegen, of staat er in kolom B een tekst die geen code is en geen lijst van de dekking, dan is er die dag geen enkele dienst.
-- **Klopt het dagtype in de planning zelf niet, dan kan er toch een foute dienst staan.** Dat ziet deze code niet.
-- De volgende rit staat er alleen als we zeker weten dat ze rijdt: de dienst van nu rijdt haar, of de dekking verwacht de dienst die overneemt. Staat de rit van nu onder twee nummers, dan moeten ze haar allebei rijden. Is ze door De Lijn geschrapt, of rijdt de dienst nog een rit waarvoor de dienstopbouw geen loopnummer heeft, dan staat er niets, ook geen latere rit.
+- Het dagtype komt alleen uit de planningsmatrix of de dagtypekalender, nooit uit een gok op de weekdag. Spreken de rijen van de matrix elkaar tegen, of staat er in kolom B een tekst die geen code is en geen lijst van de dekking, dan is er die dag geen enkele dienst, ook niet als er diensten gepland staan: van het dagtype hangt af welke uren gelden.
+- **Klopt de planning zelf niet, dan kan er toch een foute dienst staan.** Dat ziet deze code niet. Een wijziging in de planning komt binnen vijf minuten door.
+- De volgende rit staat er alleen als we zeker weten dat ze rijdt. Is ze door De Lijn geschrapt, zit er een open dienst tussen, of rijdt de dienst nog een rit waarvoor de dienstopbouw geen loopnummer heeft, dan staat er niets, ook geen latere rit.
 - "Laatste rit van deze loop" staat er alleen als er zeker geen meer volgt (`laatsteRit`).
 - **Een bus kan lang na haar laatste rit aangemeld blijven.** Is de rit gedaan, dan stopt de dienst op het einde van zijn deel. Een kwartier na de rit, en na het uur waarop de volgende had moeten vertrekken, vallen ook van, naar en de volgende rit weg (`RIT_OUD_MIN`). De loop blijft staan, want die zegt De Lijn.
-- Een loop die het dagtype zelf kent, wordt nooit in het gewone dagtype gezocht: daar hoort hetzelfde nummer bij een andere dienst.
 - Staat dezelfde dienst bij twee bussen (een wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan krijgt geen van beide hem. Rijden twee bussen dezelfde loop, dan staat er bij geen van beide een volgende of een laatste rit: we weten niet welke van de twee verder rijdt. Meldt De Lijn één bus op hetzelfde moment op twee ritten, dan staat ze er zonder rit.
-- **Zien waarom er geen dienst staat:** hoogstens één keer per kwartier, en alleen als er iemand kijkt, schrijft de server een regel met aantallen (`Live voertuigen: 9 bussen, 8 met een leesbare rit, …`). `koppel` geeft daarvoor een reden mee (`waarom`). Die reden staat niet in het antwoord, en in de regel staat nooit een busnummer, een loop, een dienst of een plaats.
+- **Zien waarom er geen dienst staat:** hoogstens één keer per kwartier, en alleen als er iemand kijkt, schrijft de server een regel met aantallen (`Live voertuigen: 9 bussen, 8 met een leesbare rit, …`). `koppel` geeft daarvoor een reden mee (`waarom`), bijvoorbeeld "niet in de planning" als de dienst openstaat. Die reden staat niet in het antwoord, en in de regel staat nooit een busnummer, een loop, een dienst, een plaats of een naam.
 - Mislukt het lezen van de diensten, dan staan de bussen er zonder dienst. De fout blijft niet in het geheugen.
 
-**Bij een nieuwe dienstregeling:** het dienstoverzicht wisselt vanzelf op zijn datum, de dienstopbouw is versieloos. Staat de dienstopbouw nog op de oude of al op de nieuwe, dan verdwijnen dienst en bestemming bij de loopnummers die ze anders kent. Ook een loop die ze nog niet kent, krijgt meestal geen dienst. Dat is de veilige kant: het komt terug zodra de dienstopbouw van die dienstregeling actief is. Eén ding vangt dat niet: verandert van een rit alleen de bestemming, en blijven dienst, loop, ritnummer en uur gelijk, dan staat de oude bestemming er tot de nieuwe dienstopbouw actief is.
+**Bij een nieuwe dienstregeling:** de planning en het dienstoverzicht wisselen vanzelf op hun datum, dus de diensten blijven kloppen. De dienstopbouw is versieloos. Staat ze nog op de oude, dan verdwijnen van, naar en de volgende rit bij elke rit die niet meer in de uren van haar dienst past. Eén ding vangt dat niet: heeft een rit nog dezelfde dienst, loop, ritnummer en uur maar een andere bestemming, dan staat de oude er tot de nieuwe dienstopbouw actief is. Zet na een wissel dus geen oud bestand actief.
 
 ## Ophalen bij De Lijn
 

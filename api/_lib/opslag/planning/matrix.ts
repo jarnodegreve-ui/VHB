@@ -1,5 +1,6 @@
 import type { PlanningMatrixRow, ShiftRecord } from "../../types.js";
 import { maandGrenzen } from "../../helpers.js";
+import { matrixDagZonderNamen } from "../../helpers/planningsmatrix.js";
 import { verwijderInStukken } from "../activiteit.js";
 import { isEchteIsoDag, isMissingDbFunction, paginatedFetch, requireDb } from "../basis.js";
 
@@ -63,12 +64,12 @@ export const getPlanningBordRijen = () =>
     requireDb().from('planning_matrix_rows').select('source_date,day_type,assignments')
       .order('source_date', { ascending: true }).range(from, to));
 
-/** Alleen welk dagtype de planning voor deze dagen draagt (kolom B), zonder de
- *  bezetting: wie alleen het dagtype nodig heeft, krijgt geen namen te lezen. */
-export const getMatrixDagtypes = async (dagen: readonly string[]): Promise<{ datum: string; dagtype: string }[]> => {
-  const { data, error } = await requireDb().from('planning_matrix_rows').select('source_date,day_type').in('source_date', dagen.filter((d) => isEchteIsoDag(d)));
+/** Van deze dagen het dagtype (kolom B) en welke dienstnummers er gepland
+ *  staan, zonder bij wie: geen enkele naam verlaat deze functie. */
+export const getMatrixDagen = async (dagen: readonly string[]) => {
+  const { data, error } = await requireDb().from('planning_matrix_rows').select('source_date,day_type,assignments').in('source_date', dagen.filter((d) => isEchteIsoDag(d)));
   if (error) throw error;
-  return (data ?? []).map((r) => ({ datum: String(r.source_date ?? '').slice(0, 10), dagtype: String(r.day_type ?? '').trim() }));
+  return (data ?? []).map(matrixDagZonderNamen);
 };
 
 // Replace-semantiek: wis alle bestaande rijen, dan insert. Vroeger werd

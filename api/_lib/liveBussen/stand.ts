@@ -53,7 +53,7 @@ type ZonderDienst = Reden | "geen leesbare rit" | "rit van een ander" | "geen ze
 /** Een bus met de reden waarom ze geen dienst heeft (null = ze heeft er een). */
 type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null };
 const REDENEN: readonly ZonderDienst[] = [
-  "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "bronnen spreken elkaar tegen",
+  "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "niet in de planning", "bronnen spreken elkaar tegen",
   "meer dan één dienst", "te weinig bronnen", "rit voorbij", "zelfde dienst twee keer",
 ];
 

@@ -61,6 +61,7 @@ describe('Live voertuigen, de lijst', () => {
       bus('990002', { dag: null, loop: null, dienst: null, van: null, naar: null, volgende: null, vertraging: null }),
       bus('990003', { loop: '9903', volgende: null, laatsteRit: true }),
       bus('990004', { loop: '9904', volgende: null }),
+      bus('990005', { loop: '9905', van: null, naar: null, volgende: null, vertraging: null }),
     ] }));
     toon();
     await wacht();
@@ -69,6 +70,8 @@ describe('Live voertuigen, de lijst', () => {
       '990003Oosterdam  naar  Westkapelop tijddienst901loop 9903laatste rit van deze loop',
       // Weten we niet wat er na deze rit komt, dan staat er niets.
       '990004Oosterdam  naar  Westkapelop tijddienst901loop 9904',
+      // De bestemming kennen we niet, de dienst wel: die is dan de titel.
+      '990005Dienst 901loop 9905',
       '990002Geen rit',
     ]);
   });

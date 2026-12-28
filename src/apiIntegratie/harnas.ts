@@ -991,8 +991,10 @@ vi.mock('../../api/_lib/storage.js', async (importOriginal) => {
     updateUserSessionMeta: async (id: string, f: any) => { mem.sessionMetaWrites.push({ id, ...f }); },
     bumpActiveSessions: async () => {},
     getPlanningBordRijen: async () => mem.planningMatrix,
-    getMatrixDagtypes: async (dagen: readonly string[]) =>
-      mem.planningMatrix.filter((r: any) => dagen.includes(r.source_date)).map((r: any) => ({ datum: r.source_date, dagtype: String(r.day_type ?? '') })),
+    getMatrixDagen: async (dagen: readonly string[]) => {
+      const { matrixDagZonderNamen } = await import('../../api/_lib/helpers/planningsmatrix');
+      return mem.planningMatrix.filter((r: any) => dagen.includes(r.source_date)).map(matrixDagZonderNamen);
+    },
     getPlanningMatrixRows: async (opts?: { month?: string; van?: string; tot?: string }) => {
       const maand = String(opts?.month ?? '');
       const isoDag = (v?: string) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);

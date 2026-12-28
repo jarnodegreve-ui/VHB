@@ -8,6 +8,9 @@ import { normaliseerTijd } from "../../../shared/tijdNotatie.js";
  * foute. Spreken twee bronnen elkaar tegen, of blijven er twee diensten over,
  * dan komt er geen.
  *
+ * Noemt de planning diensten voor die dag, dan beslist zij (`uitPlanning`). Op
+ * een dag zonder geplande diensten geldt de voorzichtige regel van `koppel`.
+ *
  * Een loopnummer alleen zegt niets: hetzelfde nummer hoort op een schooldag bij
  * een andere dienst dan in de vakantie, en rijdt in de voormiddag soms bij een
  * andere dienst dan in de namiddag. Daarom tellen het dagtype en het geplande
@@ -28,10 +31,17 @@ export type DagStand = {
    *  het dagtype waarvan het afwijkt (een woensdag kan alleen haar afwijkende
    *  diensten bevatten). */
   ritten: DagRit[][];
+  /** Wat er die dag gepland staat; ontbreekt als de planning geen dienst noemt. */
+  gepland?: {
+    /** De geplande diensten die het dienstoverzicht van die dag kent. */
+    nummers: ReadonlySet<string>;
+    /** De ritten van die diensten, uit welk dagtype van de dienstopbouw ook. */
+    ritten: DagRit[];
+  };
 };
 
 /** Waarom een bus geen dienst kreeg. Staat alleen als aantal in de logs. */
-export type Reden = "loop niet gekend" | "bronnen spreken elkaar tegen" | "meer dan één dienst" | "te weinig bronnen" | "rit voorbij";
+export type Reden = "loop niet gekend" | "niet in de planning" | "bronnen spreken elkaar tegen" | "meer dan één dienst" | "te weinig bronnen" | "rit voorbij";
 
 export type Koppeling = {
   dienst: string | null;
@@ -77,6 +87,9 @@ export function dienstDelen(dienst: MetVarianten, dagtype: string): DagDienst["d
   return uit;
 }
 
+/** Twee ritten met een ander uur of een ander doel zijn er twee. */
+const ritAfdruk = (r: DagRit) => [r.begin, r.einde, r.van, r.naar].join("|");
+
 /** De rit in de dienstopbouw. `kent` = de dienstopbouw kent deze loop op dit
  *  dagtype; een gekende loop zonder deze rit is een tegenspraak. */
 function zoekRit(ritten: readonly DagRit[][], loop: string, rit: string, minuut: number) {
@@ -86,7 +99,7 @@ function zoekRit(ritten: readonly DagRit[][], loop: string, rit: string, minuut:
   const raak = (lijst ?? []).filter((r) => r.loop === loop && r.rit === rit && minuut >= r.begin - RIT_SPELING_MIN && minuut <= r.einde + RIT_SPELING_MIN);
   // Dezelfde rit kan onder meer dan één dienstnummer staan, maar twee ritten met
   // een ander uur of een ander doel zijn er twee: dan weten we niet welke.
-  const enig = new Set(raak.map((r) => [r.begin, r.einde, r.van, r.naar].join("|"))).size === 1;
+  const enig = new Set(raak.map(ritAfdruk)).size === 1;
   return { kent: lijst !== null, raak: enig ? raak : [] };
 }
 
@@ -117,11 +130,60 @@ function zoekVolgende(dag: DagStand, loop: string, raak: readonly DagRit[]): { r
   return { rit: enig ? straks[0]! : null, begin };
 }
 
+type Deel = DagDienst["delen"][number];
+const deelOp = (d: DagDienst, loop: string, minuut: number): Deel | undefined => d.delen.find((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde);
+
+/**
+ * De dienst op een dag waarvan de planning zegt welke diensten er rijden: de ene
+ * geplande dienst met een deel met deze loop waarin het uur valt. Geen (de dienst
+ * staat open) of twee: geen dienst.
+ *
+ * De dienstopbouw vult alleen van, naar en de volgende rit aan en haalt een
+ * dienst nooit weg: een bestand van een vorige dienstregeling mag geen enkele
+ * dienst doen verdwijnen. Ze telt alleen waar ze in de uren van de dienst past.
+ */
+function uitPlanning(dag: DagStand, gepland: NonNullable<DagStand["gepland"]>, loop: string, rit: string, minuut: number, klaar: number | null): Koppeling {
+  const inTijd = dag.diensten.filter((d) => deelOp(d, loop, minuut));
+  const rijdt = (nummer: string) => gepland.nummers.has(nummerSleutel(nummer));
+  const over = inTijd.filter((d) => rijdt(d.nummer));
+  if (over.length !== 1) return geen(over.length > 1 ? "meer dan één dienst" : inTijd.length > 0 ? "niet in de planning" : "loop niet gekend");
+  const dienst = over[0]!;
+  const deel = deelOp(dienst, loop, minuut)!;
+  const voorbij = klaar !== null && klaar > deel.einde;
+  const alleenDienst: Koppeling = { dienst: voorbij ? null : dienst.nummer.trim(), rit: null, volgende: null, laatste: false, waarom: voorbij ? "rit voorbij" : null };
+
+  const van = (r: DagRit) => nummerSleutel(r.dienst) === nummerSleutel(dienst.nummer);
+  const raak = gepland.ritten.filter((r) => van(r) && r.loop === loop && r.rit === rit && r.begin >= deel.begin && r.einde <= deel.einde
+    && minuut >= r.begin - RIT_SPELING_MIN && minuut <= r.einde + RIT_SPELING_MIN);
+  if (new Set(raak.map(ritAfdruk)).size !== 1) return alleenDienst;
+  const deze = raak[0]!;
+
+  // Wat er na deze rit op de loop komt. Een rit van een dienst die niet gepland
+  // staat telt mee als geen geplande dienst op dat uur op de loop rijdt: die
+  // dienst staat dan open, en we weten niet hoe het verder gaat.
+  const delen = dag.diensten.filter((d) => rijdt(d.nummer)).flatMap((d) => d.delen.filter((p) => p.loop === loop).map((p) => ({ ...p, nummer: nummerSleutel(d.nummer) })));
+  const gedekt = (m: number) => delen.some((p) => m >= p.begin && m <= p.einde);
+  const later = [
+    ...gepland.ritten.filter((r) => r.loop === loop || (r.loop === "" && van(r))),
+    ...dag.ritten.flat().filter((r) => r.loop === loop && !rijdt(r.dienst) && !gedekt(r.begin)),
+  ].filter((r) => r.begin >= deze.einde);
+  const begin = later.length > 0 ? Math.min(...later.map((r) => r.begin)) : null;
+  if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return alleenDienst;
+  const dan = later.filter((r) => r.begin === begin);
+  const zeker = dan.every((r) => r.loop === loop && delen.some((p) => p.nummer === nummerSleutel(r.dienst) && r.begin >= p.begin && r.einde <= p.einde))
+    && new Set(dan.map(ritAfdruk)).size === 1
+    // Een geplande dienst ertussen waarvan de dienstopbouw geen rit kent.
+    && !delen.some((p) => p.begin > deel.begin && p.einde <= begin!);
+  return { ...alleenDienst, rit: deze, volgende: zeker ? dan[0]! : null, laatste: begin === null && !delen.some((p) => p.begin > deel.begin) };
+}
+
 /**
  * De koppeling van een loop en een rit op het geplande uur (`minuut`, geteld
  * vanaf 00:00 van de dienstdag). `klaar` is het uur van nu als de rit gedaan is,
  * en null zolang ze loopt: een bus kan lang na haar laatste rit aangemeld
  * blijven, en dan is haar dienst voorbij.
+ *
+ * Noemt de planning diensten voor die dag, dan geldt `uitPlanning`. Anders:
  *
  * 1. Kandidaten: de diensten met een deel met deze loop waarin het uur valt.
  * 2. Weet de dekking welke diensten die dag rijden, dan vallen de andere weg.
@@ -140,7 +202,8 @@ function zoekVolgende(dag: DagStand, loop: string, raak: readonly DagRit[]): { r
 export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: number, klaar: number | null = null): Koppeling {
   const loop = nummerSleutel(loopnr);
   const rit = nummerSleutel(ritnr);
-  const deel = (d: DagDienst) => d.delen.find((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde);
+  if (dag.gepland) return uitPlanning(dag, dag.gepland, loop, rit, minuut, klaar);
+  const deel = (d: DagDienst) => deelOp(d, loop, minuut);
   const inTijd = dag.diensten.filter((d) => deel(d));
   const over = inTijd.filter((d) => verwachtHem(dag, d.nummer));
   if (over.length === 0) return geen(inTijd.length === 0 ? "loop niet gekend" : "bronnen spreken elkaar tegen");

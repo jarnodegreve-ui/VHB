@@ -15,6 +15,20 @@ export const veilig = (raw: string): string =>
 // bij elke koude start laden.
 
 /**
+ * Eén rij van de planningsmatrix zonder de mensen: de datum, het dagtype en de
+ * dienstnummers die er die dag in staan. Alleen wat er als een dienstnummer
+ * uitziet komt eruit, dus nooit een naam, een afwezigheid of vrije tekst.
+ */
+export const matrixDagZonderNamen = (rij: { source_date?: unknown; day_type?: unknown; assignments?: unknown }): { datum: string; dagtype: string; diensten: string[] } => {
+  const cellen = rij.assignments && typeof rij.assignments === "object" && !Array.isArray(rij.assignments) ? Object.values(rij.assignments) : [];
+  return {
+    datum: String(rij.source_date ?? "").slice(0, 10),
+    dagtype: String(rij.day_type ?? "").trim(),
+    diensten: [...new Set(cellen.map((c) => String(c ?? "").trim()).filter((c) => /^\d{3,4}$/.test(c)))],
+  };
+};
+
+/**
  * De planning-matrixcode per chauffeur-id voor één dag ('vrij', 'bv', '4101', …).
  * Naam-matching identiek aan buildPlanningFromMatrix/month-planning: strikt
  * genormaliseerd én volgorde-onafhankelijk ('Dumoulin Pascal' = 'Pascal

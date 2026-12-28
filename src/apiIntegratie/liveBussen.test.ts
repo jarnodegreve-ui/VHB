@@ -110,12 +110,38 @@ describe('GET /api/live-bussen', () => {
     expect([status, json.staat, json.bussen, json.zonderPlaats]).toEqual([200, 'niet_gekoppeld', [], []]);
     expect(feedVragen).toBe(0);
   });
-  it('leest nooit de planning of de bezetting van de matrix', async () => {
-    vi.setSystemTime(new Date(`${DAG}T11:00:00Z`));
+  it('leest nooit de planning, en van de bezetting van de matrix komt er geen naam in het antwoord of in een logregel', async () => {
+    const opslag = await import('../../api/_lib/storage.js');
+    const gelogd = (['log', 'info', 'warn', 'error'] as const).map((soort) => vi.spyOn(console, soort).mockImplementation(() => {}));
+    const NAAM = /Chauffeur|Zilver|Koper|ziek|901|9901/;
     mem.planningLezingen = 0;
     mem.matrixMaandFilters = [];
-    expect((await api('GET', PAD, { token: 'tok-planner' })).status).toBe(200);
-    expect([mem.planningLezingen, mem.matrixMaandFilters]).toEqual([0, []]);
+    try {
+      mem.planningMatrix[0].assignments = { 'Chauffeur Zilver': '901', 'Chauffeur A': 'ziek', 'Chauffeur B': 'vervangt Chauffeur Koper' };
+      vi.setSystemTime(new Date(`${DAG}T11:00:00Z`));
+      const goed = await api('GET', PAD, { token: 'tok-planner' });
+      expect([goed.status, goed.json.bussen[0].dienst]).toEqual([200, '901']);
+      expect(JSON.stringify(goed.json)).not.toMatch(/Chauffeur|Zilver|Koper|ziek/);
+      // De regel met aantallen is er, zonder nummers of namen.
+      const regels = () => gelogd.flatMap((g) => g.mock.calls).map((c) => c.join(' ')).filter((r) => r.includes('Live voertuigen'));
+      expect(regels()).toHaveLength(1);
+      expect(regels()[0]).not.toMatch(NAAM);
+
+      // Een leesfout die zelf een naam draagt.
+      vi.setSystemTime(new Date(`${DAG}T11:30:00Z`));
+      const fout = Object.assign(new Error('rij van Chauffeur Zilver niet leesbaar'), { details: 'Chauffeur Koper' });
+      const spion = vi.spyOn(opslag, 'getMatrixDagen').mockRejectedValue(fout);
+      const stuk = await api('GET', PAD, { token: 'tok-planner' });
+      spion.mockRestore();
+      expect([stuk.status, stuk.json.bussen[0].dienst]).toEqual([200, null]);
+      expect(JSON.stringify(stuk.json)).not.toMatch(/Chauffeur|Zilver|Koper|ziek/);
+      expect(regels()).toHaveLength(3);
+      expect(regels().filter((r) => r.includes('de diensten van de dag niet gelezen'))).toHaveLength(1);
+      for (const regel of regels()) expect(regel).not.toMatch(NAAM);
+      expect([mem.planningLezingen, mem.matrixMaandFilters]).toEqual([0, []]);
+    } finally {
+      for (const g of gelogd) g.mockRestore();
+    }
   });
 });
 
@@ -187,9 +213,50 @@ describe('welke diensten rijden er op een dag', () => {
     mem.loonRijen.service_segment_imports = [];
     expect((await van())!.ritten).toEqual([[], []]);
   });
+  it('de geplande diensten: alleen nummers uit het dienstoverzicht van die dag, over alle rijen van die dag', async () => {
+    mem.planningMatrix = [
+      { source_date: DAG, day_type: '22', assignments: { 'Chauffeur A': '901', 'Chauffeur B': 'ziek', 'Chauffeur C': '999' } },
+      { source_date: DAG, day_type: '22', assignments: { 'Chauffeur D': '931', 'Chauffeur E': '901' } },
+      { source_date: '2026-06-15', day_type: '21', assignments: { 'Chauffeur F': '902' } },
+    ] as never;
+    const { gepland } = (await van())!;
+    expect([...gepland!.nummers]).toEqual(['901', '931']);
+    // De ritten staan op het dienstnummer, ook als de dienst bij een ander dagtype hoort.
+    expect(gepland!.ritten.map((r) => [r.dienst, r.naar])).toEqual([['901', 'Dorp B'], ['931', 'Dorp Z']]);
+  });
+  it('geen enkel dienstnummer in de planning: de regel zonder planning blijft gelden', async () => {
+    for (const assignments of [{}, { 'Chauffeur A': 'ziek' }, { 'Chauffeur A': '999' }, null]) {
+      mem.planningMatrix[0].assignments = assignments as never;
+      const stand = (await van())!;
+      expect([stand.gepland, [...stand.verwacht!]], JSON.stringify(assignments)).toEqual([undefined, ['901']]);
+    }
+    mem.planningMatrix = [];
+    mem.dagtypeKalender = [{ datum: DAG, typedag: '22', maxVerlof: null, bron: 'csv', updatedAt: '' }];
+    expect((await van())!.gepland).toBeUndefined();
+  });
+  it('een dienst onder twee dagtypes: de ritten van de dag zelf, en anders alleen als ze overal gelijk zijn', async () => {
+    const ritten = async () => (await van())!.gepland!.ritten.map((r) => [r.rit, r.naar]);
+    // Dinsdag (22) valt terug op de maandag (21), nooit op de vakantie (31).
+    zet({ service_number: '901', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20), rit: '15', aankomst: 'Dorp Y' });
+    expect(await ritten()).toEqual([['12', 'Dorp B']]);
+    // Een geplande dienst van een andere dagsoort, twee keer hetzelfde: dat is er één.
+    mem.planningMatrix[0].assignments = { 'Chauffeur A': '931' };
+    zet({ service_number: '931', dagtype_code: '41/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp Z' });
+    expect(await ritten()).toEqual([['12', 'Dorp Z']]);
+    // En anders: we kiezen niet.
+    zet({ service_number: '931', dagtype_code: '44/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp X' });
+    expect(await ritten()).toEqual([]);
+  });
+  it('de dienstopbouw wordt één keer gelezen, voor alle dagen en diensten samen', async () => {
+    const dienstopbouw = await import('../../api/_lib/dienstStorage.js');
+    const spion = vi.spyOn(dienstopbouw, 'getSegments');
+    await leesDagen(['2026-06-15', DAG]);
+    expect(spion.mock.calls).toEqual([['imp-1']]);
+    spion.mockRestore();
+  });
   it('mislukt één lezing, dan mislukt alles: nooit een geraden dagtype', async () => {
     const opslag = await import('../../api/_lib/storage.js');
-    for (const lezer of ['getServicesPerVersie', 'getCoverageExpectations', 'getDagtypeKalender', 'getDagtypeCodes', 'getMatrixDagtypes'] as const) {
+    for (const lezer of ['getServicesPerVersie', 'getCoverageExpectations', 'getDagtypeKalender', 'getDagtypeCodes', 'getMatrixDagen'] as const) {
       const spion = vi.spyOn(opslag, lezer).mockRejectedValue(new Error('connection failure'));
       await expect(leesDagen([DAG]), lezer).rejects.toThrow('connection failure');
       spion.mockRestore();
