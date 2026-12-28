@@ -2,7 +2,8 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './kaart.css';
 import { verminderdeBeweging } from '../../lib/motion';
-import { KAART_TEGELS } from './kaartBron';
+import type { KaartSoort } from './kaartBron';
+import { legOndergrond } from './kaartLaag';
 import { busOnderTik, plaatsNummers, type Merk, type Plek, type Vak } from './nummerPlaats';
 
 /**
@@ -57,6 +58,8 @@ export function maakKaart(vak: HTMLElement, opties: {
   knoppen: () => readonly HTMLElement[];
   /** De plaats waar iemand een vorige kaart liet staan. */
   begin?: KaartStand | null;
+  /** Welke ondergrond er staat: daar hoort haar eigen bronvermelding bij. */
+  opSoort?: (soort: KaartSoort) => void;
 }): LiveKaart {
   const beweeg = !verminderdeBeweging();
   const kaart = L.map(vak, {
@@ -64,7 +67,9 @@ export function maakKaart(vak: HTMLElement, opties: {
     zoomSnap: 0.25, minZoom: 7, maxZoom: 18,
     zoomAnimation: beweeg, fadeAnimation: beweeg, markerZoomAnimation: beweeg, inertia: beweeg,
   }).setView(opties.begin ? [opties.begin.lat, opties.begin.lon] : STREEK, opties.begin?.zoom ?? 10);
-  L.tileLayer(KAART_TEGELS, { maxZoom: 18 }).addTo(kaart);
+  // De tekenaar van de ondergrond zoekt Leaflet op `window`, ook later nog bij elke tegel.
+  Object.assign(window, { L });
+  const ondergrond = legOndergrond(kaart, vak, (soort) => opties.opSoort?.(soort));
 
   const tekens = new Map<string, Teken>();
   let plekken: Map<string, Plek> = new Map();
@@ -214,6 +219,7 @@ export function maakKaart(vak: HTMLElement, opties: {
     weg: () => {
       dicht = true;
       maat.disconnect();
+      ondergrond.weg();
       // Leaflet maakt een lopende zoom altijd af, ook op een kaart die al weg is, en gooit dan.
       if (zoomt) kaart.once('moveend', () => { kaart.remove(); });
       else kaart.remove();

@@ -587,6 +587,8 @@ export function sessieInitScript({ key, user, view, thema, eenmalig = false }) {
   if (thema === 'light' || thema === 'dark') window.localStorage.setItem('vhb-theme', thema);
 }
 
+/** Een lege tegel van de kaart in kleur is nul bytes: de tekenaar geeft dan een effen vlak. */
+export const KAART_PLANET = { tiles: ['https://tiles.openfreemap.org/planet/20260101_000000_xx/{z}/{x}/{y}.pbf'] };
 const LEGE_TEGEL = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef0ea"/></svg>';
 
 /** Sessie + api-mocks op één pagina zetten; `extra` zoals bij apiFixtures. */
@@ -594,5 +596,8 @@ export async function seedPagina(page, { user, view, thema, extra } = {}) {
   await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user, view: view ?? '', thema: thema ?? '' });
   await page.route('**/api/**', apiFixtures(user, extra));
   // De ondergrond van Live voertuigen: een proef vraagt nooit iets aan de kaartdienst.
+  await page.route('https://tiles.openfreemap.org/**', (route) => (new URL(route.request().url()).pathname === '/planet'
+    ? route.fulfill({ json: KAART_PLANET })
+    : route.fulfill({ contentType: 'application/x-protobuf', body: '' })));
   await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LEGE_TEGEL }));
 }

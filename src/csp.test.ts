@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { KAART_TEGELS } from './components/livebussen/kaartBron';
+import { KAART_DIENST, KAART_UITWIJK } from './components/livebussen/kaartBron';
 
 /** De CSP in vercel.json staat het inline bootstrap-script in index.html toe via
  *  een sha256-hash. Wijzigt dat script (ook één spatie), dan klopt de hash niet
@@ -50,9 +50,16 @@ describe('Content-Security-Policy', () => {
     expect(csp).toContain('report-uri /api/csp-report');
   });
 
-  it('beelden komen alleen van onszelf en van de kaart van Live voertuigen', () => {
+  it('beelden komen alleen van onszelf en van de uitwijkkaart van Live voertuigen', () => {
     const imgSrc = csp.match(/img-src([^;]*)/)?.[1].trim().split(/\s+/) ?? [];
-    expect(imgSrc).toEqual(["'self'", 'data:', 'blob:', new URL(KAART_TEGELS).origin]);
+    expect(imgSrc).toEqual(["'self'", 'data:', 'blob:', new URL(KAART_UITWIJK).origin]);
+  });
+
+  it('gegevens gaan alleen naar onszelf, naar Supabase en naar de kaart van Live voertuigen', () => {
+    const connectSrc = csp.match(/connect-src([^;]*)/)?.[1].trim().split(/\s+/) ?? [];
+    expect(connectSrc.filter((bron) => !/^(https|wss):\/\/[a-z]+\.supabase\.co$/.test(bron))).toEqual(["'self'", KAART_DIENST]);
+    // De kaart tekent zelf, zonder worker of script van elders.
+    expect(csp).toContain("worker-src 'self';");
   });
 
   it('laat de bronnen door die de app echt gebruikt', () => {

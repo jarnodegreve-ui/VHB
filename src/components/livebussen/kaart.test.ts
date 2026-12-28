@@ -26,6 +26,8 @@ beforeEach(async () => {
   for (const [naam, maat] of [['clientWidth', 360], ['clientHeight', 264], ['offsetWidth', 60], ['offsetHeight', 20]] as const) {
     vi.spyOn(HTMLElement.prototype, naam, 'get').mockReturnValue(maat);
   }
+  // Geen kaartdienst: de bussen en de knoppen werken ook zonder ondergrond.
+  vi.stubGlobal('fetch', async () => { throw new TypeError('geen net'); });
   vi.resetModules();
   ({ maakKaart } = await import('./kaart'));
   vak = document.createElement('div');

@@ -7,18 +7,19 @@ import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
  * Live voertuigen (28-12): de kaart en de lijst in echte browsers. De regels zelf
  * (welke dienst, welke volgorde, waar een nummer komt) hebben hun eigen
  * proeven zonder browser. De vloot is verzonnen, en geen enkele proef raakt De
- * Lijn of de kaartdienst: `seed` vangt de tegels op.
+ * Lijn of een kaartdienst: `seed` vangt beide kaarten op.
  */
 type Antwoord = ReturnType<typeof liveBussen>;
 /** Het scherm is voorlopig alleen voor planner en admin; deze planner rijdt ook zelf. */
 const PLANNER = { ...CHAUFFEUR, role: 'planner' };
+const KAART_IN_KLEUR = 'https://tiles.openfreemap.org';
 
 /** Opent het scherm; `antwoord` maakt elk antwoord van de server (de eerste keer is 1). */
-async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liveBussen(), thema?: 'light' | 'dark') {
+async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liveBussen(), thema?: 'light' | 'dark', stuk?: (page: Page) => Promise<unknown>) {
   const buiten: string[] = [];
   const fouten: string[] = [];
   let keer = 0;
-  page.on('request', (r) => { const u = new URL(r.url()); if (/^https?:$/.test(u.protocol) && u.hostname !== 'localhost') buiten.push(u.origin); });
+  page.on('request', (r) => { const u = new URL(r.url()); if (/^https?:$/.test(u.protocol) && u.hostname !== 'localhost') buiten.push(r.url()); });
   page.on('pageerror', (e) => fouten.push(e.message));
   await page.clock.install();
   // Telt een antwoord pas als het scherm het verwerkt heeft: het bericht komt na
@@ -38,6 +39,7 @@ async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liv
     };
   });
   await seed(page, { user: PLANNER, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : undefined) });
+  await stuk?.(page);
   await page.goto('/live-voertuigen');
   await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
   const verwerkt = () => expect.poll(() => page.evaluate(() => (window as unknown as { liveVerwerkt: number }).liveVerwerkt)).toBe(keer);
@@ -52,6 +54,19 @@ async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liv
   return { buiten, fouten, beurt };
 }
 const kaart = (page: Page) => page.getByRole('region', { name: 'Kaart met de bussen' });
+/** De tegels van de kaart in kleur; de uitwijkkaart heeft beelden (`img`). */
+const ondergrond = (page: Page) => kaart(page).locator('canvas.leaflet-tile-loaded');
+/** Wat de schakelaar van het portaal met de pagina doet. */
+const zetThema = (page: Page, thema: 'light' | 'dark') => page.evaluate((d) => { document.documentElement.classList.toggle('dark', d); }, thema === 'dark');
+/** Hoe licht de ondergrond echt getekend is, 0 tot 255. */
+const grond = async (page: Page) => {
+  const tegels = await ondergrond(page).evaluateAll((doeken) => doeken.map((d) => {
+    const [r, g, b] = (d as HTMLCanvasElement).getContext('2d')!.getImageData(20, 20, 1, 1).data;
+    return (r! + g! + b!) / 3;
+  }));
+  // Elke tegel dezelfde stand, anders is ze nog bezig.
+  return tegels.length && Math.max(...tegels) - Math.min(...tegels) < 1 ? tegels[0]! : NaN;
+};
 const bus = (page: Page, nummer: string) => kaart(page).getByRole('button', { name: new RegExp(`^Bus ${nummer}\\b`) });
 const rij = (page: Page, nummer: string) => page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').filter({ hasText: nummer });
 const midden = async (page: Page, nummer: string) => { const v = (await bus(page, nummer).boundingBox())!; return { x: v.x + v.width / 2, y: v.y + v.height / 2 }; };
@@ -69,7 +84,7 @@ const naarMenu = async (page: Page, isMobile: boolean) => {
 const overElkaar = (page: Page) => page.evaluate(() => {
   const vakken = [...document.querySelectorAll<HTMLElement>('.live-bus-nummer')].map((el) => ({ naam: el.textContent ?? '', r: el.getBoundingClientRect() }));
   for (const naam of ['Dichterbij', 'Verder weg', 'Toon alle bussen']) vakken.push({ naam, r: document.querySelector(`button[aria-label="${naam}"]`)!.getBoundingClientRect() });
-  vakken.push({ naam: 'bron', r: document.querySelector('a[href*="openstreetmap.org/copyright"]')!.getBoundingClientRect() });
+  vakken.push({ naam: 'bron', r: document.querySelector('[data-kaartbron]')!.getBoundingClientRect() });
   const uit: string[] = [];
   vakken.forEach((a, i) => vakken.slice(i + 1).forEach((b) => {
     if (/bus|bron|Dichterbij|weg/.test(a.naam) && /bus|bron|Dichterbij|weg/.test(b.naam)) return;
@@ -97,10 +112,50 @@ test('elke bus staat op de kaart en in de lijst, en geen twee nummers staan over
   const vak = (await bus(page, '990001').boundingBox())!;
   expect(Math.min(vak.width, vak.height)).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await expect(page.getByRole('link', { name: '© OpenStreetMap-bijdragers' })).toBeInViewport();
-  // Alleen de kaartdienst, en die is hier onderschept.
-  expect([...new Set(buiten)]).toEqual(['https://tile.openstreetmap.org']);
+  for (const naam of ['© OpenMapTiles', '© OpenStreetMap-bijdragers']) await expect(page.getByRole('link', { name: naam })).toBeInViewport();
+  // Alleen de kaartdienst, en die is hier onderschept. Ze krijgt welk stuk kaart
+  // iemand bekijkt en verder niets: geen bus, geen dienst, geen loop.
+  await expect(ondergrond(page).first()).toBeVisible();
+  expect(new Set(buiten.map((u) => new URL(u).origin))).toEqual(new Set([KAART_IN_KLEUR]));
+  expect(buiten.filter((u) => !/\/planet(\/20260101_000000_xx\/\d+\/\d+\/\d+\.pbf)?$/.test(u))).toEqual([]);
   expect(fouten).toEqual([]);
+});
+
+for (const [wat, stuk] of [
+  ['het adres van de kaart niet komt', (page: Page) => page.route(`${KAART_IN_KLEUR}/planet`, (r) => r.abort())],
+  ['de kaartdienst een foutcode geeft', (page: Page) => page.route(`${KAART_IN_KLEUR}/planet`, (r) => r.fulfill({ status: 503, body: '' }))],
+  ['geen enkele tegel van het eerste beeld lukt', (page: Page) => page.route(`${KAART_IN_KLEUR}/planet/**`, (r) => r.fulfill({ status: 503, body: '' }))],
+] as const) {
+  test(`als ${wat}, komt de uitwijkkaart eronder, met haar eigen bron`, async ({ page }) => {
+    const { buiten, fouten } = await open(page, undefined, 'light', stuk);
+    await expect(kaart(page).locator('img.leaflet-tile-loaded').first()).toBeVisible({ timeout: 10_000 });
+    await expect(ondergrond(page)).toHaveCount(0);
+    await expect(page.getByRole('link', { name: '© OpenStreetMap-bijdragers' })).toBeInViewport();
+    await expect(page.getByRole('link', { name: /OpenMapTiles|OpenFreeMap/ })).toHaveCount(0);
+    expect(new Set(buiten.map((u) => new URL(u).origin))).toEqual(new Set([KAART_IN_KLEUR, 'https://tile.openstreetmap.org']));
+    // In kleur: over een lichte kaart ligt geen filter, donker kleurt ze mee.
+    const beeld = kaart(page).locator('.leaflet-tile-pane');
+    await expect(beeld).toHaveCSS('filter', 'none');
+    await zetThema(page, 'dark');
+    await expect(beeld).toHaveCSS('filter', /invert\(1\) hue-rotate/);
+    await expect(kaart(page).getByRole('button')).toHaveCount(10);
+    await page.getByRole('button', { name: 'Dichterbij' }).click();
+    await page.waitForTimeout(450);
+    expect(await overElkaar(page)).toEqual([]);
+    expect(fouten).toEqual([]);
+  });
+}
+
+test('wisselt het thema terwijl de kaart openstaat, dan tekent ze zich opnieuw', async ({ page }) => {
+  await open(page, undefined, 'light');
+  await expect.poll(() => grond(page)).toBeGreaterThan(200);
+  const plek = await midden(page, '990003');
+  await zetThema(page, 'dark');
+  await expect.poll(() => grond(page)).toBeLessThan(60);
+  const na = await midden(page, '990003');
+  expect(Math.hypot(na.x - plek.x, na.y - plek.y)).toBeLessThan(1);
+  await zetThema(page, 'light');
+  await expect.poll(() => grond(page)).toBeGreaterThan(200);
 });
 
 test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {
@@ -250,7 +305,7 @@ test('planner: in het menu, en van daar te openen', async ({ page, isMobile }) =
 for (const [wie, user] of [['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER], ['chauffeur met Ook technieker', { ...CHAUFFEUR, ookTechnieker: true }]] as const) {
   test(`${wie}: niet in het menu, en het adres gaat terug naar het dashboard zonder iets te vragen`, async ({ page, isMobile }) => {
     const gevraagd: string[] = [];
-    page.on('request', (r) => { if (/live-bussen|openstreetmap/.test(r.url())) gevraagd.push(r.url()); });
+    page.on('request', (r) => { if (/live-bussen|openstreetmap|openfreemap/.test(r.url())) gevraagd.push(r.url()); });
     await seed(page, { user, view: 'verlof' });
     await page.goto('/verlof');
     const menu = await naarMenu(page, isMobile);

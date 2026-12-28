@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { KAART_TEGELS } from '../components/livebussen/kaartBron';
+import { KAART_DIENST, KAART_UITWIJK } from '../components/livebussen/kaartBron';
 
 /**
  * Live voertuigen en de service worker (public/sw.js): de kaart komt van een andere
@@ -35,9 +35,11 @@ function worker() {
 }
 
 describe('service worker en Live voertuigen', () => {
-  it('laat de tegels van de kaart ongemoeid', async () => {
+  it('laat de kaart ongemoeid, ook de uitwijkkaart', async () => {
     const sw = worker();
-    expect(await sw.vraag(KAART_TEGELS.replace('{z}', '10').replace('{x}', '521').replace('{y}', '342'))).toBe(false);
+    for (const adres of [`${KAART_DIENST}/planet`, `${KAART_DIENST}/planet/20260101_000000_xx/10/521/342.pbf`, KAART_UITWIJK.replace('{z}/{x}/{y}', '10/521/342')]) {
+      expect(await sw.vraag(adres), adres).toBe(false);
+    }
     expect(sw.bewaard).toEqual([]);
   });
   it('bewaart nooit waar de bussen rijden; een ander adres bewaart hij wel (de proef kijkt dus echt)', async () => {
