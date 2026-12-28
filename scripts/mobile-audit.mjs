@@ -12,7 +12,7 @@
  */
 import { chromium, webkit, devices } from '@playwright/test';
 import fs from 'node:fs';
-import { ADMIN, CHAUFFEUR, SESSION_KEY, apiFixtures } from './audit-fixtures.mjs';
+import { ADMIN, CHAUFFEUR, SESSION_KEY, apiFixtures, vangKaartOp } from './audit-fixtures.mjs';
 
 const OUT = process.env.AUDIT_OUT || '/tmp/mobiel-audit';
 // Poort van de preview-server (npm run preview -- --port <PORT>); zie ook
@@ -51,6 +51,7 @@ async function auditPage(context, role, user, view, profileKey, dark) {
     window.localStorage.setItem('vhb-theme', isDark ? 'dark' : 'light');
   }, [SESSION_KEY, user, view, dark]);
   await page.route('**/api/**', apiFixtures(user));
+  await vangKaartOp(page);
 
   await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1200);

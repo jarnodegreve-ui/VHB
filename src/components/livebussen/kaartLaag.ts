@@ -2,11 +2,17 @@ import L from 'leaflet';
 import { leafletLayer, type LeafletLayerOptions } from 'protomaps-leaflet';
 import { KAART_UITWIJK, type KaartSoort } from './kaartBron';
 import { kaartStijl } from './kaartStijl';
-import { tegelBron, zoekAdres } from './kaartTegels';
+import { DIEPST, tegelBron, zoekAdres } from './kaartTegels';
 
 /** Zo lang wacht het eerste beeld hoogstens op onze lettertypes. */
 const LETTERS_MS = 1500;
 const LETTERS = ['800 17px Manrope', '700 14px Manrope', '600 12px Manrope', '500 11px Inter', '600 11px Inter', '700 11px Inter'];
+
+/** Van zoveel stukken kaart onthoudt de tekenaar de namen. Zijn eigen zestien is
+ *  te weinig voor een groot scherm: daar vallen dan plaatsnamen weg. */
+const STUKKEN = 64;
+
+type Tekenlaag = ReturnType<typeof leafletLayer>;
 
 const isDonker = () => document.documentElement.classList.contains('dark');
 
@@ -18,7 +24,7 @@ const isDonker = () => document.documentElement.classList.contains('dark');
  */
 export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: KaartSoort) => void): { weg: () => void } {
   const stop = new AbortController();
-  let laag: ReturnType<typeof leafletLayer> | null = null;
+  let laag: Tekenlaag | null = null;
   let donker = isDonker();
 
   const uiterlijk = () => {
@@ -37,6 +43,8 @@ export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: K
     opSoort('uitwijk');
   };
 
+  const ruimVoorNamen = (l: Tekenlaag) => { Object.assign(l.labelers, { maxLabeledTiles: STUKKEN }); };
+
   opSoort('kleur');
   const letters = Promise.race([
     (async () => { await Promise.all(LETTERS.map((l) => document.fonts.load(l))); })().catch(() => {}),
@@ -44,17 +52,26 @@ export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: K
   ]);
   void zoekAdres(stop.signal).then((adres) => {
     if (stop.signal.aborted) return;
-    laag = leafletLayer({
+    const bron = tegelBron(adres, wijkUit);
+    const l = leafletLayer({
       ...uiterlijk(),
-      url: tegelBron(adres, wijkUit) as unknown as LeafletLayerOptions['url'],
-      maxDataZoom: 14,
+      url: bron as unknown as LeafletLayerOptions['url'],
+      maxDataZoom: DIEPST,
       lang: 'nl',
       noWrap: true,
       // Scherper dan 2 ziet niemand, en het kost een telefoon veel geheugen.
       devicePixelRatio: Math.min(window.devicePixelRatio, 2),
       tasks: [letters] as unknown as LeafletLayerOptions['tasks'],
     });
-    laag.addTo(kaart);
+    ruimVoorNamen(l);
+    const vakken = () => Object.values(l._tiles as Record<string, { coords: L.Coords; el: HTMLCanvasElement & { key: string }; loaded?: number }>);
+    // Wat nog laadt op een andere zoomstap breekt de tekenaar af, maar het lege
+    // vlak liet hij staan: na open- en dichtknijpen bleef dat dan leeg. Leaflet
+    // ruimt het voor zijn eigen tegels zo op.
+    l._abortLoading = () => { for (const { coords, el, loaded } of vakken()) if (coords.z !== l._tileZoom && !loaded) l._removeTile(el.key); };
+    laag = l.addTo(kaart);
+    // Viel het bereik even weg, dan komt wat ontbreekt bij de volgende beweging.
+    kaart.on('moveend', () => { for (const { coords, el } of vakken()) if (coords.z === l._tileZoom && bron.mist(coords)) void l.renderTile(coords, el, el.key); });
   }).catch(wijkUit);
 
   // De kleuren zitten in het beeld zelf: bij een ander thema tekent de kaart opnieuw.
@@ -64,6 +81,7 @@ export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: K
     if (!laag) return;
     Object.assign(laag, uiterlijk());
     laag.clearLayout();
+    ruimVoorNamen(laag);
     laag.rerenderTiles();
   });
   thema.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });

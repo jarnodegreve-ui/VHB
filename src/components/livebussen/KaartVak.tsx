@@ -102,7 +102,7 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, geheugen, className }:
           </div>
           <div ref={bron} data-kaartbron className="absolute bottom-0 right-0 z-10 flex gap-x-1.5 rounded-tl-md bg-paper/85 px-2 py-0.5 text-xs text-slate-600">
             {KAART_BRONNEN[soort].map((b) => (
-              <a key={b.link} href={b.link} target="_blank" rel="noopener noreferrer" className={cn('whitespace-nowrap', b.breed && 'hidden sm:inline')}>{b.tekst}</a>
+              <a key={b.link} href={b.link} target="_blank" rel="noopener noreferrer" className={cn('whitespace-nowrap', b.breed && 'hidden sm:inline lg:hidden xl:inline')}>{b.tekst}</a>
             ))}
           </div>
         </>

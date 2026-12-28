@@ -105,6 +105,22 @@ describe('de kaart', () => {
     expect(vak.querySelector('.live-bus')).toBeNull();
     expect(losgelaten).toHaveBeenCalledTimes(1);
   });
+  it('gaat ze weg terwijl de kaartdienst nog antwoordt, dan komt er niets meer', async () => {
+    const gevraagd: string[] = [];
+    const soorten: string[] = [];
+    const themaLos = vi.spyOn(MutationObserver.prototype, 'disconnect');
+    let antwoord!: (r: Response) => void;
+    vi.stubGlobal('fetch', (url: string) => { gevraagd.push(url); return new Promise<Response>((ok) => { antwoord = ok; }); });
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], opSoort: (s) => soorten.push(s) });
+    kaart.zet(TWEE, null);
+    kaart.weg();
+    antwoord(new Response(JSON.stringify({ tiles: ['https://tiles.openfreemap.org/planet/x/{z}/{x}/{y}.pbf'] })));
+    await pauze(50);
+    expect(gevraagd).toEqual(['https://tiles.openfreemap.org/planet']);
+    expect(soorten).toEqual(['kleur']);
+    expect(themaLos).toHaveBeenCalledTimes(1);
+    expect(fouten).toEqual([]);
+  });
   it('gaat ze weg tijdens het zoomen, dan gooit er niets', async () => {
     const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });
     kaart.zet(TWEE, null);

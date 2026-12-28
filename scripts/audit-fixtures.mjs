@@ -587,17 +587,25 @@ export function sessieInitScript({ key, user, view, thema, eenmalig = false }) {
   if (thema === 'light' || thema === 'dark') window.localStorage.setItem('vhb-theme', thema);
 }
 
-/** Een lege tegel van de kaart in kleur is nul bytes: de tekenaar geeft dan een effen vlak. */
+/** Eén verzonnen vectortegel voor elke plek. In elk vak op het scherm (vier per
+ *  tegel) staat onderaan water, bovenaan een snelweg en in het midden de naam
+ *  "Dorp A": zo tekent de kaart in een proef echt iets. */
+const KAART_TEGEL = Buffer.from('GkN4AgoFd2F0ZXIogCASJhICAAAYAyIeCX+AGBqAQgAAgAj/QQAPCQCAGBqAQgAAgAj/QQAPGgVjbGFzcyIGCgRsYWtlGkN4AgoOdHJhbnNwb3J0YXRpb24ogCASGRICAAAYAiIRCX+ACAqAQgAJ/0GAIAqAQgAaBWNsYXNzIgoKCG1vdG9yd2F5Gm94AgoFcGxhY2UogCASDxIEAAABARgBIgUJgBCAEBIPEgQAAAEBGAEiBQmAMIAQEg8SBAAAAQEYASIFCYAQgDASDxIEAAABARgBIgUJgDCAMBoFY2xhc3MaBG5hbWUiBgoEY2l0eSIICgZEb3JwIEE=', 'base64');
 export const KAART_PLANET = { tiles: ['https://tiles.openfreemap.org/planet/20260101_000000_xx/{z}/{x}/{y}.pbf'] };
 const LEGE_TEGEL = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef0ea"/></svg>';
+
+/** De ondergrond van Live voertuigen: een proef vraagt nooit iets aan een echte
+ *  kaartdienst. Vangt de kaart in kleur en de uitwijkkaart op. */
+export async function vangKaartOp(page) {
+  await page.route('https://tiles.openfreemap.org/**', (route) => (new URL(route.request().url()).pathname === '/planet'
+    ? route.fulfill({ json: KAART_PLANET })
+    : route.fulfill({ contentType: 'application/x-protobuf', body: KAART_TEGEL })));
+  await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LEGE_TEGEL }));
+}
 
 /** Sessie + api-mocks op één pagina zetten; `extra` zoals bij apiFixtures. */
 export async function seedPagina(page, { user, view, thema, extra } = {}) {
   await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user, view: view ?? '', thema: thema ?? '' });
   await page.route('**/api/**', apiFixtures(user, extra));
-  // De ondergrond van Live voertuigen: een proef vraagt nooit iets aan de kaartdienst.
-  await page.route('https://tiles.openfreemap.org/**', (route) => (new URL(route.request().url()).pathname === '/planet'
-    ? route.fulfill({ json: KAART_PLANET })
-    : route.fulfill({ contentType: 'application/x-protobuf', body: '' })));
-  await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LEGE_TEGEL }));
+  await vangKaartOp(page);
 }

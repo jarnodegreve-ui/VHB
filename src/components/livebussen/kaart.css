@@ -126,4 +126,4 @@
 
 /* De kaart staat meestal op een tussenstap van de zoom, en dan laten tegels een
    haarlijn licht door. Eén pixel overlap dekt die af. */
-.live-kaart .leaflet-tile-pane img.leaflet-tile { width: 257px !important; height: 257px !important; mix-blend-mode: normal; }
+.live-kaart .leaflet-tile-pane .leaflet-tile { width: 257px !important; height: 257px !important; mix-blend-mode: normal; }
