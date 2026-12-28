@@ -8,7 +8,7 @@
  * Nieuw scherm = één regel in routes.tsx, een loader in viewLoaders.ts, een
  * lazy-declaratie in lazyViews.tsx en een case hieronder.
  */
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { isStaf, type User, type View } from '../types';
 import { isPushSupported } from '../lib/push';
 import { DashboardSkelet } from '../components/ui';
@@ -60,6 +60,10 @@ export function SchermInhoud(props: SchermInhoudProps) {
   const wachtOp = (geladen: boolean, sleutel: 'diversions' | 'updates' | 'meldingen') => isInitialLoad || (!geladen && !collectieStaat[sleutel]?.mislukt);
   // Eén skelet per scherm, met de echte kop (src/app/skeletten.tsx).
   const skelet = skeletVoor(resolvedCurrentView);
+  // Het omhulsel dat elk scherm met een skelet deelt: `lui` wacht op de chunk
+  // van de view, `naLaden` op de gegevens (en dan op de chunk).
+  const lui = (view: ReactNode) => <Suspense fallback={skelet}>{view}</Suspense>;
+  const naLaden = (laden: boolean, view: ReactNode) => <Verwissel laden={laden} skelet={skelet}>{view}</Verwissel>;
   return (
     <>
   <SchermInloop key={resolvedCurrentView}>
@@ -81,115 +85,95 @@ export function SchermInhoud(props: SchermInhoudProps) {
       )
     )}
     {resolvedCurrentView === 'mijn-dag' && <LazyMijnDagView voorbeeld={previewingChauffeur} user={previewingChauffeur ? { ...currentUser!, role: 'chauffeur' } : currentUser!} notes={myNotes} shifts={shifts} diversions={diversions} isInitialLoad={isInitialLoad} onNavigate={setCurrentView} />}
-    {resolvedCurrentView === 'omleidingen' && <Verwissel laden={wachtOp(diversionsGeladen, 'diversions')} skelet={skelet}><LazyDiversionsView diversions={diversions} lastSyncedAt={lastSyncedAt} /></Verwissel>}
+    {resolvedCurrentView === 'omleidingen' && naLaden(wachtOp(diversionsGeladen, 'diversions'), <LazyDiversionsView diversions={diversions} lastSyncedAt={lastSyncedAt} />)}
     {resolvedCurrentView === 'rooster' && <LazyScheduleView user={currentUser!} notes={myNotes} shifts={shifts} users={users} leaveRequests={leaveRequests} swaps={swaps} isInitialLoad={isInitialLoad || !ruilDataKlaar} lastSyncedAt={lastSyncedAt} planningTot={planningTot} onRequestSwap={(shiftId) => { setSwapPreselectShiftId(shiftId); setCurrentView('ruil-verzoeken'); }} />}
-    {resolvedCurrentView === 'dienstoverzicht' && <Verwissel laden={isInitialLoad || !servicesGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyServicesView services={services} onSave={saveServices} canAdminOverride={isAdmin} /></Suspense></Verwissel>}
+    {resolvedCurrentView === 'dienstoverzicht' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyServicesView services={services} onSave={saveServices} canAdminOverride={isAdmin} />))}
     {resolvedCurrentView === 'ritblaadjes' && <LazyRitblaadjesView currentUser={currentUser!} />}
     {resolvedCurrentView === 'filmnummers' && <LazyFilmnummersView magBeheren={isAdmin && !previewingChauffeur} />}
     {resolvedCurrentView === 'documenten' && <LazyDocumentsView currentUser={currentUser!} onSeen={markDocumentsSeen} />}
-    {resolvedCurrentView === 'updates' && <Verwissel laden={wachtOp(updatesGeladen, 'updates')} skelet={skelet}><LazyUpdatesView updates={updates} /></Verwissel>}
-    {resolvedCurrentView === 'meldingen' && <Verwissel laden={wachtOp(meldingenGeladen, 'meldingen')} skelet={skelet}><LazyMeldingenView onNavigate={setCurrentView} /></Verwissel>}
-    {resolvedCurrentView === 'contacten' && <Verwissel laden={isInitialLoad || !usersGeladen} skelet={skelet}><LazyContactsView users={users} currentUser={currentUser!} /></Verwissel>}
-    {resolvedCurrentView === 'beheer-roosters' && <Verwissel laden={isInitialLoad} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyManageSchedulesView shifts={shifts} onSave={savePlanning} users={users} history={planningMatrixHistory} canAdminOverride={isAdmin} onMatrixImported={async () => {
-          // Logboek stil op de achtergrond: de import wacht er niet op.
-          if (currentUser?.role === 'admin') void fetchActivityLog();
+    {resolvedCurrentView === 'updates' && naLaden(wachtOp(updatesGeladen, 'updates'), <LazyUpdatesView updates={updates} />)}
+    {resolvedCurrentView === 'meldingen' && naLaden(wachtOp(meldingenGeladen, 'meldingen'), <LazyMeldingenView onNavigate={setCurrentView} />)}
+    {resolvedCurrentView === 'contacten' && naLaden(isInitialLoad || !usersGeladen, <LazyContactsView users={users} currentUser={currentUser!} />)}
+    {resolvedCurrentView === 'beheer-roosters' && naLaden(isInitialLoad, lui(
+      <LazyManageSchedulesView shifts={shifts} onSave={savePlanning} users={users} history={planningMatrixHistory} canAdminOverride={isAdmin} onMatrixImported={async () => {
+        // Logboek stil op de achtergrond: de import wacht er niet op.
+        if (currentUser?.role === 'admin') void fetchActivityLog();
+        await Promise.all([
+          fetchPlanningMatrix(),
+          fetchPlanning(),
+          fetchPlanningMatrixHistory(),
+          refreshCoverageGaps(),
+        ]);
+      }} />,
+    ))}
+    {resolvedCurrentView === 'planning-matrix' && naLaden(isInitialLoad || !servicesGeladen || !planningCodesGeladen || !planningMatrixGeladen, lui(
+      <LazyPlanningMatrixView
+        rows={planningMatrixRows}
+        services={services}
+        planningCodes={planningCodes}
+        users={users}
+        canOpenUserManagement={isAdmin}
+        onOpenPlanningCodes={() => setCurrentView('planning-codes')}
+        onOpenServiceOverview={() => setCurrentView('dienstoverzicht')}
+        onOpenUserManagement={() => setCurrentView('gebruikers')}
+      />,
+    ))}
+    {resolvedCurrentView === 'planning-codes' && naLaden(isInitialLoad || !planningCodesGeladen, lui(<LazyPlanningCodesView codes={planningCodes} onSave={savePlanningCodes} canAdminDelete={isAdmin} />))}
+    {resolvedCurrentView === 'beheer-updates' && naLaden(isInitialLoad, lui(<LazyManageUpdatesView updates={updates} onSave={saveUpdates} onSaveUpdate={saveUpdate} onCreateUpdate={createUpdate} onDeleteUpdate={deleteUpdate} onSendUrgentEmail={sendUrgentEmail} canSendUrgentEmail={isAdmin} onHerlaad={() => void fetchUpdates()} />))}
+    {resolvedCurrentView === 'gebruikers' && naLaden(isInitialLoad, lui(<LazyManageUsersView currentUser={currentUser!} />))}
+    {resolvedCurrentView === 'toestellen' && lui(<LazyDevicesView users={users} currentUserId={currentUser!.id} />)}
+    {resolvedCurrentView === 'activiteit' && naLaden(isInitialLoad || !activityLogGeladen, lui(<LazyActivityLogView entries={activityLog} logins={loginActivity} aanwezigheid={aanwezigheid} aanwezigheidMigratie={aanwezigheidMigratie} locatieMigratie={aanwezigheidLocatieMigratie} currentUser={currentUser!} werkVoorkeurenBij={werkVoorkeurenBij} />))}
+    {resolvedCurrentView === 'ocpi-monitoring' && lui(<LazyOcpiDashboardView />)}
+    {resolvedCurrentView === 'vervaldata' && lui(<LazyVervaldataView users={users} />)}
+    {resolvedCurrentView === 'vandaag' && naLaden(isInitialLoad, lui(<LazyVandaagView onNavigate={(view, params) => navigeer(view, { params })} />))}
+    {resolvedCurrentView === 'werkvoorraad' && naLaden(isInitialLoad, lui(<LazyWerkvoorraadView currentUser={currentUser!} onNavigate={(view, params) => navigeer(view, { params })} />))}
+    {resolvedCurrentView === 'defecten' && lui(<LazyGeleBoekView currentUser={currentUser!} />)}
+    {resolvedCurrentView === 'werkprestaties' && naLaden(!usersGeladen, lui(<LazyWerkprestatiesView currentUser={currentUser!} users={users} />))}
+    {resolvedCurrentView === 'voertuig-werken' && lui(<LazyVoertuigWerkenView />)}
+    {resolvedCurrentView === 'voertuigen' && lui(<LazyVoertuigenView currentUser={currentUser!} />)}
+    {resolvedCurrentView === 'dienstopbouw' && lui(<LazyDienstopbouwView currentUser={currentUser!} />)}
+    {resolvedCurrentView === 'dagafsluiting' && lui(<LazyDagafsluitingView currentUser={currentUser!} users={users} />)}
+    {resolvedCurrentView === 'rapporten' && naLaden(isInitialLoad, lui(<LazyRapportenView currentUser={currentUser!} />))}
+    {resolvedCurrentView === 'looncontrole' && lui(<LazyLooncontroleView currentUser={currentUser!} onNavigate={(view, params) => navigeer(view, { params })} />)}
+    {resolvedCurrentView === 'beheer-omleidingen' && naLaden(wachtOp(diversionsGeladen, 'diversions'), lui(<LazyManageDiversionsView diversions={diversions} onSave={saveDiversions} onSaveDiversion={saveDiversion} onCreateDiversion={createDiversion} onDeleteDiversion={deleteDiversion} onHerlaad={() => void fetchDiversions(undefined, { silent: true })} />))}
+    {resolvedCurrentView === 'ruil-verzoeken' && naLaden(isInitialLoad || !ruilDataKlaar, <LazySwapRequestsView user={currentUser} swaps={swaps} shifts={shifts} users={users} leaveRequests={leaveRequests} onSave={saveSwaps} onDecide={decideSwap} onConfirmSeen={confirmSwapSeen} preselectShiftId={swapPreselectShiftId} onPreselectConsumed={() => setSwapPreselectShiftId(null)} />)}
+    {resolvedCurrentView === 'bezetting' && <LazyCapacityView currentUser={currentUser!} volgDagInRaster={isPlanner} />}
+    {resolvedCurrentView === 'dekking' && lui(<LazyCoverageView isAdmin={isAdmin} />)}
+    {resolvedCurrentView === 'verlof-kalender' && naLaden(isInitialLoad, lui(<LazyVerlofKalenderView users={users} leaveRequests={leaveRequests} shifts={shifts} onDecide={isStaf(currentUser.role) ? decideLeave : undefined} />))}
+    {resolvedCurrentView === 'verlof' && naLaden(isInitialLoad || !usersGeladen, lui(
+      <LazyLeaveManagementView
+        user={currentUser}
+        leaveRequests={leaveRequests}
+        users={users}
+        onSave={saveLeave}
+        onDecide={isStaf(currentUser.role) ? decideLeave : undefined}
+        feestdagenExtra={feestdagenExtra}
+        onFeestdagenSaved={zetFeestdagenExtra}
+        lastSeenDecisionAt={lastSeenLeaveDecisionAt}
+        onMarkDecisionsSeen={markLeaveDecisionsSeen}
+        shifts={shifts}
+      />,
+    ))}
+    {resolvedCurrentView === 'ziekte' && naLaden(isInitialLoad, lui(
+      <LazyZiekteView
+        user={currentUser}
+        users={users}
+        leaveRequests={leaveRequests}
+        shifts={shifts}
+        onSickReport={reportSick}
+        onSave={saveLeave}
+        onShiftSwapped={async () => {
           await Promise.all([
-            fetchPlanningMatrix(),
-            fetchPlanning(),
-            fetchPlanningMatrixHistory(),
+            fetchPlanning(undefined, undefined, { silent: true }),
+            fetchSwaps(),
             refreshCoverageGaps(),
           ]);
-        }} />
-      </Suspense>
-    </Verwissel>}
-    {resolvedCurrentView === 'planning-matrix' && <Verwissel laden={isInitialLoad || !servicesGeladen || !planningCodesGeladen || !planningMatrixGeladen} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyPlanningMatrixView
-          rows={planningMatrixRows}
-          services={services}
-          planningCodes={planningCodes}
-          users={users}
-          canOpenUserManagement={isAdmin}
-          onOpenPlanningCodes={() => setCurrentView('planning-codes')}
-          onOpenServiceOverview={() => setCurrentView('dienstoverzicht')}
-          onOpenUserManagement={() => setCurrentView('gebruikers')}
-        />
-      </Suspense>
-    </Verwissel>}
-    {resolvedCurrentView === 'planning-codes' && <Verwissel laden={isInitialLoad || !planningCodesGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyPlanningCodesView codes={planningCodes} onSave={savePlanningCodes} canAdminDelete={isAdmin} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'beheer-updates' && <Verwissel laden={isInitialLoad} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyManageUpdatesView updates={updates} onSave={saveUpdates} onSaveUpdate={saveUpdate} onCreateUpdate={createUpdate} onDeleteUpdate={deleteUpdate} onSendUrgentEmail={sendUrgentEmail} canSendUrgentEmail={isAdmin} onHerlaad={() => void fetchUpdates()} />
-      </Suspense>
-    </Verwissel>}
-    {resolvedCurrentView === 'gebruikers' && <Verwissel laden={isInitialLoad} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyManageUsersView currentUser={currentUser!} />
-      </Suspense>
-    </Verwissel>}
-    {resolvedCurrentView === 'toestellen' && (
-      <Suspense fallback={skelet}>
-        <LazyDevicesView users={users} currentUserId={currentUser!.id} />
-      </Suspense>
-    )}
-    {resolvedCurrentView === 'activiteit' && <Verwissel laden={isInitialLoad || !activityLogGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyActivityLogView entries={activityLog} logins={loginActivity} aanwezigheid={aanwezigheid} aanwezigheidMigratie={aanwezigheidMigratie} locatieMigratie={aanwezigheidLocatieMigratie} currentUser={currentUser!} werkVoorkeurenBij={werkVoorkeurenBij} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'ocpi-monitoring' && <Suspense fallback={skelet}><LazyOcpiDashboardView /></Suspense>}
-    {resolvedCurrentView === 'vervaldata' && <Suspense fallback={skelet}><LazyVervaldataView users={users} /></Suspense>}
-    {resolvedCurrentView === 'vandaag' && <Verwissel laden={isInitialLoad} skelet={skelet}><Suspense fallback={skelet}><LazyVandaagView onNavigate={(view, params) => navigeer(view, { params })} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'werkvoorraad' && <Verwissel laden={isInitialLoad} skelet={skelet}><Suspense fallback={skelet}><LazyWerkvoorraadView currentUser={currentUser!} onNavigate={(view, params) => navigeer(view, { params })} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'defecten' && <Suspense fallback={skelet}><LazyGeleBoekView currentUser={currentUser!} /></Suspense>}
-    {resolvedCurrentView === 'werkprestaties' && <Verwissel laden={!usersGeladen} skelet={skelet}><Suspense fallback={skelet}><LazyWerkprestatiesView currentUser={currentUser!} users={users} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'voertuig-werken' && <Suspense fallback={skelet}><LazyVoertuigWerkenView /></Suspense>}
-    {resolvedCurrentView === 'voertuigen' && <Suspense fallback={skelet}><LazyVoertuigenView currentUser={currentUser!} /></Suspense>}
-    {resolvedCurrentView === 'dienstopbouw' && <Suspense fallback={skelet}><LazyDienstopbouwView currentUser={currentUser!} /></Suspense>}
-    {resolvedCurrentView === 'dagafsluiting' && <Suspense fallback={skelet}><LazyDagafsluitingView currentUser={currentUser!} users={users} /></Suspense>}
-    {resolvedCurrentView === 'rapporten' && <Verwissel laden={isInitialLoad} skelet={skelet}><Suspense fallback={skelet}><LazyRapportenView currentUser={currentUser!} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'looncontrole' && <Suspense fallback={skelet}><LazyLooncontroleView currentUser={currentUser!} onNavigate={(view, params) => navigeer(view, { params })} /></Suspense>}
-    {resolvedCurrentView === 'beheer-omleidingen' && <Verwissel laden={wachtOp(diversionsGeladen, 'diversions')} skelet={skelet}><Suspense fallback={skelet}><LazyManageDiversionsView diversions={diversions} onSave={saveDiversions} onSaveDiversion={saveDiversion} onCreateDiversion={createDiversion} onDeleteDiversion={deleteDiversion} onHerlaad={() => void fetchDiversions(undefined, { silent: true })} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'ruil-verzoeken' && <Verwissel laden={isInitialLoad || !ruilDataKlaar} skelet={skelet}><LazySwapRequestsView user={currentUser} swaps={swaps} shifts={shifts} users={users} leaveRequests={leaveRequests} onSave={saveSwaps} onDecide={decideSwap} onConfirmSeen={confirmSwapSeen} preselectShiftId={swapPreselectShiftId} onPreselectConsumed={() => setSwapPreselectShiftId(null)} /></Verwissel>}
-    {resolvedCurrentView === 'bezetting' && <LazyCapacityView currentUser={currentUser!} volgDagInRaster={isPlanner} />}
-    {resolvedCurrentView === 'dekking' && <Suspense fallback={skelet}><LazyCoverageView isAdmin={isAdmin} /></Suspense>}
-    {resolvedCurrentView === 'verlof-kalender' && <Verwissel laden={isInitialLoad} skelet={skelet}><Suspense fallback={skelet}><LazyVerlofKalenderView users={users} leaveRequests={leaveRequests} shifts={shifts} onDecide={isStaf(currentUser.role) ? decideLeave : undefined} /></Suspense></Verwissel>}
-    {resolvedCurrentView === 'verlof' && <Verwissel laden={isInitialLoad || !usersGeladen} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyLeaveManagementView
-          user={currentUser}
-          leaveRequests={leaveRequests}
-          users={users}
-          onSave={saveLeave}
-          onDecide={isStaf(currentUser.role) ? decideLeave : undefined}
-          feestdagenExtra={feestdagenExtra}
-          onFeestdagenSaved={zetFeestdagenExtra}
-          lastSeenDecisionAt={lastSeenLeaveDecisionAt}
-          onMarkDecisionsSeen={markLeaveDecisionsSeen}
-          shifts={shifts}
-        />
-      </Suspense>
-    </Verwissel>}
-    {resolvedCurrentView === 'ziekte' && <Verwissel laden={isInitialLoad} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyZiekteView
-          user={currentUser}
-          users={users}
-          leaveRequests={leaveRequests}
-          shifts={shifts}
-          onSickReport={reportSick}
-          onSave={saveLeave}
-          onShiftSwapped={async () => {
-            await Promise.all([
-              fetchPlanning(undefined, undefined, { silent: true }),
-              fetchSwaps(),
-              refreshCoverageGaps(),
-            ]);
-          }}
-        />
-      </Suspense>
-    </Verwissel>}
+        }}
+      />,
+    ))}
     {resolvedCurrentView === 'designsysteem' && <LazyDesignsysteemView />}
-    {resolvedCurrentView === 'beheer-mails' && <Suspense fallback={skelet}><LazyMailsView users={users} /></Suspense>}
-    {resolvedCurrentView === 'dagtypekalender' && <Suspense fallback={skelet}><LazyDagtypeKalenderView magBeheren={isAdmin && !previewingChauffeur} /></Suspense>}
+    {resolvedCurrentView === 'beheer-mails' && lui(<LazyMailsView users={users} />)}
+    {resolvedCurrentView === 'dagtypekalender' && lui(<LazyDagtypeKalenderView magBeheren={isAdmin && !previewingChauffeur} />)}
     {resolvedCurrentView === 'instellingen' && (
       <LazyInstellingenView
         user={currentUser}
@@ -206,11 +190,7 @@ export function SchermInhoud(props: SchermInhoudProps) {
         onVoorkeuren={werkVoorkeurenBij}
       />
     )}
-    {resolvedCurrentView === 'beheer-debug' && <Verwissel laden={isInitialLoad || !servicesGeladen} skelet={skelet}>
-      <Suspense fallback={skelet}>
-        <LazyDebugView currentUser={currentUser!} shifts={shifts} services={services} onSaveShifts={savePlanning} />
-      </Suspense>
-    </Verwissel>}
+    {resolvedCurrentView === 'beheer-debug' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyDebugView currentUser={currentUser!} shifts={shifts} services={services} onSaveShifts={savePlanning} />))}
   </SchermInloop>
     </>
   );
