@@ -291,7 +291,13 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // van het inlogscherm. BUITEN_STARTBUNDEL bewaakt dat de kaart er niet in komt.
 // Zelfde regel als hierboven: haalt een bewaker het nieuwe plafond, dan kiest
 // Jarno opnieuw.
-const BUDGET_KB = 840;
+// 28-12 (keuze Jarno, "Ja zodra groen", op de beelden van de nieuwe kaart en de
+// vraag naar 880): 840 → 880. De kaart van Live voertuigen krijgt kleur, en
+// tekent haar ondergrond daarvoor zelf (protomaps-leaflet, ±35 kB, plus onze
+// eigen stijl). Met Node 24 gemeten: 837 zonder en 875 met. Alles zit in
+// hetzelfde aparte stuk van de kaart. Alleen het totaal gaat omhoog: index
+// (83), chauffeur (88) en staf (161) blijven gelijk. Zelfde regel als hierboven.
+const BUDGET_KB = 880;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {
