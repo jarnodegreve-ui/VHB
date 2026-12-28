@@ -21,7 +21,7 @@ const RASTER = 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:
 const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]';
 
 /**
- * Live bussen (28-12): waar de eigen bussen nu rijden, voor iedereen op het
+ * Live voertuigen (28-12): waar de eigen bussen nu rijden, voor iedereen op het
  * portaal. De kaart toont waar, de lijst draagt alle informatie: valt de kaart
  * weg, dan mist er niets. Er staat nergens een naam, wie een dienst rijdt zoek
  * je op in de planning. Uitleg: docs/regels/live-bussen.md.
@@ -89,7 +89,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
     <PageShell breed>
       <PageHeader
         view="live-bussen"
-        title="Live bussen"
+        title="Live voertuigen"
         description={metStand ? (
           <span className="inline-flex items-center gap-2">
             <span aria-hidden="true" className={staat === 'vers' ? 'h-2 w-2 shrink-0 rounded-full bg-emerald-500' : 'h-2 w-2 shrink-0 rounded-full bg-slate-400'} />

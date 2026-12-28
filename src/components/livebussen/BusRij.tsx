@@ -32,7 +32,7 @@ const titel = (b: LiveBus): ReactNode => {
 };
 
 /**
- * Een bus in de lijst van Live bussen. Eigen rij en geen `RecordRij`: het
+ * Een bus in de lijst van Live voertuigen. Eigen rij en geen `RecordRij`: het
  * busnummer, de vertraging naast de titel en de volgende rit zijn drie dingen
  * die allemaal meteen leesbaar moeten zijn; ze deelt wel de maten van het
  * rijrecept. Waar we iets niet zeker weten staat dat er ("dienst onbekend"),

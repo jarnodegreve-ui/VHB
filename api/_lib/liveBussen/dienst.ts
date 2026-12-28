@@ -29,6 +29,9 @@ export type DagStand = {
   ritten: DagRit[][];
 };
 
+/** Waarom een bus geen dienst kreeg. Staat alleen als aantal in de logs. */
+export type Reden = "loop niet gekend" | "bronnen spreken elkaar tegen" | "meer dan één dienst" | "te weinig bronnen" | "rit voorbij";
+
 export type Koppeling = {
   dienst: string | null;
   rit: DagRit | null;
@@ -36,8 +39,10 @@ export type Koppeling = {
   volgende: DagRit | null;
   /** Na deze rit komt er zeker geen meer. Niet hetzelfde als geen `volgende`. */
   laatste: boolean;
+  /** Null als er een dienst is. */
+  waarom: Reden | null;
 };
-const GEEN: Koppeling = { dienst: null, rit: null, volgende: null, laatste: false };
+const geen = (waarom: Reden): Koppeling => ({ dienst: null, rit: null, volgende: null, laatste: false, waarom });
 
 /** Zoveel minuten mag het geplande uur buiten de rit vallen: de haltetijden van
  *  De Lijn en de uren van de dienstopbouw zijn elk apart afgerond. */
@@ -127,18 +132,22 @@ export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: num
   const deel = (d: DagDienst) => d.delen.find((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde);
   const inTijd = dag.diensten.filter((d) => deel(d));
   const over = inTijd.filter((d) => verwachtHem(dag, d.nummer));
-  if (over.length === 0) return GEEN;
+  if (over.length === 0) return geen(inTijd.length === 0 ? "loop niet gekend" : "bronnen spreken elkaar tegen");
 
   const { kent, raak } = zoekRit(dag.ritten, loop, rit, minuut);
   const samen = over.filter((d) => raak.some((r) => nummerSleutel(r.dienst) === nummerSleutel(d.nummer)));
-  if (kent && samen.length === 0) return GEEN;
+  if (kent && samen.length === 0) return geen("bronnen spreken elkaar tegen");
 
-  const bevestigd = kent ? new Set(raak.map((r) => nummerSleutel(r.dienst))).size === 1 : dag.verwacht !== null && inTijd.length === 1;
-  const enige = over.length === 1 && bevestigd && (klaar === null || klaar <= deel(over[0]!)!.einde) ? over[0]!.nummer.trim() : null;
-  if (samen.length === 0) return { ...GEEN, dienst: enige };
+  const genoemd = kent ? new Set(raak.map((r) => nummerSleutel(r.dienst))).size : inTijd.length;
+  const waarom: Reden | null = over.length > 1 || genoemd > 1 ? "meer dan één dienst"
+    : !kent && dag.verwacht === null ? "te weinig bronnen"
+    : klaar !== null && klaar > deel(over[0]!)!.einde ? "rit voorbij"
+    : null;
+  const enige = waarom === null ? over[0]!.nummer.trim() : null;
+  if (samen.length === 0) return { dienst: enige, rit: null, volgende: null, laatste: false, waarom };
 
   const deze = raak[0]!;
   const { rit: volgende, begin } = zoekVolgende(dag, loop, deze.einde);
-  if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return GEEN;
-  return { dienst: enige, rit: deze, volgende, laatste: begin === null };
+  if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return geen("rit voorbij");
+  return { dienst: enige, rit: deze, volgende, laatste: begin === null, waarom };
 }

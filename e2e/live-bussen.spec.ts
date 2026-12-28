@@ -4,7 +4,7 @@ import { liveBussen } from '../scripts/audit-fixtures.mjs';
 import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
 
 /**
- * Live bussen (28-12): de kaart en de lijst in echte browsers. De regels zelf
+ * Live voertuigen (28-12): de kaart en de lijst in echte browsers. De regels zelf
  * (welke dienst, welke volgorde, waar een nummer komt) hebben hun eigen
  * proeven zonder browser. De vloot is verzonnen, en geen enkele proef raakt De
  * Lijn of de kaartdienst: `seed` vangt de tegels op.
@@ -20,7 +20,7 @@ async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liv
   page.on('pageerror', (e) => fouten.push(e.message));
   await page.clock.install();
   await seed(page, { user: CHAUFFEUR, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : undefined) });
-  await page.goto('/live-bussen');
+  await page.goto('/live-voertuigen');
   await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
   return { buiten, fouten, keren: () => keer };
 }
@@ -174,6 +174,8 @@ test('ruim vijf minuten geen gegevens: komt de kaart terug, dan staat ze waar ze
 test('omlaag slepen op de kaart start geen "trekken om te verversen"', async ({ page, isMobile, browserName }) => {
   test.skip(!isMobile || browserName !== 'chromium', 'aanrakingen nabootsen kan alleen in Chromium');
   await open(page);
+  // Pas als de kaart er is houdt ze de vinger bij zich.
+  await expect(bus(page, '990003')).toBeVisible();
   const verschuiving = await kaart(page).evaluate((el) => {
     const r = el.getBoundingClientRect();
     const stuur = (soort: string, dy: number) => {

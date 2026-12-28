@@ -74,7 +74,7 @@ export const DAGTYPEKALENDER = {
   samenvatting: { aantal: 8, eerste: '2026-10-12', laatste: '2026-11-11', perRegime: [{ regime: 'school', aantal: 5 }, { regime: 'zaterdag', aantal: 1 }, { regime: 'zondag', aantal: 1 }, { regime: 'feestdag', aantal: 1 }] },
 };
 
-/** Live bussen (28-12): een verzonnen vloot. Elk antwoord is van nu, dus de
+/** Live voertuigen (28-12): een verzonnen vloot. Elk antwoord is van nu, dus de
  *  leeftijden kloppen op elk moment van de dag. */
 const LIVE_RITTEN = [
   // [bus, loop, dienst, van, naar, vertraging, lat, lon, richting, volgende]
@@ -593,6 +593,6 @@ const LEGE_TEGEL = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="
 export async function seedPagina(page, { user, view, thema, extra } = {}) {
   await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user, view: view ?? '', thema: thema ?? '' });
   await page.route('**/api/**', apiFixtures(user, extra));
-  // De ondergrond van Live bussen: een proef vraagt nooit iets aan de kaartdienst.
+  // De ondergrond van Live voertuigen: een proef vraagt nooit iets aan de kaartdienst.
   await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LEGE_TEGEL }));
 }

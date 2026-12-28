@@ -192,7 +192,7 @@ mountVerlofRoutes(app);
 mountDocumentRoutes(app);
 // Filmnummers (01-10): de bestemmingscodes voor de chauffeurs. Zie api/_lib/filmnummerRoutes.ts.
 mountFilmnummerRoutes(app);
-// Live bussen (28-12): de eigen vloot met de open data van De Lijn. Zie api/_lib/liveBussenRoutes.ts.
+// Live voertuigen (28-12): de eigen vloot met de open data van De Lijn. Zie api/_lib/liveBussenRoutes.ts.
 mountLiveBussenRoutes(app);
 mountDagtypeKalenderRoutes(app);
 

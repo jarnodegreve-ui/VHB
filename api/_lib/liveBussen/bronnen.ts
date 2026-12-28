@@ -10,7 +10,7 @@ import { getVehicles } from "../techniekStorage.js";
 import { dienstDelen, type DagRit, type DagStand } from "./dienst.js";
 
 /**
- * Wat Live bussen uit de database leest, en niets anders: de voertuigen, het
+ * Wat Live voertuigen uit de database leest, en niets anders: de voertuigen, het
  * dienstoverzicht met zijn versies, de dienstopbouw, de dagtypekalender, de
  * dekking en van de planningsmatrix alleen de datum en het dagtype. Bewust
  * nooit de planning, de gebruikers of de ruilen: wie een dienst rijdt hoort

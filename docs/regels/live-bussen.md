@@ -1,6 +1,8 @@
-# Live bussen
+# Live voertuigen
 
-Het scherm *Live bussen* (`/live-bussen`, elke rol, 28-12-2026): waar de eigen bussen nu rijden, met de dienst en de loop.
+Het scherm *Live voertuigen* (`/live-voertuigen`, elke rol, 28-12-2026): waar de eigen bussen nu rijden, met de dienst en de loop.
+
+Zo heet het scherm voor wie het gebruikt (keuze Jarno 28-12). In de code heet het `live-bussen`: de view, `GET /api/live-bussen` en de bestanden.
 
 De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de reden. Verandert een afspraak, werk dan allebei bij.
 
@@ -53,6 +55,7 @@ Verder:
 - **Een bus kan lang na haar laatste rit aangemeld blijven.** Is de rit gedaan, dan stopt de dienst op het einde van zijn deel. Een kwartier na de rit, en na het uur waarop de volgende had moeten vertrekken, vallen ook van, naar en de volgende rit weg (`RIT_OUD_MIN`). De loop blijft staan, want die zegt De Lijn.
 - Een loop die het dagtype zelf kent, wordt nooit in het gewone dagtype gezocht: daar hoort hetzelfde nummer bij een andere dienst.
 - Staat dezelfde dienst bij twee bussen (een wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan krijgt geen van beide hem.
+- **Zien waarom er geen dienst staat:** hoogstens één keer per kwartier, en alleen als er iemand kijkt, schrijft de server een regel met aantallen (`Live voertuigen: 9 bussen, 8 met een leesbare rit, …`). `koppel` geeft daarvoor een reden mee (`waarom`). Die reden staat niet in het antwoord, en in de regel staat nooit een busnummer, een loop, een dienst of een plaats.
 - Mislukt het lezen van de diensten, dan staan de bussen er zonder dienst. De fout blijft niet in het geheugen.
 
 **Bij een nieuwe dienstregeling:** het dienstoverzicht wisselt vanzelf op zijn datum, de dienstopbouw is versieloos. Staat de dienstopbouw nog op de oude of al op de nieuwe, dan verdwijnen dienst en bestemming bij de loopnummers die ze anders kent. Ook een loop die ze nog niet kent, krijgt meestal geen dienst. Dat is de veilige kant: het komt terug zodra de dienstopbouw van die dienstregeling actief is. Eén ding vangt dat niet: verandert van een rit alleen de bestemming, en blijven dienst, loop, ritnummer en uur gelijk, dan staat de oude bestemming er tot de nieuwe dienstopbouw actief is.
@@ -64,6 +67,8 @@ Verder:
 - **Het verzoek dat ophaalt, wacht tot het er is.** Antwoord nooit eerst om daarna op de achtergrond verder te halen: na het antwoord kan de functie stilvallen, en dan komt de stand nooit binnen. Wie intussen kijkt krijgt de stand die er is, als ze jonger is dan een minuut of als de vorige poging mislukte. Het scherm vraagt op de achtergrond, dus niemand ziet dat wachten.
 - Een lezing uit de database krijgt 3 seconden (`LEES_LIMIET_MS`). Lukt het niet, dan gaan de bussen door zonder dienst. Een poging die na 15 seconden nog bezig is telt niet meer.
 - De `[traag]`-regel begint voor deze route pas boven 10 seconden (`EIGEN_DREMPEL` in `api/_lib/serverTiming.ts`): wachten op De Lijn is geen trage server.
+- **Dit adres telt niet in de gedeelde teller** (`ALLEEN_GEHEUGEN` in `api/_lib/rateLimit.ts`), wel in die van de server zelf, met dezelfde grenzen. Elk verzoek kost daar vijf opdrachten, en dit scherm vraagt drie keer per minuut: één scherm dat elke werkdag openstaat zou het hele portaal over de gratis grens duwen. Alleen precies dit pad: elke andere schrijfwijze telt gewoon mee.
+- **Een veld dat niet kan, raakt alleen die ene bus.** Een onmogelijk uur, een vertraging van dagen of een dienstdag die niet bestaat telt als ontbrekend (`feed.ts`). Zonder die grens viel het hele scherm weg.
 - Lukt het niet, dan blijft de laatste stand vijf minuten staan, met haar uur. Daarna toont het scherm liever niets.
 - Het antwoord is altijd 200 met een `staat`: een storing bij De Lijn is geen fout van het portaal en hoort niet in de foutgroepen.
 

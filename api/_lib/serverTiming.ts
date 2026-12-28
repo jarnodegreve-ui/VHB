@@ -16,7 +16,7 @@ import type express from "express";
  * segmenten die op een id of token lijken gemaskeerd.
  */
 const TRAAG_MS = 1500;
-/** Live bussen haalt telkens 5 MB bij De Lijn en wacht daar hoogstens 8 s op. Dat
+/** Live voertuigen haalt telkens 5 MB bij De Lijn en wacht daar hoogstens 8 s op. Dat
  *  is geen trage server van ons, en met iemand die kijkt zou het drie regels per
  *  minuut geven. Erboven is het wel van ons. */
 const EIGEN_DREMPEL: Record<string, number> = { "/api/live-bussen": 10_000 };

@@ -76,6 +76,26 @@ describe('het geplande uur en de vertraging', () => {
     expect(lees([plaats('880001'), uur([halte(9, -16, 120)])])).toMatchObject([{ klaar: true, vertragingS: null, gepland: s(-18) * 1000 }]);
     expect(lees([plaats('880001')])).toMatchObject([{ klaar: false }]);
   });
+  it('getallen mogen als tekst komen', () => {
+    const tekst = uur([{ stopSequence: '5', departure: { time: String(s(2)), delay: '420' } }]);
+    expect(lees([plaats('880001', { timestamp: String(s(-1)), position: { latitude: '51.1', longitude: '3.5', bearing: '90' } }), tekst]))
+      .toMatchObject([{ lat: 51.1, lon: 3.5, richting: 90, gemetenMs: s(-1) * 1000, vertragingS: 420, gepland: s(-5) * 1000 }]);
+  });
+  it.each([1e20, -1e20, NU, 0, { low: 1, high: 0 }, true, 'straks', []])('een uur dat niet kan (%s) is geen uur, en raakt de andere bussen niet', (time) => {
+    const uit = lees([plaats('880001'), plaats('880002', {}, { tripId: RIT.replace('_12_', '_14_'), startDate: '20260615' }), uur([{ stopSequence: 1, departure: { time, delay: 60 } }]), uur([halte(5, 2, 60)], {}, { tripId: RIT.replace('_12_', '_14_'), startDate: '20260615' })]);
+    expect(uit).toMatchObject([{ bus: '880001', gepland: null, vertragingS: null, wachtTotMs: null, klaar: false }, { bus: '880002', vertragingS: 60 }]);
+  });
+  it.each([1e18, -1e18, 90_000])('een vertraging die niet kan (%s) is onbekend', (delay) => {
+    expect(lees([plaats('880001'), uur([halte(5, 2, delay)])])).toMatchObject([{ gepland: null, vertragingS: null }]);
+  });
+  it.each(['20269999', '00000000', '2026-06-15', 20260615.5, {}, null])('een dienstdag die niet bestaat (%s) is geen dag', (startDate) => {
+    expect(lees([plaats('880001', {}, { tripId: RIT, startDate })])).toMatchObject([{ bus: '880001', dag: null }]);
+  });
+  it('rommel tussen de bussen telt niet mee, en een ritcode van een ander soort is geen ritcode', () => {
+    const rommel = [null, 1, 'x', [], { vehicle: 'x' }, { tripUpdate: 4 }, { vehicle: { vehicle: 'x', position: [] } }, { tripUpdate: { trip: { tripId: RIT, startDate: '20260615' }, stopTimeUpdate: { a: 1 } } }];
+    expect(lees([...rommel, plaats('880001'), plaats('880002', {}, { tripId: 12345, startDate: 20260615 }), plaats('880003', {}, { tripId: ['x'], startDate: '20260615' })], ['880002', '880003']))
+      .toMatchObject([{ bus: '880001', gepland: null }, { bus: '880002', code: null }, { bus: '880003', code: null }]);
+  });
   it('een vertraging die ontbreekt is onbekend, nooit nul', () => {
     expect(lees([plaats('880001'), uur([{ stopSequence: 4, departure: { time: s(3) } }])])).toMatchObject([{ vertragingS: null, gepland: null }]);
   });

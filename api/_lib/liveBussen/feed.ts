@@ -1,4 +1,5 @@
 import { busCijfers, PLAATS_WEG_MS } from "../../../shared/liveBussen.js";
+import { isIsoDag } from "../../../shared/rapporten/periode.js";
 import { RIT_OUD_MIN } from "./dienst.js";
 
 /**
@@ -53,32 +54,38 @@ const getal = (v: unknown): number | null => {
 
 const isoDag = (startDate: unknown): string | null => {
   const m = /^(\d{4})(\d{2})(\d{2})$/.exec(String(startDate ?? ""));
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  const dag = m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  return isIsoDag(dag) ? dag : null;
 };
 const ritSleutel = (tripId: unknown, startDate: unknown) => `${String(tripId)}|${String(startDate ?? "")}`;
 
 /** Een geschrapte rit, als woord of als het cijfer uit de GTFS-norm. */
 const GESCHRAPT = new Set<unknown>(["CANCELED", 3]);
 
+/** Een uur van een ander jaar of een vertraging van dagen is een fout in de
+ *  gegevens. Zo'n waarde telt als ontbrekend: ze mag de andere bussen niet raken. */
+const DAG_S = 86_400;
+const binnen = (n: number | null, rond: number, marge: number): number | null => (n !== null && Math.abs(n - rond) <= marge ? n : null);
+
 type Halte = { nr: number | null; tijd: number; gepland: number | null; vertraging: number | null };
 
 /** De haltes van een rit in volgorde. Bij een halte telt het vertrek; waar de
  *  rit eindigt is er alleen een aankomst. */
-const leesHaltes = (update: Los): Halte[] =>
+const leesHaltes = (update: Los, nuMs: number): Halte[] =>
   (Array.isArray(update?.stopTimeUpdate) ? (update.stopTimeUpdate as unknown[]) : [])
     .flatMap((ruw, i) => {
       const s = los(ruw);
-      const moment = [los(s?.departure), los(s?.arrival)].find((m) => getal(m?.time) !== null);
+      const moment = [los(s?.departure), los(s?.arrival)].find((m) => binnen(getal(m?.time), nuMs / 1000, 2 * DAG_S) !== null);
       const tijd = getal(moment?.time);
       if (tijd === null) return [];
-      const vertraging = getal(moment?.delay);
+      const vertraging = binnen(getal(moment?.delay), 0, DAG_S);
       const nr = getal(s?.stopSequence);
       return [{ nr, plek: nr ?? i, tijd: tijd * 1000, vertraging, gepland: vertraging === null ? null : (tijd - vertraging) * 1000 }];
     })
     .sort((a, b) => a.plek - b.plek);
 
 const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "vertragingS" | "wachtTotMs" | "klaar"> => {
-  const haltes = leesHaltes(update);
+  const haltes = leesHaltes(update, nuMs);
   // De eerste halte die nog komt, anders de laatste van de rit.
   const nu = haltes.find((h) => h.tijd >= nuMs) ?? haltes.at(-1);
   const eerste = haltes[0];

@@ -4,7 +4,7 @@ import { dagVoor } from "../../../shared/dienstregeling.js";
 import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
 import { brusselsDay } from "../helpers.js";
 import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
-import { koppel, type DagStand } from "./dienst.js";
+import { koppel, type DagStand, type Reden } from "./dienst.js";
 import { EIGEN_CODE, eigenBussen, type FeedBus } from "./feed.js";
 
 /**
@@ -41,23 +41,45 @@ export type LiveAfhankelijk = {
   nu: () => number;
   wacht: (ms: number) => Promise<void>;
   meld: (regel: string) => void;
+  /** De regel met aantallen: geen storing, wel nuttig om bij te sturen. */
+  tel: (regel: string) => void;
 };
 
-type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number };
+type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number; telling: string };
+
+/** Zo vaak hoogstens de regel met aantallen. */
+const TEL_MS = 15 * 60_000;
+type ZonderDienst = Reden | "geen leesbare rit" | "rit van een ander" | "geen zeker dagtype" | "geen uur" | "zelfde dienst twee keer";
+/** Een bus met de reden waarom ze geen dienst heeft (null = ze heeft er een). */
+type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null };
+const REDENEN: readonly ZonderDienst[] = [
+  "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "bronnen spreken elkaar tegen",
+  "meer dan één dienst", "te weinig bronnen", "rit voorbij", "zelfde dienst twee keer",
+];
+
+/** Alleen aantallen, nooit een busnummer, een loop, een dienst of een plaats. */
+function telRegel(alle: readonly Gekoppeld[]): string {
+  const aantal = (reden: ZonderDienst | null) => alle.filter((g) => g.waarom === reden).length;
+  const zonder = REDENEN.flatMap((r) => (aantal(r) > 0 ? [`${aantal(r)} ${r}`] : []));
+  return `Live voertuigen: ${alle.length} bussen, ${alle.length - aantal("geen leesbare rit")} met een leesbare rit, ${aantal(null)} met een dienst.`
+    + (zonder.length > 0 ? ` Zonder dienst: ${zonder.join(", ")}.` : "");
+}
 
 const klok = (minuut: number) => formatHHMM(minuut, { wrap24: true });
 
 /** Eén bus zoals ze de server verlaat. Veld per veld opgebouwd: zo komt er
  *  nooit ongemerkt iets mee uit de feed, een voertuig of een dienst. */
-function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): LiveBus {
+function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): Gekoppeld {
   const eigenRit = b.code?.code === EIGEN_CODE ? b.code : null;
   const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
   const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
   const gekoppeld = eigenRit && stand && minuut !== null ? koppel(stand, eigenRit.loop, eigenRit.rit, minuut, b.klaar ? nuMinuut : null) : null;
+  const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom
+    : !b.code ? "geen leesbare rit" : !eigenRit ? "rit van een ander" : b.dag && !stand ? "geen zeker dagtype" : "geen uur";
   const rit = gekoppeld?.rit ?? null;
   const wachtTot = b.wachtTotMs !== null && b.dag ? klokMinuutOpDag(b.wachtTotMs, b.dag) : null;
   const vertrektOm = wachtTot ?? (rit && nuMinuut !== null && nuMinuut < rit.begin ? rit.begin : null);
-  return {
+  const bus: LiveBus = {
     bus: b.bus,
     dag: b.dag,
     lat: b.lat,
@@ -75,15 +97,16 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): Liv
     volgende: gekoppeld?.volgende ? { vertrek: klok(gekoppeld.volgende.begin), naar: gekoppeld.volgende.naar } : null,
     laatsteRit: gekoppeld?.laatste ?? false,
   };
+  return { bus, waarom };
 }
 
 /** Een dienst rijdt met één bus. Staat hij bij twee bussen (een wissel van bus,
  *  of een bus die nog op haar vorige rit aangemeld is), dan weten we niet welke. */
-function elkeDienstEenKeer(bussen: LiveBus[]): LiveBus[] {
+function elkeDienstEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
   const keren = new Map<string, number>();
   const sleutel = (b: LiveBus) => `${b.dag}|${b.dienst}`;
-  for (const b of bussen) if (b.dienst) keren.set(sleutel(b), (keren.get(sleutel(b)) ?? 0) + 1);
-  return bussen.map((b) => (b.dienst && keren.get(sleutel(b))! > 1 ? { ...b, dienst: null } : b));
+  for (const { bus: b } of alle) if (b.dienst) keren.set(sleutel(b), (keren.get(sleutel(b)) ?? 0) + 1);
+  return alle.map((g) => (g.bus.dienst && keren.get(sleutel(g.bus))! > 1 ? { bus: { ...g.bus, dienst: null }, waarom: "zelfde dienst twee keer" } : g));
 }
 
 /** Een lezing die vijf minuten in het geheugen blijft; een fout nooit. */
@@ -108,6 +131,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
   let mislukt = false;
   let poging = -Infinity;
   let dienstenGemeld = false;
+  let geteld = -Infinity;
   const vlootGeheugen = onthoud<EigenVloot>(deps.nu);
   const dagenGeheugen = onthoud<Map<string, DagStand>>(deps.nu);
 
@@ -141,14 +165,15 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
       (m) => { dienstenGemeld = false; return m; },
       (err) => {
         // Zonder zekerheid over de dag geen enkele dienst, wel de bussen.
-        if (!dienstenGemeld) deps.meld(`Live bussen: de diensten van de dag niet gelezen (${soortFout(err)}).`);
+        if (!dienstenGemeld) deps.meld(`Live voertuigen: de diensten van de dag niet gelezen (${soortFout(err)}).`);
         dienstenGemeld = true;
         return new Map<string, DagStand>();
       },
     );
-    const bussen = elkeDienstEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, nuMs)));
+    const gekoppeld = elkeDienstEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, nuMs)));
+    const bussen = gekoppeld.map((g) => g.bus);
     const metPlaats = new Set(bussen.map((b) => b.bus));
-    return { op: nuMs, bussen, zonderPlaats: vloot.lijst.filter((n) => !metPlaats.has(n)) };
+    return { op: nuMs, bussen, zonderPlaats: vloot.lijst.filter((n) => !metPlaats.has(n)), telling: telRegel(gekoppeld) };
   };
 
   const ververs = (): Promise<void> => {
@@ -157,11 +182,14 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
       .then((s) => {
         if (!laatste || s.op >= laatste.op) laatste = s;
         mislukt = false;
+        if (s.op - geteld < TEL_MS) return;
+        geteld = s.op;
+        deps.tel(s.telling);
       }, (err) => {
         // Een poging die intussen vervangen is zegt niets meer.
         if (onderweg !== mijn) return;
         // Eén regel per storing, niet één per poging.
-        if (!mislukt) deps.meld(`Live bussen: geen antwoord van De Lijn (${soortFout(err)}).`);
+        if (!mislukt) deps.meld(`Live voertuigen: geen antwoord van De Lijn (${soortFout(err)}).`);
         mislukt = true;
       })
       .finally(() => { if (onderweg === mijn) onderweg = null; });
@@ -202,4 +230,5 @@ export const liveBussen = maakLiveBussen({
   nu: () => Date.now(),
   wacht: (ms) => new Promise((klaar) => { setTimeout(klaar, ms).unref?.(); }),
   meld: (regel) => console.warn(regel),
+  tel: (regel) => console.info(regel),
 });

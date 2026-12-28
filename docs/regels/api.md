@@ -35,7 +35,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 
 ## Latentie vóór de handler
 
-- **Latentie vóór de handler** (ronde 3, 19-09): de functie draait in **`dub1`** (`regions` in vercel.json), naast de Supabase-DB in eu-west-1; elke DB-trip kostte vanuit iad1 ±80 ms. Upstash staat (vermoedelijk) in de VS en is daardoor de duurste trip: **één Upstash-aanroep per request**. `rateLimitMiddleware` stuurt token-teller, IP-backstop en `GET users-cache:epoch` in één pipeline (`sharedCheckSamen`); `userCache` neemt die epoch over (`laatsteEpochWaarneming`) en doet dan geen eigen call. Nieuwe per-request-state in Upstash gaat in dezelfde pipeline, niet in een tweede fetch. `GET /api/health` staat vóór de limiter (statisch).
+- **Latentie vóór de handler** (ronde 3, 19-09): de functie draait in **`dub1`** (`regions` in vercel.json), naast de Supabase-DB in eu-west-1; elke DB-trip kostte vanuit iad1 ±80 ms. Upstash staat (vermoedelijk) in de VS en is daardoor de duurste trip: **één Upstash-aanroep per request** (`/api/live-bussen` doet er geen: die telt alleen in het geheugen, zie `live-bussen.md`). `rateLimitMiddleware` stuurt token-teller, IP-backstop en `GET users-cache:epoch` in één pipeline (`sharedCheckSamen`); `userCache` neemt die epoch over (`laatsteEpochWaarneming`) en doet dan geen eigen call. Nieuwe per-request-state in Upstash gaat in dezelfde pipeline, niet in een tweede fetch. `GET /api/health` staat vóór de limiter (statisch).
 
 ## Auth-caches
 

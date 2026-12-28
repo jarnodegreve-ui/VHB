@@ -5,7 +5,7 @@ import {
 import { aantal, metEenheid } from './format';
 
 /**
- * Wat het scherm Live bussen uitrekent: zuiver, zonder React en zonder verzoek.
+ * Wat het scherm Live voertuigen uitrekent: zuiver, zonder React en zonder verzoek.
  * Leeftijden rekenen altijd met het uur van de server: een telefoon die
  * voorloopt zou elke bus als verouderd tonen.
  */

@@ -50,7 +50,7 @@ describe('Content-Security-Policy', () => {
     expect(csp).toContain('report-uri /api/csp-report');
   });
 
-  it('beelden komen alleen van onszelf en van de kaart van Live bussen', () => {
+  it('beelden komen alleen van onszelf en van de kaart van Live voertuigen', () => {
     const imgSrc = csp.match(/img-src([^;]*)/)?.[1].trim().split(/\s+/) ?? [];
     expect(imgSrc).toEqual(["'self'", 'data:', 'blob:', new URL(KAART_TEGELS).origin]);
   });

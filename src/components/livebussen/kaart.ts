@@ -7,7 +7,7 @@ import { busOnderTik, plaatsNummers, type Merk, type Plek, type Vak } from './nu
 
 /**
  * De kaart zelf, rechtstreeks op Leaflet en zonder React-laag. Zit in een eigen
- * stuk dat alleen Live bussen laadt (via KaartVak). Importeer dit bestand
+ * stuk dat alleen Live voertuigen laadt (via KaartVak). Importeer dit bestand
  * nergens anders dan daar, anders laadt Leaflet mee met een ander scherm.
  *
  * De kaart past zichzelf in beeld tot iemand ze verschuift, inzoomt of een bus

@@ -1,5 +1,5 @@
 /**
- * Live bussen (28-12-2026): wat de server en het scherm delen. De vorm van het
+ * Live voertuigen (28-12-2026): wat de server en het scherm delen. De vorm van het
  * antwoord van `GET /api/live-bussen`, en op één plek de grenzen voor laat, te
  * vroeg en verouderd. Zuiver: geen zod, geen I/O. Uitleg:
  * docs/regels/live-bussen.md.

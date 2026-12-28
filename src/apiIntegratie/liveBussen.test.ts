@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveBussenAntwoord } from '../../shared/liveBussen';
 import type { leesDagen as LeesDagen } from '../../api/_lib/liveBussen/bronnen';
 
-// Live bussen: wie het adres leest, wat er in het antwoord staat, en wat de
+// Live voertuigen: wie het adres leest, wat er in het antwoord staat, en wat de
 // server daarvoor uit de database haalt. De Lijn is hier een nagemaakt
 // antwoord; er vertrekt nooit een echt verzoek. Alle bussen, loops, diensten en
 // plaatsen zijn verzonnen.

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { KAART_TEGELS } from '../components/livebussen/kaartBron';
 
 /**
- * Live bussen en de service worker (public/sw.js): de kaart komt van een andere
+ * Live voertuigen en de service worker (public/sw.js): de kaart komt van een andere
  * site en gaat er ongemoeid langs, en de plaats van een bus blijft nooit op het
  * toestel staan. De echte handler, met een nep-Cache Storage en nep-netwerk.
  */
@@ -34,7 +34,7 @@ function worker() {
   };
 }
 
-describe('service worker en Live bussen', () => {
+describe('service worker en Live voertuigen', () => {
   it('laat de tegels van de kaart ongemoeid', async () => {
     const sw = worker();
     expect(await sw.vraag(KAART_TEGELS.replace('{z}', '10').replace('{x}', '521').replace('{y}', '342'))).toBe(false);

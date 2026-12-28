@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); zichtbaar(true); vi.useRealTimers(); });
 
-describe('Live bussen, de lijst', () => {
+describe('Live voertuigen, de lijst', () => {
   it('toont per bus het volledige nummer, van en naar, dienst, loop, vertraging en de volgende rit', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [bus('990001', { vertraging: 6 })] }));
     toon();
@@ -88,7 +88,7 @@ describe('Live bussen, de lijst', () => {
   });
 });
 
-describe('Live bussen, de lijst en de kaart', () => {
+describe('Live voertuigen, de lijst en de kaart', () => {
   const drie = () => stand({ bussen: [bus('990001'), bus('990002', { loop: '9902', vertraging: 6 }), bus('990003', { loop: '9903' })] });
   /** Wat de kaart van haar scherm kreeg om een tik te melden. */
   const tikOpKaart = async (nummer: string | null) => { act(() => maakKaart.mock.calls[0][1].opKies(nummer)); await wacht(); };
@@ -210,7 +210,7 @@ describe('Live bussen, de lijst en de kaart', () => {
   });
 });
 
-describe('Live bussen, verversen', () => {
+describe('Live voertuigen, verversen', () => {
   it('elke 20 seconden, en nooit als het scherm niet in beeld is', async () => {
     toon();
     await wacht();
@@ -249,7 +249,7 @@ describe('Live bussen, verversen', () => {
   });
 });
 
-describe('Live bussen, als het niet lukt', () => {
+describe('Live voertuigen, als het niet lukt', () => {
   it('nog niet gekoppeld', async () => {
     apiJson.mockResolvedValue(stand({ staat: 'niet_gekoppeld', opgehaald: null, bussen: [], zonderPlaats: [] }));
     toon();

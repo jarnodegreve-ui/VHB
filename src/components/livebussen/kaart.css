@@ -1,4 +1,4 @@
-/* De kaart van Live bussen. Laadt samen met kaart.ts, dus alleen op dat scherm. */
+/* De kaart van Live voertuigen. Laadt samen met kaart.ts, dus alleen op dat scherm. */
 .live-kaart {
   --bus-rand: var(--color-paper);
   --bus-laat: var(--color-amber-300);

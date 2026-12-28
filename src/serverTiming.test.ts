@@ -59,7 +59,7 @@ describe('serverTiming', () => {
     expect(regels[0]).toMatch(/^\[traag\] GET \/api\/gemarkeerd 1700ms \| limiet 40 · auth 10 · profiel 900 · toestel 50 · route 700 \| instantie \d+s, request \d+$/);
   });
 
-  it('Live bussen wacht op De Lijn: pas een regel als het langer duurt dan de eigen grens van die route', async () => {
+  it('Live voertuigen wacht op De Lijn: pas een regel als het langer duurt dan de eigen grens van die route', async () => {
     regels.length = 0;
     for (const ms of [9_000, 11_500]) await (await fetch(`${basis}/api/live-bussen?ms=${ms}`)).text();
     await new Promise((r) => setTimeout(r, 10));
