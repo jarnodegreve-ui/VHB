@@ -1,6 +1,8 @@
 # Live voertuigen
 
-Het scherm *Live voertuigen* (`/live-voertuigen`, elke rol, 28-12-2026): waar de eigen bussen nu rijden, met de dienst en de loop.
+Het scherm *Live voertuigen* (`/live-voertuigen`, 28-12-2026): waar de eigen bussen nu rijden, met de dienst en de loop.
+
+**Voorlopig alleen voor planner en admin** (Jarno 28-12), voor iedereen pas als hij het zegt. De rollen staan op één plek, `LIVE_BUSSEN_ROLLEN` in `shared/toegang.ts`: het menu, het adres en de server lezen die. De server is de poort: een chauffeur of technieker krijgt een 403 vóór er iets gelezen of bij De Lijn gevraagd wordt. Een scherm dat nog openstaat als iemand het niet meer mag, blijft rustig: geen afmelding, geen reeks meldingen, en na vijf minuten "Geen gegevens van De Lijn". Gaat het open voor iedereen, pas dan ook `toegangPerAdres.test.ts`, `liveVoertuigenRoute.test.ts` en de rolproeven in `e2e/live-bussen.spec.ts` aan: die noemen de rollen bewust voluit.
 
 Zo heet het scherm voor wie het gebruikt (keuze Jarno 28-12). In de code heet het `live-bussen`: de view, `GET /api/live-bussen` en de bestanden.
 
@@ -8,7 +10,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 
 ## Inhoud
 
-- [Wat iedereen ziet, en wat nooit](#wat-iedereen-ziet-en-wat-nooit)
+- [Wat je ziet, en wat nooit](#wat-je-ziet-en-wat-nooit)
 - [Welke bus is van ons](#welke-bus-is-van-ons)
 - [De dienst: liever geen dan een foute](#de-dienst-liever-geen-dan-een-foute)
 - [Ophalen bij De Lijn](#ophalen-bij-de-lijn)
@@ -16,9 +18,9 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 - [Het scherm](#het-scherm)
 - [De kaart](#de-kaart)
 
-## Wat iedereen ziet, en wat nooit
+## Wat je ziet, en wat nooit
 
-- **Nooit een naam** (Jarno 28-12). Niet op het scherm en niet in het antwoord van de server: elke rol mag het adres lezen. Dienst en loop mogen wel. `naarLiveBus` (`api/_lib/liveBussen/stand.ts`) bouwt elke bus veld per veld op, nooit met een spread van een record. `src/apiIntegratie/liveBussen.test.ts` legt de volledige lijst van velden vast: komt er een veld bij, dan moet die proef mee veranderen.
+- **Nooit een naam** (Jarno 28-12). Niet op het scherm en niet in het antwoord van de server, ook niet nu alleen planner en admin het zien: het scherm is bedoeld voor iedereen. Dienst en loop mogen wel. `naarLiveBus` (`api/_lib/liveBussen/stand.ts`) bouwt elke bus veld per veld op, nooit met een spread van een record. `src/apiIntegratie/liveBussen.test.ts` legt de volledige lijst van velden vast: komt er een veld bij, dan moet die proef mee veranderen.
 - **Jouw dienst** staat bovenaan. De server weet dat niet: het toestel vergelijkt met het eigen rooster dat er al staat (`eigenRit` in `src/lib/liveBussen.ts`), op de dienstdag van de rit.
 - **Er wordt niets bewaard.** Geen tabel, geen gedeelde store, geen logregel met een bus of een plaats, niets op het toestel. De service worker laat `/api/live-bussen` altijd door naar het netwerk.
 - De bron is De Lijn, en dat staat er ook. Het scherm doet nooit alsof het van De Lijn zelf is.

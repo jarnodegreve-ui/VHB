@@ -29,7 +29,7 @@ const adressen = [
       mededeling ritblaadje ritbladen documents diversions updates updates/read onderhoud
       user-expiries users swaps swaps/archief swaps/:id dagtypes
       verlof/limieten verlof/toegang verlof/feestdagen leave leave/bezetting
-      planning availability month-planning planning-notes filmnummers live-bussen vehicles defecten
+      planning availability month-planning planning-notes filmnummers vehicles defecten
       dienstopbouw/segmenten dienstopbouw/ritblad`,
     POST: `auth/session push/subscribe push/unsubscribe meldingen/gelezen
       me/toestellen/uitloggen-anderen me/toestellen/:id/uitloggen devices/register
@@ -46,7 +46,7 @@ const adressen = [
   }),
   ...lijst('staf', {
     GET: `rapporten/:id mails/verzendlijsten dienstregelingen push/subscribers
-      services updates/read-counts coverage-expectations coverage-gaps coverage-expectation-check
+      services live-bussen updates/read-counts coverage-expectations coverage-gaps coverage-expectation-check
       ziekte-zonder-registratie planning-presence coverage-advisor coverage-expectations/voorstel
       swaps/uitgevoerd dagtypekalender planning-matrix planning-matrix/history
       planning-matrix/changes-since-import planning-codes activity/:entityType/:entityId

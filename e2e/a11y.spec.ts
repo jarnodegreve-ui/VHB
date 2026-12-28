@@ -55,7 +55,7 @@ const SCHERMEN: Scherm[] = [
   // Filmnummers (01-10): de naslaglijst met lijntegels, filterrij en nummers.
   { naam: 'chauffeur-filmnummers', user: CHAUFFEUR, view: 'filmnummers', klaar: async (page) => { await expect(page.getByRole('list', { name: 'Bestemmingen' })).toBeVisible({ timeout: 15_000 }); } },
   // Live voertuigen (28-12): de lijst met busnummers en vertragingen.
-  { naam: 'chauffeur-live-bussen', user: CHAUFFEUR, view: 'live-bussen', klaar: async (page) => { await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 }); } },
+  { naam: 'admin-live-bussen', user: ADMIN, view: 'live-bussen', klaar: async (page) => { await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 }); } },
   // Mailtranche PR 3 (25-09): het mailbeheer met schakelaars, lijsten en log.
   { naam: 'admin-mails', user: ADMIN, view: 'beheer-mails', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Mails', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
 ];

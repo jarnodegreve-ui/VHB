@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { liveBussen } from '../scripts/audit-fixtures.mjs';
+import { liveBussen, TECHNIEKER } from '../scripts/audit-fixtures.mjs';
 import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
 
 /**
@@ -10,6 +10,8 @@ import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
  * Lijn of de kaartdienst: `seed` vangt de tegels op.
  */
 type Antwoord = ReturnType<typeof liveBussen>;
+/** Het scherm is voorlopig alleen voor planner en admin; deze planner rijdt ook zelf. */
+const PLANNER = { ...CHAUFFEUR, role: 'planner' };
 
 /** Opent het scherm; `antwoord` maakt elk antwoord van de server (de eerste keer is 1). */
 async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liveBussen(), thema?: 'light' | 'dark') {
@@ -19,15 +21,49 @@ async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liv
   page.on('request', (r) => { const u = new URL(r.url()); if (/^https?:$/.test(u.protocol) && u.hostname !== 'localhost') buiten.push(u.origin); });
   page.on('pageerror', (e) => fouten.push(e.message));
   await page.clock.install();
-  await seed(page, { user: CHAUFFEUR, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : undefined) });
+  // Telt een antwoord pas als het scherm het verwerkt heeft: het bericht komt na
+  // alles wat op `json()` wachtte. Zolang dat loopt slaat het scherm een beurt over.
+  await page.addInitScript(() => {
+    const venster = window as unknown as { liveVerwerkt: number };
+    venster.liveVerwerkt = 0;
+    const lees = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const inhoud = await lees.call(this);
+      if (this.url.endsWith('/api/live-bussen')) {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => { venster.liveVerwerkt += 1; port1.close(); };
+        port2.postMessage(0);
+      }
+      return inhoud;
+    };
+  });
+  await seed(page, { user: PLANNER, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : undefined) });
   await page.goto('/live-voertuigen');
   await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
-  return { buiten, fouten, keren: () => keer };
+  const verwerkt = () => expect.poll(() => page.evaluate(() => (window as unknown as { liveVerwerkt: number }).liveVerwerkt)).toBe(keer);
+  /** Twintig seconden verder, tot en met het verwerken van dat ene antwoord. */
+  const beurt = async () => {
+    await verwerkt();
+    const n = keer;
+    await page.clock.fastForward(20_000);
+    await expect.poll(() => keer).toBe(n + 1);
+    await verwerkt();
+  };
+  return { buiten, fouten, beurt };
 }
 const kaart = (page: Page) => page.getByRole('region', { name: 'Kaart met de bussen' });
 const bus = (page: Page, nummer: string) => kaart(page).getByRole('button', { name: new RegExp(`^Bus ${nummer}\\b`) });
 const rij = (page: Page, nummer: string) => page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').filter({ hasText: nummer });
 const midden = async (page: Page, nummer: string) => { const v = (await bus(page, nummer).boundingBox())!; return { x: v.x + v.width / 2, y: v.y + v.height / 2 }; };
+
+/** Het menu: op een telefoon achter "Meer". */
+const naarMenu = async (page: Page, isMobile: boolean) => {
+  await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
+  if (isMobile) await page.getByRole('navigation', { name: 'Hoofdnavigatie' }).getByRole('button', { name: 'Meer', exact: true }).click();
+  const menu = page.getByRole('navigation', { name: 'Zijbalk' });
+  await expect(menu.getByRole('button', { name: 'Filmnummers', exact: true })).toBeVisible();
+  return menu;
+};
 
 /** Alles wat over elkaar staat: nummers, de knoppen en de naam van de bron. */
 const overElkaar = (page: Page) => page.evaluate(() => {
@@ -105,7 +141,7 @@ test('met het toetsenbord: Enter op een bus kiest ze', async ({ page }) => {
 
 test('na verschuiven blijft de kaart staan bij elke verversing, en "Toon alle bussen" past ze weer in beeld', async ({ page }) => {
   // Elk volgend antwoord rijdt 990004 verder naar het noorden, tot buiten de kaart.
-  const { keren } = await open(page, (keer) => {
+  const { beurt } = await open(page, (keer) => {
     const s = liveBussen();
     return { ...s, bussen: s.bussen.map((b) => (b.bus === '990004' ? { ...b, lat: Number(b.lat) + (keer - 1) * 0.12 } : b)) };
   });
@@ -114,8 +150,7 @@ test('na verschuiven blijft de kaart staan bij elke verversing, en "Toon alle bu
   const inBeeld = async (nummer: string) => { const b = await midden(page, nummer); return b.x > vak.x && b.x < vak.x + vak.width && b.y > vak.y && b.y < vak.y + vak.height; };
 
   // Nog niets aangeraakt: rijdt een bus uit beeld, dan schuift de kaart mee.
-  await page.clock.fastForward(21_000);
-  await expect.poll(keren).toBe(2);
+  await beurt();
   await expect.poll(() => inBeeld('990004')).toBe(true);
 
   const [x, y] = [vak.x + vak.width * 0.45, vak.y + vak.height * 0.62];
@@ -127,10 +162,7 @@ test('na verschuiven blijft de kaart staan bij elke verversing, en "Toon alle bu
   await page.mouse.up();
   await page.waitForTimeout(600);
   const voor = await midden(page, '990003');
-  for (let i = 3; i <= 5; i += 1) {
-    await page.clock.fastForward(21_000);
-    await expect.poll(keren).toBe(i);
-  }
+  for (let i = 0; i < 3; i += 1) await beurt();
   await page.waitForTimeout(300);
   const na = await midden(page, '990003');
   expect(Math.hypot(na.x - voor.x, na.y - voor.y)).toBeLessThan(1);
@@ -145,7 +177,7 @@ test('na verschuiven blijft de kaart staan bij elke verversing, en "Toon alle bu
 test('ruim vijf minuten geen gegevens: komt de kaart terug, dan staat ze waar ze stond en verspringt de pagina niet', async ({ page }) => {
   let weg = false;
   // Het uur van de server loopt mee met de klok van de browser.
-  const { keren, fouten } = await open(page, (keer) => {
+  const { beurt, fouten } = await open(page, (keer) => {
     const s = liveBussen(Date.now() + (keer - 1) * 20_000);
     return weg ? { ...s, staat: 'geen_antwoord', opgehaald: null as never, bussen: [] } : s;
   });
@@ -156,10 +188,10 @@ test('ruim vijf minuten geen gegevens: komt de kaart terug, dan staat ze waar ze
   const plek = async () => { const vak = (await kaart(page).boundingBox())!; const b = await midden(page, '990003'); return { x: b.x - vak.x, y: b.y - vak.y }; };
   const voor = await plek();
   weg = true;
-  for (let i = 0; i < 17; i += 1) { const n = keren(); await page.clock.fastForward(20_000); await expect.poll(keren).toBeGreaterThan(n); }
+  for (let i = 0; i < 17; i += 1) await beurt();
   await expect(page.getByText('Geen gegevens van De Lijn')).toBeVisible();
   weg = false;
-  await page.clock.fastForward(20_000);
+  await beurt();
   await expect(bus(page, '990003')).toBeVisible();
   await page.waitForTimeout(700);
   const na = await plek();
@@ -205,4 +237,48 @@ test('donker: contrast en namen kloppen, ook met een gekozen en een verouderde b
   await page.waitForTimeout(400);
   const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('main').analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
+});
+
+test('planner: in het menu, en van daar te openen', async ({ page, isMobile }) => {
+  await seed(page, { user: PLANNER, view: 'verlof' });
+  await page.goto('/verlof');
+  await naarMenu(page, isMobile).then((menu) => menu.getByRole('button', { name: 'Live voertuigen', exact: true }).click());
+  await expect(page).toHaveURL(/\/live-voertuigen$/);
+  await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
+});
+
+for (const [wie, user] of [['chauffeur', CHAUFFEUR], ['technieker', TECHNIEKER], ['chauffeur met Ook technieker', { ...CHAUFFEUR, ookTechnieker: true }]] as const) {
+  test(`${wie}: niet in het menu, en het adres gaat terug naar het dashboard zonder iets te vragen`, async ({ page, isMobile }) => {
+    const gevraagd: string[] = [];
+    page.on('request', (r) => { if (/live-bussen|openstreetmap/.test(r.url())) gevraagd.push(r.url()); });
+    await seed(page, { user, view: 'verlof' });
+    await page.goto('/verlof');
+    const menu = await naarMenu(page, isMobile);
+    await expect(menu.getByRole('button', { name: 'Live voertuigen' })).toHaveCount(0);
+
+    await page.goto('/live-voertuigen');
+    await expect(page.getByText('Dit scherm is niet beschikbaar voor jouw rol.')).toBeVisible({ timeout: 15_000 });
+    await expect(page).not.toHaveURL(/live-voertuigen/);
+    expect(gevraagd).toEqual([]);
+  });
+}
+
+test('mag het ineens niet meer terwijl het scherm openstaat: geen afmelding, geen reeks meldingen, geen foutrapport', async ({ page }) => {
+  const { fouten } = await open(page);
+  const vertrokken: string[] = [];
+  let geweigerd = 0;
+  page.on('request', (r) => { const u = new URL(r.url()); if (/client-errors|auth/.test(u.pathname)) vertrokken.push(u.pathname); });
+  await page.route('**/api/live-bussen', (route) => {
+    geweigerd += 1;
+    return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'Onvoldoende rechten.' }) });
+  });
+  for (let i = 0; i < 17; i += 1) {
+    const n = geweigerd;
+    // Een beurt die nog bezig was telt niet, de volgende dan wel.
+    await expect(async () => { await page.clock.fastForward(20_000); await expect.poll(() => geweigerd, { timeout: 1_000 }).toBeGreaterThan(n); }).toPass();
+    await expect(page.getByText('Onvoldoende rechten')).toHaveCount(0);
+  }
+  await expect(page.getByText('Geen gegevens van De Lijn')).toBeVisible();
+  await expect(page).toHaveURL(/live-voertuigen/);
+  expect([vertrokken, fouten]).toEqual([[], []]);
 });

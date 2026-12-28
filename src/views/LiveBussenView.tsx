@@ -21,9 +21,9 @@ const RASTER = 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:
 const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]';
 
 /**
- * Live voertuigen (28-12): waar de eigen bussen nu rijden, voor iedereen op het
- * portaal. De kaart toont waar, de lijst draagt alle informatie: valt de kaart
- * weg, dan mist er niets. Er staat nergens een naam, wie een dienst rijdt zoek
+ * Live voertuigen (28-12): waar de eigen bussen nu rijden, voorlopig alleen voor
+ * planner en admin (`LIVE_BUSSEN_ROLLEN` in shared/toegang.ts). De kaart toont
+ * waar, de lijst draagt alle informatie: valt de kaart weg, dan mist er niets. Er staat nergens een naam, wie een dienst rijdt zoek
  * je op in de planning. Uitleg: docs/regels/live-bussen.md.
  *
  * Er wordt niets bewaard, ook niet in het geheugen van het scherm: een plaats
