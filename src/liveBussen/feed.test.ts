@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { eigenBussen, leesRitcode } from '../../api/_lib/liveBussen/feed';
+import { eigenBussen, geschrapteRitten, leesRitcode } from '../../api/_lib/liveBussen/feed';
 import { busCijfers } from '../../shared/liveBussen';
 
 /** Alle nummers, loops en ritten in dit bestand zijn verzonnen. */
@@ -53,6 +53,12 @@ describe('de eigen bussen uit de feed', () => {
     const nieuw = plaats('880001', { timestamp: String(s(-1)), position: { latitude: 52, longitude: 3 } });
     for (const e of [[oud, nieuw], [nieuw, oud]]) expect(lees(e)).toMatchObject([{ lat: 52, gemetenMs: s(-1) * 1000 }]);
   });
+  it('staat een bus op hetzelfde moment op twee ritten, dan weten we de rit niet, in elke volgorde', () => {
+    const een = plaats('880001');
+    const twee = plaats('880001', {}, { tripId: RIT.replace('_12_', '_14_'), startDate: '20260615' });
+    for (const lijst of [[een, twee], [twee, een], [een, twee, een]]) expect(lees(lijst)).toMatchObject([{ bus: '880001', code: null, dag: null, tripId: null }]);
+    expect(lees([een, een])).toMatchObject([{ code: { rit: '12' }, dag: '2026-06-15' }]);
+  });
   it('een plaats van meer dan een kwartier oud valt weg, een klok die voorloopt wordt nu', () => {
     expect(lees([plaats('880001', { timestamp: s(-16) })])).toEqual([]);
     expect(lees([plaats('880001', { timestamp: s(4) })])).toMatchObject([{ gemetenMs: NU }]);
@@ -104,6 +110,12 @@ describe('het geplande uur en de vertraging', () => {
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, gisteren)])).toMatchObject([{ vertragingS: null }]);
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, { tripId: RIT, startDate: '20260615', scheduleRelationship: 'CANCELED' })])).toMatchObject([{ vertragingS: null }]);
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, { tripId: RIT, startDate: '20260615', scheduleRelationship: 3 })])).toMatchObject([{ vertragingS: null }]);
+  });
+  it('kent de geschrapte ritten van onze eigen loops, als woord en als cijfer', () => {
+    const weg = (nr: string, soort: unknown, code = 'VHO') => ({ tripUpdate: { trip: { tripId: RIT.replace('_12_', `_${nr}_`).replace('VHO', code), startDate: '20260615', scheduleRelationship: soort } } });
+    expect([...geschrapteRitten({ entity: [null, weg('14', 'CANCELED'), weg('15', 3), weg('16', 'SCHEDULED'), weg('17', 'CANCELED', 'ABC'), { tripUpdate: { trip: { tripId: 5, scheduleRelationship: 3 } } }] })])
+      .toEqual(['2026-06-15|9901|14', '2026-06-15|9901|15']);
+    expect(geschrapteRitten({}).size).toBe(0);
   });
   it('het uur van een andere bus op dezelfde rit zegt niets over deze', () => {
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], { vehicle: { id: '880009' } })])).toMatchObject([{ vertragingS: null, gepland: null }]);

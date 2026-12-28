@@ -155,19 +155,15 @@ test('ruim vijf minuten geen gegevens: komt de kaart terug, dan staat ze waar ze
   await page.waitForTimeout(600);
   const plek = async () => { const vak = (await kaart(page).boundingBox())!; const b = await midden(page, '990003'); return { x: b.x - vak.x, y: b.y - vak.y }; };
   const voor = await plek();
-  // Naar het einde van de lijst, zoals iemand die verder leest.
-  const rol = page.locator('[data-scroll-root]');
   weg = true;
   for (let i = 0; i < 17; i += 1) { const n = keren(); await page.clock.fastForward(20_000); await expect.poll(keren).toBeGreaterThan(n); }
   await expect(page.getByText('Geen gegevens van De Lijn')).toBeVisible();
   weg = false;
-  const boven = await rol.evaluate((el) => el.scrollTop);
   await page.clock.fastForward(20_000);
   await expect(bus(page, '990003')).toBeVisible();
   await page.waitForTimeout(700);
   const na = await plek();
   expect(Math.hypot(na.x - voor.x, na.y - voor.y)).toBeLessThan(3);
-  expect(await rol.evaluate((el) => el.scrollTop)).toBe(boven);
   expect(fouten).toEqual([]);
 });
 

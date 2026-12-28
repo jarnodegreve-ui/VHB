@@ -158,12 +158,14 @@ describe('welke diensten rijden er op een dag', () => {
     expect(dagen.get('2026-12-31')!.diensten).toEqual([{ nummer: '909', delen: [{ loop: '9901', begin: u(17), einde: u(25) }] }]);
     expect(dagen.get('2027-01-01')!.diensten.map((d) => d.nummer)).toEqual(['777']);
   });
-  it('alleen ritten met een loop en een ritnummer uit de actieve import tellen', async () => {
+  it('alleen ritten uit de actieve import tellen, en een rit zonder loopnummer blijft herkenbaar', async () => {
     zet(
       { service_number: '905', dagtype_code: '22/0', type: 'LED' }, { service_number: '906', dagtype_code: '22/0', loop: null }, { service_number: '907', dagtype_code: '22/0', rit: null },
       { service_number: '908', dagtype_code: '22/0', import_id: 'imp-2' }, { service_number: '922', dagtype_code: '22/0', start_min: u(7), einde_min: u(8) },
     );
-    expect((await van())!.ritten[0]).toEqual([{ dienst: '922', loop: '9901', rit: '12', begin: u(7), einde: u(8), van: 'Dorp A', naar: 'Dorp B' }]);
+    const ritten = (await van())!.ritten[0]!;
+    expect(ritten.map((r) => [r.dienst, r.loop, r.rit])).toEqual([['906', '', '12'], ['907', '9901', ''], ['922', '9901', '12']]);
+    expect(ritten[2]).toEqual({ dienst: '922', loop: '9901', rit: '12', begin: u(7), einde: u(8), van: 'Dorp A', naar: 'Dorp B' });
     mem.loonRijen.service_segment_imports = [];
     expect((await van())!.ritten).toEqual([[], []]);
   });

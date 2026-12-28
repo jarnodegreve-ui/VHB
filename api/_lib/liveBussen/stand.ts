@@ -5,7 +5,7 @@ import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
 import { brusselsDay } from "../helpers.js";
 import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
 import { koppel, type DagStand, type Reden } from "./dienst.js";
-import { EIGEN_CODE, eigenBussen, type FeedBus } from "./feed.js";
+import { EIGEN_CODE, eigenBussen, geschrapteRitten, ritVanDag, type FeedBus } from "./feed.js";
 
 /**
  * De stand van de eigen bussen, in het geheugen van de server. Er wordt niets
@@ -22,8 +22,8 @@ import { EIGEN_CODE, eigenBussen, type FeedBus } from "./feed.js";
  *   vorige poging mislukte. Anders wacht hij op hetzelfde antwoord.
  * - Lukt het niet, dan blijft de laatste stand nog 5 min staan, met haar uur, en
  *   de volgende poging komt pas 15 s later.
- * - Een poging die na 15 s nog bezig is telt niet meer: de volgende lezer begint
- *   opnieuw. Alles eronder heeft een kortere grens.
+ * - Op een poging die na 15 s nog bezig is wacht niemand meer: de volgende lezer
+ *   begint opnieuw. Alles eronder heeft een kortere grens.
  */
 export const FEED_URL = "https://api.delijn.be/gtfs/v3/realtime?json=true&position=true&delay=true";
 const VERS_MS = 15_000;
@@ -69,7 +69,7 @@ const klok = (minuut: number) => formatHHMM(minuut, { wrap24: true });
 
 /** Eén bus zoals ze de server verlaat. Veld per veld opgebouwd: zo komt er
  *  nooit ongemerkt iets mee uit de feed, een voertuig of een dienst. */
-function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): Gekoppeld {
+function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: ReadonlySet<string>, nuMs: number): Gekoppeld {
   const eigenRit = b.code?.code === EIGEN_CODE ? b.code : null;
   const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
   const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
@@ -77,6 +77,9 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): Gek
   const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom
     : !b.code ? "geen leesbare rit" : !eigenRit ? "rit van een ander" : b.dag && !stand ? "geen zeker dagtype" : "geen uur";
   const rit = gekoppeld?.rit ?? null;
+  // Is de volgende geschrapt, dan weten we niet welke dan wel komt.
+  const straks = gekoppeld?.volgende ?? null;
+  const volgende = straks && !geschrapt.has(ritVanDag(b.dag!, straks.loop, straks.rit)) ? straks : null;
   const wachtTot = b.wachtTotMs !== null && b.dag ? klokMinuutOpDag(b.wachtTotMs, b.dag) : null;
   const vertrektOm = wachtTot ?? (rit && nuMinuut !== null && nuMinuut < rit.begin ? rit.begin : null);
   const bus: LiveBus = {
@@ -94,28 +97,39 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, nuMs: number): Gek
     aankomst: rit ? klok(rit.einde) : null,
     vertraging: b.vertragingS === null ? null : Math.trunc(b.vertragingS / 60) || 0,
     vertrektOm: vertrektOm === null ? null : klok(vertrektOm),
-    volgende: gekoppeld?.volgende ? { vertrek: klok(gekoppeld.volgende.begin), naar: gekoppeld.volgende.naar } : null,
+    volgende: volgende ? { vertrek: klok(volgende.begin), naar: volgende.naar } : null,
     laatsteRit: gekoppeld?.laatste ?? false,
   };
   return { bus, waarom };
 }
 
-/** Een dienst rijdt met één bus. Staat hij bij twee bussen (een wissel van bus,
- *  of een bus die nog op haar vorige rit aangemeld is), dan weten we niet welke. */
-function elkeDienstEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
+/** Een dienst en een loop rijden met één bus. Staan ze bij twee bussen (een
+ *  wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan weten
+ *  we niet welke van de twee verder rijdt. */
+function elkEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
   const keren = new Map<string, number>();
-  const sleutel = (b: LiveBus) => `${b.dag}|${b.dienst}`;
-  for (const { bus: b } of alle) if (b.dienst) keren.set(sleutel(b), (keren.get(sleutel(b)) ?? 0) + 1);
-  return alle.map((g) => (g.bus.dienst && keren.get(sleutel(g.bus))! > 1 ? { bus: { ...g.bus, dienst: null }, waarom: "zelfde dienst twee keer" } : g));
+  // Een rit die lang voorbij is (dan is er geen vertrek meer) telt niet mee.
+  const sleutels = (b: LiveBus) => ({ dienst: b.dienst && `${b.dag}|d${b.dienst}`, loop: b.vertrek && `${b.dag}|l${b.loop}` });
+  for (const { bus } of alle) for (const s of Object.values(sleutels(bus))) if (s) keren.set(s, (keren.get(s) ?? 0) + 1);
+  const dubbel = (s: string | null) => s !== null && (keren.get(s) ?? 0) > 1;
+  return alle.map(({ bus, waarom }) => {
+    const { dienst, loop } = sleutels(bus);
+    return {
+      bus: { ...bus, ...(dubbel(dienst) ? { dienst: null } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
+      waarom: dubbel(dienst) ? "zelfde dienst twee keer" : waarom,
+    };
+  });
 }
 
-/** Een lezing die vijf minuten in het geheugen blijft; een fout nooit. */
+/** Een lezing die vijf minuten in het geheugen blijft; een fout nooit. Wat later
+ *  begon wint: een lezing die bleef hangen zet geen nieuwere terug. */
 function onthoud<T>(nu: () => number) {
   let bewaard: { sleutel: string; op: number; waarde: T } | null = null;
   return async (sleutel: string, lees: () => Promise<T>): Promise<T> => {
     if (bewaard && bewaard.sleutel === sleutel && nu() - bewaard.op < DIENSTEN_MS) return bewaard.waarde;
+    const op = nu();
     const waarde = await lees();
-    bewaard = { sleutel, op: nu(), waarde };
+    if (!bewaard || op >= bewaard.op) bewaard = { sleutel, op, waarde };
     return waarde;
   };
 }
@@ -170,7 +184,8 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
         return new Map<string, DagStand>();
       },
     );
-    const gekoppeld = elkeDienstEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, nuMs)));
+    const geschrapt = geschrapteRitten(feed);
+    const gekoppeld = elkEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, geschrapt, nuMs)));
     const bussen = gekoppeld.map((g) => g.bus);
     const metPlaats = new Set(bussen.map((b) => b.bus));
     return { op: nuMs, bussen, zonderPlaats: vloot.lijst.filter((n) => !metPlaats.has(n)), telling: telRegel(gekoppeld) };

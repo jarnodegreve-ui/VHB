@@ -1,4 +1,4 @@
-import { busCijfers, PLAATS_WEG_MS } from "../../../shared/liveBussen.js";
+import { busCijfers, nummerSleutel, PLAATS_WEG_MS } from "../../../shared/liveBussen.js";
 import { isIsoDag } from "../../../shared/rapporten/periode.js";
 import { RIT_OUD_MIN } from "./dienst.js";
 
@@ -100,6 +100,20 @@ const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "ver
   };
 };
 
+export const ritVanDag = (dag: string, loop: string, rit: string): string => `${dag}|${nummerSleutel(loop)}|${nummerSleutel(rit)}`;
+
+/** Onze eigen ritten die De Lijn schrapt, als `ritVanDag`. */
+export function geschrapteRitten(antwoord: unknown): Set<string> {
+  const entiteiten = los(antwoord)?.entity;
+  return new Set((Array.isArray(entiteiten) ? entiteiten : []).flatMap((e) => {
+    const trip = los(los(los(e)?.tripUpdate)?.trip);
+    if (!GESCHRAPT.has(trip?.scheduleRelationship)) return [];
+    const code = leesRitcode(trip?.tripId);
+    const dag = isoDag(trip?.startDate);
+    return code?.code === EIGEN_CODE && dag ? [ritVanDag(dag, code.loop, code.rit)] : [];
+  }));
+}
+
 /** Een toestel zonder ontvangst geeft soms 0,0 door. Zo'n plaats is er geen: ze
  *  zou de kaart naar de oceaan laten uitzoomen. Ruim genomen, van Parijs tot
  *  Amsterdam. */
@@ -108,7 +122,8 @@ const inDeStreek = (lat: number, lon: number): boolean => lat > 48 && lat < 53 &
 /**
  * De eigen bussen uit de feed. Eigen = het nummer staat in `eigenNummers`
  * (alleen de cijfers tellen), of de rit draagt onze code. Staat een bus er meer
- * dan één keer in, dan wint de nieuwste plaats. Gooit als het antwoord de vorm
+ * dan één keer in, dan wint de nieuwste plaats, en op hetzelfde moment op twee
+ * ritten is ze op geen van beide. Gooit als het antwoord de vorm
  * van een feed niet heeft: dat is een storing, geen lege weg.
  */
 export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>, nuMs: number): FeedBus[] {
@@ -129,7 +144,12 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
     if (!eigenNummers.has(bus) && code?.code !== EIGEN_CODE) continue;
     const gemetenMs = Math.min(gemeten * 1000, nuMs);
     if (nuMs - gemetenMs > PLAATS_WEG_MS) continue;
-    if ((perBus.get(bus)?.gemetenMs ?? -Infinity) >= gemetenMs) continue;
+    const vorige = perBus.get(bus);
+    if (vorige && vorige.gemetenMs === gemetenMs && ritSleutel(vorige.tripId ?? "", vorige.startDate) !== ritSleutel(trip?.tripId ?? "", trip?.startDate)) {
+      perBus.set(bus, { ...vorige, tripId: null, startDate: undefined, dag: null, code: null });
+      continue;
+    }
+    if (vorige && vorige.gemetenMs >= gemetenMs) continue;
     const richting = getal(plaats?.bearing);
     perBus.set(bus, {
       bus, lat, lon, gemetenMs, code,

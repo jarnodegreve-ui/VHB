@@ -16,6 +16,7 @@ import { normaliseerTijd } from "../../../shared/tijdNotatie.js";
 
 /** Eén dienst op één dag, met de delen (loop en uren) die op dat dagtype gelden. */
 export type DagDienst = { nummer: string; delen: { loop: string; begin: number; einde: number }[] };
+/** Een rit uit de dienstopbouw. `loop` is leeg als ze daar geen loopnummer draagt. */
 export type DagRit = { dienst: string; loop: string; rit: string; begin: number; einde: number; van: string | null; naar: string | null };
 
 /** Alles wat de server over één dienstdag weet. */
@@ -92,16 +93,25 @@ function zoekRit(ritten: readonly DagRit[][], loop: string, rit: string, minuut:
 /** Rijdt deze dienst vandaag, voor zover de dekking iets zegt? */
 const verwachtHem = (dag: DagStand, dienst: string): boolean => dag.verwacht === null || dag.verwacht.has(nummerSleutel(dienst));
 
-/** De eerste rit van de loop na `einde`. Hoort ze bij een dienst die vandaag
- *  niet rijdt, of wijzen twee ritten op dat uur een andere kant uit, dan weten we
- *  het niet: dan ook geen latere rit, want die is de volgende niet. */
-function zoekVolgende(dag: DagStand, loop: string, einde: number): { rit: DagRit | null; begin: number | null } {
+/** De eerste rit van de loop na de rit van nu (`raak`, onder elk dienstnummer dat
+ *  ze draagt). Weten we niet zeker dat ze rijdt, of wijzen twee ritten op dat uur
+ *  een andere kant uit, dan ook geen latere rit, want die is de volgende niet. */
+function zoekVolgende(dag: DagStand, loop: string, raak: readonly DagRit[]): { rit: DagRit | null; begin: number | null } {
+  const { einde } = raak[0]!;
+  const nu = new Set(raak.map((r) => nummerSleutel(r.dienst)));
   // Een dienst die het dagtype zelf kent, rijdt niet ook nog zijn gewone ritten.
   const geldt = (r: DagRit, i: number) => !dag.ritten.slice(0, i).some((l) => l.some((x) => x.dienst === r.dienst));
-  const later = dag.ritten.flatMap((l, i) => l.filter((r) => r.loop === loop && r.begin >= einde && geldt(r, i)));
+  const later = dag.ritten.flatMap((l, i) => l.filter((r) =>
+    // Een rit zonder loopnummer van dezelfde dienst kan bij deze loop horen.
+    (r.loop === loop || (r.loop === "" && nu.has(nummerSleutel(r.dienst)))) && r.begin >= einde && geldt(r, i)));
   if (later.length === 0) return { rit: null, begin: null };
   const begin = Math.min(...later.map((r) => r.begin));
-  const straks = later.filter((r) => r.begin === begin && verwachtHem(dag, r.dienst) && dag.diensten.some((d) =>
+  const dan = later.filter((r) => r.begin === begin);
+  // Rijdt een dienst van nu verder, dan moet elke dienst die de rit van nu kan
+  // zijn dat doen. Een dienst die overneemt, moet de dekking verwachten.
+  const blijft = [...nu].every((n) => dan.some((r) => nummerSleutel(r.dienst) === n));
+  const rijdt = (dienst: string) => (nu.has(dienst) ? blijft : dag.verwacht !== null && dag.verwacht.has(dienst));
+  const straks = dan.filter((r) => r.loop === loop && rijdt(nummerSleutel(r.dienst)) && dag.diensten.some((d) =>
     nummerSleutel(d.nummer) === nummerSleutel(r.dienst) && d.delen.some((p) => p.loop === loop && begin >= p.begin - RIT_SPELING_MIN && begin <= p.einde)));
   const enig = new Set(straks.map((r) => [r.einde, r.naar].join("|"))).size === 1;
   return { rit: enig ? straks[0]! : null, begin };
@@ -121,7 +131,8 @@ function zoekVolgende(dag: DagStand, loop: string, einde: number): { rit: DagRit
  *    dienst alleen als hij de enige kandidaat is én de dekking hem verwacht.
  *    De dekking kiest dus nooit alleen tussen twee diensten: zij voorspelt de
  *    dag, en op een dag die anders loopt rijdt de zusterdienst (dezelfde ritten,
- *    een ander nummer).
+ *    een ander nummer). Noemt het dagtype zelf één dienst voor de rit, dan is
+ *    dat een tweede bron, ook als het basisdagtype haar anders noemt.
  * 4. Van, naar en de volgende rit komen er alleen bij als de dienstopbouw en
  *    het dienstoverzicht het eens zijn over de dienst, de loop, de rit en het
  *    uur.
@@ -147,7 +158,7 @@ export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: num
   if (samen.length === 0) return { dienst: enige, rit: null, volgende: null, laatste: false, waarom };
 
   const deze = raak[0]!;
-  const { rit: volgende, begin } = zoekVolgende(dag, loop, deze.einde);
+  const { rit: volgende, begin } = zoekVolgende(dag, loop, raak);
   if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return geen("rit voorbij");
   return { dienst: enige, rit: deze, volgende, laatste: begin === null, waarom };
 }

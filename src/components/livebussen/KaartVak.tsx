@@ -16,8 +16,8 @@ const laadKaart = metRetry(() => import('./kaart'), { magHerladen: () => false }
 /** Wie een bus koos en waar. Elke tik is een nieuw object, ook op dezelfde bus. */
 export type Keuze = { bus: string; via: 'lijst' | 'kaart' };
 /** Wat het scherm onthoudt als de kaart even weg is (geen gegevens, geen bussen):
- *  waar iemand ze liet staan, en welke keuze ze al gevolgd heeft. */
-export type KaartGeheugen = { stand: KaartStand | null; gedaan: Keuze | null };
+ *  waar iemand ze liet staan, en welke tik de pagina en de kaart al volgden. */
+export type KaartGeheugen = { stand: KaartStand | null; geschoven: Keuze | null; gevolgd: Keuze | null };
 
 /**
  * Het vak van de kaart, met de knoppen en de naam van de bron. De kaart zelf
@@ -65,14 +65,19 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, geheugen, className }:
     })), gekozen?.bus ?? null);
   });
 
-  // Een tik op een rij brengt de kaart naar die bus, en op een telefoon het
-  // scherm naar de kaart. Eén keer per tik: komt de kaart later terug, dan
-  // verspringt er niets.
+  // Een tik op een rij brengt op een telefoon het scherm naar de kaart, en de
+  // kaart naar die bus. Eén keer per tik: komt de kaart later terug, dan
+  // verspringt er niets. De pagina schuift bij de tik zelf en wacht nooit op de
+  // kaart: laadt die traag, dan is wie keek al verder aan het lezen.
   useEffect(() => {
-    if (!kaart || gekozen?.via !== 'lijst' || geheugen.current.gedaan === gekozen) return;
-    geheugen.current.gedaan = gekozen;
+    if (gekozen?.via !== 'lijst' || geheugen.current.geschoven === gekozen) return;
+    geheugen.current.geschoven = gekozen;
+    if (!mislukt) buiten.current?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  }, [gekozen, geheugen, mislukt]);
+  useEffect(() => {
+    if (!kaart || gekozen?.via !== 'lijst' || geheugen.current.gevolgd === gekozen) return;
+    geheugen.current.gevolgd = gekozen;
     kaart.naar(gekozen.bus);
-    buiten.current?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
   }, [kaart, gekozen, geheugen]);
 
   const opnieuw = useCallback(() => setPoging((n) => n + 1), []);

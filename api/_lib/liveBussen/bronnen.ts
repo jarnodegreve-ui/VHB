@@ -82,7 +82,7 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     const lijsten = actief?.dagtypes.filter((d) => kaleCode(d) === code) ?? [];
     const lees = Promise.all(lijsten.map((dagtypeCode) => getSegments(actief!.id, { dagtypeCode }))).then((delen) =>
       delen.flat().flatMap((s): DagRit[] =>
-        s.type === "RIT" && s.loop && s.rit
+        s.type === "RIT"
           ? [{ dienst: s.serviceNumber, loop: nummerSleutel(s.loop), rit: nummerSleutel(s.rit), begin: s.startMin, einde: s.eindeMin, van: s.vertrek, naar: s.aankomst }]
           : []));
     ritten.set(code, lees);

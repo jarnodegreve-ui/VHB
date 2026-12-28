@@ -12,12 +12,14 @@ const pauze = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 let vak: HTMLElement;
 let maakKaart: typeof import('./kaart').maakKaart;
 const fouten: string[] = [];
+const losgelaten = vi.fn();
 const vang = (e: ErrorEvent) => { fouten.push(e.message); e.preventDefault(); };
 
 beforeEach(async () => {
   fouten.length = 0;
   window.addEventListener('error', vang);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  losgelaten.mockReset();
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() { losgelaten(); } });
   // Leaflet animeert alleen waar het denkt dat de browser het kan.
   vi.stubGlobal('WebKitCSSMatrix', class { m11 = 1; });
   for (const p of ['transition', 'webkitTransition']) if (!(p in document.documentElement.style)) Object.assign(document.documentElement.style, { [p]: '' });
@@ -59,6 +61,47 @@ describe('de kaart', () => {
     await pauze(300);
     expect(kaart.stand()).not.toEqual(voor);
     kaart.weg();
+  });
+  it('een knop tijdens het zoomen telt: ze wacht tot de stap gedaan is', async () => {
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], begin: { lat: 50.9, lon: 4.2, zoom: 13 } });
+    kaart.zet(TWEE, null);
+    kaart.zoom(1);
+    await pauze(60);
+    kaart.naar('990002');
+    await pauze(700);
+    expect(kaart.stand()!.lat).toBeCloseTo(51.2, 2);
+    expect(kaart.stand()!.lon).toBeCloseTo(3.6, 2);
+    kaart.zoom(1);
+    await pauze(60);
+    kaart.toonAlles();
+    await pauze(700);
+    expect(kaart.stand()).toBeNull();
+    const bussen = [...vak.querySelectorAll('.live-bus')].map((el) => (el as HTMLElement & { _leaflet_pos: { x: number; y: number } })._leaflet_pos);
+    expect(Math.abs(bussen[0].x - bussen[1].x)).toBeGreaterThan(50);
+    expect(Math.abs(bussen[0].x - bussen[1].x)).toBeLessThan(360);
+    kaart.weg();
+  });
+  it('"Toon alle bussen" tijdens een schuif is geen eigen keuze', async () => {
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], begin: { lat: 51.19, lon: 3.59, zoom: 15 } });
+    kaart.zet(TWEE, null);
+    kaart.naar('990002');
+    await pauze(40);
+    kaart.toonAlles();
+    await pauze(700);
+    expect(kaart.stand()).toBeNull();
+    kaart.weg();
+  });
+  it('gaat ze weg terwijl er nog een knop wacht, dan gooit er niets', async () => {
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });
+    kaart.zet(TWEE, null);
+    kaart.zoom(1);
+    await pauze(60);
+    kaart.toonAlles();
+    kaart.weg();
+    await pauze(700);
+    expect(fouten).toEqual([]);
+    expect(vak.querySelector('.live-bus')).toBeNull();
+    expect(losgelaten).toHaveBeenCalledTimes(1);
   });
   it('gaat ze weg tijdens het zoomen, dan gooit er niets', async () => {
     const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });

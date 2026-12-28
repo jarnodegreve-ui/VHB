@@ -72,13 +72,26 @@ export function maakKaart(vak: HTMLElement, opties: {
   let eigenKeuze = Boolean(opties.begin);
   let vanOns = false;
   let zoomt = false;
+  let dicht = false;
 
   // Een beweging die wij niet zelf starten komt van wie kijkt.
   kaart.on('movestart zoomstart', () => { if (!vanOns) eigenKeuze = true; });
   const zelf = (doe: () => void) => {
+    // Eerst een schuif die nog loopt stoppen: anders is haar einde het onze.
+    // Dat stoppen meldt Leaflet als een beweging, en ook die is niet van wie kijkt.
+    const keuze = eigenKeuze;
+    kaart.stop();
+    eigenKeuze = keuze;
     vanOns = true;
     kaart.once('moveend', () => { vanOns = false; });
     doe();
+  };
+
+  /** Tijdens een zoomstap negeert Leaflet elke andere vraag. Is de kaart
+   *  intussen weg, dan gooit het. */
+  const naZoom = (doe: () => void) => {
+    if (zoomt) kaart.once('moveend', () => { if (!dicht) doe(); });
+    else doe();
   };
 
   const merken = (): Merk[] => [...tekens.values()].map(({ bus, marker, nummer }) => {
@@ -107,7 +120,9 @@ export function maakKaart(vak: HTMLElement, opties: {
   kaart.on('moveend', () => { zoomt = false; });
 
   const grenzen = () => L.latLngBounds([...tekens.values()].map((t) => t.marker.getLatLng()));
-  const pasIn = (animate: boolean) => { if (tekens.size) zelf(() => kaart.fitBounds(grenzen(), { ...PASSEND, animate })); };
+  const pasIn = (animate: boolean) => naZoom(() => {
+    if (tekens.size && !eigenKeuze) zelf(() => kaart.fitBounds(grenzen(), { ...PASSEND, animate }));
+  });
   const alleInBeeld = () => {
     const maat = kaart.getSize();
     return [...tekens.values()].every(({ marker }) => {
@@ -188,7 +203,7 @@ export function maakKaart(vak: HTMLElement, opties: {
       const t = tekens.get(bus);
       if (!t) return;
       eigenKeuze = true;
-      kaart.setView(t.marker.getLatLng(), Math.max(kaart.getZoom(), DICHTST), { animate: beweeg });
+      naZoom(() => { kaart.setView(t.marker.getLatLng(), Math.max(kaart.getZoom(), DICHTST), { animate: beweeg }); });
     },
     zoom: (stap) => { eigenKeuze = true; kaart.setZoom(Math.round(kaart.getZoom()) + stap, { animate: beweeg }); },
     stand: () => {
@@ -197,6 +212,7 @@ export function maakKaart(vak: HTMLElement, opties: {
       return { lat, lon: lng, zoom: kaart.getZoom() };
     },
     weg: () => {
+      dicht = true;
       maat.disconnect();
       // Leaflet maakt een lopende zoom altijd af, ook op een kaart die al weg is, en gooit dan.
       if (zoomt) kaart.once('moveend', () => { kaart.remove(); });

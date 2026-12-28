@@ -34,7 +34,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   // uur van de server geeft dat het juiste uur, ook op een toestel dat voorloopt.
   const [binnen, setBinnen] = useState<{ stand: LiveBussenAntwoord; op: number } | null>(null);
   const [gekozen, setGekozen] = useState<Keuze | null>(null);
-  const kaartGeheugen = useRef<KaartGeheugen>({ stand: null, gedaan: null });
+  const kaartGeheugen = useRef<KaartGeheugen>({ stand: null, geschoven: null, gevolgd: null });
   const breed = useMinWidth(1024);
   const [, tik] = useState(0);
   const bezig = useRef(false);
@@ -72,13 +72,15 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
 
   // Een rij brengt altijd naar haar bus; op de kaart laat een tweede tik los.
   const kiesRij = (bus: string) => setGekozen({ bus, via: 'lijst' });
-  const kiesOpKaart = (bus: string | null) => setGekozen((nu) => (bus === null || nu?.bus === bus ? null : { bus, via: 'kaart' }));
   // Een bus die op de kaart gekozen is: op een telefoon staat ze bovenaan de
-  // lijst, vlak onder de kaart; op een computer schuift de lijst naar haar rij.
+  // lijst, vlak onder de kaart; op een computer schuift de lijst naar haar rij,
+  // en alleen bij de tik zelf.
   const vanKaart = gekozen?.via === 'kaart' ? gekozen.bus : null;
-  useEffect(() => {
-    if (breed && vanKaart) document.getElementById(`live-bus-${vanKaart}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
-  }, [breed, vanKaart]);
+  const kiesOpKaart = (bus: string | null) => {
+    const los = bus === null || gekozen?.bus === bus;
+    setGekozen(los ? null : { bus, via: 'kaart' });
+    if (breed && !los) document.getElementById(`live-bus-${bus}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  };
 
   const metStand = staat === 'vers' || staat === 'oud';
   const om = formatSyncedTime(binnen?.stand.opgehaald ? Date.parse(binnen.stand.opgehaald) : null);

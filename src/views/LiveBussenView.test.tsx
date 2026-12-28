@@ -120,6 +120,19 @@ describe('Live voertuigen, de lijst en de kaart', () => {
     // De lijst zelf verspringt niet onder de vinger.
     expect(nummers()).toEqual(['990002', '990001', '990003']);
   });
+  it('de pagina schuift bij de tik zelf, nooit pas als de kaart er is', async () => {
+    maakKaart.mockImplementation(() => { throw new Error('kapot'); });
+    apiJson.mockImplementation(async () => drie());
+    toon();
+    fireEvent.click(await vi.waitFor(() => within(rijen()[2]).getByRole('button')));
+    const bijDeTik = schuif.mock.calls.length;
+    await wacht();
+    maakKaart.mockReset().mockReturnValue(kaart);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw' }));
+    await wacht(10_000);
+    expect(kaart.naar.mock.calls).toEqual([['990003']]);
+    expect(schuif).toHaveBeenCalledTimes(bijDeTik);
+  });
   it('verversen verschuift de kaart niet: alleen een tik doet dat', async () => {
     apiJson.mockImplementation(async () => drie());
     toon();
@@ -177,6 +190,19 @@ describe('Live voertuigen, de lijst en de kaart', () => {
     await tikOpKaart('990003');
     expect(nummers()).toEqual(['990002', '990001', '990003']);
     expect(schuif.mock.contexts.map((el) => (el as HTMLElement).id)).toEqual(['live-bus-990003']);
+    // Een tweede tik laat los, en dan schuift er niets.
+    await tikOpKaart('990003');
+    expect(schuif).toHaveBeenCalledTimes(1);
+  });
+  it('wordt het venster breed terwijl er op de kaart een bus gekozen is, dan schuift er niets', async () => {
+    apiJson.mockImplementation(async () => drie());
+    toon();
+    await wacht();
+    await tikOpKaart('990003');
+    breed.mockReturnValue(true);
+    await wacht(20_000);
+    expect(gekozen()).toEqual(['990003']);
+    expect(schuif).not.toHaveBeenCalled();
   });
   it('de knoppen van de kaart, en de naam van de bron met haar link', async () => {
     toon();
