@@ -87,6 +87,7 @@ describe('Live voertuigen, de lijst', () => {
     await wacht();
     expect(rijen().map((r) => r.textContent?.match(/plaats van.*/)?.[0])).toEqual([undefined, 'plaats van 4 minuten geleden']);
     expect(document.body.textContent).not.toMatch(/990003|zonder positie/i);
+    expect(kaart.zet.mock.lastCall![0].map((b: { bus: string }) => b.bus)).toEqual(['990001', '990002']);
   });
   it('onder de lijst staan geen voertuigen zonder plaats, ook niet als een server ze nog meestuurt', async () => {
     const oudeServer = { zonderPlaats: ['990008', '990009'] as never };
