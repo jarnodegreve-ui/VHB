@@ -76,8 +76,9 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
   const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
   const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
   const gekoppeld = eigenRit && stand && minuut !== null ? koppel(stand, eigenRit.loop, eigenRit.rit, minuut, b.klaar ? nuMinuut : null) : null;
-  // Geen uren van De Lijn: alleen de dienst, op het uur van nu.
-  const stil = eigenRit && stand && minuut === null && nuMinuut !== null ? dienstOpNu(stand, eigenRit.loop, nuMinuut) : null;
+  // Geen uren van De Lijn: alleen de dienst, op het uur van nu. Rijdt een andere
+  // bus haar rit, dan is het haar dienst niet.
+  const stil = eigenRit && stand && minuut === null && nuMinuut !== null && !b.vanAndere ? dienstOpNu(stand, eigenRit.loop, nuMinuut) : null;
   const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom : stil ? null
     : !b.code ? "geen leesbare rit" : !eigenRit ? "rit van een ander" : b.dag && !stand ? "geen zeker dagtype" : "geen uur";
   const rit = gekoppeld?.rit ?? null;

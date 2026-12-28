@@ -236,6 +236,23 @@ describe('een bus die stilstaat: De Lijn geeft haar rit, maar geen uren', () => 
     feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT.replace('9901VHO', '9902VHO') }), uur(3, 4, { rit: RIT.replace('9901VHO', '9902VHO') }));
     expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
   });
+  it('staan de uren van haar rit alleen op naam van een andere bus, dan rijdt die haar rit: geen dienst', async () => {
+    const gewoon = Object.keys((await bussen())[0]!);
+    // De andere bus geeft geen plaats door, dus ze staat zelf niet op de kaart.
+    feed = antwoord(bus('880001', { rit: RIT14 }), uur(3, 0, { rit: RIT14, bus: '880002' }));
+    const uit = await bussen();
+    expect(uit).toMatchObject([{ bus: '880001', loop: '9901', dienst: null, van: null, naar: null, volgende: null, laatsteRit: false }]);
+    expect(Object.keys(uit[0]!)).toEqual(gewoon);
+    expect(tellingen.at(-1)).toBe('Live voertuigen: 1 bussen, 1 met een leesbare rit, 0 met een dienst. Zonder dienst: 1 geen uur.');
+  });
+  it('uren zonder busnummer, of van haar zelf maar leeg, veranderen niets aan haar dienst', async () => {
+    const leeg = (id?: string) => ({ tripUpdate: { trip: { tripId: RIT14, startDate: '20260615' }, timestamp: nu / 1000, stopTimeUpdate: [], ...(id ? { vehicle: { id } } : {}) } });
+    const ander = uur(3, 0, { rit: RIT14, bus: '880002' });
+    for (const uren of [[], [leeg()], [leeg('880001')], [ander, leeg('880001')], [leeg(), ander]]) {
+      feed = antwoord(bus('880001', { rit: RIT14 }), ...uren);
+      expect(await diensten()).toEqual([['880001', '901']]);
+    }
+  });
   it('naast een bus die lang klaar is met haar rit weten we niet welke verder rijdt: geen van beide', async () => {
     const RIT10 = RIT.replace('_12_', '_10_');
     feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT10 }), uur(-180, 0, { rit: RIT10 }));

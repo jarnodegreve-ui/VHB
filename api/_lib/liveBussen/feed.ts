@@ -41,6 +41,9 @@ export type FeedBus = {
   wachtTotMs: number | null;
   /** Ook de laatste halte van de rit is voorbij. */
   klaar: boolean;
+  /** De Lijn geeft de uren van deze rit alleen op naam van een andere bus: dan
+   *  rijdt die de rit, ook als ze zelf geen plaats doorgeeft. */
+  vanAndere: boolean;
 };
 
 // De feed is van een ander: elk veld kan ontbreken of van een ander soort zijn.
@@ -157,7 +160,7 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
       startDate: trip?.startDate,
       dag: isoDag(trip?.startDate),
       richting: richting === null ? null : ((richting % 360) + 360) % 360,
-      gepland: null, vertragingS: null, wachtTotMs: null, klaar: false,
+      gepland: null, vertragingS: null, wachtTotMs: null, klaar: false, vanAndere: false,
     });
   }
 
@@ -176,8 +179,9 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
 
   return [...perBus.values()].map(({ startDate, ...bus }) => {
     // Hoort het uur bij een ándere bus op dezelfde rit, dan zegt het niets over deze.
-    const eigen = (bus.tripId ? updates.get(ritSleutel(bus.tripId, startDate)) ?? [] : []).filter((u) => !u.bus || u.bus === bus.bus);
+    const alle = bus.tripId ? updates.get(ritSleutel(bus.tripId, startDate)) ?? [] : [];
+    const eigen = alle.filter((u) => !u.bus || u.bus === bus.bus);
     const nieuwste = eigen.sort((a, b) => b.op - a.op)[0];
-    return nieuwste ? { ...bus, ...leesRitstand(nieuwste.update, nuMs) } : bus;
+    return nieuwste ? { ...bus, ...leesRitstand(nieuwste.update, nuMs) } : { ...bus, vanAndere: alle.length > 0 };
   });
 }
