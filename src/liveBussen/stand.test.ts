@@ -135,6 +135,9 @@ describe('op een dag met een planning', () => {
       gepland(ritten);
       feed = antwoord(bus('880001'), uur(2, 0), ...klaar('880002', '10', 180));
       expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
+      // Ook als de rijdende bus zelf twintig minuten te laat is.
+      feed = antwoord(bus('880001'), uur(2, 22), ...klaar('880002', '10', 180));
+      expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
     }
     // Rijdt er geen andere, dan houdt ze hem tot het einde van de dienst.
     feed = antwoord(...klaar('880002', '10', 180));
@@ -146,6 +149,17 @@ describe('op een dag met een planning', () => {
     expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
     feed = antwoord(...klaar('880001', '8', 200), ...klaar('880002', '10', 180));
     expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+  });
+  it('klaar, maar haar volgende rit moet nog beginnen: ze telt mee', async () => {
+    gepland(stand().ritten[0]!);
+    nu = Date.parse('2026-06-15T10:41:00Z'); // 12.41 uur: rit 12 is 21 minuten gedaan, rit 14 vertrok om 12.40 uur
+    feed = antwoord(...klaar('880001', '12', 21), bus('880002', { rit: ritNr('14') }), uur(2, 0, { rit: ritNr('14') }));
+    expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+  });
+  it('een bus zonder uren zegt niet dat ze rijdt, en houdt dus niets tegen', async () => {
+    gepland(stand().ritten[0]!);
+    feed = antwoord(bus('880001'), uur(2, 0), bus('880002', { rit: ritNr('14') }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dienst: '901', volgende: { vertrek: '12:40' } }, { loop: '9901', dienst: null }]);
   });
   it('twee bussen op dezelfde loop, een op een rit die de dienstopbouw niet kent: bij geen van beide een volgende rit', async () => {
     gepland(stand().ritten[0]!);

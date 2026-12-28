@@ -259,10 +259,51 @@ describe('welke diensten rijden er op een dag', () => {
     // Een dienst die ze nergens kent.
     mem.loonRijen.service_segments = mem.loonRijen.service_segments.filter((r) => r.service_number !== '931');
     expect(await onbekend()).toEqual(['931']);
+    // Kent ze hem alleen op een andere loop of op andere uren, dan kent ze zijn ritten van vandaag niet.
+    const goed = { service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20) };
+    for (const anders of [{ loop: '9977' }, { einde_min: u(13, 20) }, { start_min: u(5, 50) }]) {
+      mem.loonRijen.service_segments = mem.loonRijen.service_segments.filter((r) => r.service_number !== '931');
+      zet({ ...goed, ...anders });
+      expect(await onbekend(), JSON.stringify(anders)).toEqual(['931']);
+    }
+    mem.loonRijen.service_segments = mem.loonRijen.service_segments.filter((r) => r.service_number !== '931');
+    zet(goed);
+    expect(await onbekend()).toEqual([]);
+    // Rijdt er een dienst van een andere dagsoort, dan zegt de lijst van de dag niet alles.
+    mem.planningMatrix[0].assignments = { 'Chauffeur A': '931' };
+    expect(await onbekend()).toEqual(['901']);
+    mem.planningMatrix[0].assignments = { 'Chauffeur A': '901' };
+    mem.planningMatrix[0].day_type = '51';
+    zet({ service_number: '955', dagtype_code: '51/0', start_min: u(11, 30), einde_min: u(12, 20) });
+    expect(await onbekend()).toEqual(['931']);
     // Of een dagsoort die ze niet kent.
+    mem.loonRijen.service_segments = mem.loonRijen.service_segments.filter((r) => !['931', '955'].includes(String(r.service_number)));
     mem.planningMatrix[0].day_type = '51';
     zet({ service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20) });
     expect(await onbekend()).toEqual(['931']);
+  });
+  it('staat een niet-geplande dienst vandaag anders dan in de dienstopbouw, dan kent ze hem niet', async () => {
+    const onbekend = async () => [...(await van())!.gepland!.onbekend];
+    // De dekking verwacht 931 vandaag, de dienstopbouw heeft hem alleen onder een andere dagsoort.
+    mem.coverageExpectations = { schooldag: ['901', '931'], vakantie: ['931'] };
+    expect(await onbekend()).toEqual(['931']);
+    mem.coverageExpectations = { schooldag: ['901'], vakantie: ['931'] };
+    expect(await onbekend()).toEqual([]);
+    // Onder de dagsoort van vandaag rijdt hij op een andere loop: dat hij elders wel past, zegt niets.
+    zet({ service_number: '931', dagtype_code: '22/0', start_min: u(11, 30), einde_min: u(12, 20), loop: '9977' });
+    expect(await onbekend()).toEqual(['931']);
+  });
+  it('elk deel van een niet-geplande dienst en elke geplande dienst tellen mee', async () => {
+    const onbekend = async () => [...(await van())!.gepland!.onbekend];
+    // 955 heeft twee delen: kent ze er maar één, dan kan het andere open staan.
+    mem.services.push({ id: 'd3', serviceNumber: '955', startTime: '06:00', endTime: '13:00', loopnr: '9901', startTime2: '14:00', endTime2: '20:00', loopnr2: '9902' });
+    zet({ service_number: '955', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20) });
+    expect(await onbekend()).toEqual(['955']);
+    zet({ service_number: '955', dagtype_code: '31/0', start_min: u(15), einde_min: u(16), loop: '9902' });
+    expect(await onbekend()).toEqual([]);
+    // Eén geplande dienst buiten de lijst van de dag is genoeg, ook naast een die er wel in staat.
+    mem.planningMatrix[0].assignments = { 'Chauffeur A': '901', 'Chauffeur B': '931' };
+    expect(await onbekend()).toEqual(['955']);
   });
   it('de dienstopbouw wordt één keer gelezen, voor alle dagen en diensten samen', async () => {
     const dienstopbouw = await import('../../api/_lib/dienstStorage.js');

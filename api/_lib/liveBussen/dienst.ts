@@ -38,7 +38,7 @@ export type DagStand = {
     /** De ritten van die diensten, uit welk dagtype van de dienstopbouw ook. */
     ritten: DagRit[];
     /** Niet-geplande diensten waarvan de dienstopbouw niet zegt of ze die dag
-     *  horen te rijden: ze kent de dienst niet, of de dagsoort niet. */
+     *  horen te rijden, en die dus open kunnen staan. */
     onbekend: ReadonlySet<string>;
   };
 };
@@ -146,7 +146,8 @@ const heeftGat = (delen: readonly Pick<Deel, "begin" | "einde">[], van: number, 
 /**
  * De dienst op een dag waarvan de planning zegt welke diensten er rijden: de ene
  * geplande dienst met een deel met deze loop waarin het uur valt. Geen (de dienst
- * staat open) of twee: geen dienst.
+ * staat open) of twee: geen dienst. Ook geen op de minuut waarop een geplande en
+ * een niet-geplande dienst elkaar aflossen: dan kan het de open dienst zijn.
  *
  * De dienstopbouw vult alleen van, naar en de volgende rit aan en haalt een
  * dienst nooit weg: een bestand van een vorige dienstregeling mag geen enkele
@@ -159,6 +160,7 @@ function uitPlanning(dag: DagStand, gepland: NonNullable<DagStand["gepland"]>, l
   if (over.length !== 1) return geen(over.length > 1 ? "meer dan één dienst" : inTijd.length > 0 ? "niet in de planning" : "loop niet gekend");
   const dienst = over[0]!;
   const deel = deelOp(dienst, loop, minuut)!;
+  if (inTijd.some((d) => { const p = deelOp(d, loop, minuut)!; return (p.einde === minuut && deel.begin === minuut) || (p.begin === minuut && deel.einde === minuut); })) return geen("meer dan één dienst");
   const voorbij = klaar !== null && klaar > deel.einde;
   const alleenDienst: Koppeling = { dienst: voorbij ? null : dienst.nummer.trim(), rit: null, volgende: null, laatste: false, waarom: voorbij ? "rit voorbij" : null };
 

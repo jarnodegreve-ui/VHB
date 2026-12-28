@@ -265,6 +265,32 @@ describe('de dienst uit de planning', () => {
     expect(koppel(op(['901'], [R12, R14], { diensten: [D1, ...vroeg] }, ['971', '701', '702']), '9901', '12', u(10, 20))).toMatchObject({ volgende: { rit: '14' } });
     expect(koppel(op(['901'], [R14], { diensten: [D1, ...vroeg] }, ['971', '701', '702']), '9901', '14', u(11, 20))).toMatchObject({ laatste: true });
   });
+  it('een mogelijk open dienst telt alleen op uren na deze rit, vóór de volgende, die geen geplande dienst dekt', () => {
+    const na14 = (delen: [number, number], andere: [string, number, number][] = [], ritten: DagRit[] = []) => koppel(op(['901', ...andere.map((a) => a[0])], [R14, ...ritten],
+      { diensten: [...andere.map(([nr, b, e]) => dienst(nr, ['9901', b, e])), D1, dienst('971', ['9901', ...delen])] }, ['971']), '9901', '14', u(11, 20));
+    // 901 dekt tot en met 13.00 uur: de minuut erna is de eerste vrije.
+    expect(na14([u(12), u(13)]).laatste).toBe(true);
+    expect(na14([u(12), u(13, 1)]).laatste).toBe(false);
+    expect(na14([u(5), u(12)]).laatste).toBe(true);
+    // Sluit de volgende geplande dienst aan, dan is er geen gat; ligt er een minuut tussen, dan wel.
+    const R22 = rit('902', '9901', '22', u(15), u(15, 50));
+    expect(na14([u(6), u(21)], [['902', u(13, 1), u(21)]], [R22])).toMatchObject({ volgende: { rit: '22' } });
+    expect(na14([u(6), u(21)], [['902', u(13, 2), u(21)]], [R22])).toMatchObject({ volgende: null });
+    // Wat pas na de volgende rit komt, maakt die niet onzeker.
+    expect(na14([u(21, 30), u(23)], [['902', u(13, 30), u(21)]], [R22])).toMatchObject({ volgende: { rit: '22' }, laatste: false });
+  });
+  it('op de minuut waarop een geplande en een open dienst elkaar aflossen: geen dienst', () => {
+    const D6 = dienst('702', ['9901', u(13), u(21)]);
+    for (const nummer of ['901', '702']) {
+      expect(koppel(op([nummer], [], { diensten: [D1, D6] }), '9901', '12', u(13)), nummer).toEqual({ ...NIETS, waarom: 'meer dan één dienst' });
+    }
+    expect(koppel(op(['901'], [], { diensten: [D1, D6] }), '9901', '12', u(12, 59)).dienst).toBe('901');
+    expect(koppel(op(['702'], [], { diensten: [D1, D6] }), '9901', '12', u(13, 1)).dienst).toBe('702');
+    // Overlappen ze gewoon, dan beslist de planning.
+    expect(koppel(op(['901']), '9901', '12', u(13)).dienst).toBe('901');
+    const langer = dienst('901', ['9901', u(6), u(14)]);
+    expect(koppel(op(['702'], [], { diensten: [langer, D6] }), '9901', '12', u(13)).dienst).toBe('702');
+  });
   it('een rit zonder loopnummer van een andere dienst op deze loop: geen latere rit in de plaats', () => {
     const zonderLoop = { ...R20, loop: '' };
     const R22 = rit('902', '9901', '22', u(15), u(15, 50));

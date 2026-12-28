@@ -84,7 +84,10 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     if (!ritten.has(code)) ritten.set(code, []);
     ritten.get(code)!.push({ dienst: s.serviceNumber, loop: nummerSleutel(s.loop), rit: nummerSleutel(s.rit), begin: s.startMin, einde: s.eindeMin, van: s.vertrek, naar: s.aankomst });
   }
-  const inBestand = new Set([...ritten.values()].flat().map((r) => nummerSleutel(r.dienst)));
+  const alleRitten = [...ritten.values()].flat();
+  /** Staat er van elk deel van deze dienst een rit tussen op die loop en in die uren? */
+  const kentDelen = (d: DagStand["diensten"][number], uit: readonly DagRit[]) => d.delen.every((p) => uit.some((r) =>
+    nummerSleutel(r.dienst) === nummerSleutel(d.nummer) && r.loop === p.loop && r.begin >= p.begin && r.einde <= p.einde));
   /** De ritten van één dienst, op zijn nummer: op een examendag rijden er ook
    *  diensten van een andere dagsoort. Staat hij onder meer dan één dagtype, dan
    *  telt dat van de dag zelf, en anders alleen wat overal gelijk is. */
@@ -105,11 +108,20 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     const gekend = new Set(diensten.map((d) => nummerSleutel(d.nummer)));
     const nummers = new Set(matrix.filter((r) => r.datum === datum).flatMap((r) => r.diensten).map(nummerSleutel).filter((n) => gekend.has(n)));
     const dagtypes = ritDagtypes(dagtype.code);
-    const kentDagsoort = dagtypes.some((code) => ritten.has(code));
-    const onbekend = new Set([...gekend].filter((n) => !nummers.has(n) && !(kentDagsoort && inBestand.has(n))));
+    // De lijst van de dagsoort zegt pas welke diensten er horen te rijden als alle
+    // geplande diensten erin staan. Op een examendag rijden er ook gewone diensten.
+    const rittenVanDeDag = dagtypes.flatMap((code) => ritten.get(code) ?? []);
+    const vanDeDag = new Set(rittenVanDeDag.map((r) => nummerSleutel(r.dienst)));
+    const lijstKlopt = [...nummers].every((n) => vanDeDag.has(n));
+    const verwacht = new Set(lijst.map(nummerSleutel));
+    /** Staat hij in die lijst, dan kennen we zijn ritten van vandaag. Staat hij
+     *  alleen onder een andere dagsoort, dan hoort hij er niet, tenzij de dekking
+     *  hem verwacht. */
+    const kent = (d: DagStand["diensten"][number], n: string) => (vanDeDag.has(n) ? kentDelen(d, rittenVanDeDag) : !verwacht.has(n) && kentDelen(d, alleRitten));
+    const onbekend = new Set(diensten.filter((d) => { const n = nummerSleutel(d.nummer); return !nummers.has(n) && !(lijstKlopt && kent(d, n)); }).map((d) => nummerSleutel(d.nummer)));
     uit.set(datum, {
       diensten,
-      verwacht: lijst.length > 0 ? new Set(lijst.map(nummerSleutel)) : null,
+      verwacht: lijst.length > 0 ? verwacht : null,
       ritten: dagtypes.map((code) => ritten.get(code) ?? []),
       ...(nummers.size > 0 ? { gepland: { nummers, ritten: [...nummers].flatMap((n) => rittenOpNummer(n, dagtypes)), onbekend } } : {}),
     });
