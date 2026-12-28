@@ -124,6 +124,38 @@ describe('de volgende rit op het scherm', () => {
   });
 });
 
+describe('op een dag met een planning', () => {
+  const ritNr = (nr: string) => RIT.replace('_12_', `_${nr}_`);
+  const gepland = (ritten: DagStand['ritten'][number] = []) => { dagen = async () => new Map([['2026-06-15', stand({ gepland: { nummers: new Set(['901']), ritten, onbekend: new Set() } })]]); };
+  const klaar = (id: string, nr: string, min: number) => [bus(id, { rit: ritNr(nr) }), uur(-min, 0, { rit: ritNr(nr) })];
+  const diensten = async () => (await maakLiveBussen(deps)()).bussen.map((b) => [b.bus, b.dienst]);
+
+  it('een bus die al lang klaar is, neemt de dienst niet weg bij de bus die rijdt, ook zonder dienstopbouw', async () => {
+    for (const ritten of [[], stand().ritten[0]!]) {
+      gepland(ritten);
+      feed = antwoord(bus('880001'), uur(2, 0), ...klaar('880002', '10', 180));
+      expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
+    }
+    // Rijdt er geen andere, dan houdt ze hem tot het einde van de dienst.
+    feed = antwoord(...klaar('880002', '10', 180));
+    expect(await diensten()).toEqual([['880002', '901']]);
+  });
+  it('net klaar, of allebei al lang klaar: dan weten we niet welke van de twee verder rijdt', async () => {
+    gepland();
+    feed = antwoord(bus('880001'), uur(2, 0), ...klaar('880002', '10', 10));
+    expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+    feed = antwoord(...klaar('880001', '8', 200), ...klaar('880002', '10', 180));
+    expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+  });
+  it('twee bussen op dezelfde loop, een op een rit die de dienstopbouw niet kent: bij geen van beide een volgende rit', async () => {
+    gepland(stand().ritten[0]!);
+    feed = antwoord(bus('880001'), uur(2, 0));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dienst: '901', volgende: { vertrek: '12:40' } }]);
+    feed = antwoord(bus('880001'), uur(2, 0), bus('880002', { rit: ritNr('99') }), uur(2, 0, { rit: ritNr('99') }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ dienst: null, naar: 'Dorp B', volgende: null }, { dienst: null, volgende: null }]);
+  });
+});
+
 describe('de regel met aantallen', () => {
   const rit = (nr: string, o: { code?: string; loop?: string } = {}) => RIT.replace('_12_', `_${nr}_`).replace('9901VHO', `${o.loop ?? '9901'}${o.code ?? 'VHO'}`);
 

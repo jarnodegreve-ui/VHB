@@ -16,8 +16,9 @@ export const veilig = (raw: string): string =>
 
 /**
  * Eén rij van de planningsmatrix zonder de mensen: de datum, het dagtype en de
- * dienstnummers die er die dag in staan. Alleen wat er als een dienstnummer
- * uitziet komt eruit, dus nooit een naam, een afwezigheid of vrije tekst.
+ * dienstnummers die er die dag in staan. Van de cellen komt alleen eruit wat er
+ * als een dienstnummer uitziet, dus nooit een naam, een afwezigheid of vrije
+ * tekst. Het dagtype is de tekst van kolom B zoals ze er staat.
  */
 export const matrixDagZonderNamen = (rij: { source_date?: unknown; day_type?: unknown; assignments?: unknown }): { datum: string; dagtype: string; diensten: string[] } => {
   const cellen = rij.assignments && typeof rij.assignments === "object" && !Array.isArray(rij.assignments) ? Object.values(rij.assignments) : [];

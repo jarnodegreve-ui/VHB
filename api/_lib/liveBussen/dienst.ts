@@ -37,6 +37,9 @@ export type DagStand = {
     nummers: ReadonlySet<string>;
     /** De ritten van die diensten, uit welk dagtype van de dienstopbouw ook. */
     ritten: DagRit[];
+    /** Niet-geplande diensten waarvan de dienstopbouw niet zegt of ze die dag
+     *  horen te rijden: ze kent de dienst niet, of de dagsoort niet. */
+    onbekend: ReadonlySet<string>;
   };
 };
 
@@ -133,6 +136,13 @@ function zoekVolgende(dag: DagStand, loop: string, raak: readonly DagRit[]): { r
 type Deel = DagDienst["delen"][number];
 const deelOp = (d: DagDienst, loop: string, minuut: number): Deel | undefined => d.delen.find((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde);
 
+/** Is er tussen twee uren een minuut die geen van deze delen dekt? */
+const heeftGat = (delen: readonly Pick<Deel, "begin" | "einde">[], van: number, tot: number): boolean => {
+  let minuut = van;
+  for (const p of [...delen].sort((a, b) => a.begin - b.begin)) if (p.begin <= minuut) minuut = Math.max(minuut, p.einde + 1);
+  return minuut <= tot;
+};
+
 /**
  * De dienst op een dag waarvan de planning zegt welke diensten er rijden: de ene
  * geplande dienst met een deel met deze loop waarin het uur valt. Geen (de dienst
@@ -160,15 +170,21 @@ function uitPlanning(dag: DagStand, gepland: NonNullable<DagStand["gepland"]>, l
 
   // Wat er na deze rit op de loop komt. Een rit van een dienst die niet gepland
   // staat telt mee als geen geplande dienst op dat uur op de loop rijdt: die
-  // dienst staat dan open, en we weten niet hoe het verder gaat.
+  // dienst staat dan open, en we weten niet hoe het verder gaat. Een rit zonder
+  // loopnummer telt mee als haar dienst dan op deze loop rijdt.
   const delen = dag.diensten.filter((d) => rijdt(d.nummer)).flatMap((d) => d.delen.filter((p) => p.loop === loop).map((p) => ({ ...p, nummer: nummerSleutel(d.nummer) })));
   const gedekt = (m: number) => delen.some((p) => m >= p.begin && m <= p.einde);
+  const opLoop = (r: DagRit) => r.loop === loop || (r.loop === "" && (van(r) || dag.diensten.some((d) => nummerSleutel(d.nummer) === nummerSleutel(r.dienst) && deelOp(d, loop, r.begin))));
   const later = [
-    ...gepland.ritten.filter((r) => r.loop === loop || (r.loop === "" && van(r))),
-    ...dag.ritten.flat().filter((r) => r.loop === loop && !rijdt(r.dienst) && !gedekt(r.begin)),
+    ...gepland.ritten.filter(opLoop),
+    ...dag.ritten.flat().filter((r) => !rijdt(r.dienst) && opLoop(r) && !gedekt(r.begin)),
   ].filter((r) => r.begin >= deze.einde);
   const begin = later.length > 0 ? Math.min(...later.map((r) => r.begin)) : null;
   if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return alleenDienst;
+  // Kan er vóór die rit nog een open dienst op de loop rijden waarvan we de
+  // ritten niet kennen, dan is er niets zeker.
+  if (dag.diensten.some((d) => gepland.onbekend.has(nummerSleutel(d.nummer)) && d.delen.some((p) => p.loop === loop
+    && heeftGat(delen, Math.max(p.begin, deze.einde), Math.min(p.einde, begin ?? p.einde))))) return { ...alleenDienst, rit: deze };
   const dan = later.filter((r) => r.begin === begin);
   const zeker = dan.every((r) => r.loop === loop && delen.some((p) => p.nummer === nummerSleutel(r.dienst) && r.begin >= p.begin && r.einde <= p.einde))
     && new Set(dan.map(ritAfdruk)).size === 1

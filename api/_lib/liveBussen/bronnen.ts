@@ -84,6 +84,7 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     if (!ritten.has(code)) ritten.set(code, []);
     ritten.get(code)!.push({ dienst: s.serviceNumber, loop: nummerSleutel(s.loop), rit: nummerSleutel(s.rit), begin: s.startMin, einde: s.eindeMin, van: s.vertrek, naar: s.aankomst });
   }
+  const inBestand = new Set([...ritten.values()].flat().map((r) => nummerSleutel(r.dienst)));
   /** De ritten van één dienst, op zijn nummer: op een examendag rijden er ook
    *  diensten van een andere dagsoort. Staat hij onder meer dan één dagtype, dan
    *  telt dat van de dag zelf, en anders alleen wat overal gelijk is. */
@@ -104,11 +105,13 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     const gekend = new Set(diensten.map((d) => nummerSleutel(d.nummer)));
     const nummers = new Set(matrix.filter((r) => r.datum === datum).flatMap((r) => r.diensten).map(nummerSleutel).filter((n) => gekend.has(n)));
     const dagtypes = ritDagtypes(dagtype.code);
+    const kentDagsoort = dagtypes.some((code) => ritten.has(code));
+    const onbekend = new Set([...gekend].filter((n) => !nummers.has(n) && !(kentDagsoort && inBestand.has(n))));
     uit.set(datum, {
       diensten,
       verwacht: lijst.length > 0 ? new Set(lijst.map(nummerSleutel)) : null,
       ritten: dagtypes.map((code) => ritten.get(code) ?? []),
-      ...(nummers.size > 0 ? { gepland: { nummers, ritten: [...nummers].flatMap((n) => rittenOpNummer(n, dagtypes)) } } : {}),
+      ...(nummers.size > 0 ? { gepland: { nummers, ritten: [...nummers].flatMap((n) => rittenOpNummer(n, dagtypes)), onbekend } } : {}),
     });
   }
   return uit;

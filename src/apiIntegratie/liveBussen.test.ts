@@ -221,6 +221,11 @@ describe('welke diensten rijden er op een dag', () => {
     ] as never;
     const { gepland } = (await van())!;
     expect([...gepland!.nummers]).toEqual(['901', '931']);
+    // Twee dagen in één lezing: wat gisteren gepland stond, telt vandaag niet.
+    mem.planningMatrix[1].source_date = '2026-06-15';
+    const beide = await leesDagen(['2026-06-15', DAG]);
+    expect([...beide.get(DAG)!.gepland!.nummers]).toEqual(['901']);
+    mem.planningMatrix[1].source_date = DAG;
     // De ritten staan op het dienstnummer, ook als de dienst bij een ander dagtype hoort.
     expect(gepland!.ritten.map((r) => [r.dienst, r.naar])).toEqual([['901', 'Dorp B'], ['931', 'Dorp Z']]);
   });
@@ -247,6 +252,18 @@ describe('welke diensten rijden er op een dag', () => {
     zet({ service_number: '931', dagtype_code: '44/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp X' });
     expect(await ritten()).toEqual([]);
   });
+  it('van welke niet-geplande dienst zegt de dienstopbouw niet of hij die dag rijdt', async () => {
+    const onbekend = async () => [...(await van())!.gepland!.onbekend];
+    // De dienstopbouw kent deze dagsoort, en 931 staat er onder een andere: die hoort er niet.
+    expect(await onbekend()).toEqual([]);
+    // Een dienst die ze nergens kent.
+    mem.loonRijen.service_segments = mem.loonRijen.service_segments.filter((r) => r.service_number !== '931');
+    expect(await onbekend()).toEqual(['931']);
+    // Of een dagsoort die ze niet kent.
+    mem.planningMatrix[0].day_type = '51';
+    zet({ service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20) });
+    expect(await onbekend()).toEqual(['931']);
+  });
   it('de dienstopbouw wordt één keer gelezen, voor alle dagen en diensten samen', async () => {
     const dienstopbouw = await import('../../api/_lib/dienstStorage.js');
     const spion = vi.spyOn(dienstopbouw, 'getSegments');
@@ -258,6 +275,12 @@ describe('welke diensten rijden er op een dag', () => {
     const opslag = await import('../../api/_lib/storage.js');
     for (const lezer of ['getServicesPerVersie', 'getCoverageExpectations', 'getDagtypeKalender', 'getDagtypeCodes', 'getMatrixDagen'] as const) {
       const spion = vi.spyOn(opslag, lezer).mockRejectedValue(new Error('connection failure'));
+      await expect(leesDagen([DAG]), lezer).rejects.toThrow('connection failure');
+      spion.mockRestore();
+    }
+    const dienstopbouw = await import('../../api/_lib/dienstStorage.js');
+    for (const lezer of ['getActieveImport', 'getSegments'] as const) {
+      const spion = vi.spyOn(dienstopbouw, lezer).mockRejectedValue(new Error('connection failure'));
       await expect(leesDagen([DAG]), lezer).rejects.toThrow('connection failure');
       spion.mockRestore();
     }
