@@ -14,7 +14,8 @@ import { normaliseerTijd } from "../../../shared/tijdNotatie.js";
  * Een loopnummer alleen zegt niets: hetzelfde nummer hoort op een schooldag bij
  * een andere dienst dan in de vakantie, en rijdt in de voormiddag soms bij een
  * andere dienst dan in de namiddag. Daarom tellen het dagtype en het geplande
- * uur altijd mee.
+ * uur altijd mee. Geeft De Lijn geen uren, dan telt het uur van nu
+ * (`dienstOpNu`).
  */
 
 /** Eén dienst op één dag, met de delen (loop en uren) die op dat dagtype gelden. */
@@ -242,4 +243,17 @@ export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: num
   const { rit: volgende, begin } = zoekVolgende(dag, loop, raak);
   if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return geen("rit voorbij");
   return { dienst: enige, rit: deze, volgende, laatste: begin === null, waarom };
+}
+
+/**
+ * De dienst van een bus waarvan De Lijn de rit geeft maar geen uren: zo staat ze
+ * stil tussen twee ritten. Dan telt het uur van nu, met dezelfde regel als een
+ * bus met uren. We weten niet of ze voor of na een rit staat, dus alleen de
+ * dienst, en alleen op een dag waarop juist één geplande dienst deze loop heeft,
+ * in welk deel ook.
+ */
+export function dienstOpNu(dag: DagStand, loopnr: string, nu: number): string | null {
+  const loop = nummerSleutel(loopnr);
+  const metLoop = dag.diensten.filter((d) => dag.gepland?.nummers.has(nummerSleutel(d.nummer)) && d.delen.some((p) => p.loop === loop));
+  return metLoop.length === 1 ? koppel(dag, loop, "", nu).dienst : null;
 }
