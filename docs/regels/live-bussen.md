@@ -12,6 +12,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 - [Ophalen bij De Lijn](#ophalen-bij-de-lijn)
 - [Uren en leeftijden](#uren-en-leeftijden)
 - [Het scherm](#het-scherm)
+- [De kaart](#de-kaart)
 
 ## Wat iedereen ziet, en wat nooit
 
@@ -72,3 +73,18 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 - Verversen gaat via `startRustigePoll` om de 20 seconden, en nooit in een verborgen tabblad. Kijken naar dit scherm telt dus niet anders mee in *Tijd op portaal* dan kijken naar elk ander scherm.
 - De lijst draagt alle informatie. Wat we niet zeker weten staat er in woorden ("dienst onbekend", "Bestemming onbekend"), nooit als een gok.
 - Volgorde: jouw dienst, jouw loop, te laat, dan op loop. Een bus zonder loop staat achteraan.
+- Een tik op een rij brengt altijd de kaart naar die bus, ook een tweede keer. Een bus die op de kaart gekozen is staat op een telefoon bovenaan de lijst (vlak onder de kaart); op een computer schuift de lijst naar haar rij en blijft de volgorde staan.
+
+## De kaart
+
+- **De kaart is extra, de lijst is volledig.** Laadt de kaart niet, dan zegt haar vak dat en werkt de lijst verder. Ze heeft met `metRetry` een eigen rem en herlaadt het portaal nooit.
+- **Leaflet zit in een eigen stuk** (`src/components/livebussen/kaart.ts`) dat alleen `KaartVak` laadt, met een `import()`. Importeer het nergens anders: `scripts/check-bundle-size.mjs` faalt als het in de startbundel komt (`BUITEN_STARTBUNDEL`). Geen React-laag erbovenop en geen WebGL.
+- **De ondergrond is OpenStreetMap.** Het adres en de naamsvermelding staan op één plek (`kaartBron.ts`). Hun voorwaarden: "© OpenStreetMap-bijdragers" is altijd zichtbaar met de link, geen tegels vooraf ophalen of opslaan, geen tussenserver van ons, en de `Referrer-Policy` in `vercel.json` blijft zo dat ze zien van welke site de vraag komt. Een ander adres = ook `img-src` in `vercel.json` (`src/csp.test.ts` vergelijkt ze). De service worker laat de tegels ongemoeid.
+- OpenStreetMap ziet dus het internetadres van wie kijkt en welk stuk kaart, nooit een bus, een dienst of wie het is.
+- **De kaart beweegt nooit uit zichzelf** zodra iemand ze verschoof, inzoomde of een bus koos. Daarvóór past ze zich alleen aan als er een bus uit beeld rijdt. *Toon alle bussen* zet dat terug.
+- **Geen nummer over een ander nummer.** De pijl staat waar de bus is en blijft daar, het nummer schuift. `plaatsNummers` (`nummerPlaats.ts`) is zuiver rekenwerk met eigen proeven: de gekozen bus eerst, dan te laat, dan van boven naar onder. Een nummer houdt zijn plek zolang ze goed is, anders springt het bij elke verversing heen en weer. Is er naast de pijl geen plaats, dan staat het verder weg met een lijntje. De knoppen en de naamsvermelding zijn bezet gebied.
+- Het raakvlak van een bus is 44 px, ook als de pijl kleiner is. Liggen er raakvlakken over elkaar, dan kiest `busOnderTik` de bus van het nummer of de pijl onder de vinger.
+- De "+7" op de kaart is opmaak (`data-laat` in `kaart.css`), want de voorgelezen naam zegt het al voluit.
+- Omlaag slepen op de kaart mag geen "trekken om te verversen" van de pagina starten: `kaart.ts` houdt daarom `touchstart` bij zich.
+- Een plaats die niet kan (0,0 bij een toestel zonder ontvangst) komt er op de server al niet door, anders zoomt de kaart uit tot op de oceaan.
+- Een proef vraagt nooit iets aan de kaartdienst: `seedPagina` (`scripts/audit-fixtures.mjs`) vangt de tegels op.

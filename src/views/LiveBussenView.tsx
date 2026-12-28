@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LIVE_VERVERS_MS, type LiveBus, type LiveBussenAntwoord } from '../../shared/liveBussen';
 import { BusRij } from '../components/livebussen/BusRij';
+import { KaartVak, type Keuze } from '../components/livebussen/KaartVak';
 import { Callout } from '../components/Callout';
 import { Skeleton } from '../components/Skeleton';
 import { LijstKaart } from '../components/RecordRij';
@@ -8,14 +9,22 @@ import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { apiJson } from '../lib/api';
 import { formatSyncedTime } from '../lib/format';
 import { eigenRit, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst, verdeelOpLeeftijd } from '../lib/liveBussen';
+import { verminderdeBeweging } from '../lib/motion';
 import { startRustigePoll } from '../lib/rustigePoll';
+import { useMinWidth } from '../lib/useMinWidth';
+import { cn } from '../lib/ui';
 import { useZelfLadend } from '../lib/zelfLadend';
 import type { Shift, User } from '../types';
 
+/** Telefoon: de kaart boven de lijst. Vanaf `lg` ernaast, en de kaart blijft staan terwijl de lijst schuift. */
+const RASTER = 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-5';
+const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]';
+
 /**
  * Live bussen (28-12): waar de eigen bussen nu rijden, voor iedereen op het
- * portaal. De lijst draagt alle informatie. Er staat nergens een naam: wie een
- * dienst rijdt zoek je op in de planning. Uitleg: docs/regels/live-bussen.md.
+ * portaal. De kaart toont waar, de lijst draagt alle informatie: valt de kaart
+ * weg, dan mist er niets. Er staat nergens een naam, wie een dienst rijdt zoek
+ * je op in de planning. Uitleg: docs/regels/live-bussen.md.
  *
  * Er wordt niets bewaard, ook niet in het geheugen van het scherm: een plaats
  * van een kwartier geleden zegt niets.
@@ -24,7 +33,8 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   // De stand met het moment waarop ze op dit toestel binnenkwam: samen met het
   // uur van de server geeft dat het juiste uur, ook op een toestel dat voorloopt.
   const [binnen, setBinnen] = useState<{ stand: LiveBussenAntwoord; op: number } | null>(null);
-  const [gekozen, setGekozen] = useState<string | null>(null);
+  const [gekozen, setGekozen] = useState<Keuze | null>(null);
+  const breed = useMinWidth(1024);
   const [, tik] = useState(0);
   const bezig = useRef(false);
 
@@ -58,13 +68,24 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const { bussen, zonderPlaats } = binnen ? verdeelOpLeeftijd(binnen.stand, nuMs) : { bussen: [], zonderPlaats: [] };
   const mijnDiensten = useMemo(() => shifts.filter((s) => String(s.driverId) === String(currentUser.id)), [shifts, currentUser.id]);
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
-  const kies = useCallback((bus: string) => setGekozen((nu) => (nu === bus ? null : bus)), []);
+
+  // Een rij brengt altijd naar haar bus; op de kaart laat een tweede tik los.
+  const kiesRij = (bus: string) => setGekozen({ bus, via: 'lijst' });
+  const kiesOpKaart = (bus: string | null) => setGekozen((nu) => (bus === null || nu?.bus === bus ? null : { bus, via: 'kaart' }));
+  // Een bus die op de kaart gekozen is: op een telefoon staat ze bovenaan de
+  // lijst, vlak onder de kaart; op een computer schuift de lijst naar haar rij.
+  const vanKaart = gekozen?.via === 'kaart' ? gekozen.bus : null;
+  useEffect(() => {
+    if (breed && vanKaart) document.getElementById(`live-bus-${vanKaart}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  }, [breed, vanKaart]);
 
   const metStand = staat === 'vers' || staat === 'oud';
   const om = formatSyncedTime(binnen?.stand.opgehaald ? Date.parse(binnen.stand.opgehaald) : null);
 
+  const voet = <p className="text-body-sm text-slate-500">Bron: De Lijn. Een positie kan tot een minuut oud zijn.</p>;
+
   return (
-    <PageShell>
+    <PageShell breed>
       <PageHeader
         view="live-bussen"
         title="Live bussen"
@@ -78,8 +99,9 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
 
       {!binnen ? (
         zl.fout ? <Foutkaart boodschap={zl.fout} offline={!online} onOpnieuw={zl.opnieuw} bezig={zl.laden} /> : (
-          <div className="space-y-3" role="status" aria-label="De bussen laden">
-            {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-2xl" />)}
+          <div className={RASTER} role="status" aria-label="De bussen laden">
+            <Skeleton className={cn(KAART_HOOGTE, 'w-full rounded-2xl')} />
+            <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-2xl" />)}</div>
           </div>
         )
       ) : staat === 'niet_gekoppeld' ? (
@@ -93,16 +115,24 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
               {online ? 'Er komt nu niets nieuws binnen van De Lijn.' : 'Je hebt geen bereik.'} Dit is de stand van {om}.
             </Callout>
           )}
-          {bussen.length === 0
-            ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." />
-            : (
-              <LijstKaart aria-label="Bussen">
-                {sorteerBussen(bussen, eigen).map((b) => <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen === b.bus} nuMs={nuMs} onKies={kies} />)}
-              </LijstKaart>
+          <div className={bussen.length > 0 ? RASTER : 'space-y-4'}>
+            {bussen.length > 0 && (
+              <div className="space-y-2 lg:sticky lg:top-[calc(var(--sticky-top)+1rem)]">
+                <KaartVak bussen={bussen} gekozen={gekozen} nuMs={nuMs} onKies={kiesOpKaart} className={KAART_HOOGTE} />
+                {breed && voet}
+              </div>
             )}
-          <div className="space-y-1 text-body-sm text-slate-500">
-            {zonderPlaats.length > 0 && <p>Zonder positie: <span className="font-mono text-xs">{zonderPlaats.join(' · ')}</span></p>}
-            <p>Bron: De Lijn. Een positie kan tot een minuut oud zijn.</p>
+            <div className="min-w-0 space-y-4">
+              {bussen.length === 0
+                ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." />
+                : (
+                  <LijstKaart aria-label="Bussen">
+                    {sorteerBussen(bussen, eigen, breed ? null : vanKaart).map((b) => <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} nuMs={nuMs} onKies={kiesRij} />)}
+                  </LijstKaart>
+                )}
+              {zonderPlaats.length > 0 && <p className="text-body-sm text-slate-500">Zonder positie: <span className="font-mono text-xs">{zonderPlaats.join(' · ')}</span></p>}
+              {!(breed && bussen.length > 0) && voet}
+            </div>
           </div>
         </div>
       )}

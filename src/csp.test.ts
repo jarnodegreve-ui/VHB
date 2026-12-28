@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { KAART_TEGELS } from './components/livebussen/kaartBron';
 
 /** De CSP in vercel.json staat het inline bootstrap-script in index.html toe via
  *  een sha256-hash. Wijzigt dat script (ook één spatie), dan klopt de hash niet
@@ -47,6 +48,11 @@ describe('Content-Security-Policy', () => {
     expect(keys).toContain('content-security-policy');
     expect(keys).not.toContain('content-security-policy-report-only');
     expect(csp).toContain('report-uri /api/csp-report');
+  });
+
+  it('beelden komen alleen van onszelf en van de kaart van Live bussen', () => {
+    const imgSrc = csp.match(/img-src([^;]*)/)?.[1].trim().split(/\s+/) ?? [];
+    expect(imgSrc).toEqual(["'self'", 'data:', 'blob:', new URL(KAART_TEGELS).origin]);
   });
 
   it('laat de bronnen door die de app echt gebruikt', () => {

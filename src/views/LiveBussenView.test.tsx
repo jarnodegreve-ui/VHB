@@ -2,9 +2,15 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveBus, LiveBussenAntwoord } from '../../shared/liveBussen';
 
-const { apiJson, online } = vi.hoisted(() => ({ apiJson: vi.fn(), online: vi.fn(() => true) }));
+const { apiJson, online, breed, kaart, maakKaart } = vi.hoisted(() => {
+  const kaart = { zet: vi.fn(), toonAlles: vi.fn(), naar: vi.fn(), zoom: vi.fn(), weg: vi.fn() };
+  return { apiJson: vi.fn(), online: vi.fn(() => true), breed: vi.fn(() => false), kaart, maakKaart: vi.fn() };
+});
 vi.mock('../lib/api', () => ({ apiJson }));
-vi.mock('../lib/useOnline', () => ({ useOnline: () => online() }));
+vi.mock('../lib/useOnline', () => ({ useOnline: () => online(), pingBereik: async () => true }));
+vi.mock('../lib/useMinWidth', () => ({ useMinWidth: () => breed() }));
+// De kaart zelf toetst e2e/live-bussen.spec.ts in echte browsers.
+vi.mock('../components/livebussen/kaart', () => ({ maakKaart }));
 
 import { LiveBussenView } from './LiveBussenView';
 
@@ -23,6 +29,7 @@ const zichtbaar = (aan: boolean) => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (aan ? 'visible' : 'hidden') });
   document.dispatchEvent(new Event('visibilitychange'));
 };
+const schuif = vi.fn();
 const rijen = () => within(screen.getByRole('list', { name: 'Bussen' })).getAllByRole('listitem');
 
 beforeEach(() => {
@@ -30,6 +37,11 @@ beforeEach(() => {
   vi.setSystemTime(START);
   apiJson.mockReset().mockImplementation(async () => stand());
   online.mockReturnValue(true);
+  breed.mockReturnValue(false);
+  Object.values(kaart).forEach((f) => f.mockReset());
+  maakKaart.mockReset().mockReturnValue(kaart);
+  Element.prototype.scrollIntoView = schuif;
+  schuif.mockReset();
 });
 afterEach(() => { cleanup(); zichtbaar(true); vi.useRealTimers(); });
 
@@ -64,20 +76,110 @@ describe('Live bussen, de lijst', () => {
     expect(rijen().map((r) => [r.textContent?.slice(0, 6), r.textContent?.includes('jouw')])).toEqual([['990002', true], ['990001', false]]);
     expect(rijen()[0].textContent).toContain('jouw dienst');
   });
-  it('een tik op een rij licht ze op, een tweede tik niet meer', async () => {
-    toon();
-    await wacht();
-    fireEvent.click(within(rijen()[0]).getByRole('button'));
-    expect(rijen()[0].getAttribute('aria-current')).toBe('true');
-    fireEvent.click(within(rijen()[0]).getByRole('button'));
-    expect(rijen()[0].getAttribute('aria-current')).toBeNull();
-  });
   it('een plaats van meer dan drie minuten zegt hoe oud ze is, na een kwartier staat de bus bij "zonder positie"', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [bus('990001'), bus('990002', { loop: '9902', gemeten: iso(START - 250_000) }), bus('990003', { gemeten: iso(START - 1_000_000) })] }));
     toon();
     await wacht();
     expect(rijen().map((r) => r.textContent?.match(/plaats van.*/)?.[0])).toEqual([undefined, 'plaats van 4 minuten geleden']);
     expect(screen.getByText('990003 · 990008')).toBeTruthy();
+  });
+});
+
+describe('Live bussen, de lijst en de kaart', () => {
+  const drie = () => stand({ bussen: [bus('990001'), bus('990002', { loop: '9902', vertraging: 6 }), bus('990003', { loop: '9903' })] });
+  /** Wat de kaart van haar scherm kreeg om een tik te melden. */
+  const tikOpKaart = async (nummer: string | null) => { act(() => maakKaart.mock.calls[0][1].opKies(nummer)); await wacht(); };
+  const nummers = () => rijen().map((r) => r.textContent?.slice(0, 6));
+  const gekozen = () => rijen().filter((r) => r.getAttribute('aria-current') === 'true').map((r) => r.textContent?.slice(0, 6));
+
+  it('de kaart krijgt elke bus met haar volledige naam, en de vertraging alleen als ze telt', async () => {
+    apiJson.mockResolvedValue(drie());
+    toon();
+    await wacht();
+    const [bussen, keuze] = kaart.zet.mock.lastCall!;
+    expect(keuze).toBeNull();
+    expect(bussen.map((b: { bus: string; laat: string | null; naam: string }) => [b.bus, b.laat, b.naam])).toEqual([
+      ['990001', null, 'Bus 990001, Oosterdam naar Westkapel, op tijd'],
+      ['990002', '+6', 'Bus 990002, Oosterdam naar Westkapel, 6 minuten te laat'],
+      ['990003', null, 'Bus 990003, Oosterdam naar Westkapel, op tijd'],
+    ]);
+  });
+  it('een tik op een rij brengt de kaart naar die bus en de kaart in beeld, ook een tweede keer', async () => {
+    apiJson.mockResolvedValue(drie());
+    toon();
+    await wacht();
+    expect(kaart.naar).not.toHaveBeenCalled();
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    expect(kaart.naar.mock.calls).toEqual([['990003'], ['990003']]);
+    expect(schuif).toHaveBeenCalledTimes(2);
+    expect(gekozen()).toEqual(['990003']);
+    // De lijst zelf verspringt niet onder de vinger.
+    expect(nummers()).toEqual(['990002', '990001', '990003']);
+  });
+  it('verversen verschuift de kaart niet: alleen een tik doet dat', async () => {
+    apiJson.mockImplementation(async () => drie());
+    toon();
+    await wacht();
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    await wacht(60_000);
+    expect(apiJson).toHaveBeenCalledTimes(4);
+    expect(kaart.naar).toHaveBeenCalledTimes(1);
+    expect(maakKaart).toHaveBeenCalledTimes(1);
+  });
+  it('telefoon: een bus die op de kaart gekozen is staat bovenaan, een tweede tik of een tik ernaast laat ze los', async () => {
+    apiJson.mockResolvedValue(drie());
+    toon();
+    await wacht();
+    await tikOpKaart('990003');
+    expect(nummers()[0]).toBe('990003');
+    expect(gekozen()).toEqual(['990003']);
+    expect(kaart.naar).not.toHaveBeenCalled();
+    await tikOpKaart('990003');
+    expect(gekozen()).toEqual([]);
+    await tikOpKaart('990001');
+    await tikOpKaart(null);
+    expect(gekozen()).toEqual([]);
+    expect(nummers()).toEqual(['990002', '990001', '990003']);
+  });
+  it('computer: de volgorde blijft, en de lijst schuift naar de rij', async () => {
+    breed.mockReturnValue(true);
+    apiJson.mockResolvedValue(drie());
+    toon();
+    await wacht();
+    await tikOpKaart('990003');
+    expect(nummers()).toEqual(['990002', '990001', '990003']);
+    expect(schuif.mock.contexts.map((el) => (el as HTMLElement).id)).toEqual(['live-bus-990003']);
+  });
+  it('de knoppen van de kaart, en de naam van de bron met haar link', async () => {
+    toon();
+    await wacht();
+    fireEvent.click(screen.getByRole('button', { name: 'Dichterbij' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verder weg' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Toon alle bussen' }));
+    expect(kaart.zoom.mock.calls).toEqual([[1], [-1]]);
+    expect(kaart.toonAlles).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('link', { name: '© OpenStreetMap-bijdragers' }).getAttribute('href')).toBe('https://www.openstreetmap.org/copyright');
+  });
+  it('lukt de kaart niet, dan blijft de lijst volledig, en "Opnieuw" probeert het nog eens', async () => {
+    maakKaart.mockImplementationOnce(() => { throw new Error('kapot'); });
+    apiJson.mockResolvedValue(drie());
+    toon();
+    await wacht();
+    expect(screen.getByRole('status').textContent).toContain('De kaart kon niet laden. De lijst werkt gewoon verder.');
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    expect(gekozen()).toEqual(['990003']);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw' }));
+    await wacht();
+    expect(screen.queryByText(/De kaart kon niet laden/)).toBeNull();
+    // De bus die intussen gekozen was, staat meteen in beeld.
+    expect(kaart.naar).toHaveBeenCalledWith('990003');
+  });
+  it('ruimt de kaart op als het scherm weg is', async () => {
+    const { unmount } = toon();
+    await wacht();
+    unmount();
+    expect(kaart.weg).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -587,8 +587,12 @@ export function sessieInitScript({ key, user, view, thema, eenmalig = false }) {
   if (thema === 'light' || thema === 'dark') window.localStorage.setItem('vhb-theme', thema);
 }
 
+const LEGE_TEGEL = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#eef0ea"/></svg>';
+
 /** Sessie + api-mocks op één pagina zetten; `extra` zoals bij apiFixtures. */
 export async function seedPagina(page, { user, view, thema, extra } = {}) {
   await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user, view: view ?? '', thema: thema ?? '' });
   await page.route('**/api/**', apiFixtures(user, extra));
+  // De ondergrond van Live bussen: een proef vraagt nooit iets aan de kaartdienst.
+  await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({ contentType: 'image/svg+xml', body: LEGE_TEGEL }));
 }

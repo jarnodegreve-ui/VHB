@@ -456,8 +456,9 @@ const WARMUP_BUDGET_KB = { chauffeur: 75, staf: 141 };
 //  - herstel + herstelMelding: "Ongedaan maken" van een omleiding of update,
 //    geladen bij het verwijderen (src/app/data/communicatie.ts);
 //  - documentLink: alleen het scherm Documenten;
-//  - dataUrl: alleen de uploadschermen.
-const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts'];
+//  - dataUrl: alleen de uploadschermen;
+//  - kaart: Leaflet (±43 kB), alleen Live bussen, na het openen van dat scherm.
+const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
 
 const dir = 'dist/assets';
 if (!fs.existsSync(dir)) {

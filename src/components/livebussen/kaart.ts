@@ -1,0 +1,179 @@
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import './kaart.css';
+import { verminderdeBeweging } from '../../lib/motion';
+import { KAART_TEGELS } from './kaartBron';
+import { busOnderTik, plaatsNummers, type Merk, type Plek, type Vak } from './nummerPlaats';
+
+/**
+ * De kaart zelf, rechtstreeks op Leaflet en zonder React-laag. Zit in een eigen
+ * stuk dat alleen Live bussen laadt (via KaartVak). Importeer dit bestand
+ * nergens anders dan daar, anders laadt Leaflet mee met een ander scherm.
+ *
+ * De kaart past zichzelf in beeld tot iemand ze verschuift, inzoomt of een bus
+ * kiest. Daarna beweegt ze nooit meer uit zichzelf, tot `toonAlles`.
+ */
+export type KaartBus = {
+  bus: string; lat: number; lon: number; richting: number | null;
+  /** De volledige naam voor een schermlezer. */
+  naam: string;
+  /** "+7", alleen als het telt. */
+  laat: string | null;
+  oud: boolean;
+};
+
+export type LiveKaart = {
+  zet: (bussen: readonly KaartBus[], gekozen: string | null) => void;
+  toonAlles: () => void;
+  naar: (bus: string) => void;
+  zoom: (stap: 1 | -1) => void;
+  weg: () => void;
+};
+
+/** De streek, zolang er nog geen bus is om op te passen. */
+const STREEK: L.LatLngTuple = [51.1, 3.47];
+/** Dichter gaat de kaart niet vanzelf: één bus alleen vult anders het scherm met één straat. */
+const DICHTST = 13;
+const PASSEND: L.FitBoundsOptions = { paddingTopLeft: [36, 40], paddingBottomRight: [56, 34], maxZoom: DICHTST };
+const PIJL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 17.4 10 13.8 3 17.4Z"/></svg>';
+const STIP = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="5"/></svg>';
+
+type Teken = { bus: KaartBus; marker: L.Marker; el: HTMLElement; pijl: HTMLElement; nummer: HTMLElement; lijn: HTMLElement };
+
+const maak = (klasse: string): HTMLElement => {
+  const el = document.createElement('span');
+  if (klasse) el.className = klasse;
+  return el;
+};
+
+export function maakKaart(vak: HTMLElement, opties: {
+  opKies: (bus: string | null) => void;
+  /** Wat op de kaart ligt en waar geen nummer onder mag. */
+  knoppen: () => readonly HTMLElement[];
+}): LiveKaart {
+  const beweeg = !verminderdeBeweging();
+  const kaart = L.map(vak, {
+    zoomControl: false, attributionControl: false, tapHold: false,
+    zoomSnap: 0.25, minZoom: 7, maxZoom: 18,
+    zoomAnimation: beweeg, fadeAnimation: beweeg, markerZoomAnimation: beweeg, inertia: beweeg,
+  }).setView(STREEK, 10);
+  L.tileLayer(KAART_TEGELS, { maxZoom: 18 }).addTo(kaart);
+
+  const tekens = new Map<string, Teken>();
+  let plekken: Map<string, Plek> = new Map();
+  let gekozen: string | null = null;
+  let eigenKeuze = false;
+  let vanOns = false;
+
+  // Een beweging die wij niet zelf starten komt van wie kijkt.
+  kaart.on('movestart zoomstart', () => { if (!vanOns) eigenKeuze = true; });
+  const zelf = (doe: () => void) => {
+    vanOns = true;
+    kaart.once('moveend', () => { vanOns = false; });
+    doe();
+  };
+
+  const merken = (): Merk[] => [...tekens.values()].map(({ bus, marker, nummer }) => {
+    const p = kaart.latLngToContainerPoint(marker.getLatLng());
+    return { id: bus.bus, x: p.x, y: p.y, w: nummer.offsetWidth, h: nummer.offsetHeight, rang: bus.bus === gekozen ? 0 : bus.laat ? 1 : 2 };
+  });
+
+  const schikNummers = () => {
+    const rand = vak.getBoundingClientRect();
+    const bezet: Vak[] = opties.knoppen().map((k) => {
+      const r = k.getBoundingClientRect();
+      return { l: r.left - rand.left - 4, t: r.top - rand.top - 4, r: r.right - rand.left + 4, o: r.bottom - rand.top + 4 };
+    });
+    plekken = plaatsNummers(merken(), { w: vak.clientWidth, h: vak.clientHeight }, bezet, plekken);
+    for (const [id, { dx, dy, kant }] of plekken) {
+      const { nummer, lijn } = tekens.get(id)!;
+      nummer.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      lijn.hidden = kant !== null;
+      lijn.style.width = `${Math.hypot(dx, dy)}px`;
+      lijn.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+    }
+  };
+  kaart.on('zoomend moveend resize', schikNummers);
+
+  const grenzen = () => L.latLngBounds([...tekens.values()].map((t) => t.marker.getLatLng()));
+  const pasIn = (animate: boolean) => { if (tekens.size) zelf(() => kaart.fitBounds(grenzen(), { ...PASSEND, animate })); };
+  const alleInBeeld = () => {
+    const maat = kaart.getSize();
+    return [...tekens.values()].every(({ marker }) => {
+      const p = kaart.latLngToContainerPoint(marker.getLatLng());
+      return p.x >= 10 && p.y >= 10 && p.x <= maat.x - 10 && p.y <= maat.y - 10;
+    });
+  };
+
+  const kies = (bus: string | null) => { eigenKeuze = true; opties.opKies(bus); };
+  const kiesOnderVinger = (e: L.LeafletMouseEvent, doel: string | null) =>
+    kies(busOnderTik(kaart.mouseEventToContainerPoint(e.originalEvent), merken(), plekken, doel));
+  kaart.on('click', (e) => kiesOnderVinger(e, null));
+  // Omlaag slepen op de kaart is geen "trekken om te verversen" van de pagina.
+  // Elders blijft een aanraking gewoon tellen (pointerdown loopt door).
+  L.DomEvent.on(vak, 'touchstart', L.DomEvent.stopPropagation);
+
+  const nieuwTeken = (bus: KaartBus): Teken => {
+    const el = maak('');
+    const pijl = maak('live-bus-pijl');
+    const nummer = maak('live-bus-nummer');
+    const lijn = maak('live-bus-lijn');
+    lijn.hidden = true;
+    const marker = L.marker([bus.lat, bus.lon], { icon: L.divIcon({ className: 'live-bus', html: el, iconSize: [44, 44] }) });
+    marker.addTo(kaart);
+    const knop = marker.getElement()!;
+    knop.replaceChildren(lijn, pijl, nummer);
+    marker.on('click', (e) => kiesOnderVinger(e, bus.bus));
+    knop.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      kies(bus.bus);
+    });
+    return { bus, marker, el: knop, pijl, nummer, lijn };
+  };
+
+  const teken = (t: Teken) => {
+    const { bus, el, pijl, nummer, marker } = t;
+    marker.setLatLng([bus.lat, bus.lon]);
+    marker.setZIndexOffset(bus.bus === gekozen ? 20_000 : bus.laat ? 10_000 : 0);
+    el.setAttribute('aria-label', bus.naam);
+    el.setAttribute('aria-pressed', String(bus.bus === gekozen));
+    el.toggleAttribute('data-oud', bus.oud);
+    pijl.innerHTML = bus.richting === null ? STIP : PIJL;
+    pijl.style.transform = `rotate(${bus.richting ?? 0}deg)`;
+    nummer.textContent = bus.bus;
+    // "+7" komt uit kaart.css: een verkorte herhaling van wat de naam voluit zegt.
+    if (bus.laat) nummer.dataset.laat = bus.laat;
+    else delete nummer.dataset.laat;
+  };
+
+  const maat = new ResizeObserver(() => { kaart.invalidateSize({ animate: false }); if (!eigenKeuze) pasIn(false); });
+  maat.observe(vak);
+
+  return {
+    zet: (bussen, keuze) => {
+      const eerste = tekens.size === 0;
+      gekozen = keuze;
+      const nog = new Set(bussen.map((b) => b.bus));
+      for (const [id, t] of tekens) if (!nog.has(id)) { t.marker.remove(); tekens.delete(id); }
+      for (const bus of bussen) {
+        const t = tekens.get(bus.bus) ?? nieuwTeken(bus);
+        t.bus = bus;
+        tekens.set(bus.bus, t);
+        teken(t);
+      }
+      if (!eigenKeuze && (eerste || !alleInBeeld())) pasIn(false);
+      schikNummers();
+    },
+    toonAlles: () => { eigenKeuze = false; pasIn(beweeg); },
+    naar: (bus) => {
+      const t = tekens.get(bus);
+      if (!t) return;
+      eigenKeuze = true;
+      kaart.setView(t.marker.getLatLng(), Math.max(kaart.getZoom(), DICHTST), { animate: beweeg });
+    },
+    zoom: (stap) => { eigenKeuze = true; kaart.setZoom(Math.round(kaart.getZoom()) + stap, { animate: beweeg }); },
+    weg: () => { maat.disconnect(); kaart.remove(); },
+  };
+}

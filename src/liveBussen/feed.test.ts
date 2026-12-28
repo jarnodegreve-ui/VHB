@@ -43,6 +43,11 @@ describe('de eigen bussen uit de feed', () => {
       plaats('5', { position: { latitude: 'x', longitude: 3 } }), null, 7, {}, { vehicle: null },
     ])).toEqual([]);
   });
+  it('een plaats die niet kan (0,0 of ver buiten de streek) is geen plaats', () => {
+    const op = (id: string, latitude: number, longitude: number) => plaats(id, { position: { latitude, longitude } });
+    const uit = eigenBussen({ entity: [op('880001', 0, 0), op('880002', 3.5, 51.1), op('880003', 51.1, 3.5)] }, new Set(['880001', '880002', '880003']), NU);
+    expect(uit.map((b) => b.bus)).toEqual(['880003']);
+  });
   it('de nieuwste plaats wint, in elke volgorde', () => {
     const oud = plaats('880001', { timestamp: s(-5), position: { latitude: 50, longitude: 3 } });
     const nieuw = plaats('880001', { timestamp: String(s(-1)), position: { latitude: 52, longitude: 3 } });

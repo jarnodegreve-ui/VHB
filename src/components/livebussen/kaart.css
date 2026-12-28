@@ -1,0 +1,56 @@
+/* De kaart van Live bussen. Laadt samen met kaart.ts, dus alleen op dat scherm. */
+.live-kaart {
+  --bus-rand: var(--color-paper);
+  --bus-laat: var(--color-amber-300);
+  --bus-pijl: var(--color-ink);
+  --bus-pijl-rand: var(--color-paper);
+  --bus-oud: var(--color-slate-500);
+  background: var(--color-surface-muted);
+  font-family: inherit;
+}
+.dark .live-kaart {
+  --bus-rand: var(--color-slate-500);
+  --bus-laat: var(--color-amber-700);
+  --bus-pijl: var(--color-slate-800);
+  --bus-pijl-rand: var(--color-ink);
+  --bus-oud: var(--color-slate-300);
+}
+
+/* Rustige ondergrond: de bussen dragen de kleur, niet de kaart. */
+.live-kaart .leaflet-tile-pane { filter: grayscale(0.92) contrast(0.8) brightness(1.11); }
+.dark .live-kaart .leaflet-tile-pane { filter: grayscale(1) invert(1) contrast(0.72) brightness(0.86); }
+
+/* Het raakvlak is 44 px; de pijl in het midden is kleiner. */
+.live-kaart .live-bus { position: absolute; display: grid; place-items: center; cursor: pointer; border-radius: 9999px; }
+.live-kaart .live-bus svg { width: 20px; height: 20px; overflow: visible; }
+.live-kaart .live-bus svg path,
+.live-kaart .live-bus svg circle { fill: var(--bus-pijl); stroke: var(--bus-pijl-rand); stroke-width: 2.5px; stroke-linejoin: round; paint-order: stroke; }
+.live-kaart .live-bus-nummer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: white;
+  font: 700 10.5px/1 var(--font-mono);
+  white-space: nowrap;
+  box-shadow: 0 0 0 1.5px var(--bus-rand);
+}
+.live-kaart .live-bus-nummer[data-laat]::after { content: attr(data-laat); color: var(--bus-laat); font-weight: 600; }
+/* Het lijntje van een pijl naar een nummer dat verder weg staat. */
+.live-kaart .live-bus-lijn { position: absolute; left: 50%; top: 50%; height: 1.5px; background: var(--color-ink); box-shadow: 0 0 0 1px var(--bus-rand); transform-origin: 0 50%; }
+
+.live-kaart .live-bus[data-oud] .live-bus-nummer { background: var(--bus-oud); }
+.live-kaart .live-bus[data-oud] svg path,
+.live-kaart .live-bus[data-oud] svg circle { fill: var(--color-slate-500); }
+.live-kaart .live-bus[aria-pressed='true'] .live-bus-nummer { height: 24px; padding: 0 8px; font-size: 11.5px; box-shadow: 0 0 0 2px var(--bus-rand), 0 0 0 5px rgba(20, 24, 27, 0.2); }
+.dark .live-kaart .live-bus[aria-pressed='true'] .live-bus-nummer { box-shadow: 0 0 0 2px var(--color-slate-800), 0 0 0 5px rgba(255, 255, 255, 0.16); }
+
+/* De kaart staat meestal op een tussenstap van de zoom, en dan laten tegels een
+   haarlijn licht door. Eén pixel overlap dekt die af. */
+.live-kaart .leaflet-tile-pane img.leaflet-tile { width: 257px !important; height: 257px !important; mix-blend-mode: normal; }

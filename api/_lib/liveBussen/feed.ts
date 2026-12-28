@@ -80,6 +80,11 @@ const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "ver
   return { gepland: nu?.gepland ?? null, vertragingS: nu?.vertraging ?? null, wachtTotMs: wacht ? eerste.gepland : null };
 };
 
+/** Een toestel zonder ontvangst geeft soms 0,0 door. Zo'n plaats is er geen: ze
+ *  zou de kaart naar de oceaan laten uitzoomen. Ruim genomen, van Parijs tot
+ *  Amsterdam. */
+const inDeStreek = (lat: number, lon: number): boolean => lat > 48 && lat < 53 && lon > 1 && lon < 8;
+
 /**
  * De eigen bussen uit de feed. Eigen = het nummer staat in `eigenNummers`
  * (alleen de cijfers tellen), of de rit draagt onze code. Staat een bus er meer
@@ -98,7 +103,7 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
     const lat = getal(plaats?.latitude);
     const lon = getal(plaats?.longitude);
     const gemeten = getal(v?.timestamp);
-    if (!bus || lat === null || lon === null || gemeten === null) continue;
+    if (!bus || lat === null || lon === null || gemeten === null || !inDeStreek(lat, lon)) continue;
     const trip = los(v?.trip);
     const code = leesRitcode(trip?.tripId);
     if (!eigenNummers.has(bus) && code?.code !== EIGEN_CODE) continue;
