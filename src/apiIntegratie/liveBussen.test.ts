@@ -74,7 +74,10 @@ describe('GET /api/live-bussen', () => {
         'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'laatsteRit', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
       ]);
       expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7 });
-      expect(json.zonderPlaats).toEqual(['880002']);
+      // Een scherm dat nog openstaat leest dit veld bij elke verversing: het
+      // blijft een lijst, en ze is leeg, ook al geeft de 880002 geen plaats door.
+      expect(json.zonderPlaats).toEqual([]);
+      expect(JSON.stringify(json)).not.toContain('880002');
       const tekst = JSON.stringify(json);
       for (const u2 of mem.users) expect(tekst).not.toContain(u2.name);
       for (const verboden of ['Chauffeur', 'PRO', 'proefsleutel', 'driver']) expect(tekst).not.toContain(verboden);
@@ -339,6 +342,6 @@ describe('welke diensten rijden er op een dag', () => {
 describe('de eigen vloot', () => {
   it('bussen in dienst en in reserve, geen bedrijfswagen, geen privéwagen, geen bus uit dienst', async () => {
     const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
-    expect((await leesVloot()).lijst).toEqual(['880001', '880002']);
+    expect([...(await leesVloot()).nummers].sort()).toEqual(['880001', '880002']);
   });
 });

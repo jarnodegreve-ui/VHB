@@ -100,7 +100,7 @@ export const liveBussen = (nu = Date.now()) => ({
     })),
     { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null, laatsteRit: false },
   ],
-  zonderPlaats: ['990010', '990011', '990012'],
+  zonderPlaats: [],
 });
 
 export const FILMNUMMERS = {

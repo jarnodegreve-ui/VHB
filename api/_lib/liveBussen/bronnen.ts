@@ -27,7 +27,7 @@ import { dienstDelen, type DagRit, type DagStand } from "./dienst.js";
  * nooit alleen welke dienst het is.
  */
 
-export type EigenVloot = { nummers: ReadonlySet<string>; lijst: string[] };
+export type EigenVloot = { nummers: ReadonlySet<string> };
 
 /** De bussen die van ons zijn en in dienst: geen bedrijfswagens, geen privéwagens. */
 export async function leesVloot(): Promise<EigenVloot> {
@@ -35,7 +35,7 @@ export async function leesVloot(): Promise<EigenVloot> {
     .filter((v) => v.categorie === "bus" && v.status !== "uit_dienst")
     .map((v) => busCijfers(v.busnr))
     .filter(Boolean);
-  return { nummers: new Set(nummers), lijst: [...new Set(nummers)].sort((a, b) => a.localeCompare(b, "nl", { numeric: true })) };
+  return { nummers: new Set(nummers) };
 }
 
 /** Het dagtype van een dag, alleen als iemand het gezegd heeft: de planning

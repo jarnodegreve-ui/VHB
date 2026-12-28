@@ -29,14 +29,9 @@ export function schermStaat(stand: LiveBussenAntwoord, nuMs: number): SchermStaa
   return leeftijd < STAND_OUD_MS ? 'vers' : 'oud';
 }
 
-/** De bussen die nog op het scherm horen; de andere gaan bij "zonder positie". */
-export function verdeelOpLeeftijd(stand: LiveBussenAntwoord, nuMs: number): { bussen: LiveBus[]; zonderPlaats: string[] } {
-  const weg = (b: LiveBus) => plaatsLeeftijd(b.gemeten, nuMs) === 'weg';
-  return {
-    bussen: stand.bussen.filter((b) => !weg(b)),
-    zonderPlaats: [...stand.zonderPlaats, ...stand.bussen.filter(weg).map((b) => b.bus)].sort((a, b) => a.localeCompare(b, 'nl', { numeric: true })),
-  };
-}
+/** De bussen die nog op het scherm horen. Met een te oude plaats verdwijnt een bus helemaal. */
+export const bussenInBeeld = (stand: LiveBussenAntwoord, nuMs: number): LiveBus[] =>
+  stand.bussen.filter((b) => plaatsLeeftijd(b.gemeten, nuMs) !== 'weg');
 
 export type Eigen = 'dienst' | 'loop';
 

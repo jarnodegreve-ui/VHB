@@ -45,7 +45,7 @@ beforeEach(() => {
   deps = {
     sleutel: () => SLEUTEL,
     haal: (url, init) => { vragen.push({ url, init }); return feed(); },
-    vloot: async () => ({ nummers: new Set(['880001', '880002']), lijst: ['880001', '880002'] }),
+    vloot: async () => ({ nummers: new Set(['880001', '880002']) }),
     dagen: (d) => { gevraagdeDagen.push([...d]); return dagen(); },
     nu: () => nu,
     wacht: () => new Promise((klaar) => { setTimeout(klaar, 20); }),
@@ -58,7 +58,7 @@ describe('één bus in het antwoord', () => {
   it('heeft precies deze velden, en geen andere', async () => {
     const uit = await maakLiveBussen(deps)();
     expect(uit).toEqual({
-      staat: 'vers', nu: '2026-06-15T10:00:00.000Z', opgehaald: '2026-06-15T10:00:00.000Z', zonderPlaats: ['880002'],
+      staat: 'vers', nu: '2026-06-15T10:00:00.000Z', opgehaald: '2026-06-15T10:00:00.000Z', zonderPlaats: [],
       bussen: [{
         bus: '880001', dag: '2026-06-15', lat: 51.1, lon: 3.5, richting: 90, gemeten: '2026-06-15T09:59:00.000Z',
         loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertrek: '11:30', aankomst: '12:20', vertraging: 7, vertrektOm: null,
@@ -288,7 +288,7 @@ describe('de regel met aantallen', () => {
   it('zegt hoeveel bussen een dienst kregen en waarom de andere niet, zonder één nummer van een bus, loop, dienst of plaats', async () => {
     const weg = [rit('77'), rit('12', { loop: '9977' }), rit('12', { code: 'ABC' })];
     dagen = async () => new Map([['2026-06-15', stand({ diensten: [{ nummer: '901', delen: [{ loop: '9901', begin: u(6), einde: u(13) }] }, { nummer: '905', delen: [{ loop: '9905', begin: u(6), einde: u(13) }] }], verwacht: new Set(['901', '905']) })]]);
-    deps.vloot = async () => ({ nummers: new Set(['880006', '880007', '880008']), lijst: [] });
+    deps.vloot = async () => ({ nummers: new Set(['880006', '880007', '880008']) });
     feed = antwoord(
       bus('880001'), uur(2, 7),
       ...weg.flatMap((r, i) => [bus(`88000${i + 2}`, { rit: r }), uur(2, 0, { rit: r })]),
@@ -323,7 +323,7 @@ describe('een antwoord dat er anders uitziet', () => {
   });
   it('een lege lijst is geen storing: er rijdt niets', async () => {
     feed = antwoord();
-    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: ['880001', '880002'] });
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: [] });
     expect(meldingen).toEqual([]);
   });
 });
@@ -526,6 +526,6 @@ describe('ophalen en onthouden', () => {
   });
   it('geen enkele bus onderweg is een gewone stand', async () => {
     feed = antwoord();
-    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: ['880001', '880002'] });
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [], zonderPlaats: [] });
   });
 });

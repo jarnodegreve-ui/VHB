@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LiveBus, LiveBussenAntwoord } from '../../shared/liveBussen';
 import { plaatsLeeftijd, stiptheid } from '../../shared/liveBussen';
 import {
-  busNaam, eigenRit, kaartVertraging, minutenGeleden, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst, verdeelOpLeeftijd, vertragingTekst,
+  busNaam, bussenInBeeld, eigenRit, kaartVertraging, minutenGeleden, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst, vertragingTekst,
 } from './liveBussen';
 
 /** Alle nummers, diensten en plaatsen in dit bestand zijn verzonnen. */
@@ -51,9 +51,8 @@ describe('de toestand van het scherm', () => {
     expect(schermStaat(stand({ staat: 'geen_antwoord', opgehaald: null }), NU)).toBe('geen_antwoord');
     expect(schermStaat(stand({ staat: 'niet_gekoppeld', opgehaald: null }), NU)).toBe('niet_gekoppeld');
   });
-  it('een bus met een te oude plaats verhuist naar "zonder positie"', () => {
-    expect(verdeelOpLeeftijd(stand({ bussen: [bus('990001'), bus('990003', { gemeten: iso(1000) })], zonderPlaats: ['990002', '990010'] }), NU))
-      .toMatchObject({ bussen: [{ bus: '990001' }], zonderPlaats: ['990002', '990003', '990010'] });
+  it('een bus met een te oude plaats hoort niet meer in beeld', () => {
+    expect(bussenInBeeld(stand({ bussen: [bus('990001'), bus('990003', { gemeten: iso(1000) })] }), NU).map((b) => b.bus)).toEqual(['990001']);
   });
 });
 

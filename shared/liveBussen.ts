@@ -67,8 +67,9 @@ export type LiveBussenAntwoord = {
   /** Wanneer deze stand bij De Lijn opgehaald is. */
   opgehaald: string | null;
   bussen: LiveBus[];
-  /** Eigen bussen die nu geen plaats doorgeven. */
-  zonderPlaats: string[];
+  /** Altijd leeg, het scherm leest het niet meer. Een tabblad dat nog met de vorige
+   *  versie openstaat loopt zonder dit veld vast; bij een latere wijziging mag het weg. */
+  zonderPlaats: [];
 };
 
 export type Stiptheid = 'laat' | 'vroeg' | 'op_tijd' | 'onbekend';
