@@ -184,6 +184,10 @@ describe('een bus die stilstaat: De Lijn geeft haar rit, maar geen uren', () => 
     const leeg = { loop: '9901', dienst: '901', van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null, laatsteRit: false };
     expect(await bussen()).toMatchObject([leeg]);
     expect(tellingen).toEqual(['Live voertuigen: 1 bussen, 1 met een leesbare rit, 1 met een dienst.']);
+    // Ook niet op een uur waarop haar rit volgens de dienstopbouw zou rijden.
+    nu = Date.parse('2026-06-15T10:45:00Z');
+    feed = antwoord(bus('880001', { rit: RIT14 }));
+    expect(await bussen()).toMatchObject([leeg]);
     plan({ ritten: [], gepland: { nummers: new Set(['901']), ritten: [], onbekend: new Set() } });
     expect(await bussen()).toMatchObject([leeg]);
   });
@@ -217,11 +221,32 @@ describe('een bus die stilstaat: De Lijn geeft haar rit, maar geen uren', () => 
     expect(await diensten()).toEqual([['880001', null], ['880002', '901']]);
     feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT14 }));
     expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+    expect(tellingen).toEqual([
+      'Live voertuigen: 2 bussen, 2 met een leesbare rit, 1 met een dienst. Zonder dienst: 1 geen uur.',
+      'Live voertuigen: 2 bussen, 2 met een leesbare rit, 0 met een dienst. Zonder dienst: 2 geen uur.',
+    ]);
+  });
+  it('rijdt een andere bus op die loop zonder dat we haar dienst kennen, dan krijgt de stille hem ook niet', async () => {
+    // Het deel begint om 12.30 uur. De rijdende bus moest om 12.29 uur aan haar halte zijn en is te laat.
+    plan({ diensten: [{ nummer: '901', delen: [{ loop: '9901', begin: u(12, 30), einde: u(18) }] }] });
+    feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002'), uur(3, 4));
+    expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+    expect(tellingen).toEqual(['Live voertuigen: 2 bussen, 2 met een leesbare rit, 0 met een dienst. Zonder dienst: 1 geen uur, 1 loop niet gekend.']);
+    // Rijdt die andere op een andere loop, dan zegt dat niets.
+    feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT.replace('9901VHO', '9902VHO') }), uur(3, 4, { rit: RIT.replace('9901VHO', '9902VHO') }));
+    expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
   });
   it('naast een bus die lang klaar is met haar rit weten we niet welke verder rijdt: geen van beide', async () => {
     const RIT10 = RIT.replace('_12_', '_10_');
     feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT10 }), uur(-180, 0, { rit: RIT10 }));
     expect(await diensten()).toEqual([['880001', null], ['880002', null]]);
+  });
+  it('een bus die lang klaar is en geen dienst heeft, houdt niets tegen', async () => {
+    // Haar dienst van de ochtend stond open; de loop hoort nu bij een andere.
+    plan({ diensten: [{ nummer: '955', delen: [{ loop: '9901', begin: u(6), einde: u(10) }] }, { nummer: '901', delen: [{ loop: '9901', begin: u(11), einde: u(13) }] }] });
+    const RIT10 = RIT.replace('_12_', '_10_');
+    feed = antwoord(bus('880001', { rit: RIT14 }), bus('880002', { rit: RIT10 }), uur(-180, 0, { rit: RIT10 }));
+    expect(await diensten()).toEqual([['880001', '901'], ['880002', null]]);
   });
   it('schrapt De Lijn haar rit, dan blijft het de dienst van haar loop', async () => {
     feed = antwoord(bus('880001', { rit: RIT14 }), { tripUpdate: { trip: { tripId: RIT14, startDate: '20260615', scheduleRelationship: 'CANCELED' }, timestamp: nu / 1000 } });

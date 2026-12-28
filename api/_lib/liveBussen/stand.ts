@@ -51,8 +51,9 @@ type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number;
 const TEL_MS = 15 * 60_000;
 type ZonderDienst = Reden | "geen leesbare rit" | "rit van een ander" | "geen zeker dagtype" | "geen uur" | "zelfde dienst twee keer";
 /** Een bus met de reden waarom ze geen dienst heeft (null = ze heeft er een).
- *  `bezig` = haar rit loopt of is net gedaan, of we weten welke rit er nog volgt. */
-type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null; bezig: boolean };
+ *  `bezig` = haar rit loopt of is net gedaan, of we weten welke rit er nog volgt.
+ *  `stil` = De Lijn geeft geen uren, en de dienst komt van het uur van nu. */
+type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null; bezig: boolean; stil: boolean };
 const REDENEN: readonly ZonderDienst[] = [
   "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "niet in de planning", "bronnen spreken elkaar tegen",
   "meer dan één dienst", "te weinig bronnen", "rit voorbij", "zelfde dienst twee keer",
@@ -104,26 +105,31 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
     laatsteRit: gekoppeld?.laatste ?? false,
   };
   const langKlaar = minuut === null || (b.klaar && nuMinuut !== null && nuMinuut > minuut + RIT_OUD_MIN);
-  return { bus, waarom, bezig: bus.vertrek !== null || !langKlaar };
+  return { bus, waarom, bezig: bus.vertrek !== null || !langKlaar, stil: stil !== null };
 }
 
 /** Een dienst en een loop rijden met één bus. Staan ze bij twee bussen (een
  *  wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan weten
  *  we niet welke van de twee verder rijdt. Een bus waarvan de rit lang voorbij is
- *  telt daarbij niet mee: die neemt niets weg bij de bus die rijdt. */
+ *  telt daarbij niet mee: die neemt niets weg bij de bus die rijdt.
+ *
+ *  Rijdt er een andere bus op haar loop, dan krijgt een bus zonder uren geen
+ *  dienst, ook als die andere er zelf geen heeft. */
 function elkEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
   const keren = new Map<string, number>();
   const sleutels = (b: LiveBus) => ({ dienst: b.dienst && `${b.dag}|d${b.dienst}`, loop: b.loop && `${b.dag}|l${b.loop}` });
   const tel = (s: string) => keren.set(s, (keren.get(s) ?? 0) + 1);
   for (const { bus, bezig } of alle) for (const s of Object.values(sleutels(bus))) if (s) tel(`${bezig ? "bezig" : "klaar"}|${s}`);
-  return alle.map(({ bus, waarom, bezig }) => {
+  return alle.map(({ bus, waarom, bezig, stil }) => {
     const { dienst, loop } = sleutels(bus);
     const aantal = (soort: string, s: string | null) => keren.get(`${soort}|${s}`) ?? 0;
     const dubbel = (s: string | null) => (bezig ? aantal("bezig", s) > 1 : aantal("bezig", s) > 0 || aantal("klaar", s) > 1);
+    const weg = dubbel(dienst) || (stil && aantal("bezig", loop) > 0);
     return {
       bezig,
-      bus: { ...bus, ...(dubbel(dienst) ? { dienst: null } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
-      waarom: dubbel(dienst) ? "zelfde dienst twee keer" : waarom,
+      stil,
+      bus: { ...bus, ...(weg ? { dienst: null } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
+      waarom: !weg ? waarom : stil ? "geen uur" : "zelfde dienst twee keer",
     };
   });
 }

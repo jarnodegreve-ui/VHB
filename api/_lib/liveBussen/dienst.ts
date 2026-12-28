@@ -14,7 +14,8 @@ import { normaliseerTijd } from "../../../shared/tijdNotatie.js";
  * Een loopnummer alleen zegt niets: hetzelfde nummer hoort op een schooldag bij
  * een andere dienst dan in de vakantie, en rijdt in de voormiddag soms bij een
  * andere dienst dan in de namiddag. Daarom tellen het dagtype en het geplande
- * uur altijd mee.
+ * uur altijd mee. Geeft De Lijn geen uren, dan telt het uur van nu
+ * (`dienstOpNu`).
  */
 
 /** Eén dienst op één dag, met de delen (loop en uren) die op dat dagtype gelden. */
