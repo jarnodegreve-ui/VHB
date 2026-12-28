@@ -108,7 +108,9 @@ export function maakKaart(vak: HTMLElement, opties: {
     const rand = vak.getBoundingClientRect();
     const bezet: Vak[] = opties.knoppen().map((k) => {
       const r = k.getBoundingClientRect();
-      return { l: r.left - rand.left - 4, t: r.top - rand.top - 4, r: r.right - rand.left + 4, o: r.bottom - rand.top + 4 };
+      // Schuift het scherm nog binnen, dan scheelt een maat een duizendste, en
+      // dan past een nummer dat er juist naast hoort zogezegd niet.
+      return { l: Math.round(r.left - rand.left) - 4, t: Math.round(r.top - rand.top) - 4, r: Math.round(r.right - rand.left) + 4, o: Math.round(r.bottom - rand.top) + 4 };
     });
     plekken = plaatsNummers(merken(), { w: vak.clientWidth, h: vak.clientHeight }, bezet, plekken);
     for (const [id, { dx, dy, kant }] of plekken) {
