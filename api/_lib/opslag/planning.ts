@@ -5,7 +5,7 @@ export {
 export { getPlanningGrens, getPlanningHorizon } from "./planning/grens.js";
 export { getPlanningCodesData, savePlanningCodesData } from "./planning/codes.js";
 export {
-  saveMatrixRowAssignments, getPlanningMatrixRows, getPlanningBordRijen, getMatrixDagtypes, savePlanningMatrixRows,
+  saveMatrixRowAssignments, getPlanningMatrixRows, getPlanningBordRijen, getMatrixDagen, savePlanningMatrixRows,
   replacePlanningAndMatrix, wisLegeMatrixRijen,
 } from "./planning/matrix.js";
 export { getPlanningMatrixHistory, savePlanningMatrixHistoryEntry } from "./planning/historiek.js";

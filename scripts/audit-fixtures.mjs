@@ -82,7 +82,7 @@ const LIVE_RITTEN = [
   ['990002', '9908', '9108', 'Molenwijk', 'Lindedorp Sint-Pietersplein', 12, 51.112, 3.642, 170, null],
   ['990003', '9913', '9105', 'Lindedorp Sint-Pietersplein', 'Molenwijk', 5, 51.068, 3.67, 300, ['17:25', 'Oosterdam Markt']],
   ['990004', '9907', '9107', 'Noordkade', 'Oosterdam Markt', 2, 51.205, 3.446, 95, null],
-  ['990005', '9908', null, null, null, 1, 51.203, 3.462, 275, null],
+  ['990005', '9911', '9111', null, null, 1, 51.203, 3.462, 275, null],
   ['990006', '4611', '2101', 'Westhoek Station', 'Lotenbrug', 0, 51.019, 3.392, 60, ['17:31', 'Westhoek Station']],
   ['990007', '9910', '9115', 'Lotenbrug', 'Westhoek Station', 0, 51.004, 3.379, 245, ['17:40', 'Lotenbrug']],
   ['990008', '9912', '9112', 'Westhoek Station', 'Lotenbrug', -3, 50.999, 3.327, 55, ['18:02', 'Westhoek Station']],

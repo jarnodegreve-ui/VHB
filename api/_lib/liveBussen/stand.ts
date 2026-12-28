@@ -4,7 +4,7 @@ import { dagVoor } from "../../../shared/dienstregeling.js";
 import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
 import { brusselsDay } from "../helpers.js";
 import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
-import { koppel, type DagStand, type Reden } from "./dienst.js";
+import { koppel, RIT_OUD_MIN, type DagStand, type Reden } from "./dienst.js";
 import { EIGEN_CODE, eigenBussen, geschrapteRitten, ritVanDag, type FeedBus } from "./feed.js";
 
 /**
@@ -50,10 +50,11 @@ type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number;
 /** Zo vaak hoogstens de regel met aantallen. */
 const TEL_MS = 15 * 60_000;
 type ZonderDienst = Reden | "geen leesbare rit" | "rit van een ander" | "geen zeker dagtype" | "geen uur" | "zelfde dienst twee keer";
-/** Een bus met de reden waarom ze geen dienst heeft (null = ze heeft er een). */
-type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null };
+/** Een bus met de reden waarom ze geen dienst heeft (null = ze heeft er een).
+ *  `bezig` = haar rit loopt of is net gedaan, of we weten welke rit er nog volgt. */
+type Gekoppeld = { bus: LiveBus; waarom: ZonderDienst | null; bezig: boolean };
 const REDENEN: readonly ZonderDienst[] = [
-  "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "bronnen spreken elkaar tegen",
+  "rit van een ander", "geen zeker dagtype", "geen uur", "loop niet gekend", "niet in de planning", "bronnen spreken elkaar tegen",
   "meer dan één dienst", "te weinig bronnen", "rit voorbij", "zelfde dienst twee keer",
 ];
 
@@ -100,21 +101,25 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
     volgende: volgende ? { vertrek: klok(volgende.begin), naar: volgende.naar } : null,
     laatsteRit: gekoppeld?.laatste ?? false,
   };
-  return { bus, waarom };
+  const langKlaar = minuut === null || (b.klaar && nuMinuut !== null && nuMinuut > minuut + RIT_OUD_MIN);
+  return { bus, waarom, bezig: bus.vertrek !== null || !langKlaar };
 }
 
 /** Een dienst en een loop rijden met één bus. Staan ze bij twee bussen (een
  *  wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan weten
- *  we niet welke van de twee verder rijdt. */
+ *  we niet welke van de twee verder rijdt. Een bus waarvan de rit lang voorbij is
+ *  telt daarbij niet mee: die neemt niets weg bij de bus die rijdt. */
 function elkEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
   const keren = new Map<string, number>();
-  // Een rit die lang voorbij is (dan is er geen vertrek meer) telt niet mee.
-  const sleutels = (b: LiveBus) => ({ dienst: b.dienst && `${b.dag}|d${b.dienst}`, loop: b.vertrek && `${b.dag}|l${b.loop}` });
-  for (const { bus } of alle) for (const s of Object.values(sleutels(bus))) if (s) keren.set(s, (keren.get(s) ?? 0) + 1);
-  const dubbel = (s: string | null) => s !== null && (keren.get(s) ?? 0) > 1;
-  return alle.map(({ bus, waarom }) => {
+  const sleutels = (b: LiveBus) => ({ dienst: b.dienst && `${b.dag}|d${b.dienst}`, loop: b.loop && `${b.dag}|l${b.loop}` });
+  const tel = (s: string) => keren.set(s, (keren.get(s) ?? 0) + 1);
+  for (const { bus, bezig } of alle) for (const s of Object.values(sleutels(bus))) if (s) tel(`${bezig ? "bezig" : "klaar"}|${s}`);
+  return alle.map(({ bus, waarom, bezig }) => {
     const { dienst, loop } = sleutels(bus);
+    const aantal = (soort: string, s: string | null) => keren.get(`${soort}|${s}`) ?? 0;
+    const dubbel = (s: string | null) => (bezig ? aantal("bezig", s) > 1 : aantal("bezig", s) > 0 || aantal("klaar", s) > 1);
     return {
+      bezig,
       bus: { ...bus, ...(dubbel(dienst) ? { dienst: null } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
       waarom: dubbel(dienst) ? "zelfde dienst twee keer" : waarom,
     };

@@ -28,6 +28,7 @@ function Stand({ bus }: { bus: LiveBus }) {
 
 const titel = (b: LiveBus): ReactNode => {
   if (b.van && b.naar) return <>{b.van} <ArrowRight size={14} aria-hidden="true" className="inline-block align-[-0.125em] text-slate-400" /><span className="sr-only"> naar </span> {b.naar}</>;
+  if (b.dienst) return `Dienst ${b.dienst}`;
   return b.dag === null ? 'Geen rit' : 'Bestemming onbekend';
 };
 
@@ -35,13 +36,15 @@ const titel = (b: LiveBus): ReactNode => {
  * Een bus in de lijst van Live voertuigen. Eigen rij en geen `RecordRij`: het
  * busnummer, de vertraging naast de titel en de volgende rit zijn drie dingen
  * die allemaal meteen leesbaar moeten zijn; ze deelt wel de maten van het
- * rijrecept. Waar we iets niet zeker weten staat dat er ("dienst onbekend"),
- * nooit een gok.
+ * rijrecept. Kennen we de bestemming niet, dan is de dienst de titel. Waar we
+ * iets niet zeker weten staat dat er ("dienst onbekend"), nooit een gok.
  */
 export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
   bus: LiveBus; eigen: Eigen | null; gekozen: boolean; nuMs: number; onKies: (bus: string) => void;
 }) {
   const oud = plaatsLeeftijd(bus.gemeten, nuMs) === 'oud';
+  // Zonder bestemming is de dienst de titel, en staat hij er geen tweede keer.
+  const dienstInTitel = Boolean(bus.dienst) && !(bus.van && bus.naar);
   return (
     <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mt-[var(--sticky-top)]', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
       {eigen && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-oker-500" />}
@@ -54,7 +57,7 @@ export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
           </span>
           {(bus.loop || bus.dienst) && (
             <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-body-sm text-slate-500">
-              {bus.dienst ? <><span className="sr-only">dienst</span><ServiceChip serviceNumber={bus.dienst} tone={eigen === 'dienst' ? 'oker' : 'slate'} /></> : <span>dienst onbekend</span>}
+              {dienstInTitel ? null : bus.dienst ? <><span className="sr-only">dienst</span><ServiceChip serviceNumber={bus.dienst} tone={eigen === 'dienst' ? 'oker' : 'slate'} /></> : <span>dienst onbekend</span>}
               {bus.loop && <span>loop <span className="font-mono">{bus.loop}</span></span>}
               {eigen && <span className="font-semibold text-oker-700">{eigen === 'dienst' ? 'jouw dienst' : 'jouw loop'}</span>}
             </span>

@@ -23,7 +23,7 @@ export {
   getPlanningVersion,
   getPlanningMatrixRows,
   getPlanningBordRijen,
-  getMatrixDagtypes,
+  getMatrixDagen,
   replacePlanningAndMatrix,
   wisLegeMatrixRijen,
   getPlanningCodesData,

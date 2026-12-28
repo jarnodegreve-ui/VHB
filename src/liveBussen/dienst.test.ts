@@ -185,6 +185,135 @@ describe('een bus die na haar rit aangemeld blijft', () => {
   });
 });
 
+describe('de dienst uit de planning', () => {
+  const D1 = dienst('901', ['9901', u(6), u(13)]);
+  const D2 = dienst('902', ['9901', u(13, 30), u(21)]);
+  // Dezelfde loop op dezelfde uren, voor een andere dagsoort.
+  const D3 = dienst('931', ['9901', u(6), u(21)]);
+  const R12 = rit('901', '9901', '12', u(10), u(10, 50));
+  const R14 = rit('901', '9901', '14', u(11), u(11, 50), 'Dorp B', 'Dorp A');
+  const R20 = rit('902', '9901', '20', u(14), u(14, 50));
+  const op = (nummers: string[], ritten: DagRit[] = [], o: Partial<DagStand> = {}, onbekend: string[] = []) => dag({ diensten: [D1, D2, D3], gepland: { nummers: new Set(nummers), ritten, onbekend: new Set(onbekend) }, ...o });
+  const NIETS = { dienst: null, rit: null, volgende: null, laatste: false };
+
+  it('de ene geplande dienst met deze loop op dit uur, ook zonder dienstopbouw en wat de dekking ook zegt', () => {
+    expect(koppel(op(['901', '902']), '9901', '12', u(10, 20))).toEqual({ ...NIETS, dienst: '901', waarom: null });
+    expect(koppel(op(['901', '902']), '9901', '20', u(14, 20)).dienst).toBe('902');
+    expect(koppel(op(['931']), '9901', '12', u(10, 20)).dienst).toBe('931');
+    expect(koppel(op(['901'], [], { verwacht: new Set(['931']) }), '9901', '12', u(10, 20)).dienst).toBe('901');
+  });
+  it('de dienst staat open of er zijn er twee: geen dienst, en nooit een andere in de plaats', () => {
+    expect(koppel(op(['902']), '9901', '12', u(10, 20))).toEqual({ ...NIETS, waarom: 'niet in de planning' });
+    expect(koppel(op(['901', '931'], [R12]), '9901', '12', u(10, 20))).toEqual({ ...NIETS, waarom: 'meer dan één dienst' });
+    expect(koppel(op(['901']), '9977', '12', u(10, 20))).toEqual({ ...NIETS, waarom: 'loop niet gekend' });
+    // Tussen de twee diensten in rijdt er geen.
+    expect(koppel(op(['901', '902']), '9901', '14', u(13, 10)).dienst).toBeNull();
+  });
+  it('de dienstopbouw vult van, naar en de volgende rit aan', () => {
+    expect(koppel(op(['901', '902'], [R12, R14, R20]), '9901', '12', u(10, 20))).toEqual({ dienst: '901', rit: R12, volgende: R14, laatste: false, waarom: null });
+    expect(koppel(op(['901', '902'], [R12, R14, R20]), '9901', '14', u(11, 20))).toMatchObject({ dienst: '901', volgende: { rit: '20' } });
+    expect(koppel(op(['901', '902'], [R12, R14, R20]), '9901', '20', u(14, 20))).toMatchObject({ dienst: '902', volgende: null, laatste: true });
+  });
+  it('wat er ook in de dienstopbouw staat, de dienst blijft dezelfde als zonder', () => {
+    const vreemd = [
+      [], [R12], [rit('955', '9901', '12', u(10), u(10, 50))], [{ ...R12, naar: 'Dorp Z' }, R12], [{ ...R12, loop: '9977' }], [{ ...R12, begin: u(15), einde: u(16) }],
+      [{ ...R12, einde: u(13, 20) }], [R20, R14], [{ ...R12, begin: u(9), einde: u(9, 30) }],
+    ];
+    for (const ritten of vreemd) for (const nummers of [['901'], ['902'], ['901', '902'], ['901', '931']]) for (const minuut of [u(9, 58), u(10, 20), u(10, 50), u(13, 10), u(14, 20)]) for (const klaar of [null, u(11), u(12, 59), u(13, 1), u(22)]) {
+      const zonder = koppel(op(nummers), '9901', '12', minuut, klaar);
+      for (const eigen of [[], [ritten]]) {
+        const met = koppel(op(nummers, ritten, { ritten: eigen }), '9901', '12', minuut, klaar);
+        expect([met.dienst, met.waarom], JSON.stringify([ritten, nummers, minuut, klaar])).toEqual([zonder.dienst, zonder.waarom]);
+      }
+    }
+  });
+  it('van en naar alleen als de rit in de uren van de dienst past en er maar één is', () => {
+    const zonder = { ...NIETS, dienst: '901', waarom: null };
+    // Een bestand van een vorige dienstregeling: de rit loopt door na het einde van het deel, of begint ervoor.
+    expect(koppel(op(['901'], [{ ...R12, begin: u(12, 30), einde: u(13, 20) }]), '9901', '12', u(12, 40))).toEqual(zonder);
+    expect(koppel(op(['901'], [{ ...R12, begin: u(5, 40), einde: u(6, 20) }]), '9901', '12', u(6, 10))).toEqual(zonder);
+    expect(koppel(op(['901'], [R12, { ...R12, naar: 'Dorp Z' }]), '9901', '12', u(10, 20))).toEqual(zonder);
+    expect(koppel(op(['901'], [{ ...R12, rit: '13' }]), '9901', '12', u(10, 20))).toEqual(zonder);
+    // Dezelfde rit onder een andere geplande dienst is geen rit van deze.
+    expect(koppel(op(['901', '902'], [{ ...R12, dienst: '902' }]), '9901', '12', u(10, 20))).toEqual(zonder);
+  });
+  it('de volgende rit alleen als ze zeker is', () => {
+    const na12 = (nummers: string[], ritten: DagRit[], o: Partial<DagStand> = {}) => koppel(op(nummers, ritten, o), '9901', '12', u(10, 20));
+    // 902 staat open: haar rit komt er wel, maar we weten niet met wie of waarmee.
+    expect(na12(['901'], [R12], { ritten: [[R12, R20]] })).toMatchObject({ dienst: '901', volgende: null, laatste: false });
+    // Een geplande dienst waarvan het bestand de ritten niet kent, zit ertussen of komt erna.
+    const D5 = dienst('905', ['9901', u(21, 10), u(23)]);
+    const R50 = rit('905', '9901', '50', u(21, 20), u(21, 50));
+    expect(na12(['901', '902'], [R12])).toMatchObject({ volgende: null, laatste: false });
+    expect(na12(['901', '902', '905'], [R12, R50], { diensten: [D1, D2, D5] })).toMatchObject({ volgende: null, laatste: false });
+    // Een rit die niet in de uren van haar dienst past, of zonder loopnummer.
+    expect(na12(['901', '902'], [R12, { ...R20, begin: u(13, 10) }])).toMatchObject({ volgende: null, laatste: false });
+    expect(na12(['901'], [R12, { ...R14, loop: '' }])).toMatchObject({ volgende: null, laatste: false });
+    // De rit van een dienst die vandaag door een geplande vervangen is, houdt niets tegen.
+    expect(na12(['931'], [{ ...R12, dienst: '931' }, { ...R14, dienst: '931' }], { ritten: [[R12, { ...R14, begin: u(10, 55) }]] })).toMatchObject({ dienst: '931', volgende: { rit: '14', begin: u(11) } });
+  });
+  it('een open dienst waarvan de dienstopbouw niet zegt of hij vandaag rijdt: geen volgende en geen laatste rit', () => {
+    const D5 = dienst('905', ['9901', u(21, 10), u(23)]);
+    const R50 = rit('905', '9901', '50', u(21, 20), u(21, 50));
+    const na14 = (nummers: string[], onbekend: string[]) => koppel(op(nummers, [R14, R50].filter((r) => nummers.includes(r.dienst)), { diensten: [D1, D2, D3, D5] }, onbekend), '9901', '14', u(11, 20));
+    expect(na14(['901'], [])).toMatchObject({ dienst: '901', laatste: true });
+    // 902 rijdt straks deze loop, tussen 901 en 905 in, maar staat open.
+    expect(na14(['901'], ['902'])).toMatchObject({ dienst: '901', rit: { rit: '14' }, volgende: null, laatste: false });
+    expect(na14(['901', '905'], ['902'])).toMatchObject({ dienst: '901', volgende: null, laatste: false });
+    // Wat al gedekt is door een geplande dienst, of vroeger of op een andere loop valt, houdt niets tegen.
+    const vroeg = [dienst('971', ['9901', u(6), u(11)]), dienst('701', ['9977', u(14), u(20)]), dienst('702', ['9901', u(7), u(12, 30)])];
+    expect(koppel(op(['901'], [R12, R14], { diensten: [D1, ...vroeg] }, ['971', '701', '702']), '9901', '12', u(10, 20))).toMatchObject({ volgende: { rit: '14' } });
+    expect(koppel(op(['901'], [R14], { diensten: [D1, ...vroeg] }, ['971', '701', '702']), '9901', '14', u(11, 20))).toMatchObject({ laatste: true });
+  });
+  it('een mogelijk open dienst telt alleen op uren na deze rit, vóór de volgende, die geen geplande dienst dekt', () => {
+    const na14 = (delen: [number, number], andere: [string, number, number][] = [], ritten: DagRit[] = []) => koppel(op(['901', ...andere.map((a) => a[0])], [R14, ...ritten],
+      { diensten: [...andere.map(([nr, b, e]) => dienst(nr, ['9901', b, e])), D1, dienst('971', ['9901', ...delen])] }, ['971']), '9901', '14', u(11, 20));
+    // 901 dekt tot en met 13.00 uur: de minuut erna is de eerste vrije.
+    expect(na14([u(12), u(13)]).laatste).toBe(true);
+    expect(na14([u(12), u(13, 1)]).laatste).toBe(false);
+    expect(na14([u(5), u(12)]).laatste).toBe(true);
+    // Sluit de volgende geplande dienst aan, dan is er geen gat; ligt er een minuut tussen, dan wel.
+    const R22 = rit('902', '9901', '22', u(15), u(15, 50));
+    expect(na14([u(6), u(21)], [['902', u(13, 1), u(21)]], [R22])).toMatchObject({ volgende: { rit: '22' } });
+    expect(na14([u(6), u(21)], [['902', u(13, 2), u(21)]], [R22])).toMatchObject({ volgende: null });
+    // Wat pas na de volgende rit komt, maakt die niet onzeker.
+    expect(na14([u(21, 30), u(23)], [['902', u(13, 30), u(21)]], [R22])).toMatchObject({ volgende: { rit: '22' }, laatste: false });
+  });
+  it('op de minuut waarop een geplande en een open dienst elkaar aflossen: geen dienst', () => {
+    const D6 = dienst('702', ['9901', u(13), u(21)]);
+    for (const nummer of ['901', '702']) {
+      expect(koppel(op([nummer], [], { diensten: [D1, D6] }), '9901', '12', u(13)), nummer).toEqual({ ...NIETS, waarom: 'meer dan één dienst' });
+    }
+    expect(koppel(op(['901'], [], { diensten: [D1, D6] }), '9901', '12', u(12, 59)).dienst).toBe('901');
+    expect(koppel(op(['702'], [], { diensten: [D1, D6] }), '9901', '12', u(13, 1)).dienst).toBe('702');
+    // Overlappen ze gewoon, dan beslist de planning.
+    expect(koppel(op(['901']), '9901', '12', u(13)).dienst).toBe('901');
+    const langer = dienst('901', ['9901', u(6), u(14)]);
+    expect(koppel(op(['702'], [], { diensten: [langer, D6] }), '9901', '12', u(13)).dienst).toBe('702');
+  });
+  it('een rit zonder loopnummer van een andere dienst op deze loop: geen latere rit in de plaats', () => {
+    const zonderLoop = { ...R20, loop: '' };
+    const R22 = rit('902', '9901', '22', u(15), u(15, 50));
+    const na14 = (nummers: string[], o: Partial<DagStand> = {}) => koppel(op(nummers, [R14, zonderLoop, R22].filter((r) => nummers.includes(r.dienst)), o), '9901', '14', u(11, 20));
+    expect(na14(['901', '902'])).toMatchObject({ dienst: '901', volgende: null, laatste: false });
+    // Ook als die dienst openstaat.
+    expect(na14(['901'], { ritten: [[R14, zonderLoop]] })).toMatchObject({ volgende: null, laatste: false });
+    // Rijdt die dienst dan een andere loop, dan is het haar zaak niet.
+    expect(na14(['901'], { diensten: [D1, dienst('902', ['9977', u(13, 30), u(21)])], ritten: [[R14, zonderLoop]] })).toMatchObject({ laatste: true });
+  });
+  it('een bus die na haar rit aangemeld blijft: de dienst stopt op zijn einde, van en naar na een kwartier', () => {
+    const stand = op(['901'], [R12, { ...R14, begin: u(12), einde: u(12, 50) }]);
+    expect(koppel(stand, '9901', '12', u(10, 50), u(12, 15))).toMatchObject({ dienst: '901', rit: { rit: '12' }, volgende: { rit: '14' } });
+    expect(koppel(stand, '9901', '12', u(10, 50), u(12, 16))).toEqual({ ...NIETS, dienst: '901', waarom: null });
+    expect(koppel(stand, '9901', '14', u(12, 50), u(13, 1))).toMatchObject({ dienst: null, rit: { rit: '14' }, waarom: 'rit voorbij' });
+    expect(koppel(stand, '9901', '14', u(12, 50), u(13, 6))).toEqual({ ...NIETS, waarom: 'rit voorbij' });
+  });
+  it('een rit na middernacht hoort bij de dienst van de avond ervoor', () => {
+    const N = dienst('909', ['9901', u(17), u(25, 30)]);
+    expect(koppel(op(['909'], [rit('909', '9901', '70', u(24, 40), u(25, 10))], { diensten: [N] }), '9901', '70', u(24, 50))).toMatchObject({ dienst: '909', rit: { naar: 'Dorp B' }, laatste: true });
+  });
+});
+
 describe('de delen van een dienst op een dag', () => {
   it('gebruikt de afwijking van het dagtype, en vouwt een feestdag op de zondag', () => {
     const d = { startTime: '06:00', endTime: '10:00', loopnr: '9901', varianten: [{ dagtypes: ['23'], startTime: '07:00', endTime: '09:00', loopnr: '9902' }, { dagtypes: ['27'], startTime: '08:00', endTime: '09:00', loopnr: '9903' }] };
