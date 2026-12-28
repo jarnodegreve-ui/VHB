@@ -291,7 +291,13 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // van het inlogscherm. BUITEN_STARTBUNDEL bewaakt dat de kaart er niet in komt.
 // Zelfde regel als hierboven: haalt een bewaker het nieuwe plafond, dan kiest
 // Jarno opnieuw.
-const BUDGET_KB = 840;
+// 28-12 (keuze Jarno, "Ja zodra groen", op de beelden van de nieuwe kaart en de
+// vraag naar 880): 840 → 880. De kaart van Live voertuigen krijgt kleur, en
+// tekent haar ondergrond daarvoor zelf (protomaps-leaflet, ±35 kB, plus onze
+// eigen stijl). Met Node 24 gemeten: 837 zonder en 875 met. Alles zit in
+// hetzelfde aparte stuk van de kaart. Alleen het totaal gaat omhoog: index
+// (83), chauffeur (88) en staf (161) blijven gelijk. Zelfde regel als hierboven.
+const BUDGET_KB = 880;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {
@@ -466,7 +472,8 @@ const WARMUP_BUDGET_KB = { chauffeur: 75, staf: 141 };
 //    geladen bij het verwijderen (src/app/data/communicatie.ts);
 //  - documentLink: alleen het scherm Documenten;
 //  - dataUrl: alleen de uploadschermen;
-//  - kaart: Leaflet (±43 kB), alleen Live voertuigen, na het openen van dat scherm.
+//  - kaart: Leaflet en de tekenaar van de ondergrond (±83 kB), alleen Live
+//    voertuigen, na het openen van dat scherm.
 const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
 
 const dir = 'dist/assets';

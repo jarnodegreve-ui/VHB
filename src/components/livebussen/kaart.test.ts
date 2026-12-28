@@ -26,6 +26,8 @@ beforeEach(async () => {
   for (const [naam, maat] of [['clientWidth', 360], ['clientHeight', 264], ['offsetWidth', 60], ['offsetHeight', 20]] as const) {
     vi.spyOn(HTMLElement.prototype, naam, 'get').mockReturnValue(maat);
   }
+  // Geen kaartdienst: de bussen en de knoppen werken ook zonder ondergrond.
+  vi.stubGlobal('fetch', async () => { throw new TypeError('geen net'); });
   vi.resetModules();
   ({ maakKaart } = await import('./kaart'));
   vak = document.createElement('div');
@@ -102,6 +104,44 @@ describe('de kaart', () => {
     expect(fouten).toEqual([]);
     expect(vak.querySelector('.live-bus')).toBeNull();
     expect(losgelaten).toHaveBeenCalledTimes(1);
+  });
+  it('een nummer dat juist naast de bronvermelding past, blijft daar ook als het scherm nog binnenschuift', () => {
+    const naast = (links: number) => {
+      const bron = document.createElement('div');
+      vi.spyOn(bron, 'getBoundingClientRect').mockReturnValue(new DOMRect(links, 0, 100, 264));
+      const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [bron] });
+      kaart.zet([TWEE[0]], null);
+      const plek = vak.querySelector<HTMLElement>('.live-bus-nummer')!.style.transform;
+      kaart.weg();
+      return plek;
+    };
+    const vrij = naast(300);
+    let grens = 300;
+    while (naast(grens - 1) === vrij) grens -= 1;
+    expect(grens).toBeGreaterThan(150);
+    // Tijdens een beweging geeft de browser geen heel getal.
+    expect(naast(grens - 0.000015)).toBe(vrij);
+  });
+  it('gaat ze weg terwijl de kaartdienst nog antwoordt, dan komt er niets meer', async () => {
+    const gevraagd: string[] = [];
+    const soorten: string[] = [];
+    const themaLos = vi.spyOn(MutationObserver.prototype, 'disconnect');
+    let antwoord!: (r: Response) => void;
+    vi.stubGlobal('fetch', (url: string) => { gevraagd.push(url); return new Promise<Response>((ok) => { antwoord = ok; }); });
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], opSoort: (s) => soorten.push(s) });
+    kaart.zet(TWEE, null);
+    kaart.weg();
+    const erbij = vi.spyOn(HTMLElement.prototype, 'appendChild');
+    const gelezen = vi.spyOn(window, 'getComputedStyle');
+    antwoord(new Response(JSON.stringify({ tiles: ['https://tiles.openfreemap.org/planet/x/{z}/{x}/{y}.pbf'] })));
+    await pauze(50);
+    expect(gevraagd).toEqual(['https://tiles.openfreemap.org/planet']);
+    // Ook geen tekenlaag die nergens meer bij hoort.
+    expect(gelezen).not.toHaveBeenCalled();
+    expect(erbij).not.toHaveBeenCalled();
+    expect(soorten).toEqual(['kleur']);
+    expect(themaLos).toHaveBeenCalledTimes(1);
+    expect(fouten).toEqual([]);
   });
   it('gaat ze weg tijdens het zoomen, dan gooit er niets', async () => {
     const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });

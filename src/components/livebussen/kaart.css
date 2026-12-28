@@ -5,7 +5,45 @@
   --bus-pijl: var(--color-ink);
   --bus-pijl-rand: var(--color-paper);
   --bus-oud: var(--color-slate-500);
-  background: var(--color-surface-muted);
+  /* De ondergrond, gelezen door kaartLaag.ts. Alleen de kaart gebruikt deze
+     kleuren: ze horen niet bij de knoppen en statussen van het portaal. */
+  --kaart-grond: #f5f4f0;
+  --kaart-wonen: #e9e7e2;
+  --kaart-werk: #ebe7ec;
+  --kaart-bos: #c3e0bb;
+  --kaart-gras: #d6ecca;
+  --kaart-zand: #f4ecd0;
+  --kaart-water: #a3d5ee;
+  --kaart-water-lijn: #9dd0eb;
+  --kaart-water-naam: #3f7f9e;
+  --kaart-snelweg: #f7b84b;
+  --kaart-snelweg-rand: #d8922a;
+  --kaart-hoofdweg: #fbd06f;
+  --kaart-hoofdweg-rand: #dda63d;
+  --kaart-steenweg: #fde08c;
+  --kaart-steenweg-rand: #dcbc62;
+  --kaart-streekweg: #fff3c4;
+  --kaart-streekweg-rand: #d9cda0;
+  --kaart-straat: #ffffff;
+  --kaart-straat-rand: #d6d3cb;
+  --kaart-pad: #cfc6b4;
+  --kaart-spoor: #b4b2b0;
+  --kaart-gebouw: #dfdbd4;
+  --kaart-gebouw-rand: #cfcac1;
+  --kaart-grens: #9b8fb0;
+  --kaart-luchthaven: #e6e3ea;
+  --kaart-piste: #d2cfd8;
+  --kaart-stad: #1d2226;
+  --kaart-dorp: #343a40;
+  --kaart-gehucht: #5d656c;
+  --kaart-weg-naam: #4a4f55;
+  --kaart-halo: #ffffff;
+  --kaart-schild: #ffffff;
+  --kaart-schild-tekst: #2c3137;
+  --kaart-e-schild: #2f8a5b;
+  --kaart-e-schild-tekst: #ffffff;
+  --kaart-station: #9a7430;
+  background: var(--kaart-grond);
   font-family: inherit;
 }
 .dark .live-kaart {
@@ -14,11 +52,46 @@
   --bus-pijl: var(--color-slate-800);
   --bus-pijl-rand: var(--color-ink);
   --bus-oud: var(--color-slate-300);
+  --kaart-grond: #1f2428;
+  --kaart-wonen: #282e33;
+  --kaart-werk: #2a2c33;
+  --kaart-bos: #22352b;
+  --kaart-gras: #25332b;
+  --kaart-zand: #33312a;
+  --kaart-water: #183647;
+  --kaart-water-lijn: #1f4256;
+  --kaart-water-naam: #7fa9bf;
+  --kaart-snelweg: #a47c33;
+  --kaart-snelweg-rand: #14181b;
+  --kaart-hoofdweg: #86703f;
+  --kaart-hoofdweg-rand: #14181b;
+  --kaart-steenweg: #69603f;
+  --kaart-steenweg-rand: #14181b;
+  --kaart-streekweg: #4d4a40;
+  --kaart-streekweg-rand: #14181b;
+  --kaart-straat: #3a4147;
+  --kaart-straat-rand: #181c1f;
+  --kaart-pad: #3f4549;
+  --kaart-spoor: #4b5258;
+  --kaart-gebouw: #2f353a;
+  --kaart-gebouw-rand: #383f45;
+  --kaart-grens: #6c6480;
+  --kaart-luchthaven: #2b3036;
+  --kaart-piste: #3b4248;
+  --kaart-stad: #f0f2f4;
+  --kaart-dorp: #d3d8dc;
+  --kaart-gehucht: #a7aeb4;
+  --kaart-weg-naam: #b9c0c5;
+  --kaart-halo: #14181b;
+  --kaart-schild: #2c3137;
+  --kaart-schild-tekst: #e6e9eb;
+  --kaart-e-schild: #2f6b4c;
+  --kaart-e-schild-tekst: #ffffff;
+  --kaart-station: #c9a566;
 }
 
-/* Rustige ondergrond: de bussen dragen de kleur, niet de kaart. */
-.live-kaart .leaflet-tile-pane { filter: grayscale(0.92) contrast(0.8) brightness(1.11); }
-.dark .live-kaart .leaflet-tile-pane { filter: grayscale(1) invert(1) contrast(0.72) brightness(0.86); }
+/* De uitwijkkaart kent geen donkere versie: licht wordt donker, de tint blijft. */
+.dark .live-kaart[data-ondergrond='uitwijk'] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) contrast(0.8) brightness(0.9); }
 
 /* Het raakvlak is 44 px; de pijl in het midden is kleiner. */
 .live-kaart .live-bus { position: absolute; display: grid; place-items: center; cursor: pointer; border-radius: 9999px; }
@@ -53,4 +126,4 @@
 
 /* De kaart staat meestal op een tussenstap van de zoom, en dan laten tegels een
    haarlijn licht door. Eén pixel overlap dekt die af. */
-.live-kaart .leaflet-tile-pane img.leaflet-tile { width: 257px !important; height: 257px !important; mix-blend-mode: normal; }
+.live-kaart .leaflet-tile-pane .leaflet-tile { width: 257px !important; height: 257px !important; mix-blend-mode: normal; }
