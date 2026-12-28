@@ -466,7 +466,8 @@ const WARMUP_BUDGET_KB = { chauffeur: 75, staf: 141 };
 //    geladen bij het verwijderen (src/app/data/communicatie.ts);
 //  - documentLink: alleen het scherm Documenten;
 //  - dataUrl: alleen de uploadschermen;
-//  - kaart: Leaflet (±43 kB), alleen Live voertuigen, na het openen van dat scherm.
+//  - kaart: Leaflet en de tekenaar van de ondergrond (±83 kB), alleen Live
+//    voertuigen, na het openen van dat scherm.
 const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
 
 const dir = 'dist/assets';

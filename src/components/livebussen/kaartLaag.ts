@@ -48,6 +48,7 @@ export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: K
       ...uiterlijk(),
       url: tegelBron(adres, wijkUit) as unknown as LeafletLayerOptions['url'],
       maxDataZoom: 14,
+      lang: 'nl',
       noWrap: true,
       // Scherper dan 2 ziet niemand, en het kost een telefoon veel geheugen.
       devicePixelRatio: Math.min(window.devicePixelRatio, 2),

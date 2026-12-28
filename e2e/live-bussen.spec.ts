@@ -116,6 +116,8 @@ test('elke bus staat op de kaart en in de lijst, en geen twee nummers staan over
   // Alleen de kaartdienst, en die is hier onderschept. Ze krijgt welk stuk kaart
   // iemand bekijkt en verder niets: geen bus, geen dienst, geen loop.
   await expect(ondergrond(page).first()).toBeVisible();
+  // Scherper dan twee keer tekent ze nooit, ook niet op een telefoon met een fijner scherm.
+  expect(await ondergrond(page).first().evaluate((d) => [(d as HTMLCanvasElement).width <= 512, d.lang])).toEqual([true, 'nl']);
   expect(new Set(buiten.map((u) => new URL(u).origin))).toEqual(new Set([KAART_IN_KLEUR]));
   expect(buiten.filter((u) => !/\/planet(\/20260101_000000_xx\/\d+\/\d+\/\d+\.pbf)?$/.test(u))).toEqual([]);
   expect(fouten).toEqual([]);
@@ -145,6 +147,11 @@ for (const [wat, stuk] of [
     expect(fouten).toEqual([]);
   });
 }
+
+test('blijven de lettertypes uit, dan komt de kaart toch', async ({ page }) => {
+  await open(page, undefined, undefined, (p) => p.addInitScript(() => { document.fonts.load = () => new Promise(() => {}); }));
+  await expect(ondergrond(page).first()).toBeVisible({ timeout: 8_000 });
+});
 
 test('wisselt het thema terwijl de kaart openstaat, dan tekent ze zich opnieuw', async ({ page }) => {
   await open(page, undefined, 'light');
