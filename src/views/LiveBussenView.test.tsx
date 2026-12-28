@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveBus, LiveBussenAntwoord } from '../../shared/liveBussen';
 
 const { apiJson, online, breed, kaart, maakKaart } = vi.hoisted(() => {
-  const kaart = { zet: vi.fn(), toonAlles: vi.fn(), naar: vi.fn(), zoom: vi.fn(), weg: vi.fn() };
+  const kaart = { zet: vi.fn(), toonAlles: vi.fn(), naar: vi.fn(), zoom: vi.fn(), stand: vi.fn(), weg: vi.fn() };
   return { apiJson: vi.fn(), online: vi.fn(() => true), breed: vi.fn(() => false), kaart, maakKaart: vi.fn() };
 });
 vi.mock('../lib/api', () => ({ apiJson }));
@@ -19,7 +19,7 @@ const START = Date.parse('2026-06-15T10:00:00Z');
 const iso = (ms: number) => new Date(ms).toISOString();
 const bus = (nummer: string, o: Partial<LiveBus> = {}): LiveBus => ({
   bus: nummer, dag: '2026-06-15', lat: 51, lon: 3.5, richting: 90, gemeten: iso(Date.now() - 20_000), loop: '9901', dienst: '901',
-  van: 'Oosterdam', naar: 'Westkapel', vertrek: '11:30', aankomst: '12:20', vertraging: 0, vertrektOm: null, volgende: { vertrek: '12:40', naar: 'Oosterdam' }, ...o,
+  van: 'Oosterdam', naar: 'Westkapel', vertrek: '11:30', aankomst: '12:20', vertraging: 0, vertrektOm: null, volgende: { vertrek: '12:40', naar: 'Oosterdam' }, laatsteRit: false, ...o,
 });
 const stand = (o: Partial<LiveBussenAntwoord> = {}): LiveBussenAntwoord => ({ staat: 'vers', nu: iso(Date.now()), opgehaald: iso(Date.now()), bussen: [bus('990001')], zonderPlaats: ['990008'], ...o });
 const PERSOON = { id: '7', name: 'Test Chauffeur', role: 'chauffeur' } as never;
@@ -59,13 +59,16 @@ describe('Live bussen, de lijst', () => {
     apiJson.mockResolvedValue(stand({ bussen: [
       bus('990001', { dienst: null, van: null, naar: null, volgende: null, vertraging: null }),
       bus('990002', { dag: null, loop: null, dienst: null, van: null, naar: null, volgende: null, vertraging: null }),
-      bus('990003', { loop: '9903', volgende: null }),
+      bus('990003', { loop: '9903', volgende: null, laatsteRit: true }),
+      bus('990004', { loop: '9904', volgende: null }),
     ] }));
     toon();
     await wacht();
     expect(rijen().map((r) => r.textContent)).toEqual([
       '990001Bestemming onbekenddienst onbekendloop 9901',
       '990003Oosterdam  naar  Westkapelop tijddienst901loop 9903laatste rit van deze loop',
+      // Weten we niet wat er na deze rit komt, dan staat er niets.
+      '990004Oosterdam  naar  Westkapelop tijddienst901loop 9904',
       '990002Geen rit',
     ]);
   });
@@ -126,6 +129,30 @@ describe('Live bussen, de lijst en de kaart', () => {
     expect(apiJson).toHaveBeenCalledTimes(4);
     expect(kaart.naar).toHaveBeenCalledTimes(1);
     expect(maakKaart).toHaveBeenCalledTimes(1);
+  });
+  it('valt de kaart weg en komt ze terug, dan staat ze waar ze stond en verspringt er niets', async () => {
+    const WAAR = { lat: 50.9, lon: 4.2, zoom: 13 };
+    kaart.stand.mockReturnValue(WAAR);
+    apiJson.mockImplementation(async () => drie());
+    toon();
+    await wacht();
+    expect(maakKaart.mock.calls[0][1].begin).toBeNull();
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    // Eerst ruim vijf minuten geen gegevens, dan geen enkele bus onderweg.
+    for (const zonder of [{ staat: 'geen_antwoord' as const, opgehaald: null, bussen: [] }, { bussen: [] }]) {
+      apiJson.mockImplementation(async () => stand(zonder));
+      await wacht(320_000);
+      expect(screen.queryByRole('region', { name: 'Kaart met de bussen' })).toBeNull();
+      apiJson.mockImplementation(async () => drie());
+      await wacht(20_000);
+      expect(maakKaart.mock.lastCall![1].begin).toEqual(WAAR);
+    }
+    expect(maakKaart).toHaveBeenCalledTimes(3);
+    expect(kaart.naar).toHaveBeenCalledTimes(1);
+    expect(schuif).toHaveBeenCalledTimes(1);
+    // Een nieuwe tik, ook op dezelfde rij, telt gewoon weer.
+    fireEvent.click(within(rijen()[2]).getByRole('button'));
+    expect(kaart.naar).toHaveBeenCalledTimes(2);
   });
   it('telefoon: een bus die op de kaart gekozen is staat bovenaan, een tweede tik of een tik ernaast laat ze los', async () => {
     apiJson.mockResolvedValue(drie());

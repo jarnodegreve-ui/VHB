@@ -15,6 +15,8 @@ beforeAll(async () => {
   app.get('/api/snel', (_req, res) => { klok += 12; res.json({ ok: true }); });
   app.get('/api/users/:id', (_req, res) => { klok += 2000; res.json({ ok: true }); });
   app.get('/api/feed/:token.ics', (_req, res) => { klok += 1600; res.status(500).send('stuk'); });
+  // Wacht op De Lijn: die tijd is niet van ons.
+  app.get('/api/live-bussen', (req, res) => { klok += Number(req.query.ms); res.json({ ok: true }); });
   // Een route achter een "middleware" die tussentijden noteert, zoals authenticate.
   app.get('/api/gemarkeerd', (_req, res) => {
     klok += 40; markeer(res, 'limiet');
@@ -55,6 +57,13 @@ describe('serverTiming', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(regels).toHaveLength(1);
     expect(regels[0]).toMatch(/^\[traag\] GET \/api\/gemarkeerd 1700ms \| limiet 40 · auth 10 · profiel 900 · toestel 50 · route 700 \| instantie \d+s, request \d+$/);
+  });
+
+  it('Live bussen wacht op De Lijn: pas een regel als het langer duurt dan de eigen grens van die route', async () => {
+    regels.length = 0;
+    for (const ms of [9_000, 11_500]) await (await fetch(`${basis}/api/live-bussen?ms=${ms}`)).text();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(regels.map((r) => r.split(' | ')[0])).toEqual(['[traag] GET /api/live-bussen 11500ms']);
   });
 
   it('markeer zonder de middleware is een no-op', async () => {

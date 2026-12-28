@@ -47,7 +47,7 @@ beforeEach(() => {
     vloot: async () => ({ nummers: new Set(['880001', '880002']), lijst: ['880001', '880002'] }),
     dagen: (d) => { gevraagdeDagen.push([...d]); return dagen(); },
     nu: () => nu,
-    wacht: () => new Promise((klaar) => { setTimeout(klaar, 5); }),
+    wacht: () => new Promise((klaar) => { setTimeout(klaar, 20); }),
     meld: (r) => { meldingen.push(r); },
   };
 });
@@ -60,7 +60,7 @@ describe('één bus in het antwoord', () => {
       bussen: [{
         bus: '880001', dag: '2026-06-15', lat: 51.1, lon: 3.5, richting: 90, gemeten: '2026-06-15T09:59:00.000Z',
         loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertrek: '11:30', aankomst: '12:20', vertraging: 7, vertrektOm: null,
-        volgende: { vertrek: '12:40', naar: 'Dorp A' },
+        volgende: { vertrek: '12:40', naar: 'Dorp A' }, laatsteRit: false,
       }],
     });
   });
@@ -80,6 +80,13 @@ describe('één bus in het antwoord', () => {
     const straks = RIT.replace('_12_', '_14_');
     feed = antwoord(bus('880001', { rit: straks }), uur(42, 0, { rit: straks }));
     expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ vertrektOm: '12:40', naar: 'Dorp A' }]);
+  });
+  it('een bus die na haar rit aangemeld blijft, houdt haar dienst en haar bestemming niet', async () => {
+    // De laatste halte van rit 14 was om 13.00 uur, en nu is het 14.00 uur.
+    nu = Date.parse('2026-06-15T12:00:00Z');
+    const rit14 = RIT.replace('_12_', '_14_');
+    feed = antwoord(bus('880001', { rit: rit14 }), uur(-60, 0, { rit: rit14 }));
+    expect((await maakLiveBussen(deps)()).bussen).toMatchObject([{ bus: '880001', loop: '9901', dienst: null, van: null, naar: null, vertraging: null, volgende: null, laatsteRit: false }]);
   });
   it('dezelfde dienst bij twee bussen: bij geen van beide', async () => {
     feed = antwoord(bus('880001'), bus('880002'), uur(2, 0));
@@ -137,10 +144,10 @@ describe('ophalen en onthouden', () => {
     expect(vragen[0].init.headers).toMatchObject({ 'Ocp-Apim-Subscription-Key': SLEUTEL });
     expect(vragen[0].init.redirect).toBe('error');
   });
-  it('wie samen kijkt, deelt één verzoek; binnen 20 seconden komt er geen tweede', async () => {
+  it('wie samen kijkt, deelt één verzoek; binnen 15 seconden komt er geen tweede', async () => {
     const lees = maakLiveBussen(deps);
     await Promise.all([lees(), lees(), lees()]);
-    nu += 19_000;
+    nu += 14_000;
     await lees();
     expect(vragen).toHaveLength(1);
     nu += 1_000;
@@ -155,18 +162,52 @@ describe('ophalen en onthouden', () => {
     nu += 60 * 60_000;
     expect(vragen).toHaveLength(1);
   });
-  it('een trage De Lijn houdt een lezer met een jonge stand niet op', async () => {
+  it('wie elke 20 seconden kijkt, krijgt elke keer een nieuwe stand', async () => {
+    const lees = maakLiveBussen(deps);
+    const uren: (string | null)[] = [];
+    // De vraag van het scherm komt om de 20 seconden, het antwoord van De Lijn telkens iets later.
+    for (let i = 0; i < 4; i += 1) {
+      feed = async () => { nu += 1_500; return antwoord(bus('880001'), uur(2, 0))(); };
+      uren.push((await lees()).opgehaald);
+      nu += 18_500;
+    }
+    expect(new Set(uren).size).toBe(4);
+  });
+  it('wie de stand laat ophalen wacht tot ze er is; wie intussen kijkt krijgt de jonge stand meteen', async () => {
     const lees = maakLiveBussen(deps);
     await lees();
     nu += 25_000;
     let klaar: (r: Response) => void = () => {};
     feed = () => new Promise((r) => { klaar = r; });
+    const wachter = lees();
     expect(await lees()).toMatchObject({ staat: 'vers', opgehaald: '2026-06-15T10:00:00.000Z' });
-    const straks = await antwoord(bus('880001'), uur(2, 9))();
-    klaar(straks);
-    await new Promise((r) => { setTimeout(r, 1); });
-    expect(await lees()).toMatchObject({ opgehaald: '2026-06-15T10:00:25.000Z', bussen: [{ vertraging: 9 }] });
+    let binnen = false;
+    void wachter.then(() => { binnen = true; });
+    await new Promise((r) => { setTimeout(r, 40); });
+    // Antwoorden vóór de stand er is mag niet: daarna kan de functie stilvallen.
+    expect(binnen).toBe(false);
+    klaar(await antwoord(bus('880001'), uur(2, 9))());
+    expect(await wachter).toMatchObject({ opgehaald: '2026-06-15T10:00:25.000Z', bussen: [{ vertraging: 9 }] });
     expect(vragen).toHaveLength(2);
+  });
+  it('een poging die nooit eindigt houdt niemand tegen: na 15 seconden begint er een nieuwe', async () => {
+    const lees = maakLiveBussen(deps);
+    await lees();
+    nu += 70_000;
+    feed = () => new Promise(() => {});
+    void lees();
+    nu += 15_000;
+    feed = antwoord(bus('880001'), uur(2, 3));
+    expect(await lees()).toMatchObject({ staat: 'vers', bussen: [{ vertraging: 3 }] });
+    expect(vragen).toHaveLength(3);
+    expect(meldingen).toEqual([]);
+  });
+  it('een lezing uit de database die blijft hangen houdt de bussen niet tegen', async () => {
+    dagen = () => new Promise(() => {});
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [{ bus: '880001', dienst: null }] });
+    expect(meldingen).toEqual(['Live bussen: de diensten van de dag niet gelezen (te traag).']);
+    deps.vloot = () => new Promise(() => {});
+    expect(await maakLiveBussen(deps)()).toMatchObject({ staat: 'vers', bussen: [{ bus: '880001' }], zonderPlaats: [] });
   });
   it('valt De Lijn weg: de laatste stand blijft vijf minuten staan met haar uur, daarna niets meer', async () => {
     const lees = maakLiveBussen(deps);
@@ -183,13 +224,18 @@ describe('ophalen en onthouden', () => {
     nu += 20_000;
     expect(await lees()).toMatchObject({ staat: 'vers' });
   });
-  it('na een mislukte poging komt er twintig seconden geen nieuwe', async () => {
+  it('na een mislukte poging komt er vijftien seconden geen nieuwe, en wie dan kijkt wacht niet', async () => {
     feed = async () => new Response('nee', { status: 401 });
     const lees = maakLiveBussen(deps);
     await lees(); await lees(); await lees();
-    expect(vragen).toHaveLength(1);
-    nu += 20_000;
+    nu += 14_000;
     await lees();
+    expect(vragen).toHaveLength(1);
+    nu += 1_000;
+    feed = () => new Promise(() => {});
+    void lees();
+    // Zolang de vorige poging mislukte, krijgt een tweede lezer meteen antwoord.
+    expect(await lees()).toMatchObject({ staat: 'geen_antwoord' });
     expect(vragen).toHaveLength(2);
   });
   it('de tekst van een fout komt nooit in een logregel: daar kan de sleutel in staan', async () => {

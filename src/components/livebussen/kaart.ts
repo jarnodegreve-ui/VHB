@@ -22,11 +22,16 @@ export type KaartBus = {
   oud: boolean;
 };
 
+/** Waar iemand de kaart zelf naartoe bracht. */
+export type KaartStand = { lat: number; lon: number; zoom: number };
+
 export type LiveKaart = {
   zet: (bussen: readonly KaartBus[], gekozen: string | null) => void;
   toonAlles: () => void;
   naar: (bus: string) => void;
   zoom: (stap: 1 | -1) => void;
+  /** Null zolang de kaart zichzelf in beeld past. */
+  stand: () => KaartStand | null;
   weg: () => void;
 };
 
@@ -50,20 +55,23 @@ export function maakKaart(vak: HTMLElement, opties: {
   opKies: (bus: string | null) => void;
   /** Wat op de kaart ligt en waar geen nummer onder mag. */
   knoppen: () => readonly HTMLElement[];
+  /** De plaats waar iemand een vorige kaart liet staan. */
+  begin?: KaartStand | null;
 }): LiveKaart {
   const beweeg = !verminderdeBeweging();
   const kaart = L.map(vak, {
     zoomControl: false, attributionControl: false, tapHold: false,
     zoomSnap: 0.25, minZoom: 7, maxZoom: 18,
     zoomAnimation: beweeg, fadeAnimation: beweeg, markerZoomAnimation: beweeg, inertia: beweeg,
-  }).setView(STREEK, 10);
+  }).setView(opties.begin ? [opties.begin.lat, opties.begin.lon] : STREEK, opties.begin?.zoom ?? 10);
   L.tileLayer(KAART_TEGELS, { maxZoom: 18 }).addTo(kaart);
 
   const tekens = new Map<string, Teken>();
   let plekken: Map<string, Plek> = new Map();
   let gekozen: string | null = null;
-  let eigenKeuze = false;
+  let eigenKeuze = Boolean(opties.begin);
   let vanOns = false;
+  let zoomt = false;
 
   // Een beweging die wij niet zelf starten komt van wie kijkt.
   kaart.on('movestart zoomstart', () => { if (!vanOns) eigenKeuze = true; });
@@ -93,7 +101,10 @@ export function maakKaart(vak: HTMLElement, opties: {
       lijn.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
     }
   };
-  kaart.on('zoomend moveend resize', schikNummers);
+  // 'zoom' komt bij elke stap van een knijpbeweging: ook dan geen nummer op een ander.
+  kaart.on('zoom zoomend moveend resize', schikNummers);
+  kaart.on('zoomanim', () => { zoomt = true; });
+  kaart.on('moveend', () => { zoomt = false; });
 
   const grenzen = () => L.latLngBounds([...tekens.values()].map((t) => t.marker.getLatLng()));
   const pasIn = (animate: boolean) => { if (tekens.size) zelf(() => kaart.fitBounds(grenzen(), { ...PASSEND, animate })); };
@@ -119,7 +130,7 @@ export function maakKaart(vak: HTMLElement, opties: {
     const nummer = maak('live-bus-nummer');
     const lijn = maak('live-bus-lijn');
     lijn.hidden = true;
-    const marker = L.marker([bus.lat, bus.lon], { icon: L.divIcon({ className: 'live-bus', html: el, iconSize: [44, 44] }) });
+    const marker = L.marker([bus.lat, bus.lon], { icon: L.divIcon({ className: 'live-bus', html: el, iconSize: [44, 44] }), autoPanOnFocus: false });
     marker.addTo(kaart);
     const knop = marker.getElement()!;
     knop.replaceChildren(lijn, pijl, nummer);
@@ -129,6 +140,12 @@ export function maakKaart(vak: HTMLElement, opties: {
       e.preventDefault();
       e.stopPropagation();
       kies(bus.bus);
+    });
+    // Met Tab komt een bus buiten beeld in beeld. Niet op 'focus': een venster
+    // dat weer vooraan komt geeft de bus opnieuw focus, en dan zou de kaart
+    // verschuiven zonder dat iemand ze aanraakt.
+    knop.addEventListener('keyup', (e) => {
+      if (e.key === 'Tab') kaart.panInside(marker.getLatLng(), { padding: [50, 50], animate: beweeg });
     });
     return { bus, marker, el: knop, pijl, nummer, lijn };
   };
@@ -174,6 +191,16 @@ export function maakKaart(vak: HTMLElement, opties: {
       kaart.setView(t.marker.getLatLng(), Math.max(kaart.getZoom(), DICHTST), { animate: beweeg });
     },
     zoom: (stap) => { eigenKeuze = true; kaart.setZoom(Math.round(kaart.getZoom()) + stap, { animate: beweeg }); },
-    weg: () => { maat.disconnect(); kaart.remove(); },
+    stand: () => {
+      if (!eigenKeuze) return null;
+      const { lat, lng } = kaart.getCenter();
+      return { lat, lon: lng, zoom: kaart.getZoom() };
+    },
+    weg: () => {
+      maat.disconnect();
+      // Leaflet maakt een lopende zoom altijd af, ook op een kaart die al weg is, en gooit dan.
+      if (zoomt) kaart.once('moveend', () => { kaart.remove(); });
+      else kaart.remove();
+    },
   };
 }

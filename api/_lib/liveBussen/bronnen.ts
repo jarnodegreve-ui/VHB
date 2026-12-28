@@ -1,5 +1,5 @@
 import { busCijfers, nummerSleutel } from "../../../shared/liveBussen.js";
-import { dagtypeVanDag, dienstregelingCode, kalenderUitDekking, type DagtypeKalender } from "../../../shared/dagtype.js";
+import { dagtypeVanDag, dienstregelingCode, isDagtypeCode, kalenderUitDekking, type DagtypeKalender } from "../../../shared/dagtype.js";
 import { perDagVan } from "../../../shared/dagtypeKalender.js";
 import { dekkingDagtypeVanDag } from "../../../shared/dekkingDagtype.js";
 import { dienstenOpDag, dienstSleutel } from "../../../shared/dienstregeling.js";
@@ -19,8 +19,11 @@ import { dienstDelen, type DagRit, type DagStand } from "./dienst.js";
  * Elke lezer hier gooit bij een leesfout. De lezers die een fout inslikken en
  * met een standaard verdergaan (`laadDagtypeKalender`, `dekkingNamen`) passen
  * hier niet: met een geraden dagtype verschijnt er een foute dienst.
- * `dekkingNamen` leest bovendien de bezetting om de lijst te herkennen. De
- * lijstkeuze zelf is dezelfde gedeelde regel (`dekkingDagtypeVanDag`).
+ *
+ * `dekkingNamen` herkent de lijst van een dag bovendien uit de bezetting, en die
+ * lezen we hier niet. Wat hier uitkomt is dus de voorspelde lijst
+ * (`dekkingDagtypeVanDag`): op een dag die anders loopt is dat niet de echte.
+ * Daarom kiest ze in `koppel` nooit alleen welke dienst het is.
  */
 
 export type EigenVloot = { nummers: ReadonlySet<string>; lijst: string[] };
@@ -36,10 +39,12 @@ export async function leesVloot(): Promise<EigenVloot> {
 
 /** Het dagtype van een dag, alleen als iemand het gezegd heeft: de planning
  *  (kolom B) of de dagtypekalender. Een dagtype dat uit de weekdag of uit de
- *  gewone week van de dekking volgt is een gok, en dan is er geen dienst. */
-function zekerDagtype(datum: string, uitMatrix: readonly { datum: string; dagtype: string }[], kalender: DagtypeKalender) {
+ *  gewone week van de dekking volgt is een gok, en dan is er geen dienst. Zo ook
+ *  een tekst in kolom B die geen code is en geen lijst van de dekking: elders
+ *  telt die als een gewone schooldag. */
+function zekerDagtype(datum: string, uitMatrix: readonly { datum: string; dagtype: string }[], kalender: DagtypeKalender, lijstNamen: readonly string[]) {
   const gezegd = [...new Set(uitMatrix.filter((r) => r.datum === datum).map((r) => r.dagtype).filter(Boolean))];
-  if (gezegd.length > 1) return null;
+  if (gezegd.length > 1 || (gezegd[0] && !isDagtypeCode(gezegd[0]) && !lijstNamen.includes(gezegd[0]))) return null;
   const { code, bron } = dagtypeVanDag(datum, gezegd[0] ?? "", kalender);
   return code && (bron === "excel" || bron === "kalender") ? { code, gezegd: gezegd[0] ?? "" } : null;
 }
@@ -86,7 +91,7 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
 
   const uit = new Map<string, DagStand>();
   for (const datum of dagen) {
-    const dagtype = zekerDagtype(datum, matrix, kalender);
+    const dagtype = zekerDagtype(datum, matrix, kalender, lijstNamen);
     if (!dagtype) continue;
     const lijst = dekking[dekkingDagtypeVanDag({ datum, rawDayType: dagtype.gezegd, kalender, lijstNamen, koppeling }).dayType] ?? [];
     uit.set(datum, {

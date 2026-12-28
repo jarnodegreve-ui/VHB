@@ -70,6 +70,12 @@ describe('het geplande uur en de vertraging', () => {
   it('zijn alle haltes voorbij, dan telt de laatste, ook als daar alleen een aankomst staat', () => {
     expect(lees([plaats('880001'), uur([halte(8, -6, 60), halte(9, -2, 120, 'arrival')])])).toMatchObject([{ vertragingS: 120, gepland: s(-4) * 1000 }]);
   });
+  it('is de rit gedaan, dan zegt ze dat, en na een kwartier is haar vertraging er geen van nu', () => {
+    expect(lees([plaats('880001'), uur([halte(8, -6, 60), halte(9, 1, 120)])])).toMatchObject([{ klaar: false, vertragingS: 120 }]);
+    expect(lees([plaats('880001'), uur([halte(9, -15, 120)])])).toMatchObject([{ klaar: true, vertragingS: 120, gepland: s(-17) * 1000 }]);
+    expect(lees([plaats('880001'), uur([halte(9, -16, 120)])])).toMatchObject([{ klaar: true, vertragingS: null, gepland: s(-18) * 1000 }]);
+    expect(lees([plaats('880001')])).toMatchObject([{ klaar: false }]);
+  });
   it('een vertraging die ontbreekt is onbekend, nooit nul', () => {
     expect(lees([plaats('880001'), uur([{ stopSequence: 4, departure: { time: s(3) } }])])).toMatchObject([{ vertragingS: null, gepland: null }]);
   });
@@ -77,6 +83,7 @@ describe('het geplande uur en de vertraging', () => {
     const gisteren = { tripId: RIT, startDate: '20260614' };
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, gisteren)])).toMatchObject([{ vertragingS: null }]);
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, { tripId: RIT, startDate: '20260615', scheduleRelationship: 'CANCELED' })])).toMatchObject([{ vertragingS: null }]);
+    expect(lees([plaats('880001'), uur([halte(4, 3, 600)], {}, { tripId: RIT, startDate: '20260615', scheduleRelationship: 3 })])).toMatchObject([{ vertragingS: null }]);
   });
   it('het uur van een andere bus op dezelfde rit zegt niets over deze', () => {
     expect(lees([plaats('880001'), uur([halte(4, 3, 600)], { vehicle: { id: '880009' } })])).toMatchObject([{ vertragingS: null, gepland: null }]);

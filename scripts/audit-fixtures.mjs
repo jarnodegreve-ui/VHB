@@ -96,9 +96,9 @@ export const liveBussen = (nu = Date.now()) => ({
     ...LIVE_RITTEN.map(([bus, loop, dienst, van, naar, vertraging, lat, lon, richting, volgende]) => ({
       bus, dag: dayOffset(0), lat, lon, richting, gemeten: new Date(nu - (bus === '990007' ? 260_000 : 25_000)).toISOString(), loop, dienst, van, naar,
       vertrek: van ? '16:31' : null, aankomst: van ? '17:18' : null, vertraging, vertrektOm: bus === '990009' ? '16:58' : null,
-      volgende: volgende ? { vertrek: volgende[0], naar: volgende[1] } : null,
+      volgende: volgende ? { vertrek: volgende[0], naar: volgende[1] } : null, laatsteRit: Boolean(van) && !volgende,
     })),
-    { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null },
+    { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null, laatsteRit: false },
   ],
   zonderPlaats: ['990010', '990011', '990012'],
 });

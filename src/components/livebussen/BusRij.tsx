@@ -59,7 +59,7 @@ export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
               {eigen && <span className="font-semibold text-oker-700">{eigen === 'dienst' ? 'jouw dienst' : 'jouw loop'}</span>}
             </span>
           )}
-          {bus.van && (
+          {(bus.volgende || bus.laatsteRit) && (
             <span className="mt-1 block text-body-sm text-slate-500">
               {bus.volgende ? <>daarna <span className="font-semibold tabular-nums text-slate-800">{bus.volgende.vertrek}</span>{bus.volgende.naar ? ` naar ${bus.volgende.naar}` : ''}</> : 'laatste rit van deze loop'}
             </span>

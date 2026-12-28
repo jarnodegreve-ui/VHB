@@ -1,5 +1,5 @@
 import { Maximize, Minus, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { plaatsLeeftijd, type LiveBus } from '../../../shared/liveBussen';
 import { metRetry } from '../../lib/lazyRetry';
 import { busNaam, kaartVertraging } from '../../lib/liveBussen';
@@ -7,7 +7,7 @@ import { verminderdeBeweging } from '../../lib/motion';
 import { cn } from '../../lib/ui';
 import { Button, IconButton } from '../primitives';
 import { Skeleton } from '../Skeleton';
-import type { LiveKaart } from './kaart';
+import type { KaartStand, LiveKaart } from './kaart';
 import { KAART_BRON } from './kaartBron';
 
 /** Eigen rem: mislukt de kaart, dan blijft de lijst staan. Nooit herladen. */
@@ -15,14 +15,18 @@ const laadKaart = metRetry(() => import('./kaart'), { magHerladen: () => false }
 
 /** Wie een bus koos en waar. Elke tik is een nieuw object, ook op dezelfde bus. */
 export type Keuze = { bus: string; via: 'lijst' | 'kaart' };
+/** Wat het scherm onthoudt als de kaart even weg is (geen gegevens, geen bussen):
+ *  waar iemand ze liet staan, en welke keuze ze al gevolgd heeft. */
+export type KaartGeheugen = { stand: KaartStand | null; gedaan: Keuze | null };
 
 /**
  * Het vak van de kaart, met de knoppen en de naam van de bron. De kaart zelf
  * (Leaflet) komt pas mee als dit vak in beeld komt; lukt dat niet, dan staat
  * hier een rustige regel en werkt de lijst gewoon door.
  */
-export function KaartVak({ bussen, gekozen, nuMs, onKies, className }: {
-  bussen: readonly LiveBus[]; gekozen: Keuze | null; nuMs: number; onKies: (bus: string | null) => void; className?: string;
+export function KaartVak({ bussen, gekozen, nuMs, onKies, geheugen, className }: {
+  bussen: readonly LiveBus[]; gekozen: Keuze | null; nuMs: number; onKies: (bus: string | null) => void;
+  geheugen: RefObject<KaartGeheugen>; className?: string;
 }) {
   const buiten = useRef<HTMLDivElement>(null);
   const vak = useRef<HTMLDivElement>(null);
@@ -43,11 +47,16 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, className }: {
       mijn = maakKaart(vak.current, {
         opKies: (bus) => kies.current(bus),
         knoppen: () => [knoppen.current, bron.current].filter((el) => el !== null),
+        begin: geheugen.current.stand,
       });
       setKaart(mijn);
     }).catch(() => { if (!weg) setMislukt(true); });
-    return () => { weg = true; mijn?.weg(); setKaart(null); };
-  }, [poging]);
+    return () => {
+      weg = true;
+      if (mijn) { geheugen.current.stand = mijn.stand(); mijn.weg(); }
+      setKaart(null);
+    };
+  }, [poging, geheugen]);
 
   useEffect(() => {
     kaart?.zet(bussen.map((b) => ({
@@ -57,12 +66,14 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, className }: {
   });
 
   // Een tik op een rij brengt de kaart naar die bus, en op een telefoon het
-  // scherm naar de kaart.
+  // scherm naar de kaart. Eén keer per tik: komt de kaart later terug, dan
+  // verspringt er niets.
   useEffect(() => {
-    if (!kaart || gekozen?.via !== 'lijst') return;
+    if (!kaart || gekozen?.via !== 'lijst' || geheugen.current.gedaan === gekozen) return;
+    geheugen.current.gedaan = gekozen;
     kaart.naar(gekozen.bus);
     buiten.current?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
-  }, [kaart, gekozen]);
+  }, [kaart, gekozen, geheugen]);
 
   const opnieuw = useCallback(() => setPoging((n) => n + 1), []);
 

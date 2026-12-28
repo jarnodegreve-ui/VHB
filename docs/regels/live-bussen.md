@@ -38,25 +38,32 @@ De ritcode van De Lijn bevat de loop en het ritnummer. Een loopnummer alleen zeg
 
 1. De kandidaten zijn de diensten met een deel met deze loop, waarin het geplande uur valt, op de tijden van dat dagtype (`tijdenOpDag`).
 2. Weet de dekking welke diensten die dag rijden (`dekkingDagtypeVanDag`), dan vallen de andere weg. Er moet er precies één overblijven.
-3. Kent de dienstopbouw de loop, dan moet ze dezelfde dienst noemen voor deze rit op dit uur. Kent ze de loop niet, dan volstaat de dekking. Zeggen ze allebei niets, dan komt er geen dienst.
-4. Van, naar en de volgende rit staan er alleen als de dienstopbouw en het dienstoverzicht het eens zijn.
+3. Kent de dienstopbouw de loop, dan moet ze voor deze rit op dit uur dezelfde dienst noemen, en maar één. Kent ze de loop niet, dan telt een dienst alleen als hij de enige kandidaat is én de dekking hem verwacht. Zegt de dekking niets, dan komt er zonder dienstopbouw geen dienst.
+4. Van, naar en de volgende rit staan er alleen als de dienstopbouw en het dienstoverzicht het eens zijn over de dienst, de loop, de rit en het uur.
 
-**Precies één kandidaat is dus niet genoeg.** Nagerekend op een volledige dienstregeling gaf die eenvoudige regel op bijna elk dagtype diensten die niet klopten, telkens omdat de juiste dienst net buiten de lijst viel. Met de tweede bron erbij bleef er geen enkele foute over.
+**Precies één kandidaat is dus niet genoeg.** Nagerekend op een volledige dienstregeling gaf die eenvoudige regel op bijna elk dagtype diensten die niet klopten, telkens omdat de juiste dienst net buiten de lijst viel.
+
+**De dekking kiest nooit alleen tussen twee diensten.** Sommige ritten staan onder twee of drie dienstnummers: dezelfde dienst met een extra rit draagt een eigen nummer. Welke van de twee vandaag rijdt, weet de dekking pas zeker als ze de dag herkent uit de bezetting (`dekkingNamen`), en die lezen we hier bewust niet, want daar staan namen in. Wat we hier hebben is de voorspelde lijst. Zo'n rit toont daarom geen dienst, wel haar loop, van en naar. Op een volledige dienstregeling zijn dat een vijftal ritten op de honderd op een schooldag, en geen op de andere dagen.
 
 Verder:
 
-- Het dagtype komt alleen uit de planningsmatrix of de dagtypekalender, nooit uit een gok op de weekdag. Spreken de rijen van de matrix elkaar tegen, dan is er die dag geen enkele dienst.
+- Het dagtype komt alleen uit de planningsmatrix of de dagtypekalender, nooit uit een gok op de weekdag. Spreken de rijen van de matrix elkaar tegen, of staat er in kolom B een tekst die geen code is en geen lijst van de dekking, dan is er die dag geen enkele dienst.
+- **Klopt het dagtype in de planning zelf niet, dan kan er toch een foute dienst staan.** Dat ziet deze code niet. Het is de enige gekende weg.
+- De volgende rit staat er alleen als haar dienst vandaag rijdt. Weten we het niet, dan staat er niets. "Laatste rit van deze loop" staat er alleen als er zeker geen meer volgt (`laatsteRit`).
+- **Een bus kan lang na haar laatste rit aangemeld blijven.** Is de rit gedaan, dan stopt de dienst op het einde van zijn deel. Een kwartier na de rit, en na het uur waarop de volgende had moeten vertrekken, vallen ook van, naar en de volgende rit weg (`RIT_OUD_MIN`). De loop blijft staan, want die zegt De Lijn.
 - Een loop die het dagtype zelf kent, wordt nooit in het gewone dagtype gezocht: daar hoort hetzelfde nummer bij een andere dienst.
 - Staat dezelfde dienst bij twee bussen (een wissel van bus, of een bus die nog op haar vorige rit aangemeld is), dan krijgt geen van beide hem.
 - Mislukt het lezen van de diensten, dan staan de bussen er zonder dienst. De fout blijft niet in het geheugen.
 
-**Bij een nieuwe dienstregeling:** het dienstoverzicht wisselt vanzelf op zijn datum, de dienstopbouw is versieloos. Staat de dienstopbouw nog op de oude of al op de nieuwe, dan verdwijnen dienst en bestemming bij de loopnummers die ze anders kent. Dat is de veilige kant: het komt terug zodra de dienstopbouw van die dienstregeling actief is.
+**Bij een nieuwe dienstregeling:** het dienstoverzicht wisselt vanzelf op zijn datum, de dienstopbouw is versieloos. Staat de dienstopbouw nog op de oude of al op de nieuwe, dan verdwijnen dienst en bestemming bij de loopnummers die ze anders kent. Ook een loop die ze nog niet kent, krijgt meestal geen dienst. Dat is de veilige kant: het komt terug zodra de dienstopbouw van die dienstregeling actief is. Eén ding vangt dat niet: verandert van een rit alleen de bestemming, en blijven dienst, loop, ritnummer en uur gelijk, dan staat de oude bestemming er tot de nieuwe dienstopbouw actief is.
 
 ## Ophalen bij De Lijn
 
 - De sleutel staat in `DELIJN_REALTIME_KEY`, alleen op de server. Zonder sleutel zegt het scherm "Nog niet gekoppeld". De sleutel gaat mee in een kop, nooit in de URL, en een logregel draagt alleen de status of de soort fout, nooit de tekst van de fout.
-- **Alleen als iemand kijkt.** Geen cron. Eén verzoek tegelijk per functie, hoogstens om de 20 seconden, met een limiet van 8 seconden.
-- Is er een stand van minder dan een minuut, of ging de vorige poging mis, dan wacht een lezer hoogstens 1,2 seconden. Zo houdt een storing niemand acht seconden op, en vult ze de `[traag]`-regels niet.
+- **Alleen als iemand kijkt.** Geen cron. Eén verzoek tegelijk per functie, hoogstens om de 15 seconden, met een limiet van 8 seconden. Bewust korter dan de 20 seconden van het scherm: bij gelijke tijden krijgt wie alleen kijkt om de andere keer dezelfde stand.
+- **Het verzoek dat ophaalt, wacht tot het er is.** Antwoord nooit eerst om daarna op de achtergrond verder te halen: na het antwoord kan de functie stilvallen, en dan komt de stand nooit binnen. Wie intussen kijkt krijgt de stand die er is, als ze jonger is dan een minuut of als de vorige poging mislukte. Het scherm vraagt op de achtergrond, dus niemand ziet dat wachten.
+- Een lezing uit de database krijgt 3 seconden (`LEES_LIMIET_MS`). Lukt het niet, dan gaan de bussen door zonder dienst. Een poging die na 15 seconden nog bezig is telt niet meer.
+- De `[traag]`-regel begint voor deze route pas boven 10 seconden (`EIGEN_DREMPEL` in `api/_lib/serverTiming.ts`): wachten op De Lijn is geen trage server.
 - Lukt het niet, dan blijft de laatste stand vijf minuten staan, met haar uur. Daarna toont het scherm liever niets.
 - Het antwoord is altijd 200 met een `staat`: een storing bij De Lijn is geen fout van het portaal en hoort niet in de foutgroepen.
 
@@ -82,7 +89,9 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 - **De ondergrond is OpenStreetMap.** Het adres en de naamsvermelding staan op één plek (`kaartBron.ts`). Hun voorwaarden: "© OpenStreetMap-bijdragers" is altijd zichtbaar met de link, geen tegels vooraf ophalen of opslaan, geen tussenserver van ons, en de `Referrer-Policy` in `vercel.json` blijft zo dat ze zien van welke site de vraag komt. Een ander adres = ook `img-src` in `vercel.json` (`src/csp.test.ts` vergelijkt ze). De service worker laat de tegels ongemoeid.
 - OpenStreetMap ziet dus het internetadres van wie kijkt en welk stuk kaart, nooit een bus, een dienst of wie het is.
 - **De kaart beweegt nooit uit zichzelf** zodra iemand ze verschoof, inzoomde of een bus koos. Daarvóór past ze zich alleen aan als er een bus uit beeld rijdt. *Toon alle bussen* zet dat terug.
-- **Geen nummer over een ander nummer.** De pijl staat waar de bus is en blijft daar, het nummer schuift. `plaatsNummers` (`nummerPlaats.ts`) is zuiver rekenwerk met eigen proeven: de gekozen bus eerst, dan te laat, dan van boven naar onder. Een nummer houdt zijn plek zolang ze goed is, anders springt het bij elke verversing heen en weer. Is er naast de pijl geen plaats, dan staat het verder weg met een lijntje. De knoppen en de naamsvermelding zijn bezet gebied.
+- Valt de kaart even weg (geen gegevens, of geen enkele bus onderweg), dan onthoudt het scherm waar ze stond en welke tik ze al volgde (`KaartGeheugen`), alleen zolang het open is. Komt ze terug, dan verspringt er niets.
+- Zet `autoPanOnFocus` van Leaflet nooit weer aan: een venster dat weer vooraan komt geeft de gekozen bus opnieuw focus, en dan verschuift de kaart zonder dat iemand ze aanraakt. Met Tab komt een bus buiten beeld wel in beeld.
+- **Geen nummer over een ander nummer.** De pijl staat waar de bus is en blijft daar, het nummer schuift. `plaatsNummers` (`nummerPlaats.ts`) is zuiver rekenwerk met eigen proeven: de gekozen bus eerst, dan te laat, dan van boven naar onder. Tijdens een knijpbeweging schuiven de nummers mee; alleen in de kwart seconde dat de kaart zelf naar een zoomstap glijdt kunnen ze even over elkaar gaan. Een nummer houdt zijn plek zolang ze goed is, anders springt het bij elke verversing heen en weer. Is er naast de pijl geen plaats, dan staat het verder weg met een lijntje. De knoppen en de naamsvermelding zijn bezet gebied.
 - Het raakvlak van een bus is 44 px, ook als de pijl kleiner is. Liggen er raakvlakken over elkaar, dan kiest `busOnderTik` de bus van het nummer of de pijl onder de vinger.
 - De "+7" op de kaart is opmaak (`data-laat` in `kaart.css`), want de voorgelezen naam zegt het al voluit.
 - Omlaag slepen op de kaart mag geen "trekken om te verversen" van de pagina starten: `kaart.ts` houdt daarom `touchstart` bij zich.

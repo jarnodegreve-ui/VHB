@@ -49,6 +49,8 @@ export type LiveBus = {
   /** De bus staat klaar voor zijn rit: het geplande vertrek ('UU:MM'). */
   vertrektOm: string | null;
   volgende: VolgendeRit | null;
+  /** Na deze rit rijdt de loop niet meer. Zonder `volgende` en zonder dit weten we het niet. */
+  laatsteRit: boolean;
 };
 
 /**

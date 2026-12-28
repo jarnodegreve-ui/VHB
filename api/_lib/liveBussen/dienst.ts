@@ -29,12 +29,23 @@ export type DagStand = {
   ritten: DagRit[][];
 };
 
-export type Koppeling = { dienst: string | null; rit: DagRit | null; volgende: DagRit | null };
-const GEEN: Koppeling = { dienst: null, rit: null, volgende: null };
+export type Koppeling = {
+  dienst: string | null;
+  rit: DagRit | null;
+  /** De volgende rit van de loop, alleen als ze die dag zeker rijdt. */
+  volgende: DagRit | null;
+  /** Na deze rit komt er zeker geen meer. Niet hetzelfde als geen `volgende`. */
+  laatste: boolean;
+};
+const GEEN: Koppeling = { dienst: null, rit: null, volgende: null, laatste: false };
 
 /** Zoveel minuten mag het geplande uur buiten de rit vallen: de haltetijden van
  *  De Lijn en de uren van de dienstopbouw zijn elk apart afgerond. */
 const RIT_SPELING_MIN = 3;
+
+/** Zoveel minuten na het einde van een rit, en na het uur waarop de volgende
+ *  had moeten vertrekken, zegt de rit waarop een bus aangemeld staat niets meer. */
+export const RIT_OUD_MIN = 15;
 
 const minuten = (tijd: string | null | undefined): number | null => {
   const t = normaliseerTijd(tijd);
@@ -70,39 +81,64 @@ function zoekRit(ritten: readonly DagRit[][], loop: string, rit: string, minuut:
   // Dezelfde rit kan onder meer dan één dienstnummer staan, maar twee ritten met
   // een ander uur of een ander doel zijn er twee: dan weten we niet welke.
   const enig = new Set(raak.map((r) => [r.begin, r.einde, r.van, r.naar].join("|"))).size === 1;
-  return { kent: lijst !== null, lijst: lijst ?? [], raak: enig ? raak : [] };
+  return { kent: lijst !== null, raak: enig ? raak : [] };
+}
+
+/** Rijdt deze dienst vandaag, voor zover de dekking iets zegt? */
+const verwachtHem = (dag: DagStand, dienst: string): boolean => dag.verwacht === null || dag.verwacht.has(nummerSleutel(dienst));
+
+/** De eerste rit van de loop na `einde`. Hoort ze bij een dienst die vandaag
+ *  niet rijdt, of wijzen twee ritten op dat uur een andere kant uit, dan weten we
+ *  het niet: dan ook geen latere rit, want die is de volgende niet. */
+function zoekVolgende(dag: DagStand, loop: string, einde: number): { rit: DagRit | null; begin: number | null } {
+  // Een dienst die het dagtype zelf kent, rijdt niet ook nog zijn gewone ritten.
+  const geldt = (r: DagRit, i: number) => !dag.ritten.slice(0, i).some((l) => l.some((x) => x.dienst === r.dienst));
+  const later = dag.ritten.flatMap((l, i) => l.filter((r) => r.loop === loop && r.begin >= einde && geldt(r, i)));
+  if (later.length === 0) return { rit: null, begin: null };
+  const begin = Math.min(...later.map((r) => r.begin));
+  const straks = later.filter((r) => r.begin === begin && verwachtHem(dag, r.dienst) && dag.diensten.some((d) =>
+    nummerSleutel(d.nummer) === nummerSleutel(r.dienst) && d.delen.some((p) => p.loop === loop && begin >= p.begin - RIT_SPELING_MIN && begin <= p.einde)));
+  const enig = new Set(straks.map((r) => [r.einde, r.naar].join("|"))).size === 1;
+  return { rit: enig ? straks[0]! : null, begin };
 }
 
 /**
  * De koppeling van een loop en een rit op het geplande uur (`minuut`, geteld
- * vanaf 00:00 van de dienstdag).
+ * vanaf 00:00 van de dienstdag). `klaar` is het uur van nu als de rit gedaan is,
+ * en null zolang ze loopt: een bus kan lang na haar laatste rit aangemeld
+ * blijven, en dan is haar dienst voorbij.
  *
  * 1. Kandidaten: de diensten met een deel met deze loop waarin het uur valt.
  * 2. Weet de dekking welke diensten die dag rijden, dan vallen de andere weg.
  *    Er moet er precies één overblijven.
- * 3. Kent de dienstopbouw deze loop, dan moet ze dezelfde dienst noemen voor
- *    deze rit op dit uur. Kent ze de loop niet, dan volstaat de dekking. Zegt
- *    de dekking ook niets, dan is er geen tweede bron en dus geen dienst.
+ * 3. Kent de dienstopbouw deze loop, dan moet ze voor deze rit op dit uur
+ *    dezelfde dienst noemen, en maar één. Kent ze de loop niet, dan telt een
+ *    dienst alleen als hij de enige kandidaat is én de dekking hem verwacht.
+ *    De dekking kiest dus nooit alleen tussen twee diensten: zij voorspelt de
+ *    dag, en op een dag die anders loopt rijdt de zusterdienst (dezelfde ritten,
+ *    een ander nummer).
  * 4. Van, naar en de volgende rit komen er alleen bij als de dienstopbouw en
- *    het dienstoverzicht het eens zijn. Zo toont een oude dienstopbouw na een
- *    nieuwe dienstregeling nooit een verkeerde bestemming.
+ *    het dienstoverzicht het eens zijn over de dienst, de loop, de rit en het
+ *    uur.
  */
-export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: number): Koppeling {
+export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: number, klaar: number | null = null): Koppeling {
   const loop = nummerSleutel(loopnr);
   const rit = nummerSleutel(ritnr);
-  const inTijd = dag.diensten.filter((d) => d.delen.some((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde));
-  const over = dag.verwacht ? inTijd.filter((d) => dag.verwacht!.has(nummerSleutel(d.nummer))) : inTijd;
+  const deel = (d: DagDienst) => d.delen.find((p) => p.loop === loop && minuut >= p.begin && minuut <= p.einde);
+  const inTijd = dag.diensten.filter((d) => deel(d));
+  const over = inTijd.filter((d) => verwachtHem(dag, d.nummer));
   if (over.length === 0) return GEEN;
 
-  const { kent, lijst, raak } = zoekRit(dag.ritten, loop, rit, minuut);
+  const { kent, raak } = zoekRit(dag.ritten, loop, rit, minuut);
   const samen = over.filter((d) => raak.some((r) => nummerSleutel(r.dienst) === nummerSleutel(d.nummer)));
   if (kent && samen.length === 0) return GEEN;
 
-  const bevestigd = kent ? samen.length > 0 : dag.verwacht !== null;
-  const enige = over.length === 1 && bevestigd ? over[0]!.nummer.trim() : null;
+  const bevestigd = kent ? new Set(raak.map((r) => nummerSleutel(r.dienst))).size === 1 : dag.verwacht !== null && inTijd.length === 1;
+  const enige = over.length === 1 && bevestigd && (klaar === null || klaar <= deel(over[0]!)!.einde) ? over[0]!.nummer.trim() : null;
   if (samen.length === 0) return { ...GEEN, dienst: enige };
 
   const deze = raak[0]!;
-  const volgende = lijst.filter((r) => r.loop === loop && r.begin >= deze.einde).sort((a, b) => a.begin - b.begin)[0] ?? null;
-  return { dienst: enige, rit: deze, volgende };
+  const { rit: volgende, begin } = zoekVolgende(dag, loop, deze.einde);
+  if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return GEEN;
+  return { dienst: enige, rit: deze, volgende, laatste: begin === null };
 }

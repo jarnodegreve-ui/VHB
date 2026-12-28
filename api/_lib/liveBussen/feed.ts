@@ -1,4 +1,5 @@
 import { busCijfers, PLAATS_WEG_MS } from "../../../shared/liveBussen.js";
+import { RIT_OUD_MIN } from "./dienst.js";
 
 /**
  * Uit het antwoord van De Lijn (alle bussen van Vlaanderen, ±5 MB) alleen onze
@@ -37,6 +38,8 @@ export type FeedBus = {
   vertragingS: number | null;
   /** De rit is nog niet vertrokken: het geplande vertrek aan de eerste halte. */
   wachtTotMs: number | null;
+  /** Ook de laatste halte van de rit is voorbij. */
+  klaar: boolean;
 };
 
 // De feed is van een ander: elk veld kan ontbreken of van een ander soort zijn.
@@ -53,6 +56,9 @@ const isoDag = (startDate: unknown): string | null => {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 };
 const ritSleutel = (tripId: unknown, startDate: unknown) => `${String(tripId)}|${String(startDate ?? "")}`;
+
+/** Een geschrapte rit, als woord of als het cijfer uit de GTFS-norm. */
+const GESCHRAPT = new Set<unknown>(["CANCELED", 3]);
 
 type Halte = { nr: number | null; tijd: number; gepland: number | null; vertraging: number | null };
 
@@ -71,13 +77,20 @@ const leesHaltes = (update: Los): Halte[] =>
     })
     .sort((a, b) => a.plek - b.plek);
 
-const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "vertragingS" | "wachtTotMs"> => {
+const leesRitstand = (update: Los, nuMs: number): Pick<FeedBus, "gepland" | "vertragingS" | "wachtTotMs" | "klaar"> => {
   const haltes = leesHaltes(update);
   // De eerste halte die nog komt, anders de laatste van de rit.
   const nu = haltes.find((h) => h.tijd >= nuMs) ?? haltes.at(-1);
   const eerste = haltes[0];
+  const sindsEinde = nu ? nuMs - nu.tijd : 0;
   const wacht = eerste !== undefined && eerste.nr !== null && eerste.nr <= 1 && eerste.tijd > nuMs;
-  return { gepland: nu?.gepland ?? null, vertragingS: nu?.vertraging ?? null, wachtTotMs: wacht ? eerste.gepland : null };
+  return {
+    gepland: nu?.gepland ?? null,
+    // De vertraging van een rit die al een tijd gedaan is, is er geen van nu.
+    vertragingS: sindsEinde > RIT_OUD_MIN * 60_000 ? null : nu?.vertraging ?? null,
+    wachtTotMs: wacht ? eerste.gepland : null,
+    klaar: sindsEinde > 0,
+  };
 };
 
 /** Een toestel zonder ontvangst geeft soms 0,0 door. Zo'n plaats is er geen: ze
@@ -117,7 +130,7 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
       startDate: trip?.startDate,
       dag: isoDag(trip?.startDate),
       richting: richting === null ? null : ((richting % 360) + 360) % 360,
-      gepland: null, vertragingS: null, wachtTotMs: null,
+      gepland: null, vertragingS: null, wachtTotMs: null, klaar: false,
     });
   }
 
@@ -128,7 +141,7 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
   for (const e of entiteiten) {
     const update = los(los(e)?.tripUpdate);
     const trip = los(update?.trip);
-    if (!update || !trip?.tripId || trip.scheduleRelationship === "CANCELED") continue;
+    if (!update || !trip?.tripId || GESCHRAPT.has(trip.scheduleRelationship)) continue;
     const sleutel = ritSleutel(trip.tripId, trip.startDate);
     if (!gezocht.has(sleutel)) continue;
     updates.set(sleutel, [...(updates.get(sleutel) ?? []), { update, op: getal(update.timestamp) ?? 0, bus: busCijfers(los(update.vehicle)?.id) }]);

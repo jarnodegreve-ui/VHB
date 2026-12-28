@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LIVE_VERVERS_MS, type LiveBus, type LiveBussenAntwoord } from '../../shared/liveBussen';
 import { BusRij } from '../components/livebussen/BusRij';
-import { KaartVak, type Keuze } from '../components/livebussen/KaartVak';
+import { KaartVak, type KaartGeheugen, type Keuze } from '../components/livebussen/KaartVak';
 import { Callout } from '../components/Callout';
 import { Skeleton } from '../components/Skeleton';
 import { LijstKaart } from '../components/RecordRij';
@@ -34,6 +34,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   // uur van de server geeft dat het juiste uur, ook op een toestel dat voorloopt.
   const [binnen, setBinnen] = useState<{ stand: LiveBussenAntwoord; op: number } | null>(null);
   const [gekozen, setGekozen] = useState<Keuze | null>(null);
+  const kaartGeheugen = useRef<KaartGeheugen>({ stand: null, gedaan: null });
   const breed = useMinWidth(1024);
   const [, tik] = useState(0);
   const bezig = useRef(false);
@@ -118,7 +119,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
           <div className={bussen.length > 0 ? RASTER : 'space-y-4'}>
             {bussen.length > 0 && (
               <div className="space-y-2 lg:sticky lg:top-[calc(var(--sticky-top)+1rem)]">
-                <KaartVak bussen={bussen} gekozen={gekozen} nuMs={nuMs} onKies={kiesOpKaart} className={KAART_HOOGTE} />
+                <KaartVak bussen={bussen} gekozen={gekozen} nuMs={nuMs} onKies={kiesOpKaart} geheugen={kaartGeheugen} className={KAART_HOOGTE} />
                 {breed && voet}
               </div>
             )}

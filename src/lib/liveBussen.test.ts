@@ -10,7 +10,7 @@ const NU = Date.parse('2026-06-15T10:00:00Z');
 const iso = (secondenGeleden: number) => new Date(NU - secondenGeleden * 1000).toISOString();
 const bus = (nummer: string, o: Partial<LiveBus> = {}): LiveBus => ({
   bus: nummer, dag: '2026-06-15', lat: 51, lon: 3.5, richting: 90, gemeten: iso(20), loop: '9901', dienst: '901',
-  van: 'Oosterdam', naar: 'Westkapel', vertrek: '11:30', aankomst: '12:20', vertraging: 0, vertrektOm: null, volgende: null, ...o,
+  van: 'Oosterdam', naar: 'Westkapel', vertrek: '11:30', aankomst: '12:20', vertraging: 0, vertrektOm: null, volgende: null, laatsteRit: false, ...o,
 });
 const stand = (o: Partial<LiveBussenAntwoord> = {}): LiveBussenAntwoord => ({ staat: 'vers', nu: iso(0), opgehaald: iso(5), bussen: [bus('990001')], zonderPlaats: [], ...o });
 

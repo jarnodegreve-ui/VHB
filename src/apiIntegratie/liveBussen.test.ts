@@ -69,7 +69,7 @@ describe('GET /api/live-bussen', () => {
       expect(Object.keys(json).sort()).toEqual(['bussen', 'nu', 'opgehaald', 'staat', 'zonderPlaats']);
       expect((json as LiveBussenAntwoord).bussen).toHaveLength(1);
       expect(Object.keys(json.bussen[0]).sort()).toEqual([
-        'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
+        'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'laatsteRit', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
       ]);
       expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7 });
       expect(json.zonderPlaats).toEqual(['880002']);
@@ -122,6 +122,15 @@ describe('welke diensten rijden er op een dag', () => {
     mem.planningMatrix = [];
     mem.dagtypeKalender = [{ datum: DAG, typedag: '32', maxVerlof: null, bron: 'csv', updatedAt: '' }];
     expect([...(await van())!.verwacht!]).toEqual(['931']);
+  });
+  it('een tekst in kolom B die geen code is en geen lijst van de dekking, telt niet als een schooldag', async () => {
+    for (const tekst of ['brugdag', '31/0', 'KV', 'schooldag extra']) {
+      mem.planningMatrix[0].day_type = tekst;
+      expect(await van(), tekst).toBeUndefined();
+    }
+    // Ook niet als de kalender die dag wel een code kent: de twee spreken elkaar tegen.
+    mem.dagtypeKalender = [{ datum: DAG, typedag: '22', maxVerlof: null, bron: 'csv', updatedAt: '' }];
+    expect(await van()).toBeUndefined();
   });
   it('niemand zei welk dagtype het is, of twee rijen spreken elkaar tegen: geen stand, dus geen dienst', async () => {
     mem.planningMatrix[0].day_type = '';
