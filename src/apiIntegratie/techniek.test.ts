@@ -18,6 +18,9 @@ const EIGEN_MELDING = { error: 'Je kunt alleen je eigen open melding annuleren.'
 const GEEN_VOERTUIG = { error: 'Voertuig niet gevonden.' };
 const GEEN_WERK = { error: 'Werkprestatie niet gevonden.' };
 
+// Het rapport leest de medewerkers met een eigen vraag, die het harnas niet kent: hier zijn het die van het harnas.
+vi.mock('../../api/_lib/rapporten/personeelBron.js', () => ({ getRapportMedewerkers: async () => mem.users }));
+
 let spionnen: Array<{ mockRestore: () => void }> = [];
 beforeEach(async () => {
   mem.users.push({ id: '5', name: 'Tom Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
@@ -609,6 +612,72 @@ describe('het jaarrapport van de werkprestaties', () => {
     techniek.rijen.vehicle_work = Array.from({ length: 5100 }, (_, i) => werk(`w${i}`));
     expect(await rapport()).toMatchObject({ aantal: 5000, totaalUren: 5000 });
     expect(techniek.vragen.map((v) => v[v.length - 1])).toEqual([0, 1000, 2000, 3000, 4000].map((van) => `rij ${van} tot ${van + 999}`));
+  });
+});
+
+describe('het rapport Uitgevoerde werken', () => {
+  const BUS_ID = '00000000-0000-4000-8000-000000000001';
+  const JANUARI = 'van=2024-01-01&tot=2024-01-31';
+  const HELE_BEREIK = { van: '2024-01-08', tot: '2026-06-14' };
+  const rapport = (deel: string) => lees(`/api/rapporten/uitgevoerde-werken?${deel}`, PLANNER);
+  /** De vraag naar de eerste of de laatste dag van de hele tabel: één rij, geen filter. */
+  const RAND = ['lees', 'vehicle_work', 'rij 0 tot 0'];
+
+  beforeEach(() => {
+    techniek.rijen.vehicles.push(voertuig(BUS_ID, { busnr: '900 010', kort_nr: 70 }));
+    techniek.rijen.vehicle_work = [
+      werk('a', { datum: '2024-01-08', vehicle_id: BUS_ID, werkuren: 2 }),
+      werk('b', { datum: '2024-01-31', mecanicien_id: '6', werkuren: 0.5 }),
+      werk('c', { datum: '2024-03-04', vehicle_id: BUS_ID, mecanicien_id: '6' }),
+      werk('d', { datum: '2026-06-14' }),
+    ];
+  });
+
+  it('boven de 5000 werken is de oudste maand nog volledig, en het bereik is dat van de hele tabel', async () => {
+    techniek.rijen.vehicle_work.push(...Array.from({ length: 5100 }, (_, i) => werk(`later-${i}`, { datum: '2025-05-01' })));
+    const uit = await rapport(JANUARI);
+    expect(ids(uit.rijen)).toEqual(['b', 'a']);
+    expect(uit.totalen).toEqual({ werkuren: 2.5 });
+    expect(uit.bereik).toEqual(HELE_BEREIK);
+    // Alleen de gekozen maand is gelezen, en twee keer één rij voor het bereik.
+    expect([...techniek.vragen].sort()).toEqual([['lees', 'vehicle_work', 'datum >= 2024-01-01', 'datum <= 2024-01-31', 'rij 0 tot 999'], RAND, RAND]);
+  });
+
+  it('een periode zonder werken geeft geen rijen, wel het bereik van de hele tabel', async () => {
+    for (const periode of ['van=2024-02-01&tot=2024-02-29', 'van=2023-01-01&tot=2023-12-31', 'van=2026-06-15&tot=2026-06-30']) {
+      expect(await rapport(periode), periode).toMatchObject({ rijen: [], totalen: { werkuren: 0 }, bereik: HELE_BEREIK });
+    }
+  });
+
+  it.each([
+    ['een voertuig', `voertuig=${BUS_ID}`, ['a'], `vehicle_id = ${BUS_ID}`],
+    ['een mecanicien', 'chauffeur=6', ['b'], 'mecanicien_id = 6'],
+  ])('%s kiezen versmalt de rijen en niet het bereik', async (_wat, deel, verwacht, filter) => {
+    const uit = await rapport(`${JANUARI}&${deel}`);
+    expect([ids(uit.rijen), uit.bereik]).toEqual([verwacht, HELE_BEREIK]);
+    expect(techniek.vragen.filter((v) => v.includes(filter))).toHaveLength(1);
+    // Ook als er van die keuze in deze periode niets is.
+    expect(await rapport(`van=2026-06-01&tot=2026-06-30&${deel}`)).toMatchObject({ rijen: [], bereik: HELE_BEREIK });
+  });
+
+  it('een voertuig met een onmogelijk nummer in de link is een lege lijst, en gaat niet naar de database', async () => {
+    // De kolom is een uuid: op een andere tekst antwoordt Postgres met een fout (dbtests/techniek.test.ts).
+    expect(await rapport(`${JANUARI}&voertuig=weg`)).toMatchObject({ rijen: [], bereik: HELE_BEREIK });
+    expect(techniek.vragen.flat().filter((stuk) => stuk.startsWith('vehicle_id'))).toEqual([]);
+  });
+
+  it('alleen een lege tabel heeft geen bereik', async () => {
+    techniek.rijen.vehicle_work = [];
+    expect(await rapport(JANUARI)).toMatchObject({ rijen: [], bereik: null });
+  });
+
+  it.each([['de rijen', false], ['het bereik', true]])('een leesfout van %s is een fout, geen leeg rapport', async (_wat, vanDeRand) => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
+    const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
+    techniek.faalt = () => (techniek.vragen[techniek.vragen.length - 1].includes('rij 0 tot 0') === vanDeRand ? stuk : null);
+    expect(await vraag('GET', `/api/rapporten/uitgevoerde-werken?${JANUARI}`, PLANNER)).toMatchObject({ status: 500, json: { error: 'Het rapport kon niet geladen worden.' } });
+    expect(stil.mock.calls).toEqual([['Rapport uitgevoerde-werken laden is mislukt.', stuk]]);
   });
 });
 

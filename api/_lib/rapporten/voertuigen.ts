@@ -276,19 +276,19 @@ export type RapportWerk = {
   werkuren: number;
 };
 
+/**
+ * `bereik` komt van buiten (`getWerkprestatiesBereik`): `werken` is alleen de
+ * gevraagde periode en weet dus niet wat er daarbuiten staat.
+ */
 export function bouwUitgevoerdeWerken(
-  bron: { werken: readonly RapportWerk[]; users: ReadonlyArray<{ id: string | number; name: string }> },
+  bron: { werken: readonly RapportWerk[]; users: ReadonlyArray<{ id: string | number; name: string }>; bereik: RapportBereik },
   filters: RapportFilters,
 ): RapportResultaat {
   const naam = namenUit(bron.users);
   const werkcode = keuze(filters, "werkcode");
   const rijen: RapportRij[] = [];
-  let van: string | null = null;
-  let tot: string | null = null;
   for (const w of bron.werken) {
     const dag = w.datum.slice(0, 10);
-    if (van === null || dag < van) van = dag;
-    if (tot === null || dag > tot) tot = dag;
     if ((filters.van && dag < filters.van) || (filters.tot && dag > filters.tot)) continue;
     if (filters.voertuig && w.vehicleId !== filters.voertuig) continue;
     if (filters.chauffeur && String(w.mecanicienId) !== filters.chauffeur) continue;
@@ -306,5 +306,5 @@ export function bouwUitgevoerdeWerken(
       werkuren: w.werkuren,
     });
   }
-  return { rijen, bereik: van !== null && tot !== null ? { van, tot } : null };
+  return { rijen, bereik: bron.bereik };
 }

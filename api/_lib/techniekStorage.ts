@@ -256,6 +256,20 @@ export const getWerkprestaties = async (f: WerkFilter = {}): Promise<Werkprestat
   return rijen.map(toWerkprestatie);
 };
 
+/**
+ * De eerste en de laatste dag met een werkprestatie, over de hele tabel. Null =
+ * er is er nog geen enkele; een leesfout gooit en wordt nooit null.
+ */
+export const getWerkprestatiesBereik = async (): Promise<{ van: string; tot: string } | null> => {
+  const rand = async (ascending: boolean): Promise<string | null> => {
+    const { data, error } = await requireDb().from("vehicle_work").select("datum").order("datum", { ascending }).range(0, 0);
+    if (error) throw error;
+    return data.length > 0 ? str(data[0].datum).slice(0, 10) : null;
+  };
+  const [van, tot] = await Promise.all([rand(true), rand(false)]);
+  return van && tot ? { van, tot } : null;
+};
+
 export const getWerkprestatie = async (id: string): Promise<Werkprestatie | null> => {
   const { data, error } = await requireDb().from("vehicle_work").select(WORK_SELECT).eq("id", id).maybeSingle();
   if (error) throw error;

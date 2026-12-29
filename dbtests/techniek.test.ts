@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../api/_lib/db';
-import { getDefecten, getWerkprestaties } from '../api/_lib/techniekStorage';
+import { getDefecten, getWerkprestaties, getWerkprestatiesBereik } from '../api/_lib/techniekStorage';
 import { leegDatabase } from './hulp';
 
 /** De techniek-tabellen staan niet in leegDatabase: hier zelf, kinderen eerst. */
@@ -40,6 +40,15 @@ describe('lezen voorbij 1000 rijen', () => {
     expect(new Set(alles.map((w) => w.id)).size).toBe(1205);
     expect(alles.slice(0, 5).every((w) => w.datum === '2026-10-02')).toBe(true);
     expect(await getWerkprestaties({ limit: 1100 })).toHaveLength(1100);
+  });
+
+  it('het bereik van de werkprestaties: leeg, en daarna de eerste en de laatste dag', async () => {
+    expect(await getWerkprestatiesBereik()).toBeNull();
+    await inStukken('vehicle_work', ['2026-10-02', '2024-02-29', '2025-07-01'].map((datum) => ({ datum, mecanicien_id: 'm1', werkcode: 'H', omschrijving: 'werk', werkuren: 1 })));
+    expect(await getWerkprestatiesBereik()).toEqual({ van: '2024-02-29', tot: '2026-10-02' });
+    // Daarom stuurt het rapport Uitgevoerde werken alleen een echt voertuig-id mee (voertuigLaders.ts).
+    await expect(getWerkprestaties({ vehicleId: 'weg' })).rejects.toMatchObject({ code: '22P02' });
+    expect(await getWerkprestaties({ vehicleId: '00000000-0000-4000-8000-000000000001' })).toEqual([]);
   });
 
   it('defecten: "Alles" geeft meer dan 1000 meldingen, tot de grens van 2000', async () => {

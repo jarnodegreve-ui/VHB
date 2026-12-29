@@ -234,26 +234,29 @@ describe('Uitgevoerde werken', () => {
     werk('w3', '2026-08-15', { werkcode: 'O', werkuren: 2.75 }),
   ];
   const september = { van: '2026-09-01', tot: '2026-09-30' };
+  // Ruimer dan de werken hierboven: het bereik komt van buiten, de rijen bepalen het niet.
+  const BEREIK = { van: '2024-02-01', tot: '2026-09-29' };
 
   it('uren zoals ze opgeslagen staan, garagewerk zonder bus, totaalrij', () => {
-    const { rijen, bereik, peildatum } = bouwUitgevoerdeWerken({ werken: WERKEN, users }, filters({}, september));
+    const { rijen, bereik, peildatum } = bouwUitgevoerdeWerken({ werken: WERKEN, users, bereik: BEREIK }, filters({}, september));
     expect(rijen).toEqual([
       { id: 'w1', datum: '2026-09-02', bus: '013 023 (23)', werkcode: 'Herstelling', omschrijving: 'Remblokken vervangen', mecanicien: 'Jelle Technieker', begin: '08:00', einde: '09:30', werkuren: 1.5 },
       { id: 'w2', datum: '2026-09-03', bus: 'Garage, algemeen', werkcode: 'Administratie', omschrijving: 'Bestellingen', mecanicien: 'Onbekend (77)', begin: null, einde: null, werkuren: 0.25 },
     ]);
     expect(berekenTotalen(rapportVan('uitgevoerde-werken')!, rijen)).toEqual({ werkuren: 1.75 });
-    expect(bereik).toEqual({ van: '2026-08-15', tot: '2026-09-03' });
+    expect(bereik).toEqual(BEREIK);
     expect(peildatum).toBeUndefined();
   });
 
   it('voertuig, mecanicien en werkcode', () => {
-    const ids = (f: RapportFilters) => bouwUitgevoerdeWerken({ werken: WERKEN, users }, f).rijen.map((r) => r.id);
+    const ids = (f: RapportFilters) => bouwUitgevoerdeWerken({ werken: WERKEN, users, bereik: BEREIK }, f).rijen.map((r) => r.id);
     expect(ids(filters({}, { ...september, chauffeur: '77' }))).toEqual(['w2']);
     expect(ids(filters({}, { ...september, voertuig: 'v1' }))).toEqual(['w1']);
     expect(ids(filters({ werkcode: 'O' }, { van: '2026-08-01', tot: '2026-08-31' }))).toEqual(['w3']);
   });
 
-  it('de tabel is leeg (zoals vandaag op productie): een lege bron', () => {
-    expect(bouwUitgevoerdeWerken({ werken: [], users }, filters({}, september))).toEqual({ rijen: [], bereik: null });
+  it('geen werken in deze periode houdt het bereik, alleen een lege tabel heeft er geen', () => {
+    expect(bouwUitgevoerdeWerken({ werken: [], users, bereik: BEREIK }, filters({}, september))).toEqual({ rijen: [], bereik: BEREIK });
+    expect(bouwUitgevoerdeWerken({ werken: [], users, bereik: null }, filters({}, september))).toEqual({ rijen: [], bereik: null });
   });
 });
