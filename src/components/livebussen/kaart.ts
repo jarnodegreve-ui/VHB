@@ -251,6 +251,9 @@ export function maakKaart(vak: HTMLElement, opties: {
     weg: () => {
       dicht = true;
       maat.disconnect();
+      // Het vak zelf blijft staan, en krijgt na "Opnieuw" een volgende kaart.
+      L.DomEvent.off(vak, 'wheel', opWiel);
+      L.DomEvent.off(vak, 'touchstart', L.DomEvent.stopPropagation);
       ondergrond.weg();
       // Leaflet maakt een lopende zoom altijd af, ook op een kaart die al weg is, en gooit dan.
       if (zoomt) kaart.once('moveend', () => { kaart.remove(); });

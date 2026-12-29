@@ -122,6 +122,26 @@ describe('de zoomstap', () => {
     expect(kaart.stand()).toEqual(voor);
     kaart.weg();
   });
+  it('gaat de kaart weg, dan laat ze haar vak los: een tweede kaart erop telt elke tik één keer', async () => {
+    toestel('computer');
+    const buiten = vi.fn();
+    document.body.addEventListener('touchstart', buiten);
+    const raakAan = () => { vak.dispatchEvent(new Event('touchstart', { bubbles: true })); return buiten.mock.calls.length; };
+    const eerste = maak();
+    expect(raakAan()).toBe(0);
+    eerste.weg();
+    expect(wiel(-100, 1_000).defaultPrevented).toBe(false);
+    expect(raakAan()).toBe(1);
+    const tweede = maak();
+    const stop = vi.spyOn(Event.prototype, 'preventDefault');
+    wiel(-100, 1_000);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await pauze(400);
+    expect(tweede.stand()!.zoom).toBe(13);
+    expect(fouten).toEqual([]);
+    tweede.weg();
+    document.body.removeEventListener('touchstart', buiten);
+  });
   it('op een telefoon blijft de kwartstap: de kaart is er klein en past zo krapper', () => {
     toestel('telefoon');
     const kaart = maak();
