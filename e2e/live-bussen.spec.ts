@@ -99,7 +99,9 @@ const plaats = (page: Page, nummer: string) => page.evaluate((n) => { const v = 
 /** Wacht tot de pagina uitgeschoven is, en geeft de plaats dan: twaalf getekende beelden
  *  én een halve seconde op dezelfde hoogte. Een trage machine laat een lopende schuif
  *  soms even stilvallen, en dan lijkt ze klaar. De tijd komt van de kijker zelf:
- *  `requestAnimationFrame` en `performance.now` lopen hier op de klok van de proef. */
+ *  `requestAnimationFrame` en `performance.now` lopen hier op de klok van de proef.
+ *  Ook nodig voor een tik op de kaart meteen na het openen: schuift het scherm nog
+ *  binnen, dan verschuift Playwright zelf het kaartvak en tikt het ernaast. */
 const staatStil = async (page: Page, nummer: string) => {
   await page.evaluate(async (n) => {
     const beeld = () => new Promise<number>((klaar) => { const kijker = new IntersectionObserver(([b]) => { kijker.disconnect(); klaar(b!.time); }); kijker.observe(document.documentElement); });
@@ -162,6 +164,9 @@ const kaartStil = async (page: Page) => {
     maat.observe(vak);
   }));
   await expect(kaart(page).locator('.leaflet-zoom-anim')).toHaveCount(0);
+  // Leaflet telt een kwart seconde en haalt dan die klasse weg. Kwam het eerste
+  // beeld laat, dan glijden de bussen op dat moment nog: wacht tot ze er zijn.
+  await kaart(page).evaluate(async (vak) => { await Promise.allSettled(vak.getAnimations({ subtree: true }).map((a) => a.finished)); });
 };
 
 test('elke bus staat op de kaart en in de lijst, en geen twee nummers staan over elkaar', async ({ page }) => {
@@ -463,6 +468,7 @@ test('een tik op de kaart toont de hele rij, ook wat openklapt', async ({ page, 
   test.skip(isMobile, 'op een telefoon staat haar rij dan bovenaan de lijst');
   await page.setViewportSize({ width: 1280, height: 620 });
   await open(page);
+  await staatStil(page, '990008');
   for (const nummer of ['990008', '990001']) {
     await bus(page, nummer).click();
     await expect(rij(page, nummer)).toHaveAttribute('aria-current', 'true');
@@ -475,6 +481,7 @@ test('op de kaart gekozen, dan op haar rij getikt: ze blijft bovenaan staan', as
   test.skip(!isMobile);
   await open(page);
   const eerste = page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').first();
+  await staatStil(page, '990003');
   await bus(page, '990003').click();
   await expect(eerste).toContainText('990003');
   await eerste.getByRole('button').first().click();
@@ -657,6 +664,7 @@ test('laadt de kaart niet, dan blijft de lijst volledig bruikbaar', async ({ pag
 
 test('donker: contrast en namen kloppen, ook met een gekozen en een verouderde bus', async ({ page }) => {
   await open(page, undefined, 'dark');
+  await staatStil(page, '990001');
   await bus(page, '990001').click();
   await expect(rij(page, '990001')).toHaveAttribute('aria-current', 'true');
   await page.waitForTimeout(400);
