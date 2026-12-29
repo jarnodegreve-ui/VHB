@@ -82,7 +82,7 @@ export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
           {busGegevens(bus).map(([naam, waarde]) => (
             <Fragment key={naam}>
               <dt className="text-slate-500">{naam}</dt>
-              <dd className="font-semibold tabular-nums text-slate-800 [overflow-wrap:anywhere]">{waarde}</dd>
+              <dd className="font-semibold text-slate-800 [overflow-wrap:anywhere]">{waarde}</dd>
             </Fragment>
           ))}
         </dl>

@@ -128,6 +128,13 @@ describe('de gegevens van een aangeklikte bus', () => {
       expect(await een()).toMatchObject({ dienst: '901', lijn: null, van: 'Dorp A', naar: 'Dorp B' });
     }
   });
+  it('ook op een dag met een planning: twee lijnen voor dezelfde rit, dan staat er geen', async () => {
+    for (const [lijnen, soll] of [[['77', '77'], '77'], [['77', '78'], null], [['77', undefined], null]] as const) {
+      const ritten = lijnen.map((lijn) => ({ ...stand().ritten[0]![0]!, ...(lijn ? { lijn } : {}) }));
+      dagen = async () => new Map([['2026-06-15', stand({ gepland: { nummers: new Set(['901']), ritten, onbekend: new Set() } })]]);
+      expect(await een(), lijnen.join()).toMatchObject({ dienst: '901', lijn: soll, van: 'Dorp A', naar: 'Dorp B' });
+    }
+  });
   it('elk deel van de dienst met deze loop, ook na middernacht; een deel met een andere loop niet', async () => {
     dagen = async () => new Map([['2026-06-15', stand({ diensten: [
       { nummer: '901', delen: [{ loop: '9901', begin: u(6), einde: u(13) }, { loop: '9902', begin: u(14), einde: u(16) }, { loop: '9901', begin: u(20, 5), einde: u(25, 10) }] },

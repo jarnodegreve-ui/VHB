@@ -114,6 +114,9 @@ const zetOp = (page: Page, nummer: string, y: number) => page.evaluate(([n, top]
   li.closest('[data-scroll-root]')!.scrollTop += li.getBoundingClientRect().top - Number(top);
 }, [nummer, y] as const);
 
+/** Zoals in een Safari die bij een wijziging hogerop niet zelf meeschuift: dan moet het scherm het doen. */
+const zonderMeeschuiven = (page: Page) => page.addStyleTag({ content: '*, *::before { overflow-anchor: none !important; }' });
+
 /** Het menu: op een telefoon achter "Meer". */
 const naarMenu = async (page: Page, isMobile: boolean) => {
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible({ timeout: 15_000 });
@@ -447,6 +450,49 @@ test('verversen sluit de open rij niet en verschuift niets', async ({ page }) =>
   await expect(uur).not.toHaveText(eerst);
   await expect(kop(page, '990003')).toHaveAttribute('aria-expanded', 'true');
   expect(await staatStil(page, '990003')).toEqual(voor);
+});
+
+/** De fixture, met andere vertragingen vanaf het tweede antwoord: dan wijzigt de volgorde. */
+const later = (vertraging: Record<string, number>) => (keer: number) => {
+  const s = liveBussen(Date.now() + (keer - 1) * 20_000);
+  return keer === 1 ? s : { ...s, bussen: s.bussen.map((b) => (String(b.bus) in vertraging ? { ...b, vertraging: vertraging[String(b.bus)]! } : b)) } as typeof s;
+};
+const rang = (page: Page, nummer: string) => page.evaluate((n) => { const li = document.getElementById(`live-bus-${n}`)!; return [...li.parentElement!.children].indexOf(li); }, nummer);
+
+test('wijzigt de volgorde bij een verversing, dan blijft de open rij op haar plaats op het scherm', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 620 });
+  // Eerst wordt de open bus zelf te laat en klimt ze, dan komt er een andere boven haar.
+  const { beurt } = await open(page, (keer) => later(keer > 2 ? { 990008: 9, 990005: 9, 990009: 9 } : { 990007: 9 })(keer));
+  await zonderMeeschuiven(page);
+  await kop(page, '990007').click();
+  await staatStil(page, '990007');
+  // Niet te hoog op een computer: onderaan de pagina valt er niets meer te schuiven.
+  await zetOp(page, '990007', isMobile ? 100 : 260);
+  const voor = await staatStil(page, '990007');
+  let plek = await rang(page, '990007');
+  for (let i = 0; i < 2; i += 1) {
+    await beurt();
+    await expect.poll(() => rang(page, '990007')).not.toBe(plek);
+    plek = await rang(page, '990007');
+    expect(Math.abs((await staatStil(page, '990007')).top - voor.top), `beurt ${i + 1}`).toBeLessThan(1.5);
+    await expect(kop(page, '990007')).toHaveAttribute('aria-expanded', 'true');
+  }
+});
+
+test('telefoon: is de kaart in beeld, dan verschuift een verversing de pagina niet', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'op een computer staat de kaart vast naast de lijst');
+  const { beurt } = await open(page, later({ 990004: 9 }));
+  const vak = () => page.evaluate(() => document.querySelector('[data-scroll-root]')!.scrollTop);
+  await kop(page, '990002').click();
+  await staatStil(page, '990002');
+  await kop(page, '990002').click();
+  await expect(kaart(page)).toBeInViewport({ ratio: 0.9 });
+  await staatStil(page, '990002');
+  const [stond, plek] = [await vak(), await rang(page, '990002')];
+  await beurt();
+  await expect.poll(() => rang(page, '990002')).not.toBe(plek);
+  await staatStil(page, '990002');
+  expect(await vak()).toBe(stond);
 });
 
 test('met het toetsenbord: Enter op een rij klapt ze open, de focus blijft op de rij', async ({ page }) => {

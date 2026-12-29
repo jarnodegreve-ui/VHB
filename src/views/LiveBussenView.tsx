@@ -21,6 +21,21 @@ import type { Shift, User } from '../types';
 const RASTER = 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-5';
 const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]';
 
+const rijVan = (bus: string | null | undefined) => (bus ? document.getElementById(`live-bus-${bus}`) : null);
+
+/**
+ * Wijzig de lijst en houd één rij op haar plaats op het scherm, ook als er
+ * hogerop een andere dichtklapt of als haar plaats in de lijst wijzigt. Meten
+ * kan pas als de lijst al gewijzigd is, vandaar flushSync.
+ */
+const metRijVast = (rij: HTMLElement | null, wijzig: () => void) => {
+  const stond = rij?.getBoundingClientRect().top ?? 0;
+  flushSync(wijzig);
+  const vak = rij?.closest('[data-scroll-root]');
+  const verschil = vak && rij ? rij.getBoundingClientRect().top - stond : 0;
+  if (vak && verschil) vak.scrollTop += verschil;
+};
+
 /**
  * Live voertuigen (28-12): waar de eigen bussen nu rijden, voorlopig alleen voor
  * planner en admin (`LIVE_BUSSEN_ROLLEN` in shared/toegang.ts). De kaart toont
@@ -40,11 +55,23 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const [, tik] = useState(0);
   const bezig = useRef(false);
 
+  // Bij een verversing blijft de open rij staan waar je ze leest, ook als ze te
+  // laat wordt en dus van plaats verandert. Alleen als ze in beeld is, en op een
+  // telefoon niet zolang de kaart erboven dat ook kan zijn.
+  const leest = useRef<{ bus: string | undefined; breed: boolean }>({ bus: undefined, breed });
+  leest.current = { bus: gekozen?.bus, breed };
+  const rijInLezing = () => {
+    const rij = rijVan(leest.current.bus);
+    const vak = rij?.getBoundingClientRect();
+    if (!rij || !vak || vak.bottom <= 0 || vak.top >= window.innerHeight) return null;
+    return leest.current.breed || rij.parentElement!.getBoundingClientRect().top <= 0 ? rij : null;
+  };
+
   const zl = useZelfLadend(async () => {
     bezig.current = true;
     try {
       const nieuw = await apiJson<LiveBussenAntwoord>('/api/live-bussen');
-      setBinnen((vorig) => ({ stand: nieuwsteStand(vorig?.stand ?? null, nieuw), op: Date.now() }));
+      metRijVast(rijInLezing(), () => setBinnen((vorig) => ({ stand: nieuwsteStand(vorig?.stand ?? null, nieuw), op: Date.now() })));
     } finally {
       bezig.current = false;
     }
@@ -60,7 +87,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
     return startRustigePoll(() => {
       if (eerste) { eerste = false; return; }
       // Ook zonder nieuw antwoord worden de plaatsen op het scherm ouder.
-      tik((n) => n + 1);
+      metRijVast(rijInLezing(), () => tik((n) => n + 1));
       if (onlineRef.current && !bezig.current) void ververs();
     }, { intervalMs: LIVE_VERVERS_MS, focusMinMs: LIVE_VERVERS_MS });
   }, [ververs]);
@@ -72,20 +99,14 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
 
   /** De rij van een bus helemaal in beeld, met de gegevens die openklapten. */
-  const toonRij = (bus: string) => document.getElementById(`live-bus-${bus}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  const toonRij = (bus: string) => rijVan(bus)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
 
   // Een rij klapt open en brengt de kaart naar haar bus. Klapt er hogerop een
-  // andere dicht, dan schuift de pagina even ver mee: de rij blijft onder de
-  // vinger. Dat meten kan pas als de lijst al gewijzigd is, vandaar flushSync.
+  // andere dicht, dan blijft de rij onder de vinger.
   const kiesRij = (bus: string) => {
     const nogEens = gekozen?.bus === bus;
-    const rij = document.getElementById(`live-bus-${bus}`);
-    const stond = rij?.getBoundingClientRect().top ?? 0;
-    flushSync(() => setGekozen({ bus, via: 'lijst', toonKaart: nogEens, bovenaan: nogEens && gekozen.bovenaan }));
-    if (nogEens || !rij) return;
-    const vak = rij.closest('[data-scroll-root]');
-    if (vak) vak.scrollTop += rij.getBoundingClientRect().top - stond;
-    toonRij(bus);
+    metRijVast(nogEens ? null : rijVan(bus), () => setGekozen({ bus, via: 'lijst', toonKaart: nogEens, bovenaan: nogEens && gekozen.bovenaan }));
+    if (!nogEens) toonRij(bus);
   };
   // Een bus die op de kaart gekozen is: op een telefoon staat ze bovenaan de
   // lijst, vlak onder de kaart; op een computer schuift de lijst naar haar rij,
