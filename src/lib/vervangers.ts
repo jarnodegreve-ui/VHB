@@ -86,7 +86,7 @@ export const rangschikKandidaten = (
     );
 };
 
-/** Optie-label: "Gino De Jaeger · vrij · 2 dagen deze week". Bij nul gewerkte
+/** Optie-label: "Bert Voorbeeld · vrij · 2 dagen deze week". Bij nul gewerkte
  *  dagen die week blijft het label kort — de volgorde zegt het al. */
 export const kandidaatLabel = (k: KandidaatInfo, metVrij = true): string => {
   const delen = [k.user.name];
