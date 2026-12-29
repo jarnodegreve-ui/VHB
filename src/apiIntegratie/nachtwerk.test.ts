@@ -23,19 +23,22 @@ it('registreert de zes taken eenmaal in volgorde, met dezelfde tussenstappen', a
   ]);
 });
 
-it('geeft handmatig en automatisch dezelfde verzamelingen door aan de herstelproef', async () => {
+it('bewaart in de nacht het volledige bestand, geeft het als download zonder de registratie van het laadplein, en leest het terug in de herstelproef', async () => {
   const { buildBackupPayload } = await import('../../api/_lib/cronRoutes');
   const bron = await buildBackupPayload();
   const handmatig = await api('GET', '/api/backup', beheer);
   expect(handmatig.status).toBe(200);
-  expect(handmatig.json).toEqual(JSON.parse(JSON.stringify(bron)));
+  const volledig = JSON.parse(JSON.stringify(bron));
+  const { ocpiRegistration, ...rest } = volledig;
+  expect(ocpiRegistration).toBeNull(); // hier is er geen rij, met een rij: laadpleinRegistratie.test.ts
+  expect(handmatig.json).toEqual({ ...rest, delen: { ...rest.delen, ocpiRegistration: { rijen: 0, weggelaten: 1 } } });
   expect(mem.storedBackups).toHaveLength(0);
 
   const nacht = await api('GET', '/api/cron/backup', cron);
   expect(nacht.json).toMatchObject({ success: true, filename: 'vhb-backup-2026-06-15.json', integrity: { ok: true } });
   expect(mem.storedBackups).toHaveLength(1);
   const inhoud = JSON.parse(mem.laatsteBackup!.body);
-  expect(inhoud).toEqual(handmatig.json);
+  expect(inhoud).toEqual(volledig);
 
   const proef = await api('GET', '/api/cron/restore-proef', cron);
   expect(proef.json).toMatchObject({ success: true, filename: nacht.json.filename });

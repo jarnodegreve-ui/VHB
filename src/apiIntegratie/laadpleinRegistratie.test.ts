@@ -41,8 +41,8 @@ const ADMIN = { token: 'tok-admin' };
 const CRON = { headers: { Authorization: 'Bearer test-cron-secret' } };
 const metSleutel = (sleutel: string) => ({ headers: { Authorization: `Token ${sleutel}` } });
 
-/** Zoals api(), maar in het antwoord mag geen enkele sleutel staan. Alleen de export
- *  van een beheerder en het antwoord op een aanmelding geven er een mee, zo hoort het. */
+/** Zoals api(), maar in het antwoord mag geen enkele sleutel staan. Alleen het
+ *  antwoord op een aanmelding geeft er een mee, zo hoort het. */
 const vraag = async (...gevraagd: Parameters<typeof api>) => {
   const res = await api(...gevraagd);
   expect(JSON.stringify([res.json, [...res.headers]]), gevraagd[1]).not.toMatch(SLEUTEL);
@@ -60,18 +60,23 @@ const toegang = async (...sleutels: string[]) => {
   }
   return uit;
 };
-/** De registratie in de back-up, in de export en in die van de nacht. */
+/** De registratie in de back-up van de nacht. De download geeft ze nooit mee,
+ *  zegt dat zelf, en leest ze niet: hoe het met de rij staat maakt er niets uit. */
 const inBackup = async (leesbaar = true) => {
-  const nu = await api('GET', '/api/backup', ADMIN);
+  const vooraf = logboek.length;
+  const download = await vraag('GET', '/api/backup', ADMIN);
+  expect(download.status).toBe(200);
+  expect(download.json).not.toHaveProperty('ocpiRegistration');
+  expect(download.json.delen.ocpiRegistration).toEqual({ rijen: 0, weggelaten: 1 });
+  expect(logboek.slice(vooraf).filter((regel) => /registrat/i.test(regel))).toEqual([]);
   const nacht = await vraag('GET', '/api/cron/backup', CRON);
-  expect([nu.status, nacht.status, nacht.json.success, nacht.json.integrity.ok]).toEqual([200, 200, true, leesbaar]);
+  expect([nacht.status, nacht.json.success, nacht.json.integrity.ok]).toEqual([200, true, leesbaar]);
   // Een lezing die mislukt is niet hetzelfde als geen rij: de nachtelijke controle noemt het deel.
   if (leesbaar) expect(nacht.json.integrity.issues).toEqual([]);
   else expect(nacht.json.integrity.issues).toContain("deel 'ocpiRegistration' ontbreekt: kon niet gelezen worden");
   const bewaard = JSON.parse(String(mem.laatsteBackup!.body));
-  for (const inhoud of [nu.json, bewaard]) expect(inhoud).toHaveProperty('ocpiRegistration');
-  expect(bewaard.ocpiRegistration).toEqual(nu.json.ocpiRegistration);
-  return nu.json.ocpiRegistration;
+  expect(bewaard).toHaveProperty('ocpiRegistration');
+  return bewaard.ocpiRegistration;
 };
 /** Volgt de vraag naar de registratie. Alle andere tabellen antwoorden gewoon. */
 const volgTabel = async (doe: (vraag: any) => any) => {
@@ -113,7 +118,7 @@ const NIET_GEREGISTREERD = 'OCPI nog niet geregistreerd (geen Token C).';
 const NIETS_OPGEHAALD = { success: false, locations: 0, evses: 0, connectors: 0, sessions: 0, errors: [NIET_GEREGISTREERD] };
 
 describe('registratie van het laadplein: er is geen rij', () => {
-  it('de back-up gaat door, met een leeg veld', async () => {
+  it('de back-up van de nacht gaat door, met een leeg veld', async () => {
     expect(await inBackup()).toBeNull();
   });
 
@@ -167,14 +172,15 @@ describe('registratie van het laadplein: er is geen rij', () => {
 });
 
 describe('registratie van het laadplein: de rij staat er', () => {
-  it('de hele rij gaat mee in de back-up, en alleen die', async () => {
+  it('de hele rij gaat mee in de back-up van de nacht, en alleen die', async () => {
     // De echte tabel laat maar één rij toe. De eerste toont dat er naar de juiste gevraagd wordt.
     zetRijen({ ...RIJ, id: 'ander', cpo_party_id: 'ABC' }, RIJ);
     // De nagebootste database geeft altijd alle kolommen, de echte alleen wat er gevraagd wordt.
     const kolommen: unknown[] = [];
     await volgTabel((q) => ({ ...q, select: (gevraagd: unknown) => { kolommen.push(gevraagd); return q; } }));
     expect(await inBackup()).toEqual(RIJ);
-    expect(kolommen).toEqual(['*', '*']);
+    // Eén keer: alleen de nacht leest de rij, de download niet.
+    expect(kolommen).toEqual(['*']);
     // Het nakijken van de back-up en een herstel zonder schrijven lezen de rij ook, maar geven ze niet terug.
     expect(await vraag('GET', '/api/cron/restore-proef', CRON)).toMatchObject({ status: 200, json: { success: true } });
     expect((await vraag('POST', '/api/restore?droog=1', { ...ADMIN, body: JSON.parse(String(mem.laatsteBackup!.body)) })).json).toMatchObject({ droog: true });

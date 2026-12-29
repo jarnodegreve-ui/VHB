@@ -29,7 +29,7 @@ het moment waarop je het onder stress nodig hebt.
    gemaild) en de SMTP-gegevens in Vercel (zonder SMTP wordt de mail alleen
    gelogd).
 3. **Handmatig, altijd actueel**: Beheer › Systeemstatus → back-up downloaden
-   (`GET /api/backup`, admin).
+   (`GET /api/backup`, admin). Zelfde inhoud, zonder `ocpiRegistration`.
 
 ## Wat zit erin (version 2)
 
@@ -40,7 +40,9 @@ het moment waarop je het onder stress nodig hebt.
   *Back-up onvolledig* in het logboek en telt de nacht niet als geslaagd. Een
   bestand van vóór 27-12-2026 heeft dit
   stuk niet. `services` en `dienstregelingen` gaan altijd samen: ontbreekt het
-  ene, dan ook het andere.
+  ene, dan ook het andere. `weggelaten` = bewust niet mee: het aantal rijen,
+  of altijd 1 bij een deel dat in zijn geheel wegblijft (dat wordt niet
+  gelezen en dus ook niet geteld).
 - `collections`: users, planning, services (alle versies van het
   dienstoverzicht, elke rij met haar versie), dienstregelingen (de versies met
   hun geldig-vanaf-datum), diversions, updates, leave, swaps, planningCodes,
@@ -49,9 +51,11 @@ het moment waarop je het onder stress nodig hebt.
 - `authUsers`: referentielijst id + e-mail van de Auth-accounts (wordt NIET
   automatisch teruggezet; nodig om te weten welk e-mailadres bij een
   verwijderde gebruiker hoorde).
-- `ocpiRegistration`: Token C + endpoints van de ChargEye-koppeling
-  (referentie; na een totaalverlies de handshake opnieuw draaien of deze rij
-  handmatig terugzetten in `ocpi_registration`).
+- `ocpiRegistration`: de registratie van de ChargEye-koppeling (referentie,
+  een herstel leest ze niet). Zit in 1 en 2 hierboven, **niet in de download**
+  (3): daar ontbreekt de sleutel en staat er bij `delen` `weggelaten`. Na een
+  totaalverlies: de handshake opnieuw draaien, of de rij uit 1 of 2 halen en
+  met de hand terugzetten in `ocpi_registration`.
 - `userDocuments`, `ritblaadje` en `ritbladen`: metadata van de
   per-chauffeur-documenten en van de ritbladbundels (`ritblaadje` is de oude
   rij `current`, `ritbladen` alle bundels, sinds 13-10 één per
@@ -136,7 +140,9 @@ zonder keuze houdt de tests tegen.
 4. Maak één admin-account aan (Auth + users-rij) om te kunnen inloggen.
 5. Upload de laatste back-up via Systeemstatus (stap "Herstellen" hierboven).
 6. Auth-accounts van de rest: opnieuw aanmaken; e-mailadressen staan in
-   `authUsers` in de back-up. OCPI: handshake opnieuw (Token A uit ChargEye).
+   `authUsers` in de back-up. OCPI: handshake opnieuw (Token A uit ChargEye),
+   of de rij `ocpiRegistration` met de hand terugzetten. Die zit niet in een
+   back-up die je zelf downloadde.
 7. Realtime: `supabase_realtime`-publicatie bevat in een vers project geen
    tabellen. `2026-08-02_realtime_publicatie.sql` zit in de volgorde; werkt de
    auto-verversing nergens, controleer dan of dat bestand gedraaid is.

@@ -10,7 +10,8 @@ export function mountHandmatigeBackup(app: express.Express) {
       // Eerst helemaal klaar, dan pas versturen: een fout blijft een 500 en
       // wordt nooit een half bestand. In stukken, want een antwoord aan één
       // stuk mag bij Vercel hoogstens 4,5 MB zijn en de back-up is groter.
-      const bestand = Buffer.from(JSON.stringify(await buildBackupPayload({ strikt: true })), "utf8");
+      // De registratie van het laadplein gaat niet mee (Jarno 29-12), een herstel leest ze niet.
+      const bestand = Buffer.from(JSON.stringify(await buildBackupPayload({ strikt: true, zonder: ["ocpiRegistration"] })), "utf8");
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       for (let van = 0; van < bestand.length; van += STUK) res.write(bestand.subarray(van, van + STUK));
       res.end();

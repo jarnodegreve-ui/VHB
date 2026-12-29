@@ -207,6 +207,12 @@ describe('een deel dat niet te lezen is', () => {
 describe('herstellen met een nieuw en met een oud bestand', () => {
   /** Zoals een back-up van vóór de nieuwe delen. */
   const oud = (nieuw: any) => { const { delen: _d, naslag: _n, ...rest } = nieuw; return rest; };
+  const uitkomst = async (body: unknown) => {
+    const droog = await api('POST', '/api/restore?droog=1', { ...ADMIN, body });
+    const echt = await api('POST', '/api/restore', { ...ADMIN, body });
+    expect([droog.status, echt.status]).toEqual([200, 200]);
+    return [droog.json.plan, echt.json.summary];
+  };
 
   it('de controle en de herstelproef keuren een oud bestand goed zoals vroeger', async () => {
     const { bestand } = await nacht();
@@ -220,15 +226,22 @@ describe('herstellen met een nieuw en met een oud bestand', () => {
     zetNaslag(3);
     const { bestand } = await nacht();
     expect(herstelVerzending(bestand)).toEqual(herstelVerzending(oud(bestand)));
-    const uitkomst = async (body: unknown) => {
-      const droog = await api('POST', '/api/restore?droog=1', { ...ADMIN, body });
-      const echt = await api('POST', '/api/restore', { ...ADMIN, body });
-      expect([droog.status, echt.status]).toEqual([200, 200]);
-      return [droog.json.plan, echt.json.summary];
-    };
     const metOud = await uitkomst(oud(bestand));
     expect(await uitkomst(bestand)).toEqual(metOud);
     expect(await uitkomst(herstelVerzending(bestand))).toEqual(metOud);
+  });
+
+  // Het verschil is de registratie van het laadplein, en die leest een herstel niet.
+  it('een download van nu en een van vroeger geven hetzelfde plan en hetzelfde herstel', async () => {
+    zetNaslag(3);
+    const nu = (await api('GET', '/api/backup', ADMIN)).json;
+    const vroeger = { ...nu, ocpiRegistration: { id: 'default', ocpi_version: '2.2' }, delen: { ...nu.delen, ocpiRegistration: { rijen: 1 } } };
+    expect(nu).not.toHaveProperty('ocpiRegistration');
+    expect((await opslag()).checkBackupIntegrity(nu)).toEqual({ ok: true, issues: [] });
+    expect(herstelVerzending(nu)).toEqual(herstelVerzending(vroeger));
+    const metVroeger = await uitkomst(vroeger);
+    expect(await uitkomst(nu)).toEqual(metVroeger);
+    expect(await uitkomst(herstelVerzending(nu))).toEqual(metVroeger);
   });
 
   it('een herstel leest de nieuwe delen niet', async () => {
@@ -247,11 +260,13 @@ describe('herstellen met een nieuw en met een oud bestand', () => {
 });
 
 describe('het bestand downloaden', () => {
-  it('komt in stukken binnen en is samen hetzelfde bestand, ook met letters van meer dan één byte', async () => {
+  it('komt in stukken binnen en is samen het bestand van de nacht zonder de registratie, ook met letters van meer dan één byte', async () => {
     zetNaslag(0);
     mem.loonRijen.meldingen = Array.from({ length: 900 }, (_, i) => ({ id: String(i).padStart(4, '0'), tekst: '€é😀'.repeat(700) }));
     const res = await api('GET', '/api/backup', ADMIN);
-    const verwacht = { ...JSON.parse(JSON.stringify(await buildBackupPayload())), exportedAt: res.json.exportedAt };
+    const { ocpiRegistration, ...verwacht } = { ...JSON.parse(JSON.stringify(await buildBackupPayload())), exportedAt: res.json.exportedAt };
+    expect(ocpiRegistration).not.toBeUndefined();
+    verwacht.delen.ocpiRegistration = { rijen: 0, weggelaten: 1 };
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/json; charset=utf-8');
     expect(res.headers.get('content-length')).toBeNull();
