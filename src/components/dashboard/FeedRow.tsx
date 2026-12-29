@@ -25,7 +25,7 @@ export function FeedRow({ entry }: { entry: ActivityLogEntry }) {
       </span>
       <div className="min-w-0 flex-1">
         {/* Twee regels i.p.v. truncate: de details zijn juist het interessante
-            deel en die viel er structureel af ("Chris Versluys — ziekte (2…",
+            deel en die viel er structureel af ("Bert Voorbeeld, ziekte (2…",
             "Systeem (cron) · 16 fouten gemeld aan 1 on…"). Nog steeds begrensd,
             zodat één lange regel de zes feed-items niet uit elkaar duwt; wie
             het volledige verhaal wil, klikt door naar de log. */}

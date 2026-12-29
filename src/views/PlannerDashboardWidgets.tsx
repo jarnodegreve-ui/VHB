@@ -416,7 +416,7 @@ export function PlannerDashboardWidgets({
           Geen items-start meer: beide kolommen rekken tot dezelfde hoogte,
           zodat er geen leeg gat onder de kortste kolom valt. */}
       {/* Gelijke helften. Ging in stappen: 2/3–1/3 was te scheef (Live
-          activiteit kapte zijn regels af, "Chris Versluys — ziekte (2…"),
+          activiteit kapte zijn regels af, "Bert Voorbeeld, ziekte (2…"),
           60/40 hielp maar niet genoeg. Open taken heeft de breedte niet nodig
           — dat zijn korte rijen en er staan er meestal maar twee of drie.
           Op xl+ komt er een derde kolom bij ("Deze week", fase C13); onder
