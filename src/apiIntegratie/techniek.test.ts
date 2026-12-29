@@ -643,6 +643,11 @@ describe('het rapport Uitgevoerde werken', () => {
     expect([...techniek.vragen].sort()).toEqual([['lees', 'vehicle_work', 'datum >= 2024-01-01', 'datum <= 2024-01-31', 'rij 0 tot 999'], RAND, RAND]);
   });
 
+  it('een drukke periode komt volledig terug, ook boven de 1000 werken', async () => {
+    techniek.rijen.vehicle_work.push(...Array.from({ length: 1100 }, (_, i) => werk(`druk-${i}`, { datum: '2025-05-01' })));
+    expect((await rapport('van=2025-05-01&tot=2025-05-31')).rijen).toHaveLength(1100);
+  });
+
   it('een periode zonder werken geeft geen rijen, wel het bereik van de hele tabel', async () => {
     for (const periode of ['van=2024-02-01&tot=2024-02-29', 'van=2023-01-01&tot=2023-12-31', 'van=2026-06-15&tot=2026-06-30']) {
       expect(await rapport(periode), periode).toMatchObject({ rijen: [], totalen: { werkuren: 0 }, bereik: HELE_BEREIK });
@@ -708,6 +713,11 @@ describe('het rapport Defecten', () => {
     expect([uit.totalen, uit.bereik, uit.peildatum]).toEqual([{ manuren: 2, doorlooptijd: 434 }, HELE_BEREIK, '2026-06-15']);
     // De database krijgt aan elke kant een dag meer: ze rekent in UTC, het rapport in Belgische dagen.
     expect([...techniek.vragen].sort()).toEqual([['lees', 'vehicle_defects', 'gemeld_op >= 2023-12-31T00:00:00', 'gemeld_op <= 2024-02-01T23:59:59.999999', 'rij 0 tot 999'], RAND, RAND]);
+  });
+
+  it('een drukke periode komt volledig terug, ook boven de 1000 meldingen', async () => {
+    techniek.rijen.vehicle_defects.push(...Array.from({ length: 1100 }, (_, i) => melding(`druk-${i}`, { gemeld_op: '2025-05-01T08:00:00+00:00' })));
+    expect((await rapport('van=2025-05-01&tot=2025-05-31')).rijen).toHaveLength(1100);
   });
 
   it.each([
