@@ -33,8 +33,9 @@ type Collecties = { [K in keyof typeof COLLECTIES]: Awaited<ReturnType<(typeof C
 // Referentie-exports: een herstel schrijft ze niet terug, ze dienen om met de
 // hand op te zoeken. authUsers = id en e-mail (anders weet je na een herstel
 // niet welk adres bij een verwijderd account hoorde), ocpiRegistration =
-// zonder deze rij moet de hele handshake van het laadplein opnieuw,
-// userDocuments/ritblaadje/ritbladen = wat er in de Storage-buckets hoort te staan.
+// zonder deze rij moet de hele handshake van het laadplein opnieuw (in de
+// back-up van de nacht wel, in de download niet), userDocuments/ritblaadje/
+// ritbladen = wat er in de Storage-buckets hoort te staan.
 const REFERENTIES = {
   authUsers: () => leesBackupAuthAccounts(),
   ocpiRegistration: () => leesBackupRegistratie(),
@@ -52,7 +53,8 @@ export const leesCollecties = async (): Promise<Collecties> =>
 /** Ontbreekt er een collectie? Dan is het bestand er wel, maar de back-up niet geslaagd. */
 export const mistCollectie = (delen: Record<string, BackupDeel>): boolean => Object.keys(COLLECTIES).some((naam) => "ontbreekt" in delen[naam]);
 
-/** Wat het bestand over elk deel zegt. `weggelaten` = rijen die bewust niet meegingen. */
+/** Wat het bestand over elk deel zegt. `weggelaten` = rijen die bewust niet
+ *  meegingen; bij een deel dat in zijn geheel wegblijft staat er 1, zonder te tellen. */
 export type BackupDeel = { rijen: number; weggelaten?: number } | { ontbreekt: string };
 type Uitkomst = { naam: string; inhoud?: unknown; deel: BackupDeel; fout?: unknown };
 
@@ -110,8 +112,12 @@ const alsTabel = ({ tabel, sorteer, kolommen, houd }: ReturnType<typeof naslagDe
  * wat ontbreekt; checkBackupIntegrity meldt dat. Een collectie die ontbreekt
  * staat er niet in (een herstel laat ze dan ongemoeid), een ander deel is null.
  * Nooit een lege lijst. Met `strikt` gooit een ontbrekende collectie wel.
+ * Wat in `zonder` staat wordt niet gelezen: de sleutel ontbreekt, want null
+ * betekent "kon niet gelezen worden", en `delen` zegt dat het bewust is.
  */
-export const buildBackupPayload = async ({ strikt = false, naslagBudgetMs = NASLAG_BUDGET_MS }: { strikt?: boolean; naslagBudgetMs?: number } = {}) => {
+export const buildBackupPayload = async (
+  { strikt = false, naslagBudgetMs = NASLAG_BUDGET_MS, zonder = [] }: { strikt?: boolean; naslagBudgetMs?: number; zonder?: ReadonlyArray<keyof typeof REFERENTIES> } = {},
+) => {
   const collecties = await Promise.all(Object.entries(COLLECTIES).map(([naam, lees]) => leesDeel(naam, gewoon(naam, lees))));
   const mislukt = collecties.filter(({ deel }) => "ontbreekt" in deel);
   if (mislukt.length > 0 && (strikt || mislukt.length === collecties.length)) throw mislukt[0].fout;
@@ -125,7 +131,7 @@ export const buildBackupPayload = async ({ strikt = false, naslagBudgetMs = NASL
   const eindtijd = performance.now() + naslagBudgetMs;
   const nieuw = naslagDelen();
   const werk = [
-    ...Object.entries(REFERENTIES).map(([naam, lees]) => ({ naam, lees: gewoon(naam, lees) })),
+    ...Object.entries(REFERENTIES).filter(([naam]) => !(zonder as readonly string[]).includes(naam)).map(([naam, lees]) => ({ naam, lees: gewoon(naam, lees) })),
     ...nieuw.map((deel) => ({ naam: deel.tabel, lees: alsTabel(deel) })),
   ];
   const overige: Uitkomst[] = [];
@@ -144,12 +150,13 @@ export const buildBackupPayload = async ({ strikt = false, naslagBudgetMs = NASL
 
   const inhoudVan = (delen: Uitkomst[]) => Object.fromEntries(delen.map(({ naam, inhoud }) => [naam, inhoud ?? null]));
   const referenties = overige.slice(0, -nieuw.length);
+  const bewustNiet = zonder.map((naam): Uitkomst => ({ naam, deel: { rijen: 0, weggelaten: 1 } }));
   return {
     exportedAt: new Date().toISOString(),
     version: 2,
-    delen: Object.fromEntries([...collecties, ...overige].map(({ naam, deel }) => [naam, deel])) as Record<string, BackupDeel>,
+    delen: Object.fromEntries([...collecties, ...overige, ...bewustNiet].map(({ naam, deel }) => [naam, deel])) as Record<string, BackupDeel>,
     collections: inhoudVan(collecties.filter((c) => !mislukt.includes(c))) as Collecties,
-    ...(inhoudVan(referenties) as { [K in keyof typeof REFERENTIES]: Awaited<ReturnType<(typeof REFERENTIES)[K]>> | null }),
+    ...(inhoudVan(referenties) as { [K in keyof typeof REFERENTIES]?: Awaited<ReturnType<(typeof REFERENTIES)[K]>> | null }),
     naslag: inhoudVan(overige.slice(-nieuw.length)) as Record<string, { kolommen: string[]; rijen: unknown[][] } | null>,
   };
 };

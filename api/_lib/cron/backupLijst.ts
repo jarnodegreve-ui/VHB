@@ -51,6 +51,7 @@ export const BACKUP_TABELLEN: Record<string, BackupKeuze> = {
   planning_matrix_rows: { in: "planningMatrixRows" },
   coverage_expectations: { in: "coverageExpectations" },
   activity_log: { in: "activityLog" },
+  // In de back-up van de nacht wel, in de download niet (handmatigeBackup.ts).
   ocpi_registration: { in: "ocpiRegistration" },
   user_documents: { in: "userDocuments" },
   ritblaadje: { in: "ritbladen" },
