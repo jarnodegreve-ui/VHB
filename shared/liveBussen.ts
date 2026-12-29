@@ -24,6 +24,8 @@ export const STAND_WEG_MS = 5 * 60_000;
 export const LIVE_VERVERS_MS = 20_000;
 
 export type VolgendeRit = { vertrek: string; naar: string | null };
+/** Een begin en een einde ('UU:MM'). */
+export type Uren = { van: string; tot: string };
 
 export type LiveBus = {
   /** Het volledige busnummer, alleen cijfers. */
@@ -51,6 +53,16 @@ export type LiveBus = {
   volgende: VolgendeRit | null;
   /** Na deze rit rijdt de loop niet meer. Zonder `volgende` en zonder dit weten we het niet. */
   laatsteRit: boolean;
+  // Wat er bij een aangeklikte bus staat. Deze velden mogen ontbreken: tijdens
+  // een uitrol antwoordt soms nog de vorige server.
+  /** Het ritnummer van De Lijn, alleen op een rit van ons. */
+  rit?: string | null;
+  /** De lijn van de gevonden rit, uit de dienstopbouw. */
+  lijn?: string | null;
+  /** Elk deel van `dienst` met deze loop op die dag; leeg zonder dienst. */
+  dienstUren?: Uren[];
+  /** Merk of type, met de aandrijving. Nooit een nummerplaat of een chassisnummer. */
+  voertuig?: string | null;
 };
 
 /**

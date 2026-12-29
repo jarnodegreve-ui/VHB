@@ -1,11 +1,12 @@
 import { ArrowRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { plaatsLeeftijd, stiptheid, type LiveBus } from '../../../shared/liveBussen';
 import { aantal } from '../../lib/format';
-import { minutenGeleden, vertragingTekst, type Eigen } from '../../lib/liveBussen';
+import { busGegevens, minutenGeleden, vertragingTekst, type Eigen } from '../../lib/liveBussen';
 import { cn } from '../../lib/ui';
 import { ServiceChip } from '../ServiceChip';
 import { Badge, Pressable } from '../primitives';
+import { Uitklap } from '../Uitklap';
 
 /** Het volledige busnummer, zoals het ook op de kaart staat. */
 export function BusNummer({ nummer, oud, className }: { nummer: string; oud?: boolean; className?: string }) {
@@ -38,6 +39,10 @@ const titel = (b: LiveBus): ReactNode => {
  * die allemaal meteen leesbaar moeten zijn; ze deelt wel de maten van het
  * rijrecept. Kennen we de bestemming niet, dan is de dienst de titel. Waar we
  * iets niet zeker weten staat dat er ("dienst onbekend"), nooit een gok.
+ *
+ * De gekozen bus staat open met haar gegevens. Dat klapt zonder beweging in de
+ * hoogte: het scherm schuift in dezelfde tik naar de rij, en dan moet haar plaats
+ * al kloppen.
  */
 export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
   bus: LiveBus; eigen: Eigen | null; gekozen: boolean; nuMs: number; onKies: (bus: string) => void;
@@ -45,10 +50,11 @@ export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
   const oud = plaatsLeeftijd(bus.gemeten, nuMs) === 'oud';
   // Zonder bestemming is de dienst de titel, en staat hij er geen tweede keer.
   const dienstInTitel = Boolean(bus.dienst) && !(bus.van && bus.naar);
+  const paneel = `live-bus-${bus.bus}-gegevens`;
   return (
-    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mt-[var(--sticky-top)]', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
+    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
       {eigen && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-oker-500" />}
-      <Pressable onClick={() => onKies(bus.bus)} className="tikbaar flex w-full items-start gap-3 px-4 py-3 hover:bg-surface-soft-hover">
+      <Pressable onClick={() => onKies(bus.bus)} aria-expanded={gekozen} aria-controls={paneel} className="tikbaar flex w-full items-start gap-3 px-4 py-3 hover:bg-surface-soft-hover">
         <BusNummer nummer={bus.bus} oud={oud} />
         <span className="min-w-0 flex-1">
           <span className="flex items-start justify-between gap-3">
@@ -70,6 +76,16 @@ export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
           {oud && <span className="mt-1 block text-body-sm text-slate-500">plaats van {aantal(minutenGeleden(bus.gemeten, nuMs), 'minuut', 'minuten')} geleden</span>}
         </span>
       </Pressable>
+      <Uitklap open={gekozen} id={paneel} style={{ transition: 'none' }}>
+        <dl className="mx-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2 border-t border-hairline pb-4 pt-3 text-body-sm">
+          {busGegevens(bus).map(([naam, waarde]) => (
+            <Fragment key={naam}>
+              <dt className="text-slate-500">{naam}</dt>
+              <dd className="font-semibold tabular-nums text-slate-800 [overflow-wrap:anywhere]">{waarde}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </Uitklap>
     </li>
   );
 }

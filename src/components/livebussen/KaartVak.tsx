@@ -13,8 +13,10 @@ import { KAART_BRONNEN, type KaartSoort } from './kaartBron';
 /** Eigen rem: mislukt de kaart, dan blijft de lijst staan. Nooit herladen. */
 const laadKaart = metRetry(() => import('./kaart'), { magHerladen: () => false });
 
-/** Wie een bus koos en waar. Elke tik is een nieuw object, ook op dezelfde bus. */
-export type Keuze = { bus: string; via: 'lijst' | 'kaart' };
+/** Wie een bus koos en waar. Elke tik is een nieuw object, ook op dezelfde bus.
+ *  `toonKaart` = een tweede tik op dezelfde rij: dan schuift de pagina naar de kaart.
+ *  `bovenaan` = op de kaart gekozen: op een telefoon staat haar rij dan eerst. */
+export type Keuze = { bus: string; via: 'lijst' | 'kaart'; toonKaart?: boolean; bovenaan?: boolean };
 /** Wat het scherm onthoudt als de kaart even weg is (geen gegevens, geen bussen):
  *  waar iemand ze liet staan, en welke tik de pagina en de kaart al volgden. */
 export type KaartGeheugen = { stand: KaartStand | null; geschoven: Keuze | null; gevolgd: Keuze | null };
@@ -67,12 +69,13 @@ export function KaartVak({ bussen, gekozen, nuMs, onKies, geheugen, className }:
     })), gekozen?.bus ?? null);
   });
 
-  // Een tik op een rij brengt op een telefoon het scherm naar de kaart, en de
-  // kaart naar die bus. Eén keer per tik: komt de kaart later terug, dan
-  // verspringt er niets. De pagina schuift bij de tik zelf en wacht nooit op de
-  // kaart: laadt die traag, dan is wie keek al verder aan het lezen.
+  // Een tik op een rij brengt de kaart naar die bus; een tweede tik op dezelfde
+  // rij brengt op een telefoon ook het scherm naar de kaart. Eén keer per tik:
+  // komt de kaart later terug, dan verspringt er niets. De pagina schuift bij de
+  // tik zelf en wacht nooit op de kaart: laadt die traag, dan is wie keek al
+  // verder aan het lezen.
   useEffect(() => {
-    if (gekozen?.via !== 'lijst' || geheugen.current.geschoven === gekozen) return;
+    if (!gekozen?.toonKaart || geheugen.current.geschoven === gekozen) return;
     geheugen.current.geschoven = gekozen;
     if (!mislukt) buiten.current?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
   }, [gekozen, geheugen, mislukt]);

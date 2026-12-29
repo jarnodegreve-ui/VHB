@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LIVE_VERVERS_MS, type LiveBus, type LiveBussenAntwoord } from '../../shared/liveBussen';
 import { BusRij } from '../components/livebussen/BusRij';
 import { KaartVak, type KaartGeheugen, type Keuze } from '../components/livebussen/KaartVak';
@@ -70,16 +71,30 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const mijnDiensten = useMemo(() => shifts.filter((s) => String(s.driverId) === String(currentUser.id)), [shifts, currentUser.id]);
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
 
-  // Een rij brengt altijd naar haar bus; op de kaart laat een tweede tik los.
-  const kiesRij = (bus: string) => setGekozen({ bus, via: 'lijst' });
+  /** De rij van een bus helemaal in beeld, met de gegevens die openklapten. */
+  const toonRij = (bus: string) => document.getElementById(`live-bus-${bus}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+
+  // Een rij klapt open en brengt de kaart naar haar bus. Klapt er hogerop een
+  // andere dicht, dan schuift de pagina even ver mee: de rij blijft onder de
+  // vinger. Dat meten kan pas als de lijst al gewijzigd is, vandaar flushSync.
+  const kiesRij = (bus: string) => {
+    const nogEens = gekozen?.bus === bus;
+    const rij = document.getElementById(`live-bus-${bus}`);
+    const stond = rij?.getBoundingClientRect().top ?? 0;
+    flushSync(() => setGekozen({ bus, via: 'lijst', toonKaart: nogEens, bovenaan: nogEens && gekozen.bovenaan }));
+    if (nogEens || !rij) return;
+    const vak = rij.closest('[data-scroll-root]');
+    if (vak) vak.scrollTop += rij.getBoundingClientRect().top - stond;
+    toonRij(bus);
+  };
   // Een bus die op de kaart gekozen is: op een telefoon staat ze bovenaan de
   // lijst, vlak onder de kaart; op een computer schuift de lijst naar haar rij,
-  // en alleen bij de tik zelf.
-  const vanKaart = gekozen?.via === 'kaart' ? gekozen.bus : null;
+  // en alleen bij de tik zelf. Een tweede tik op de kaart laat los.
+  const vanKaart = gekozen?.bovenaan ? gekozen.bus : null;
   const kiesOpKaart = (bus: string | null) => {
     const los = bus === null || gekozen?.bus === bus;
-    setGekozen(los ? null : { bus, via: 'kaart' });
-    if (breed && !los) document.getElementById(`live-bus-${bus}`)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+    flushSync(() => setGekozen(los ? null : { bus, via: 'kaart', bovenaan: true }));
+    if (breed && !los) toonRij(bus);
   };
 
   const metStand = staat === 'vers' || staat === 'oud';

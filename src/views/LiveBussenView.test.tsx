@@ -105,6 +105,63 @@ describe('Live voertuigen, de lijst', () => {
   });
 });
 
+describe('Live voertuigen, een aangeklikte bus', () => {
+  const ALLES = { rit: '412', lijn: '77', dienstUren: [{ van: '05:10', tot: '09:40' }, { van: '15:05', tot: '19:25' }], voertuig: 'Proefmerk 12, elektrisch' };
+  const tik = async (i = 0) => { fireEvent.click(within(rijen()[i]).getByRole('button')); await wacht(); };
+  /** De regels die openstaan, als [naam, waarde]. */
+  const regels = (i = 0) => {
+    const paneel = document.getElementById(within(rijen()[i]).getByRole('button').getAttribute('aria-controls')!)!;
+    if (paneel.getAttribute('aria-hidden') === 'true') return null;
+    return [...paneel.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+  };
+  const open = () => rijen().map((r) => within(r).getByRole('button').getAttribute('aria-expanded'));
+
+  it('klapt open met elke regel die we kennen', async () => {
+    apiJson.mockResolvedValue(stand({ bussen: [bus('990001', { ...ALLES, gemeten: '2026-06-15T09:59:07.000Z' })] }));
+    toon();
+    await wacht();
+    expect([open(), regels(), document.body.textContent?.includes('Ritnummer')]).toEqual([['false'], null, false]);
+    await tik();
+    expect(open()).toEqual(['true']);
+    expect(regels()).toEqual([
+      ['Ritnummer', '412'], ['Lijn', '77'], ['Deze rit', '11:30–12:20'], ['Dienst rijdt', '05:10–09:40 en 15:05–19:25'],
+      ['Voertuig', 'Proefmerk 12, elektrisch'], ['Plaats van', '11:59:07'],
+    ]);
+  });
+  it('wat we niet weten staat er niet: zonder dienstopbouw, zonder dienst, zonder rit', async () => {
+    const zonderRit = { van: null, naar: null, vertrek: null, aankomst: null, volgende: null };
+    apiJson.mockResolvedValue(stand({ bussen: [
+      bus('990001', { ...zonderRit, ...ALLES, lijn: null, dienstUren: [{ van: '14:05', tot: '18:20' }] }),
+      bus('990002', { ...zonderRit, loop: '9902', dienst: null, rit: '412', lijn: null, dienstUren: [], voertuig: null }),
+      bus('990003', { ...zonderRit, loop: null, dag: null, dienst: null, rit: null, lijn: null, dienstUren: [], voertuig: 'Proefmerk 12' }),
+    ] }));
+    toon();
+    await wacht();
+    const namen: unknown[] = [];
+    for (const i of [0, 1, 2]) { await tik(i); namen.push(regels(i)!.map(([naam]) => naam)); }
+    expect(namen).toEqual([['Ritnummer', 'Dienst rijdt', 'Voertuig', 'Plaats van'], ['Ritnummer', 'Plaats van'], ['Voertuig', 'Plaats van']]);
+  });
+  it('een server die de nieuwe velden nog niet kent: het scherm werkt, met wat er is', async () => {
+    toon();
+    await wacht();
+    await tik();
+    expect(regels()).toEqual([['Deze rit', '11:30–12:20'], ['Plaats van', '11:59:40']]);
+  });
+  it('hoogstens één bus staat open, en verversen sluit niets', async () => {
+    apiJson.mockImplementation(async () => stand({ bussen: [bus('990001', ALLES), bus('990002', { ...ALLES, loop: '9902' })] }));
+    toon();
+    await wacht();
+    await tik(0);
+    await tik(1);
+    expect(open()).toEqual(['false', 'true']);
+    await wacht(20_000);
+    expect([open(), regels(0), regels(1)!.at(-1)]).toEqual([['false', 'true'], null, ['Plaats van', '12:00:00']]);
+    // Een tweede tik op dezelfde rij laat ze open.
+    await tik(1);
+    expect(open()).toEqual(['false', 'true']);
+  });
+});
+
 describe('Live voertuigen, de lijst en de kaart', () => {
   const drie = () => stand({ bussen: [bus('990001'), bus('990002', { loop: '9902', vertraging: 6 }), bus('990003', { loop: '9903' })] });
   /** Wat de kaart van haar scherm kreeg om een tik te melden. */

@@ -2,7 +2,7 @@ import type { Shift } from '../types';
 import {
   LAAT_VANAF_MIN, STAND_OUD_MS, STAND_WEG_MS, nummerSleutel, plaatsLeeftijd, stiptheid, type LiveBus, type LiveBussenAntwoord,
 } from '../../shared/liveBussen';
-import { aantal, metEenheid } from './format';
+import { aantal, formatUur, metEenheid, tijdvak } from './format';
 
 /**
  * Wat het scherm Live voertuigen uitrekent: zuiver, zonder React en zonder verzoek.
@@ -78,6 +78,19 @@ export const vertragingTekst = (minuten: number | null): string | null =>
 
 /** Hoe lang geleden de bus haar plaats doorgaf, in hele minuten. */
 export const minutenGeleden = (gemeten: string, nuMs: number): number => Math.max(0, Math.floor((nuMs - Date.parse(gemeten)) / 60_000));
+
+/** Wat er bij een aangeklikte bus staat, als [naam, waarde]. Wat we niet weten
+ *  staat er niet; een vorige server geeft de nieuwe velden nog niet mee. */
+export const busGegevens = (b: LiveBus): [string, string][] =>
+  ([
+    ['Ritnummer', b.rit],
+    ['Lijn', b.lijn],
+    ['Deze rit', b.vertrek && b.aankomst && tijdvak(b.vertrek, b.aankomst)],
+    ['Dienst rijdt', b.dienstUren?.map((u) => tijdvak(u.van, u.tot)).join(' en ')],
+    ['Voertuig', b.voertuig],
+    // De seconden zijn in elke tijdzone dezelfde.
+    ['Plaats van', `${formatUur(b.gemeten)}:${b.gemeten.slice(17, 19)}`],
+  ] as [string, string | null | undefined][]).filter((r): r is [string, string] => Boolean(r[1]));
 
 const stiptheidUitgesproken = (b: LiveBus): string | null => {
   if (b.vertrektOm) return `vertrekt om ${b.vertrektOm}`;
