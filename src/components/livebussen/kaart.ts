@@ -41,6 +41,11 @@ const STREEK: L.LatLngTuple = [51.1, 3.47];
 /** Dichter gaat de kaart niet vanzelf: één bus alleen vult anders het scherm met één straat. */
 const DICHTST = 13;
 const PASSEND: L.FitBoundsOptions = { paddingTopLeft: [36, 40], paddingBottomRight: [56, 34], maxZoom: DICHTST };
+/** Bij een veeg op een trackpad: zoveel pixels voor nog een stap, en zo lang stil voor een nieuwe veeg. */
+const WIEL_PX = 200;
+const WIEL_STIL_MS = 200;
+/** Zo lang als een zoomstap duurt. */
+const WIEL_REM_MS = 250;
 const PIJL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 17.4 10 13.8 3 17.4Z"/></svg>';
 const STIP = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="5"/></svg>';
 
@@ -62,9 +67,13 @@ export function maakKaart(vak: HTMLElement, opties: {
   opSoort?: (soort: KaartSoort) => void;
 }): LiveKaart {
   const beweeg = !verminderdeBeweging();
+  // Op een tussenstap rekt Leaflet het beeld uit, en dat is op een gewoon
+  // pc-scherm wazig. Daar dus alleen hele stappen. Op een telefoon zie je het
+  // niet, en is de kaart te klein om ruimte te verliezen.
+  const heleStap = window.matchMedia('(pointer: fine)').matches;
   const kaart = L.map(vak, {
     zoomControl: false, attributionControl: false, tapHold: false,
-    zoomSnap: 0.25, minZoom: 7, maxZoom: 18,
+    zoomSnap: heleStap ? 1 : 0.25, scrollWheelZoom: !heleStap, minZoom: 7, maxZoom: 18,
     zoomAnimation: beweeg, fadeAnimation: beweeg, markerZoomAnimation: beweeg, inertia: beweeg,
   }).setView(opties.begin ? [opties.begin.lat, opties.begin.lon] : STREEK, opties.begin?.zoom ?? 10);
   // De tekenaar van de ondergrond zoekt Leaflet op `window`, ook later nog bij elke tegel.
@@ -137,6 +146,37 @@ export function maakKaart(vak: HTMLElement, opties: {
       return p.x >= 10 && p.y >= 10 && p.x <= maat.x - 10 && p.y <= maat.y - 10;
     });
   };
+
+  // Het wiel van Leaflet maakt van elk groepje tikken minstens een stap: met hele
+  // stappen vliegt de kaart bij één veeg op een trackpad dan weg. Hier is de
+  // eerste tik een stap, en telt daarna pas een duidelijk stuk vegen.
+  let geveegd = 0;
+  let vorigeTik = 0;
+  let remTot = 0;
+  const opWiel = (e: Event) => {
+    const { deltaX, deltaY, deltaMode, ctrlKey, timeStamp } = e as WheelEvent;
+    L.DomEvent.stop(e);
+    // Opzij vegen is geen zoomen, ook niet met een puntje omlaag erbij.
+    if (Math.abs(deltaX) >= Math.abs(deltaY)) return;
+    // Sommige muizen tellen in regels of bladzijden; knijpen op een trackpad komt als kleine tikjes met ctrl.
+    const px = deltaY * ([1, 34, 300][deltaMode] ?? 1) * (ctrlKey ? 3 : 1);
+    const nieuw = timeStamp - vorigeTik > WIEL_STIL_MS || px * geveegd < 0;
+    // De rem hangt niet aan de animatie: die is er niet voor wie minder beweging
+    // vraagt. Een eerste tik blijft na de rem de eerste, anders gaat hij verloren.
+    if (zoomt || timeStamp < remTot) {
+      if (!nieuw) vorigeTik = timeStamp;
+      return;
+    }
+    vorigeTik = timeStamp;
+    geveegd = nieuw ? px : geveegd + px;
+    if (!nieuw && Math.abs(geveegd) < WIEL_PX) return;
+    // Een klein getal houdt de richting vast voor wie meteen terugdraait.
+    geveegd = Math.sign(px);
+    remTot = timeStamp + WIEL_REM_MS;
+    const doel = kaart.getZoom() - geveegd;
+    if (doel >= kaart.getMinZoom() && doel <= kaart.getMaxZoom()) kaart.setZoomAround(kaart.mouseEventToContainerPoint(e as WheelEvent), doel);
+  };
+  if (heleStap) L.DomEvent.on(vak, 'wheel', opWiel);
 
   const kies = (bus: string | null) => { eigenKeuze = true; opties.opKies(bus); };
   const kiesOnderVinger = (e: L.LeafletMouseEvent, doel: string | null) =>
@@ -221,6 +261,9 @@ export function maakKaart(vak: HTMLElement, opties: {
     weg: () => {
       dicht = true;
       maat.disconnect();
+      // Het vak kan blijven staan en een volgende kaart krijgen (StrictMode bij het bouwen).
+      L.DomEvent.off(vak, 'wheel', opWiel);
+      L.DomEvent.off(vak, 'touchstart', L.DomEvent.stopPropagation);
       ondergrond.weg();
       // Leaflet maakt een lopende zoom altijd af, ook op een kaart die al weg is, en gooit dan.
       if (zoomt) kaart.once('moveend', () => { kaart.remove(); });

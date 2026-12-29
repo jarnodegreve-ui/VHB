@@ -4,10 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * De kaart zonder browser: alleen wat in e2e/live-bussen.spec.ts niet op tijd te
  * vangen is. Plaatsen en nummers zijn verzonnen.
  */
-vi.mock('../../lib/motion', () => ({ verminderdeBeweging: () => false }));
+let minder = false;
+vi.mock('../../lib/motion', () => ({ verminderdeBeweging: () => minder }));
 const B = (bus: string, lat: number, lon: number) => ({ bus, lat, lon, richting: 0, naam: `Bus ${bus}`, laat: null, oud: false });
 const TWEE = [B('990001', 51.1, 3.4), B('990002', 51.2, 3.6)];
 const pauze = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+/** Een computer heeft een muis of een trackpad, een telefoon een vinger. */
+const toestel = (soort: 'computer' | 'telefoon') => vi.stubGlobal('matchMedia', (vraag: string) => ({ matches: vraag === '(pointer: fine)' && soort === 'computer' }));
 
 let vak: HTMLElement;
 let maakKaart: typeof import('./kaart').maakKaart;
@@ -17,6 +20,7 @@ const vang = (e: ErrorEvent) => { fouten.push(e.message); e.preventDefault(); };
 
 beforeEach(async () => {
   fouten.length = 0;
+  minder = false;
   window.addEventListener('error', vang);
   losgelaten.mockReset();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() { losgelaten(); } });
@@ -26,6 +30,7 @@ beforeEach(async () => {
   for (const [naam, maat] of [['clientWidth', 360], ['clientHeight', 264], ['offsetWidth', 60], ['offsetHeight', 20]] as const) {
     vi.spyOn(HTMLElement.prototype, naam, 'get').mockReturnValue(maat);
   }
+  toestel('telefoon');
   // Geen kaartdienst: de bussen en de knoppen werken ook zonder ondergrond.
   vi.stubGlobal('fetch', async () => { throw new TypeError('geen net'); });
   vi.resetModules();
@@ -34,6 +39,138 @@ beforeEach(async () => {
   document.body.append(vak);
 });
 afterEach(() => { window.removeEventListener('error', vang); vi.restoreAllMocks(); vi.unstubAllGlobals(); vak.remove(); });
+
+describe('de zoomstap', () => {
+  const TUSSEN = { lat: 51.1, lon: 3.4, zoom: 12.25 };
+  const maak = () => {
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], begin: TUSSEN });
+    kaart.zet(TWEE, null);
+    return kaart;
+  };
+  /** Wieltikken met zoveel milliseconden ertussen; het uur staat vast in de tik zelf. */
+  let uur = 1_000;
+  const wiel = (deltaY: number, na: number, extra: WheelEventInit = {}) => {
+    uur += na;
+    const tik = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true, ...extra });
+    Object.defineProperty(tik, 'timeStamp', { value: uur });
+    vak.dispatchEvent(tik);
+    return tik;
+  };
+  /** Tikken na elkaar, op hun echte tempo: tijdens een zoomstap tellen ze niet. */
+  const reeks = async (tikken: readonly number[], om: number, extra?: WheelEventInit) => {
+    for (const px of tikken) { wiel(px, om, extra); await pauze(om); }
+    await pauze(400);
+  };
+  /** Een veeg op een trackpad: zestig kleine tikken per seconde, die uitdoven. */
+  const veeg = (kracht: number) => Array.from({ length: 60 }, (_, i) => -kracht * 0.94 ** i);
+
+  it('op een computer altijd een hele stap, anders rekt de kaart haar beeld uit', async () => {
+    toestel('computer');
+    const kaart = maak();
+    expect(kaart.stand()!.zoom).toBe(12);
+    // Eén tik van het wiel, van welke muis ook, is één stap; een pauze begint opnieuw.
+    for (const [delta, extra, soll] of [[-100, {}, 13], [-4, {}, 14], [-3, { deltaMode: 1 }, 15], [100, {}, 14]] as const) {
+      expect(wiel(delta, 1_000, extra).defaultPrevented).toBe(true);
+      await pauze(400);
+      expect(kaart.stand()!.zoom, `${delta}`).toBe(soll);
+    }
+    kaart.weg();
+  });
+  it.each([false, true])('een veeg op een trackpad schiet niet door, en draaien kan meteen terug (minder beweging: %s)', async (stil) => {
+    minder = stil;
+    toestel('computer');
+    // Een korte veeg is één stap, een harde van 1.300 punten hoogstens twee.
+    for (const [kracht, soll] of [[12, 13], [80, 14]] as const) {
+      const kaart = maak();
+      uur += 1_000;
+      await reeks(veeg(kracht), 16);
+      expect(kaart.stand()!.zoom, `${kracht}`).toBe(soll);
+      kaart.weg();
+    }
+    const kaart = maak();
+    uur += 1_000;
+    await reeks(Array(20).fill(-4), 16);
+    expect(kaart.stand()!.zoom).toBe(13);
+    wiel(4, 16);
+    await pauze(400);
+    expect(kaart.stand()!.zoom).toBe(12);
+    kaart.weg();
+  });
+  it('wie doorgaat komt verder: snel aan het wiel, ook als dat in regels telt, en knijpen op een trackpad', async () => {
+    toestel('computer');
+    for (const [tikken, om, extra] of [[Array(6).fill(-100), 90, {}], [Array(6).fill(-3), 90, { deltaMode: 1 }], [Array(50).fill(-4), 16, { ctrlKey: true }]] as const) {
+      const kaart = maak();
+      uur += 1_000;
+      await reeks(tikken, om, extra);
+      expect(kaart.stand()!.zoom, JSON.stringify(extra)).toBe(14);
+      kaart.weg();
+    }
+  });
+  it('een tik tijdens de zoomstap van een knop gaat niet verloren voor wie doordraait', async () => {
+    toestel('computer');
+    const kaart = maak();
+    kaart.zoom(1);
+    await pauze(50);
+    uur += 1_000;
+    await reeks([-4, -4, -4], 150);
+    expect(kaart.stand()!.zoom).toBe(14);
+    kaart.weg();
+  });
+  it('opzij vegen is geen eigen keuze: de kaart blijft zichzelf in beeld passen', async () => {
+    toestel('computer');
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });
+    kaart.zet(TWEE, null);
+    for (const omlaag of [0, 1]) {
+      expect(wiel(omlaag, 1_000, { deltaX: 80 }).defaultPrevented).toBe(true);
+      await pauze(400);
+      expect(kaart.stand(), `${omlaag}`).toBeNull();
+    }
+    kaart.weg();
+    // Begint een veeg wat schuin, dan is de eerste tik omhoog nog altijd een stap.
+    const schuin = maak();
+    wiel(0, 1_000, { deltaX: 80 });
+    wiel(-4, 16);
+    await pauze(400);
+    expect(schuin.stand()!.zoom).toBe(13);
+    schuin.weg();
+  });
+  it('op de grens van in- of uitzoomen verschuift het wiel niets', async () => {
+    toestel('computer');
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], begin: { lat: 51.1, lon: 3.4, zoom: 18 } });
+    kaart.zet(TWEE, null);
+    const voor = kaart.stand();
+    wiel(-100, 1_000);
+    await pauze(400);
+    expect(kaart.stand()).toEqual(voor);
+    kaart.weg();
+  });
+  it('gaat de kaart weg, dan laat ze haar vak los: een tweede kaart erop telt elke tik één keer', async () => {
+    toestel('computer');
+    const buiten = vi.fn();
+    document.body.addEventListener('touchstart', buiten);
+    const raakAan = () => { vak.dispatchEvent(new Event('touchstart', { bubbles: true })); return buiten.mock.calls.length; };
+    const eerste = maak();
+    expect(raakAan()).toBe(0);
+    eerste.weg();
+    expect(wiel(-100, 1_000).defaultPrevented).toBe(false);
+    expect(raakAan()).toBe(1);
+    const tweede = maak();
+    const stop = vi.spyOn(Event.prototype, 'preventDefault');
+    wiel(-100, 1_000);
+    expect(stop).toHaveBeenCalledTimes(1);
+    await pauze(400);
+    expect(tweede.stand()!.zoom).toBe(13);
+    expect(fouten).toEqual([]);
+    tweede.weg();
+    document.body.removeEventListener('touchstart', buiten);
+  });
+  it('op een telefoon blijft de kwartstap: de kaart is er klein en past zo krapper', () => {
+    toestel('telefoon');
+    const kaart = maak();
+    expect(kaart.stand()!.zoom).toBe(12.25);
+    kaart.weg();
+  });
+});
 
 describe('de kaart', () => {
   it('past zichzelf in beeld tot iemand haar verzet, en begint dan waar ze stond', () => {

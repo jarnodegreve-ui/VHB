@@ -59,8 +59,9 @@ export function legOndergrond(kaart: L.Map, vak: HTMLElement, opSoort: (soort: K
       maxDataZoom: DIEPST,
       lang: 'nl',
       noWrap: true,
-      // Scherper dan 2 ziet niemand, en het kost een telefoon veel geheugen.
-      devicePixelRatio: Math.min(window.devicePixelRatio, 2),
+      // Altijd dubbel, ook op een gewoon pc-scherm: enkel getekend zijn letters en
+      // wegen er zacht. Scherper dan 2 ziet niemand, en het kost veel geheugen.
+      devicePixelRatio: 2,
       tasks: [letters] as unknown as LeafletLayerOptions['tasks'],
     });
     ruimVoorNamen(l);
