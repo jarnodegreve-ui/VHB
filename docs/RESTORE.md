@@ -41,7 +41,7 @@ het moment waarop je het onder stress nodig hebt.
   bestand van vóór 27-12-2026 heeft dit
   stuk niet. `services` en `dienstregelingen` gaan altijd samen: ontbreekt het
   ene, dan ook het andere. `weggelaten` = bewust niet mee: het aantal rijen,
-  of gewoon 1 bij een deel dat in zijn geheel wegblijft (dat wordt niet
+  of altijd 1 bij een deel dat in zijn geheel wegblijft (dat wordt niet
   gelezen en dus ook niet geteld).
 - `collections`: users, planning, services (alle versies van het
   dienstoverzicht, elke rij met haar versie), dienstregelingen (de versies met

@@ -54,7 +54,8 @@ export const leesCollecties = async (): Promise<Collecties> =>
 export const mistCollectie = (delen: Record<string, BackupDeel>): boolean => Object.keys(COLLECTIES).some((naam) => "ontbreekt" in delen[naam]);
 
 /** Wat het bestand over elk deel zegt. `weggelaten` = rijen die bewust niet
- *  meegingen; bij een deel dat in zijn geheel wegblijft staat er 1, zonder te tellen. */
+ *  meegingen. Bij een deel uit `zonder` is het altijd 1, een vaste waarde: het
+ *  wordt niet gelezen, dus ook als er geen rij is staat er 1. */
 export type BackupDeel = { rijen: number; weggelaten?: number } | { ontbreekt: string };
 type Uitkomst = { naam: string; inhoud?: unknown; deel: BackupDeel; fout?: unknown };
 
