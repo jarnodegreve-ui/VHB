@@ -52,7 +52,9 @@ vi.mock('../api/_lib/techniekStorage.js', () => ({
   },
   getVehicleExpiries: async () => [],
   getDefecten: async () => [],
+  getDefectenBereik: async () => null,
   getWerkprestaties: async () => [],
+  getWerkprestatiesBereik: async () => null,
 }));
 
 let server: Server;

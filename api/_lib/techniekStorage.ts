@@ -3,6 +3,7 @@ import { paginatedFetch } from "./storage.js";
 import type {
   Defect, DefectPatch, DefectMeldingBody, Vehicle, VehicleBody, VehicleExpiry, Werkprestatie, WerkprestatieBody,
 } from "../../shared/schemas/techniek.js";
+import { brusselseDag } from "../../shared/rapporten/peildatum.js";
 
 /**
  * Opslag voor de techniekmodule (fase A Access-migratie): vehicles,
@@ -22,6 +23,23 @@ export const TECHNIEK_MIGRATIE = "supabase/2026-09-13_techniek_voertuigen.sql";
 const str = (v: unknown): string => String(v ?? "");
 const strOfNull = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
 const numOfNull = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number(v));
+
+type Bereik = { van: string; tot: string };
+
+/**
+ * De kleinste en de grootste waarde van een datumkolom over de hele tabel,
+ * telkens met een vraag van één rij. Null = de tabel is leeg; een leesfout
+ * gooit en wordt nooit null.
+ */
+const eersteEnLaatste = async (tabel: "vehicle_defects" | "vehicle_work", kolom: "gemeld_op" | "datum"): Promise<Bereik | null> => {
+  const rand = async (ascending: boolean): Promise<string | null> => {
+    const { data, error } = await requireDb().from(tabel).select(kolom).order(kolom, { ascending }).range(0, 0);
+    if (error) throw error;
+    return data.length > 0 ? str((data[0] as Record<string, unknown>)[kolom]) : null;
+  };
+  const [van, tot] = await Promise.all([rand(true), rand(false)]);
+  return van && tot ? { van, tot } : null;
+};
 
 // --- Vehicles ---
 
@@ -141,6 +159,8 @@ export type DefectFilter = {
   vehicleId?: string;
   /** Alleen meldingen sinds deze datum (ISO-dag). */
   sinds?: string;
+  /** Alleen meldingen tot en met deze datum (ISO-dag). Net als `sinds` op de dag van de database, niet op de Belgische. */
+  totEnMet?: string;
   /** Alleen meldingen van deze melder (chauffeur-scope). */
   gemeldDoor?: string;
   limit?: number;
@@ -157,10 +177,18 @@ export const getDefecten = async (f: DefectFilter = {}): Promise<Defect[]> => {
     else if (f.status !== "alles") q = q.eq("status", f.status);
     if (f.vehicleId) q = q.eq("vehicle_id", f.vehicleId);
     if (f.sinds) q = q.gte("gemeld_op", `${f.sinds}T00:00:00`);
+    if (f.totEnMet) q = q.lte("gemeld_op", `${f.totEnMet}T23:59:59.999999`);
     if (f.gemeldDoor) q = q.eq("gemeld_door", f.gemeldDoor);
     return q.range(from, to);
   }, max);
   return rijen.map(toDefect);
+};
+
+/** De Belgische dag van de eerste en van de laatste melding, over het hele gele boek. Null = er is er nog geen enkele. */
+export const getDefectenBereik = async (): Promise<Bereik | null> => {
+  const bereik = await eersteEnLaatste("vehicle_defects", "gemeld_op");
+  const [van, tot] = [brusselseDag(bereik?.van), brusselseDag(bereik?.tot)];
+  return van && tot ? { van, tot } : null;
 };
 
 export const getDefect = async (id: string): Promise<Defect | null> => {
@@ -255,6 +283,9 @@ export const getWerkprestaties = async (f: WerkFilter = {}): Promise<Werkprestat
   }, max);
   return rijen.map(toWerkprestatie);
 };
+
+/** De eerste en de laatste dag met een werkprestatie, over de hele tabel. Null = er is er nog geen enkele. */
+export const getWerkprestatiesBereik = (): Promise<Bereik | null> => eersteEnLaatste("vehicle_work", "datum");
 
 export const getWerkprestatie = async (id: string): Promise<Werkprestatie | null> => {
   const { data, error } = await requireDb().from("vehicle_work").select(WORK_SELECT).eq("id", id).maybeSingle();

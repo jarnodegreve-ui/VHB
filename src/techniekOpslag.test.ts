@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leegTechniek, melding, techniek, voertuig, werk } from './apiIntegratie/techniekDatabase';
 import type { DefectPatch, VehicleBody, WerkprestatieBody } from '../shared/schemas/techniek';
 import {
-  countOpenDefecten, createDefect, createVehicle, createWerkprestatie, deleteVehicle, deleteVehicleExpiry, deleteWerkprestatie, getDefect, getDefecten,
-  getVehicle, getVehicleExpiries, getVehicles, getWerkprestatie, getWerkprestaties, isForeignKeyError, isUniqueError, patchDefect, saveVehicleExpiry,
+  countOpenDefecten, createDefect, createVehicle, createWerkprestatie, deleteVehicle, deleteVehicleExpiry, deleteWerkprestatie, getDefect, getDefecten, getDefectenBereik,
+  getVehicle, getVehicleExpiries, getVehicles, getWerkprestatie, getWerkprestaties, getWerkprestatiesBereik, isForeignKeyError, isUniqueError, patchDefect, saveVehicleExpiry,
   toDatabaseDefect, toDatabaseDefectPatch, toDatabaseVehicle, toDatabaseVehicleExpiry, toDatabaseWerkprestatie, toDefect, toVehicle, toVehicleExpiry,
   toWerkprestatie, updateVehicle, updateWerkprestatie,
 } from '../api/_lib/techniekStorage';
@@ -191,6 +191,8 @@ describe('het gele boek lezen', () => {
     ['alles', { status: 'alles' }, ['f', 'e', 'd', 'b', 'c', 'a']],
     ['van één bus', { status: 'alles', vehicleId: 'v2' }, ['f', 'b']],
     ['sinds een dag, die dag erbij', { status: 'alles', sinds: '2026-06-05' }, ['f', 'e', 'd', 'b']],
+    ['tot en met een dag, die dag erbij', { status: 'alles', totEnMet: '2026-06-04' }, ['c', 'a']],
+    ['van dag tot dag', { status: 'alles', sinds: '2026-06-04', totEnMet: '2026-06-05' }, ['b', 'c']],
     ['van één melder', { status: 'alles', gemeldDoor: '4' }, ['e', 'c']],
     ['alle keuzes samen', { status: 'open', vehicleId: 'v1', sinds: '2026-06-02', gemeldDoor: '4' }, ['e']],
     ['een lege keuze telt niet mee', { status: undefined, vehicleId: '', sinds: '', gemeldDoor: '' }, ['e', 'b', 'a']],
@@ -198,6 +200,15 @@ describe('het gele boek lezen', () => {
     ['een grens van nul of minder geeft er één', { status: 'alles', limit: 0 }, ['f']],
   ] as const)('%s', async (_wat, keuze, verwacht) => {
     expect(ids(await getDefecten(keuze))).toEqual(verwacht);
+  });
+
+  it('het bereik is de Belgische dag van de eerste en de laatste melding, met twee vragen van één rij', async () => {
+    techniek.rijen.vehicle_defects.push(melding('g', { gemeld_op: '2026-05-31T22:30:00+00:00' }), melding('h', { gemeld_op: '2026-12-31T23:30:00+00:00' }));
+    // Zomertijd: 00.30 uur op 1 juni. Wintertijd: 00.30 uur op 1 januari.
+    expect(await getDefectenBereik()).toEqual({ van: '2026-06-01', tot: '2027-01-01' });
+    expect(techniek.vragen).toEqual([['lees', 'vehicle_defects', 'rij 0 tot 0'], ['lees', 'vehicle_defects', 'rij 0 tot 0']]);
+    techniek.rijen.vehicle_defects = [];
+    expect(await getDefectenBereik()).toBeNull();
   });
 
   it('telt alleen wat open is', async () => {
@@ -301,6 +312,21 @@ describe('de werken lezen', () => {
     expect(ids(alles)).toEqual(Array.from({ length: 5000 }, (_, i) => String(5099 - i).padStart(4, '0')));
     expect(techniek.vragen.slice(1)).toEqual([0, 1000, 2000, 3000, 4000].map((van) => ['lees', 'vehicle_work', `rij ${van} tot ${van + 999}`]));
   });
+
+  it('het bereik is de eerste en de laatste dag van de hele tabel, met twee vragen van één rij', async () => {
+    expect(await getWerkprestatiesBereik()).toEqual({ van: '2026-06-01', tot: '2026-06-05' });
+    expect(techniek.vragen).toEqual([['lees', 'vehicle_work', 'rij 0 tot 0'], ['lees', 'vehicle_work', 'rij 0 tot 0']]);
+    techniek.rijen.vehicle_work = [werk('a', { datum: '2026-06-01' })];
+    expect(await getWerkprestatiesBereik()).toEqual({ van: '2026-06-01', tot: '2026-06-01' });
+    techniek.rijen.vehicle_work = [];
+    expect(await getWerkprestatiesBereik()).toBeNull();
+  });
+
+  it.each([['de eerste', 1], ['de laatste', 2]])('mislukt alleen de vraag naar %s dag, dan is er geen half bereik', async (_wat, hoeveelste) => {
+    const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
+    techniek.faalt = () => (techniek.vragen.length === hoeveelste ? stuk : null);
+    await expect(getWerkprestatiesBereik()).rejects.toBe(stuk);
+  });
 });
 
 describe('de vervaldata van een voertuig', () => {
@@ -339,9 +365,9 @@ describe('geeft de database een fout, dan komt die ongewijzigd door', () => {
   it.each<[string, () => Promise<unknown>]>([
     ['getVehicles', () => getVehicles()], ['getVehicle', () => getVehicle('v1')], ['createVehicle', () => createVehicle(BUS)],
     ['updateVehicle', () => updateVehicle('v1', BUS)], ['deleteVehicle', () => deleteVehicle('v1')],
-    ['getDefecten', () => getDefecten()], ['getDefect', () => getDefect('d1')], ['createDefect', () => createDefect(MELDING)],
+    ['getDefecten', () => getDefecten()], ['getDefectenBereik', () => getDefectenBereik()], ['getDefect', () => getDefect('d1')], ['createDefect', () => createDefect(MELDING)],
     ['patchDefect', () => patchDefect('d1', { status: 'open' })], ['countOpenDefecten', () => countOpenDefecten()],
-    ['getWerkprestaties', () => getWerkprestaties()], ['getWerkprestatie', () => getWerkprestatie('w1')], ['createWerkprestatie', () => createWerkprestatie(WERK)],
+    ['getWerkprestaties', () => getWerkprestaties()], ['getWerkprestatiesBereik', () => getWerkprestatiesBereik()], ['getWerkprestatie', () => getWerkprestatie('w1')], ['createWerkprestatie', () => createWerkprestatie(WERK)],
     ['updateWerkprestatie', () => updateWerkprestatie('w1', WERK)], ['deleteWerkprestatie', () => deleteWerkprestatie('w1')],
     ['getVehicleExpiries', () => getVehicleExpiries()], ['saveVehicleExpiry', () => saveVehicleExpiry(VERVAL)], ['deleteVehicleExpiry', () => deleteVehicleExpiry('v1', 'keuring')],
   ])('%s', async (_wat, doe) => {
