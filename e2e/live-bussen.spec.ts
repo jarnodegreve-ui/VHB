@@ -323,6 +323,43 @@ test('tegels overlappen elkaar één pixel, zodat er geen lijntjes tussen staan'
   await expect(ondergrond(page).first()).toHaveCSS('height', '257px');
 });
 
+/** Hoe de ondergrond op het scherm staat: hoeveel ze uitgerekt is, en hoeveel beeldpunten ze per punt tekent. */
+const scherpte = (page: Page) => kaart(page).evaluate((vak) => {
+  const lagen = [...vak.querySelectorAll<HTMLElement>('.leaflet-tile-container')].filter((l) => l.querySelector('canvas.leaflet-tile-loaded'));
+  return {
+    uitgerekt: [...new Set(lagen.map((l) => new DOMMatrix(getComputedStyle(l).transform).a))],
+    punten: [...new Set(lagen.flatMap((l) => [...l.querySelectorAll('canvas.leaflet-tile-loaded')].map((d) => (d as HTMLCanvasElement).width / 256)))],
+  };
+});
+
+test('de kaart is scherp: dubbel getekend, en op een computer nergens uitgerekt', async ({ page, isMobile }) => {
+  await open(page);
+  await expect.poll(() => volledig(page)).toBe(true);
+  expect((await scherpte(page)).punten).toEqual([2]);
+  if (isMobile) return;
+  expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
+  // Bij het openen, op elke maat van het scherm, en na het wiel en de knoppen.
+  for (const [width, height] of [[1024, 768], [1920, 1080], [1688, 1251], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await kaartStil(page);
+    await expect.poll(() => scherpte(page), { message: `${width} x ${height}` }).toEqual({ uitgerekt: [1], punten: [2] });
+    expect(await overElkaar(page), `${width} x ${height}`).toEqual([]);
+    const vak = (await kaart(page).boundingBox())!;
+    for (const naam of ['990001', '990005', '990008']) {
+      const p = await midden(page, naam);
+      expect(p.x > vak.x && p.x < vak.x + vak.width && p.y > vak.y && p.y < vak.y + vak.height, `${naam} in beeld op ${width} x ${height}`).toBe(true);
+    }
+  }
+  const vak = (await kaart(page).boundingBox())!;
+  await page.mouse.move(vak.x + vak.width * 0.45, vak.y + vak.height * 0.3);
+  for (const doe of [() => page.mouse.wheel(0, -100), () => page.mouse.wheel(0, -100), () => page.getByRole('button', { name: 'Verder weg' }).click()]) {
+    await doe();
+    await page.waitForTimeout(300);
+    await expect(kaart(page).locator('.leaflet-zoom-anim')).toHaveCount(0);
+    await expect.poll(() => scherpte(page)).toEqual({ uitgerekt: [1], punten: [2] });
+  }
+});
+
 test('blijven de lettertypes uit, dan komt de kaart toch', async ({ page }) => {
   await open(page, undefined, undefined, (p) => p.addInitScript(() => { Object.getPrototypeOf(document.fonts).load = () => new Promise(() => {}); }));
   await expect(ondergrond(page).first()).toBeVisible({ timeout: 8_000 });

@@ -41,6 +41,9 @@ const STREEK: L.LatLngTuple = [51.1, 3.47];
 /** Dichter gaat de kaart niet vanzelf: één bus alleen vult anders het scherm met één straat. */
 const DICHTST = 13;
 const PASSEND: L.FitBoundsOptions = { paddingTopLeft: [36, 40], paddingBottomRight: [56, 34], maxZoom: DICHTST };
+/** Bij een veeg op een trackpad: zoveel pixels voor nog een stap, en zo lang stil voor een nieuwe veeg. */
+const WIEL_PX = 200;
+const WIEL_STIL_MS = 200;
 const PIJL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 17.4 10 13.8 3 17.4Z"/></svg>';
 const STIP = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="5"/></svg>';
 
@@ -62,9 +65,13 @@ export function maakKaart(vak: HTMLElement, opties: {
   opSoort?: (soort: KaartSoort) => void;
 }): LiveKaart {
   const beweeg = !verminderdeBeweging();
+  // Op een tussenstap rekt Leaflet het beeld uit, en dat is op een gewoon
+  // pc-scherm wazig. Daar dus alleen hele stappen. Op een telefoon zie je het
+  // niet, en is de kaart te klein om ruimte te verliezen.
+  const heleStap = window.matchMedia('(pointer: fine)').matches;
   const kaart = L.map(vak, {
     zoomControl: false, attributionControl: false, tapHold: false,
-    zoomSnap: 0.25, minZoom: 7, maxZoom: 18,
+    zoomSnap: heleStap ? 1 : 0.25, scrollWheelZoom: !heleStap, minZoom: 7, maxZoom: 18,
     zoomAnimation: beweeg, fadeAnimation: beweeg, markerZoomAnimation: beweeg, inertia: beweeg,
   }).setView(opties.begin ? [opties.begin.lat, opties.begin.lon] : STREEK, opties.begin?.zoom ?? 10);
   // De tekenaar van de ondergrond zoekt Leaflet op `window`, ook later nog bij elke tegel.
@@ -137,6 +144,29 @@ export function maakKaart(vak: HTMLElement, opties: {
       return p.x >= 10 && p.y >= 10 && p.x <= maat.x - 10 && p.y <= maat.y - 10;
     });
   };
+
+  // Het wiel van Leaflet maakt van elk groepje tikken minstens een stap: met hele
+  // stappen vliegt de kaart bij één veeg op een trackpad dan weg. Hier is de
+  // eerste tik een stap, en telt daarna pas een duidelijk stuk vegen.
+  let geveegd = 0;
+  let vorigeTik = 0;
+  const opWiel = (e: Event) => {
+    const { deltaY, deltaMode, ctrlKey, timeStamp } = e as WheelEvent;
+    L.DomEvent.stop(e);
+    // Sommige muizen tellen in regels of bladzijden; knijpen op een trackpad komt als kleine tikjes met ctrl.
+    const px = deltaY * ([1, 33, 300][deltaMode] ?? 1) * (ctrlKey ? 3 : 1);
+    if (!px) return;
+    const nieuw = timeStamp - vorigeTik > WIEL_STIL_MS || px * geveegd < 0;
+    vorigeTik = timeStamp;
+    if (zoomt) return;
+    geveegd = nieuw ? px : geveegd + px;
+    if (!nieuw && Math.abs(geveegd) < WIEL_PX) return;
+    // Een klein getal houdt de richting vast voor wie meteen terugdraait.
+    geveegd = Math.sign(px);
+    const doel = kaart.getZoom() - geveegd;
+    if (doel >= kaart.getMinZoom() && doel <= kaart.getMaxZoom()) kaart.setZoomAround(kaart.mouseEventToContainerPoint(e as WheelEvent), doel);
+  };
+  if (heleStap) L.DomEvent.on(vak, 'wheel', opWiel);
 
   const kies = (bus: string | null) => { eigenKeuze = true; opties.opKies(bus); };
   const kiesOnderVinger = (e: L.LeafletMouseEvent, doel: string | null) =>
