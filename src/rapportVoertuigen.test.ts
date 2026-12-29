@@ -188,7 +188,9 @@ describe('Defecten (gele boek)', () => {
     defect('d4', '2026-04-24T06:00:00+00:00', { status: 'uitgevoerd', uitgevoerdOp: '2026-04-24', uitgevoerdDoor: '55', manuren: 0.25 }),
   ];
   const september = { van: '2026-09-01', tot: '2026-09-30' };
-  const bouw = (f: RapportFilters) => bouwDefecten({ defecten: DEFECTEN, users }, f, VANDAAG);
+  // Ruimer dan de meldingen hierboven: het bereik komt van buiten, de rijen bepalen het niet.
+  const BEREIK = { van: '2024-02-01', tot: '2026-09-18' };
+  const bouw = (f: RapportFilters) => bouwDefecten({ defecten: DEFECTEN, users, bereik: BEREIK }, f, VANDAAG);
 
   it('periode op de Belgische dag van de melding; doorlooptijd open = tot vandaag', () => {
     const { rijen, bereik, peildatum } = bouw(filters({}, september));
@@ -201,7 +203,7 @@ describe('Defecten (gele boek)', () => {
       id: 'd2', gemeldOp: '2026-09-10', bus: '013 023 (23)', werktype: 'Carrosserie', omschrijving: 'Deur sluit niet', gemeldDoor: 'Bert Buschauffeur',
       status: 'Uitgevoerd', uitgevoerdOp: '2026-09-14', uitgevoerdDoor: 'Jelle Technieker', manuren: 1.5, doorlooptijd: 4,
     });
-    expect(bereik).toEqual({ van: '2026-04-24', tot: '2026-09-10' });
+    expect(bereik).toEqual(BEREIK);
     expect(peildatum).toBe(VANDAAG);
   });
 
@@ -219,8 +221,9 @@ describe('Defecten (gele boek)', () => {
     expect(bouw(filters({}, { van: '2026-04-01', tot: '2026-04-30' })).rijen[0].doorlooptijd).toBe(0);
   });
 
-  it('een leeg gele boek is een lege bron', () => {
-    expect(bouwDefecten({ defecten: [], users }, filters({}, september), VANDAAG).bereik).toBeNull();
+  it('geen meldingen in deze periode houdt het bereik, alleen een leeg gele boek heeft er geen', () => {
+    expect(bouwDefecten({ defecten: [], users, bereik: BEREIK }, filters({}, september), VANDAAG)).toEqual({ rijen: [], bereik: BEREIK, peildatum: VANDAAG });
+    expect(bouwDefecten({ defecten: [], users, bereik: null }, filters({}, september), VANDAAG).bereik).toBeNull();
   });
 });
 

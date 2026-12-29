@@ -221,8 +221,12 @@ export type RapportDefect = {
   manuren?: number | null;
 };
 
+/**
+ * `bereik` komt van buiten (`getDefectenBereik`): `defecten` is alleen de
+ * gevraagde periode, met een dag speling, en weet niet wat er daarbuiten staat.
+ */
 export function bouwDefecten(
-  bron: { defecten: readonly RapportDefect[]; users: ReadonlyArray<{ id: string | number; name: string }> },
+  bron: { defecten: readonly RapportDefect[]; users: ReadonlyArray<{ id: string | number; name: string }>; bereik: RapportBereik },
   filters: RapportFilters,
   vandaag: string,
 ): RapportResultaat {
@@ -230,13 +234,9 @@ export function bouwDefecten(
   const werktype = keuze(filters, "werktype");
   const status = keuze(filters, "status");
   const rijen: RapportRij[] = [];
-  let van: string | null = null;
-  let tot: string | null = null;
   for (const d of bron.defecten) {
     const dag = brusselseDag(d.gemeldOp);
     if (!dag) continue;
-    if (van === null || dag < van) van = dag;
-    if (tot === null || dag > tot) tot = dag;
     if ((filters.van && dag < filters.van) || (filters.tot && dag > filters.tot)) continue;
     if (filters.voertuig && d.vehicleId !== filters.voertuig) continue;
     if (werktype !== "alle" && d.werktype !== werktype) continue;
@@ -259,7 +259,7 @@ export function bouwDefecten(
       doorlooptijd: doorlooptijd === null ? null : Math.max(0, doorlooptijd),
     });
   }
-  return { rijen, bereik: van !== null && tot !== null ? { van, tot } : null, peildatum: vandaag };
+  return { rijen, bereik: bron.bereik, peildatum: vandaag };
 }
 
 export type RapportWerk = {

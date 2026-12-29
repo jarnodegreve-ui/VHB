@@ -681,6 +681,81 @@ describe('het rapport Uitgevoerde werken', () => {
   });
 });
 
+describe('het rapport Defecten', () => {
+  const BUS_ID = '00000000-0000-4000-8000-000000000001';
+  const JANUARI = 'van=2024-01-01&tot=2024-01-31';
+  // De eerste melding is van 7 januari 23.30 uur in UTC, dus van 8 januari 00.30 uur in België.
+  const HELE_BEREIK = { van: '2024-01-08', tot: '2026-06-14' };
+  const rapport = (deel: string) => lees(`/api/rapporten/defecten?${deel}`, PLANNER);
+  /** De vraag naar de eerste of de laatste melding van de hele tabel: één rij, geen filter. */
+  const RAND = ['lees', 'vehicle_defects', 'rij 0 tot 0'];
+
+  beforeEach(() => {
+    techniek.rijen.vehicles.push(voertuig(BUS_ID, { busnr: '900 010', kort_nr: 70 }));
+    techniek.rijen.vehicle_defects = [
+      melding('a', { gemeld_op: '2024-01-07T23:30:00+00:00', vehicle_id: BUS_ID, manuren: 2, status: 'uitgevoerd', uitgevoerd_op: '2024-01-10', uitgevoerd_door: '5' }),
+      melding('b', { gemeld_op: '2024-01-31T08:00:00+00:00', werktype: 'C' }),
+      melding('c', { gemeld_op: '2024-03-04T08:00:00+00:00', vehicle_id: BUS_ID }),
+      melding('d', { gemeld_op: '2026-06-14T08:00:00+00:00' }),
+    ];
+  });
+
+  it('boven de 2000 meldingen is de oudste maand nog volledig, en het bereik is dat van de hele tabel', async () => {
+    techniek.rijen.vehicle_defects.push(...Array.from({ length: 2100 }, (_, i) => melding(`later-${i}`, { gemeld_op: '2025-05-01T08:00:00+00:00' })));
+    const uit = await rapport(JANUARI);
+    // Doorlooptijd: afgehandeld na 2 dagen, en open tot vandaag (15 juni 2026).
+    expect(uit.rijen.map((r: any) => [r.id, r.gemeldOp, r.doorlooptijd])).toEqual([['b', '2024-01-31', 866], ['a', '2024-01-08', 2]]);
+    expect([uit.totalen, uit.bereik, uit.peildatum]).toEqual([{ manuren: 2, doorlooptijd: 434 }, HELE_BEREIK, '2026-06-15']);
+    // De database krijgt aan elke kant een dag meer: ze rekent in UTC, het rapport in Belgische dagen.
+    expect([...techniek.vragen].sort()).toEqual([['lees', 'vehicle_defects', 'gemeld_op >= 2023-12-31T00:00:00', 'gemeld_op <= 2024-02-01T23:59:59.999999', 'rij 0 tot 999'], RAND, RAND]);
+  });
+
+  it.each([
+    ['in de zomertijd', 'van=2026-05-01&tot=2026-05-31', ['2026-04-30T21:30:00+00:00', '2026-04-30T22:30:00+00:00', '2026-05-31T21:30:00+00:00', '2026-05-31T22:30:00+00:00']],
+    ['in de wintertijd', 'van=2026-01-01&tot=2026-01-31', ['2025-12-31T22:30:00+00:00', '2025-12-31T23:30:00+00:00', '2026-01-31T22:30:00+00:00', '2026-01-31T23:30:00+00:00']],
+  ])('de grens van een dag is die in België, %s', async (_wat, periode, [avondErvoor, eersteNacht, laatsteAvond, nachtErna]) => {
+    techniek.rijen.vehicle_defects = [
+      melding('23.30 uur de avond ervoor', { gemeld_op: avondErvoor }), melding('00.30 uur op de eerste dag', { gemeld_op: eersteNacht }),
+      melding('23.30 uur op de laatste dag', { gemeld_op: laatsteAvond }), melding('00.30 uur de dag erna', { gemeld_op: nachtErna }),
+    ];
+    expect(ids((await rapport(periode)).rijen)).toEqual(['23.30 uur op de laatste dag', '00.30 uur op de eerste dag']);
+  });
+
+  it('een periode zonder meldingen geeft geen rijen, wel het bereik van de hele tabel', async () => {
+    for (const periode of ['van=2024-02-01&tot=2024-02-29', 'van=2023-01-01&tot=2023-12-31', 'van=2026-06-15&tot=2026-06-30']) {
+      expect(await rapport(periode), periode).toMatchObject({ rijen: [], bereik: HELE_BEREIK, peildatum: '2026-06-15' });
+    }
+  });
+
+  it('een voertuig, werktype of status kiezen versmalt de rijen en niet het bereik', async () => {
+    for (const [deel, verwacht] of [[`voertuig=${BUS_ID}`, ['a']], ['werktype=C', ['b']], ['status=uitgevoerd', ['a']], ['status=geannuleerd', []]] as const) {
+      const uit = await rapport(`${JANUARI}&${deel}`);
+      expect([ids(uit.rijen), uit.bereik], deel).toEqual([verwacht, HELE_BEREIK]);
+    }
+    // Het voertuig kiest de database, het werktype en de status het rapport.
+    expect(techniek.vragen.flat().filter((stuk) => /^(vehicle_id|werktype|status)/.test(stuk))).toEqual([`vehicle_id = ${BUS_ID}`]);
+  });
+
+  it('een voertuig met een onmogelijk nummer in de link is een lege lijst, en gaat niet naar de database', async () => {
+    expect(await rapport(`${JANUARI}&voertuig=weg`)).toMatchObject({ rijen: [], bereik: HELE_BEREIK });
+    expect(techniek.vragen.flat().filter((stuk) => stuk.startsWith('vehicle_id'))).toEqual([]);
+  });
+
+  it('alleen een leeg gele boek heeft geen bereik', async () => {
+    techniek.rijen.vehicle_defects = [];
+    expect(await rapport(JANUARI)).toMatchObject({ rijen: [], bereik: null });
+  });
+
+  it.each([['de rijen', false], ['het bereik', true]])('een leesfout van %s is een fout, geen leeg rapport', async (_wat, vanDeRand) => {
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    spionnen.push(stil);
+    const stuk = { code: '57014', message: 'canceling statement due to statement timeout' };
+    techniek.faalt = () => (techniek.vragen[techniek.vragen.length - 1].includes('rij 0 tot 0') === vanDeRand ? stuk : null);
+    expect(await vraag('GET', `/api/rapporten/defecten?${JANUARI}`, PLANNER)).toMatchObject({ status: 500, json: { error: 'Het rapport kon niet geladen worden.' } });
+    expect(stil.mock.calls).toEqual([['Rapport defecten laden is mislukt.', stuk]]);
+  });
+});
+
 describe('de database geeft een fout', () => {
   const ADRESSEN = [
     ['GET', '/api/vehicles', undefined, 'Kon de voertuigen niet lezen.'], ['POST', '/api/vehicles', BUS, 'Kon het voertuig niet bewaren.'],

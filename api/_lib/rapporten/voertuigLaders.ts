@@ -1,4 +1,5 @@
-import { getDefecten, getVehicleExpiries, getVehicles, getWerkprestaties, getWerkprestatiesBereik } from "../techniekStorage.js";
+import { getDefecten, getDefectenBereik, getVehicleExpiries, getVehicles, getWerkprestaties, getWerkprestatiesBereik } from "../techniekStorage.js";
+import { dagPlus } from "../../../shared/rapporten/periode.js";
 import type { RapportLader } from "../../../shared/rapporten/types.js";
 import { vandaagInBelgie } from "./peildatumServer.js";
 import { getRapportMedewerkers } from "./personeelBron.js";
@@ -7,16 +8,21 @@ import {
   bouwWagenparkSamenvatting, bouwWagenparkTechnisch,
 } from "./voertuigen.js";
 
-/** De vorm van `vehicles.id`. Op een andere tekst antwoordt Postgres met een fout in plaats van geen rijen. */
 const VOERTUIG_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 /**
- * Het `bereik` moet zeggen van wanneer tot wanneer er gegevens zijn, ook buiten
- * de gevraagde periode. Het gele boek wordt daarvoor volledig gelezen (tot de
- * limiet van de opslaglaag) en pas in de pure functie op periode gefilterd.
- * De werkprestaties niet: daar leest de database alleen de gekozen periode,
- * bus en mecanicien, en komt het bereik uit een eigen vraag. Anders vallen
- * boven de limiet de oudste werken weg, en begint het bereik te laat.
+ * Het voertuig dat naar de database mag. De kolom is een uuid: op een andere
+ * tekst (een oude of verkeerde link) antwoordt Postgres met een fout. Zo'n
+ * keuze gaat niet mee, de pure functie houdt er dan geen enkele rij van over.
+ */
+const echtVoertuig = (id: string | undefined): string | undefined => (id && VOERTUIG_ID.test(id) ? id : undefined);
+
+/**
+ * Defecten en Uitgevoerde werken lezen alleen de gekozen periode en het gekozen
+ * voertuig, zodat de limiet van de opslaglaag per opvraging geldt: over de hele
+ * tabel vielen boven de limiet de oudste rijen weg. Het `bereik` moet zeggen
+ * van wanneer tot wanneer er gegevens zijn, ook buiten de gevraagde periode, en
+ * komt daarom uit een eigen vraag. De pure functie filtert daarna zoals altijd.
  */
 export const VOERTUIG_LADERS: Record<string, RapportLader> = {
   "wagenpark-overzicht": async (filters) => bouwWagenparkOverzicht(await getVehicles(), filters, vandaagInBelgie()),
@@ -28,14 +34,19 @@ export const VOERTUIG_LADERS: Record<string, RapportLader> = {
     return bouwVervaldataVoertuigen({ voertuigen, vervaldata }, filters, vandaagInBelgie());
   },
   defecten: async (filters) => {
-    const [defecten, users] = await Promise.all([getDefecten({ status: "alles", limit: 2000 }), getRapportMedewerkers()]);
-    return bouwDefecten({ defecten, users }, filters, vandaagInBelgie());
+    const { van, tot, voertuig } = filters;
+    const [defecten, users, bereik] = await Promise.all([
+      // Aan elke kant een dag ruimer: `gemeld_op` is een tijdstip, en het rapport rekent in Belgische dagen.
+      getDefecten({ status: "alles", sinds: van && dagPlus(van, -1), totEnMet: tot && dagPlus(tot, 1), vehicleId: echtVoertuig(voertuig), limit: 2000 }),
+      getRapportMedewerkers(),
+      getDefectenBereik(),
+    ]);
+    return bouwDefecten({ defecten, users, bereik }, filters, vandaagInBelgie());
   },
   "uitgevoerde-werken": async (filters) => {
     const { van, tot, voertuig, chauffeur } = filters;
     const [werken, users, bereik] = await Promise.all([
-      // Een onmogelijk voertuig-id uit een link gaat niet mee: de pure functie houdt er dan geen enkele rij van over.
-      getWerkprestaties({ van, tot, vehicleId: voertuig && VOERTUIG_ID.test(voertuig) ? voertuig : undefined, mecanicienId: chauffeur, limit: 5000 }),
+      getWerkprestaties({ van, tot, vehicleId: echtVoertuig(voertuig), mecanicienId: chauffeur, limit: 5000 }),
       getRapportMedewerkers(),
       getWerkprestatiesBereik(),
     ]);

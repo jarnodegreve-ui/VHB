@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../api/_lib/db';
-import { getDefecten, getWerkprestaties, getWerkprestatiesBereik } from '../api/_lib/techniekStorage';
+import { getDefecten, getDefectenBereik, getWerkprestaties, getWerkprestatiesBereik } from '../api/_lib/techniekStorage';
 import { leegDatabase } from './hulp';
 
 /** De techniek-tabellen staan niet in leegDatabase: hier zelf, kinderen eerst. */
@@ -42,11 +42,24 @@ describe('lezen voorbij 1000 rijen', () => {
     expect(await getWerkprestaties({ limit: 1100 })).toHaveLength(1100);
   });
 
+  it('defecten: het bereik in Belgische dagen, en een grens aan beide kanten', async () => {
+    expect(await getDefectenBereik()).toBeNull();
+    const { data: bus, error } = await db!.from('vehicles').insert({ busnr: 'T-2', type: 'lijnbus' }).select('id').single();
+    if (error) throw error;
+    await inStukken('vehicle_defects', ['2024-06-30T22:30:00Z', '2025-07-01T10:00:00Z', '2026-12-31T23:30:00Z'].map((gemeld_op, i) => ({
+      vehicle_id: bus!.id, gemeld_op, gemeld_door: 'c1', werktype: 'T', omschrijving: `defect ${i}`,
+    })));
+    expect(await getDefectenBereik()).toEqual({ van: '2024-07-01', tot: '2027-01-01' });
+    const van = async (sinds: string, totEnMet: string) => (await getDefecten({ status: 'alles', sinds, totEnMet, vehicleId: bus!.id })).map((d) => d.omschrijving);
+    expect(await van('2024-06-30', '2025-07-01')).toEqual(['defect 1', 'defect 0']);
+    expect(await van('2025-07-02', '2026-12-31')).toEqual(['defect 2']);
+  });
+
   it('het bereik van de werkprestaties: leeg, en daarna de eerste en de laatste dag', async () => {
     expect(await getWerkprestatiesBereik()).toBeNull();
     await inStukken('vehicle_work', ['2026-10-02', '2024-02-29', '2025-07-01'].map((datum) => ({ datum, mecanicien_id: 'm1', werkcode: 'H', omschrijving: 'werk', werkuren: 1 })));
     expect(await getWerkprestatiesBereik()).toEqual({ van: '2024-02-29', tot: '2026-10-02' });
-    // Daarom stuurt het rapport Uitgevoerde werken alleen een echt voertuig-id mee (voertuigLaders.ts).
+    // Daarom sturen de rapporten Defecten en Uitgevoerde werken alleen een echt voertuig-id mee (voertuigLaders.ts).
     await expect(getWerkprestaties({ vehicleId: 'weg' })).rejects.toMatchObject({ code: '22P02' });
     expect(await getWerkprestaties({ vehicleId: '00000000-0000-4000-8000-000000000001' })).toEqual([]);
   });
