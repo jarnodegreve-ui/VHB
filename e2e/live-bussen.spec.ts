@@ -352,8 +352,11 @@ test('de kaart is scherp: dubbel getekend, en op een computer nergens uitgerekt'
   }
   const vak = (await kaart(page).boundingBox())!;
   await page.mouse.move(vak.x + vak.width * 0.45, vak.y + vak.height * 0.3);
-  for (const doe of [() => page.mouse.wheel(0, -100), () => page.mouse.wheel(0, -100), () => page.getByRole('button', { name: 'Verder weg' }).click()]) {
+  const afstand = async () => { const [a, b] = [await midden(page, '990001'), await midden(page, '990003')]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  for (const [doe, keer] of [[() => page.mouse.wheel(0, -100), 2], [() => page.mouse.wheel(0, -100), 2], [() => page.getByRole('button', { name: 'Verder weg' }).click(), 0.5]] as const) {
+    const voor = await afstand();
     await doe();
+    await expect.poll(async () => await afstand() / voor).toBeCloseTo(keer, 1);
     await page.waitForTimeout(300);
     await expect(kaart(page).locator('.leaflet-zoom-anim')).toHaveCount(0);
     await expect.poll(() => scherpte(page)).toEqual({ uitgerekt: [1], punten: [2] });

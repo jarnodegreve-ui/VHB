@@ -44,6 +44,8 @@ const PASSEND: L.FitBoundsOptions = { paddingTopLeft: [36, 40], paddingBottomRig
 /** Bij een veeg op een trackpad: zoveel pixels voor nog een stap, en zo lang stil voor een nieuwe veeg. */
 const WIEL_PX = 200;
 const WIEL_STIL_MS = 200;
+/** Zo lang als een zoomstap duurt. */
+const WIEL_REM_MS = 250;
 const PIJL = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 17.4 10 13.8 3 17.4Z"/></svg>';
 const STIP = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="5"/></svg>';
 
@@ -150,19 +152,27 @@ export function maakKaart(vak: HTMLElement, opties: {
   // eerste tik een stap, en telt daarna pas een duidelijk stuk vegen.
   let geveegd = 0;
   let vorigeTik = 0;
+  let remTot = 0;
   const opWiel = (e: Event) => {
-    const { deltaY, deltaMode, ctrlKey, timeStamp } = e as WheelEvent;
+    const { deltaX, deltaY, deltaMode, ctrlKey, timeStamp } = e as WheelEvent;
     L.DomEvent.stop(e);
+    // Opzij vegen is geen zoomen, ook niet met een puntje omlaag erbij.
+    if (Math.abs(deltaX) >= Math.abs(deltaY)) return;
     // Sommige muizen tellen in regels of bladzijden; knijpen op een trackpad komt als kleine tikjes met ctrl.
-    const px = deltaY * ([1, 33, 300][deltaMode] ?? 1) * (ctrlKey ? 3 : 1);
-    if (!px) return;
+    const px = deltaY * ([1, 34, 300][deltaMode] ?? 1) * (ctrlKey ? 3 : 1);
     const nieuw = timeStamp - vorigeTik > WIEL_STIL_MS || px * geveegd < 0;
+    // De rem hangt niet aan de animatie: die is er niet voor wie minder beweging
+    // vraagt. Een eerste tik blijft na de rem de eerste, anders gaat hij verloren.
+    if (zoomt || timeStamp < remTot) {
+      if (!nieuw) vorigeTik = timeStamp;
+      return;
+    }
     vorigeTik = timeStamp;
-    if (zoomt) return;
     geveegd = nieuw ? px : geveegd + px;
     if (!nieuw && Math.abs(geveegd) < WIEL_PX) return;
     // Een klein getal houdt de richting vast voor wie meteen terugdraait.
     geveegd = Math.sign(px);
+    remTot = timeStamp + WIEL_REM_MS;
     const doel = kaart.getZoom() - geveegd;
     if (doel >= kaart.getMinZoom() && doel <= kaart.getMaxZoom()) kaart.setZoomAround(kaart.mouseEventToContainerPoint(e as WheelEvent), doel);
   };
@@ -251,7 +261,7 @@ export function maakKaart(vak: HTMLElement, opties: {
     weg: () => {
       dicht = true;
       maat.disconnect();
-      // Het vak zelf blijft staan, en krijgt na "Opnieuw" een volgende kaart.
+      // Het vak kan blijven staan en een volgende kaart krijgen (StrictMode bij het bouwen).
       L.DomEvent.off(vak, 'wheel', opWiel);
       L.DomEvent.off(vak, 'touchstart', L.DomEvent.stopPropagation);
       ondergrond.weg();

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * De kaart zonder browser: alleen wat in e2e/live-bussen.spec.ts niet op tijd te
  * vangen is. Plaatsen en nummers zijn verzonnen.
  */
-vi.mock('../../lib/motion', () => ({ verminderdeBeweging: () => false }));
+let minder = false;
+vi.mock('../../lib/motion', () => ({ verminderdeBeweging: () => minder }));
 const B = (bus: string, lat: number, lon: number) => ({ bus, lat, lon, richting: 0, naam: `Bus ${bus}`, laat: null, oud: false });
 const TWEE = [B('990001', 51.1, 3.4), B('990002', 51.2, 3.6)];
 const pauze = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
@@ -19,6 +20,7 @@ const vang = (e: ErrorEvent) => { fouten.push(e.message); e.preventDefault(); };
 
 beforeEach(async () => {
   fouten.length = 0;
+  minder = false;
   window.addEventListener('error', vang);
   losgelaten.mockReset();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() { losgelaten(); } });
@@ -60,7 +62,7 @@ describe('de zoomstap', () => {
     await pauze(400);
   };
   /** Een veeg op een trackpad: zestig kleine tikken per seconde, die uitdoven. */
-  const VEEG = Array.from({ length: 40 }, (_, i) => -12 * 0.94 ** i);
+  const veeg = (kracht: number) => Array.from({ length: 60 }, (_, i) => -kracht * 0.94 ** i);
 
   it('op een computer altijd een hele stap, anders rekt de kaart haar beeld uit', async () => {
     toestel('computer');
@@ -74,16 +76,24 @@ describe('de zoomstap', () => {
     }
     kaart.weg();
   });
-  it('een veeg op een trackpad schiet niet door, en draaien kan meteen terug', async () => {
+  it.each([false, true])('een veeg op een trackpad schiet niet door, en draaien kan meteen terug (minder beweging: %s)', async (stil) => {
+    minder = stil;
     toestel('computer');
+    // Een korte veeg is één stap, een harde van 1.300 punten hoogstens twee.
+    for (const [kracht, soll] of [[12, 13], [80, 14]] as const) {
+      const kaart = maak();
+      uur += 1_000;
+      await reeks(veeg(kracht), 16);
+      expect(kaart.stand()!.zoom, `${kracht}`).toBe(soll);
+      kaart.weg();
+    }
     const kaart = maak();
-    await reeks(VEEG, 16);
+    uur += 1_000;
+    await reeks(Array(20).fill(-4), 16);
     expect(kaart.stand()!.zoom).toBe(13);
-    wiel(-4, 1_000);
-    await pauze(400);
     wiel(4, 16);
     await pauze(400);
-    expect(kaart.stand()!.zoom).toBe(13);
+    expect(kaart.stand()!.zoom).toBe(12);
     kaart.weg();
   });
   it('wie doorgaat komt verder: snel aan het wiel, ook als dat in regels telt, en knijpen op een trackpad', async () => {
@@ -92,17 +102,29 @@ describe('de zoomstap', () => {
       const kaart = maak();
       uur += 1_000;
       await reeks(tikken, om, extra);
-      expect(kaart.stand()!.zoom, JSON.stringify(extra)).toBeGreaterThan(13);
+      expect(kaart.stand()!.zoom, JSON.stringify(extra)).toBe(14);
       kaart.weg();
     }
+  });
+  it('een tik tijdens de zoomstap van een knop gaat niet verloren voor wie doordraait', async () => {
+    toestel('computer');
+    const kaart = maak();
+    kaart.zoom(1);
+    await pauze(50);
+    uur += 1_000;
+    await reeks([-4, -4, -4], 150);
+    expect(kaart.stand()!.zoom).toBe(14);
+    kaart.weg();
   });
   it('opzij vegen is geen eigen keuze: de kaart blijft zichzelf in beeld passen', async () => {
     toestel('computer');
     const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });
     kaart.zet(TWEE, null);
-    expect(wiel(0, 1_000, { deltaX: 80 }).defaultPrevented).toBe(true);
-    await pauze(400);
-    expect(kaart.stand()).toBeNull();
+    for (const omlaag of [0, 1]) {
+      expect(wiel(omlaag, 1_000, { deltaX: 80 }).defaultPrevented).toBe(true);
+      await pauze(400);
+      expect(kaart.stand(), `${omlaag}`).toBeNull();
+    }
     kaart.weg();
     // Begint een veeg wat schuin, dan is de eerste tik omhoog nog altijd een stap.
     const schuin = maak();
