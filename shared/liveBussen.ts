@@ -14,7 +14,7 @@ export const LAAT_VANAF_MIN = 5;
 export const VROEG_VANAF_MIN = 2;
 /** Een plaats die ouder is, staat er grijs met haar leeftijd. */
 export const PLAATS_OUD_MS = 3 * 60_000;
-/** Een plaats die ouder is, verdwijnt van de kaart. */
+/** Een bus met een plaats die ouder is, verdwijnt van het scherm. */
 export const PLAATS_WEG_MS = 15 * 60_000;
 /** Een stand die ouder is, is niet meer van nu: het scherm zegt van wanneer ze is. */
 export const STAND_OUD_MS = 60_000;
@@ -67,8 +67,9 @@ export type LiveBussenAntwoord = {
   /** Wanneer deze stand bij De Lijn opgehaald is. */
   opgehaald: string | null;
   bussen: LiveBus[];
-  /** Eigen bussen die nu geen plaats doorgeven. */
-  zonderPlaats: string[];
+  /** Altijd leeg, het scherm leest het niet meer. Een tabblad dat nog met de vorige
+   *  versie openstaat loopt zonder dit veld vast; bij een latere wijziging mag het weg. */
+  zonderPlaats: [];
 };
 
 export type Stiptheid = 'laat' | 'vroeg' | 'op_tijd' | 'onbekend';

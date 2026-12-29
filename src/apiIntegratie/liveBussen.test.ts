@@ -15,6 +15,7 @@ const u = (uur: number, min = 0) => uur * 60 + min;
 
 let feedVragen = 0;
 let zonderUren = false;
+let reserveOnderweg = false;
 const echteFetch = globalThis.fetch;
 
 const segment = (o: Record<string, unknown>) => ({
@@ -27,6 +28,7 @@ beforeEach(() => {
   vi.stubEnv('DELIJN_REALTIME_KEY', 'geheime-proefsleutel');
   feedVragen = 0;
   zonderUren = false;
+  reserveOnderweg = false;
   mem.users.push({ id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
   mem.devices.push({ ...mem.devices[0], userId: '5' });
   mem.loonRijen.vehicles = [
@@ -55,6 +57,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({
       entity: [
         plaats('880001', trip), plaats('880003', undefined), plaats('880004', undefined), plaats('880005', undefined), plaats('770001', undefined),
+        ...(reserveOnderweg ? [plaats('880002', undefined)] : []),
         ...(zonderUren ? [] : [{ tripUpdate: { trip, timestamp: nu, vehicle: { id: '880001' }, stopTimeUpdate: [{ stopSequence: 6, departure: { time: nu + 120, delay: 420 } }] } }]),
       ],
     }), { status: 200 });
@@ -74,13 +77,22 @@ describe('GET /api/live-bussen', () => {
         'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'laatsteRit', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
       ]);
       expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7 });
-      expect(json.zonderPlaats).toEqual(['880002']);
+      // Een scherm dat nog openstaat leest dit veld bij elke verversing: het
+      // blijft een lijst, en ze is leeg, ook al geeft de 880002 geen plaats door.
+      expect(json.zonderPlaats).toEqual([]);
+      expect(JSON.stringify(json)).not.toContain('880002');
       const tekst = JSON.stringify(json);
       for (const u2 of mem.users) expect(tekst).not.toContain(u2.name);
       for (const verboden of ['Chauffeur', 'PRO', 'proefsleutel', 'driver']) expect(tekst).not.toContain(verboden);
     }
     // Vier keer gevraagd, één keer opgehaald.
     expect(feedVragen).toBe(1);
+  });
+  it('een bus uit Voertuigen staat er ook zonder rit; een wagen, een bus uit dienst of een bus van een ander niet', async () => {
+    reserveOnderweg = true;
+    vi.setSystemTime(new Date(`${DAG}T10:20:00Z`));
+    const { json } = await api('GET', PAD, { token: 'tok-planner' });
+    expect((json as LiveBussenAntwoord).bussen.map((b) => [b.bus, b.loop])).toEqual([['880001', '9901'], ['880002', null]]);
   });
   it('chauffeur en technieker: 403, en er wordt niets gevraagd of gelogd', async () => {
     // Een half uur verder: de server heeft geen stand meer in het geheugen.
@@ -339,6 +351,6 @@ describe('welke diensten rijden er op een dag', () => {
 describe('de eigen vloot', () => {
   it('bussen in dienst en in reserve, geen bedrijfswagen, geen privéwagen, geen bus uit dienst', async () => {
     const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
-    expect((await leesVloot()).lijst).toEqual(['880001', '880002']);
+    expect([...(await leesVloot()).nummers].sort()).toEqual(['880001', '880002']);
   });
 });

@@ -21,7 +21,7 @@ const bus = (nummer: string, o: Partial<LiveBus> = {}): LiveBus => ({
   bus: nummer, dag: '2026-06-15', lat: 51, lon: 3.5, richting: 90, gemeten: iso(Date.now() - 20_000), loop: '9901', dienst: '901',
   van: 'Oosterdam', naar: 'Westkapel', vertrek: '11:30', aankomst: '12:20', vertraging: 0, vertrektOm: null, volgende: { vertrek: '12:40', naar: 'Oosterdam' }, laatsteRit: false, ...o,
 });
-const stand = (o: Partial<LiveBussenAntwoord> = {}): LiveBussenAntwoord => ({ staat: 'vers', nu: iso(Date.now()), opgehaald: iso(Date.now()), bussen: [bus('990001')], zonderPlaats: ['990008'], ...o });
+const stand = (o: Partial<LiveBussenAntwoord> = {}): LiveBussenAntwoord => ({ staat: 'vers', nu: iso(Date.now()), opgehaald: iso(Date.now()), bussen: [bus('990001')], zonderPlaats: [], ...o });
 const PERSOON = { id: '7', name: 'Test Chauffeur', role: 'chauffeur' } as never;
 const toon = (shifts: unknown[] = []) => render(<LiveBussenView currentUser={PERSOON} shifts={shifts as never} />);
 const wacht = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -52,7 +52,6 @@ describe('Live voertuigen, de lijst', () => {
     await wacht();
     expect(rijen()[0].textContent).toBe('990001Oosterdam  naar  Westkapel+6\u202Fmin te laatdienst901loop 9901daarna 12:40 naar Oosterdam');
     expect(screen.getByText('1 onderweg, 1 te laat · bijgewerkt om 12:00')).toBeTruthy();
-    expect(screen.getByText('990008')).toBeTruthy();
     expect(screen.getByText(/^Bron: De Lijn/)).toBeTruthy();
   });
   it('zegt het als iets niet zeker is', async () => {
@@ -82,12 +81,27 @@ describe('Live voertuigen, de lijst', () => {
     expect(rijen().map((r) => [r.textContent?.slice(0, 6), r.textContent?.includes('jouw')])).toEqual([['990002', true], ['990001', false]]);
     expect(rijen()[0].textContent).toContain('jouw dienst');
   });
-  it('een plaats van meer dan drie minuten zegt hoe oud ze is, na een kwartier staat de bus bij "zonder positie"', async () => {
+  it('een plaats van meer dan drie minuten zegt hoe oud ze is, na een kwartier is de bus nergens meer', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [bus('990001'), bus('990002', { loop: '9902', gemeten: iso(START - 250_000) }), bus('990003', { gemeten: iso(START - 1_000_000) })] }));
     toon();
     await wacht();
     expect(rijen().map((r) => r.textContent?.match(/plaats van.*/)?.[0])).toEqual([undefined, 'plaats van 4 minuten geleden']);
-    expect(screen.getByText('990003 · 990008')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/990003|zonder positie/i);
+    expect(kaart.zet.mock.lastCall![0].map((b: { bus: string }) => b.bus)).toEqual(['990001', '990002']);
+  });
+  it('onder de lijst staan geen voertuigen zonder plaats, ook niet als een server ze nog meestuurt', async () => {
+    const oudeServer = { zonderPlaats: ['990008', '990009'] as never };
+    apiJson.mockResolvedValue(stand(oudeServer));
+    toon();
+    await wacht();
+    expect(rijen()).toHaveLength(1);
+    expect(document.body.textContent).toContain('Bron: De Lijn.');
+    expect(document.body.textContent).not.toMatch(/990008|990009|zonder positie/i);
+    // Ook niet als er geen enkele bus rijdt.
+    apiJson.mockResolvedValue(stand({ ...oudeServer, bussen: [] }));
+    await wacht(20_000);
+    expect(screen.getByText('Er rijdt nu geen bus')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/990008|990009|zonder positie/i);
   });
 });
 
@@ -319,11 +333,10 @@ describe('Live voertuigen, als het niet lukt', () => {
     expect(rijen()).toHaveLength(1);
   });
   it('er rijdt niets: dat is een gewone toestand', async () => {
-    apiJson.mockResolvedValue(stand({ bussen: [], zonderPlaats: ['990001', '990002'] }));
+    apiJson.mockResolvedValue(stand({ bussen: [] }));
     toon();
     await wacht();
     expect(screen.getByText('Er rijdt nu geen bus')).toBeTruthy();
     expect(screen.getByText('0 onderweg · bijgewerkt om 12:00')).toBeTruthy();
-    expect(screen.getByText('990001 · 990002')).toBeTruthy();
   });
 });

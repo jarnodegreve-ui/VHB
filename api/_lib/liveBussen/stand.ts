@@ -45,7 +45,7 @@ export type LiveAfhankelijk = {
   tel: (regel: string) => void;
 };
 
-type Stand = Pick<LiveBussenAntwoord, "bussen" | "zonderPlaats"> & { op: number; telling: string };
+type Stand = Pick<LiveBussenAntwoord, "bussen"> & { op: number; telling: string };
 
 /** Zo vaak hoogstens de regel met aantallen. */
 const TEL_MS = 15 * 60_000;
@@ -181,7 +181,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
     const [feed, vloot] = await Promise.all([
       haalFeed(),
       // Zonder de lijst van de voertuigen blijven de bussen met onze ritcode over.
-      opTijd(vlootGeheugen("vloot", deps.vloot)).catch((): EigenVloot => ({ nummers: new Set(), lijst: [] })),
+      opTijd(vlootGeheugen("vloot", deps.vloot)).catch((): EigenVloot => ({ nummers: new Set() })),
     ]);
     const nuMs = deps.nu();
     const eigen = eigenBussen(feed, vloot.nummers, nuMs);
@@ -201,8 +201,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
     const geschrapt = geschrapteRitten(feed);
     const gekoppeld = elkEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, geschrapt, nuMs)));
     const bussen = gekoppeld.map((g) => g.bus);
-    const metPlaats = new Set(bussen.map((b) => b.bus));
-    return { op: nuMs, bussen, zonderPlaats: vloot.lijst.filter((n) => !metPlaats.has(n)), telling: telRegel(gekoppeld) };
+    return { op: nuMs, bussen, telling: telRegel(gekoppeld) };
   };
 
   const ververs = (): Promise<void> => {
@@ -232,7 +231,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
       nu: new Date(deps.nu()).toISOString(),
       opgehaald: s ? new Date(s.op).toISOString() : null,
       bussen: s?.bussen ?? [],
-      zonderPlaats: s?.zonderPlaats ?? [],
+      zonderPlaats: [],
     });
     if (!deps.sleutel()) return antwoord("niet_gekoppeld", null);
     const leeftijd = () => (laatste ? deps.nu() - laatste.op : Infinity);

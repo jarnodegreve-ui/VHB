@@ -8,7 +8,7 @@ import { LijstKaart } from '../components/RecordRij';
 import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { apiJson } from '../lib/api';
 import { formatSyncedTime } from '../lib/format';
-import { eigenRit, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst, verdeelOpLeeftijd } from '../lib/liveBussen';
+import { bussenInBeeld, eigenRit, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst } from '../lib/liveBussen';
 import { verminderdeBeweging } from '../lib/motion';
 import { startRustigePoll } from '../lib/rustigePoll';
 import { useMinWidth } from '../lib/useMinWidth';
@@ -66,7 +66,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
 
   const nuMs = binnen ? Date.parse(binnen.stand.nu) + Date.now() - binnen.op : 0;
   const staat = binnen ? schermStaat(binnen.stand, nuMs) : null;
-  const { bussen, zonderPlaats } = binnen ? verdeelOpLeeftijd(binnen.stand, nuMs) : { bussen: [], zonderPlaats: [] };
+  const bussen = binnen ? bussenInBeeld(binnen.stand, nuMs) : [];
   const mijnDiensten = useMemo(() => shifts.filter((s) => String(s.driverId) === String(currentUser.id)), [shifts, currentUser.id]);
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
 
@@ -133,7 +133,6 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
                     {sorteerBussen(bussen, eigen, breed ? null : vanKaart).map((b) => <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} nuMs={nuMs} onKies={kiesRij} />)}
                   </LijstKaart>
                 )}
-              {zonderPlaats.length > 0 && <p className="text-body-sm text-slate-500">Zonder positie: <span className="font-mono text-xs">{zonderPlaats.join(' · ')}</span></p>}
               {!(breed && bussen.length > 0) && voet}
             </div>
           </div>
