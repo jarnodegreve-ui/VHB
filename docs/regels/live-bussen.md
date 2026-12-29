@@ -112,6 +112,26 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 - Onder de lijst staan geen voertuigen zonder plaats (keuze van Jarno, 28-12). Is een plaats ouder dan een kwartier, dan verdwijnt de bus van de lijst en van de kaart, en komt ze nergens anders terug.
 - Een tik op een rij brengt altijd de kaart naar die bus, ook een tweede keer. Een bus die op de kaart gekozen is staat op een telefoon bovenaan de lijst (vlak onder de kaart); op een computer schuift de lijst naar haar rij en blijft de volgorde staan.
 
+### Een aangeklikte bus staat open
+
+De gekozen bus toont onder haar rij wat we nog over haar weten (Jarno 28-12). **Open is hetzelfde als gekozen**: er is geen tweede toestand, dus hoogstens één bus staat open. Wat we niet weten staat er niet, ook geen lege regel (`busGegevens` in `src/lib/liveBussen.ts`).
+
+| Regel | Waar het vandaan komt |
+|---|---|
+| Ritnummer | de ritcode van De Lijn, alleen op een rit van ons. Blijft de bus na haar rit aangemeld, dan blijft het staan, net als de loop |
+| Lijn | de dienstopbouw, van de rit die daar gevonden is. **Nooit afgeleid uit de ritcode**: dat klopt niet voor elke lijn |
+| Deze rit | vertrek en aankomst van die rit |
+| Dienst rijdt | elk deel van de dienst met deze loop op die dag. Valt de dienst weg, dan vallen haar uren mee weg |
+| Voertuig | *Voertuigen*: het merk, of zonder merk het type, met de aandrijving |
+| Plaats van | wanneer de bus haar plaats doorgaf, met seconden, in Belgische tijd |
+
+- **Van een voertuig gaat er verder niets mee**: geen nummerplaat, geen chassisnummer, geen opmerking (`voertuigTekst` in `bronnen.ts`). Dragen twee voertuigen dezelfde cijfers, ook als er een uit dienst is, dan staat er geen: we weten niet welk van de twee er rijdt.
+- **De lijn kiest nooit mee.** Ze telt niet als twee ritten of twee lijsten met elkaar vergeleken worden. Noemt de dienstopbouw twee lijnen voor dezelfde rit, dan valt alleen de lijn weg en blijven de dienst, van en naar staan.
+- **De velden mogen ontbreken** (`rit`, `lijn`, `dienstUren`, `voertuig` in `shared/liveBussen.ts`): tijdens een uitrol krijgt een nieuw scherm soms nog een antwoord van de vorige server.
+- **De aangetikte rij blijft onder de vinger.** Klapt er hogerop een andere dicht, dan schuift de pagina even ver mee. Dat doet het scherm zelf, want Safari doet het niet. Past de open rij niet in beeld, dan schuift ze net ver genoeg op. Daarom klapt ze zonder beweging in de hoogte open: haar plaats moet in dezelfde tik al kloppen.
+- **Ook bij een verversing blijft de open rij staan waar je ze leest** (`metRijVast` in `LiveBussenView.tsx`). Wordt een bus te laat of weer op tijd, dan verandert haar plaats in de lijst; de pagina schuift dan even ver mee, zover ze kan. Is op een telefoon de kaart in beeld, dan schuift er niets.
+- **Op een telefoon blijft de pagina bij de rij.** Vroeger schoof ze bij elke tik naar de kaart, en dan stond wat openklapt meestal buiten beeld. In de open rij staat daarom de knop *Toon op de kaart*; een tweede tik op dezelfde rij doet hetzelfde. Kon de kaart niet laden, dan brengt de knop naar het vak dat dat zegt. Op een computer staat de kaart ernaast en is er geen knop. Sluiten gaat op de kaart, met een tweede tik op de bus of een tik ernaast, of door een andere bus te kiezen.
+
 ## De kaart
 
 - **De kaart is extra, de lijst is volledig.** Laadt de kaart niet, dan zegt haar vak dat en werkt de lijst verder. Ze heeft met `metRetry` een eigen rem en herlaadt het portaal nooit.

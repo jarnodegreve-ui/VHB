@@ -32,7 +32,7 @@ beforeEach(() => {
   mem.users.push({ id: '5', name: 'Toon Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true });
   mem.devices.push({ ...mem.devices[0], userId: '5' });
   mem.loonRijen.vehicles = [
-    { id: 'v1', busnr: '880 001', kort_nr: 1, status: 'actief', categorie: 'bus', type: 'standaard', nummerplaat: '1-PRO-001' },
+    { id: 'v1', busnr: '880 001', kort_nr: 1, status: 'actief', categorie: 'bus', type: 'lijnbus', nummerplaat: '1-PRO-001', chassisnr: 'CHASSIS00001', merk: 'Proefmerk 12', aandrijving: 'elektrisch', opmerking: 'Notitie over deze bus' },
     { id: 'v2', busnr: '880002', kort_nr: 2, status: 'reserve', categorie: 'bus', type: 'standaard' },
     { id: 'v3', busnr: '880003', kort_nr: 3, status: 'uit_dienst', categorie: 'bus', type: 'standaard' },
     { id: 'v4', busnr: '880004', kort_nr: 4, status: 'actief', categorie: 'privewagen', type: 'standaard' },
@@ -46,7 +46,7 @@ beforeEach(() => {
     { id: 'd2', serviceNumber: '931', startTime: '06:00', endTime: '13:00', loopnr: '9901' },
   ];
   mem.coverageExpectations = { schooldag: ['901'], vakantie: ['931'] };
-  zet({ service_number: '901', dagtype_code: '21/0', start_min: u(11, 30), einde_min: u(12, 20) }, { service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp Z' });
+  zet({ service_number: '901', dagtype_code: '21/0', start_min: u(11, 30), einde_min: u(12, 20), lijn: '77' }, { service_number: '931', dagtype_code: '31/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp Z' });
   vi.stubGlobal('fetch', (async (input, init) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith(baseUrl)) return echteFetch(input, init);
@@ -74,16 +74,16 @@ describe('GET /api/live-bussen', () => {
       expect(Object.keys(json).sort()).toEqual(['bussen', 'nu', 'opgehaald', 'staat', 'zonderPlaats']);
       expect((json as LiveBussenAntwoord).bussen).toHaveLength(1);
       expect(Object.keys(json.bussen[0]).sort()).toEqual([
-        'aankomst', 'bus', 'dag', 'dienst', 'gemeten', 'laatsteRit', 'lat', 'lon', 'loop', 'naar', 'richting', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'volgende',
+        'aankomst', 'bus', 'dag', 'dienst', 'dienstUren', 'gemeten', 'laatsteRit', 'lat', 'lijn', 'lon', 'loop', 'naar', 'richting', 'rit', 'van', 'vertraging', 'vertrek', 'vertrektOm', 'voertuig', 'volgende',
       ]);
-      expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7 });
+      expect(json.bussen[0]).toMatchObject({ bus: '880001', loop: '9901', dienst: '901', van: 'Dorp A', naar: 'Dorp B', vertraging: 7, rit: '12', lijn: '77', dienstUren: [{ van: '06:00', tot: '13:00' }], voertuig: 'Proefmerk 12, elektrisch' });
       // Een scherm dat nog openstaat leest dit veld bij elke verversing: het
       // blijft een lijst, en ze is leeg, ook al geeft de 880002 geen plaats door.
       expect(json.zonderPlaats).toEqual([]);
       expect(JSON.stringify(json)).not.toContain('880002');
       const tekst = JSON.stringify(json);
       for (const u2 of mem.users) expect(tekst).not.toContain(u2.name);
-      for (const verboden of ['Chauffeur', 'PRO', 'proefsleutel', 'driver']) expect(tekst).not.toContain(verboden);
+      for (const verboden of ['Chauffeur', 'PRO', 'CHASSIS', 'Notitie', 'proefsleutel', 'driver']) expect(tekst).not.toContain(verboden);
     }
     // Vier keer gevraagd, één keer opgehaald.
     expect(feedVragen).toBe(1);
@@ -268,6 +268,13 @@ describe('welke diensten rijden er op een dag', () => {
     mem.planningMatrix[0].assignments = { 'Chauffeur A': '931' };
     zet({ service_number: '931', dagtype_code: '41/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp Z' });
     expect(await ritten()).toEqual([['12', 'Dorp Z']]);
+    // Noemen ze een andere lijn, dan valt alleen de lijn weg, nooit de rit.
+    const lijn = async () => (await van())!.gepland!.ritten.map((r) => r.lijn);
+    const twee = mem.loonRijen.service_segments.filter((r) => r.service_number === '931');
+    for (const [a, b, soll] of [['77', '77', '77'], ['77', '78', undefined], ['77', null, undefined]]) {
+      twee[0]!.lijn = a; twee[1]!.lijn = b;
+      expect([await ritten(), await lijn()], `${a} ${b}`).toEqual([[['12', 'Dorp Z']], [soll]]);
+    }
     // En anders: we kiezen niet.
     zet({ service_number: '931', dagtype_code: '44/0', start_min: u(11, 30), einde_min: u(12, 20), aankomst: 'Dorp X' });
     expect(await ritten()).toEqual([]);
@@ -352,5 +359,30 @@ describe('de eigen vloot', () => {
   it('bussen in dienst en in reserve, geen bedrijfswagen, geen privéwagen, geen bus uit dienst', async () => {
     const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
     expect([...(await leesVloot()).nummers].sort()).toEqual(['880001', '880002']);
+  });
+  it('wat voor bus het is: het merk, anders het type, met de aandrijving; "ander" zegt niets', async () => {
+    const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
+    const tekst = async (o: object) => {
+      mem.loonRijen.vehicles = [{ id: 'v1', busnr: '880 001', status: 'actief', categorie: 'bus', type: 'lijnbus', nummerplaat: '1-PRO-001', chassisnr: 'CHASSIS00001', opmerking: 'Notitie', ...o }];
+      return (await leesVloot()).voertuigen.get('880001');
+    };
+    expect(await tekst({ merk: ' Proefmerk 12 ', aandrijving: 'elektrisch' })).toBe('Proefmerk 12, elektrisch');
+    expect(await tekst({ merk: 'Proefmerk 12' })).toBe('Proefmerk 12');
+    expect(await tekst({ aandrijving: 'diesel' })).toBe('Lijnbus, diesel');
+    expect(await tekst({ merk: ' ', type: 'schoolbus', aandrijving: 'ander' })).toBe('Schoolbus');
+    expect(await tekst({ type: 'ander', aandrijving: 'hybride' })).toBe('Hybride');
+    expect(await tekst({ type: 'ander' })).toBeUndefined();
+  });
+  it('twee voertuigen met dezelfde cijfers: we weten niet welk van de twee, en het blijft een eigen bus', async () => {
+    const { leesVloot } = await import('../../api/_lib/liveBussen/bronnen');
+    for (const anders of [{}, { status: 'uit_dienst' }, { categorie: 'bedrijfswagen' }]) {
+      mem.loonRijen.vehicles = [
+        { id: 'v1', busnr: '880 001', status: 'actief', categorie: 'bus', type: 'lijnbus', merk: 'Proefmerk 12' },
+        { id: 'v2', busnr: '0880001', status: 'actief', categorie: 'bus', type: 'lijnbus', merk: 'Proefmerk 18', ...anders },
+        { id: 'v3', busnr: '880002', status: 'actief', categorie: 'bus', type: 'lijnbus', merk: 'Proefmerk 9' },
+      ];
+      const { nummers, voertuigen } = await leesVloot();
+      expect([[...nummers].sort(), [...voertuigen]], JSON.stringify(anders)).toEqual([['880001', '880002'], [['880002', 'Proefmerk 9']]]);
+    }
   });
 });

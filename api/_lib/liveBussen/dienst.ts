@@ -21,7 +21,11 @@ import { normaliseerTijd } from "../../../shared/tijdNotatie.js";
 /** Eén dienst op één dag, met de delen (loop en uren) die op dat dagtype gelden. */
 export type DagDienst = { nummer: string; delen: { loop: string; begin: number; einde: number }[] };
 /** Een rit uit de dienstopbouw. `loop` is leeg als ze daar geen loopnummer draagt. */
-export type DagRit = { dienst: string; loop: string; rit: string; begin: number; einde: number; van: string | null; naar: string | null };
+export type DagRit = {
+  dienst: string; loop: string; rit: string; begin: number; einde: number; van: string | null; naar: string | null;
+  /** Alleen om te tonen: de lijn kiest nooit mee welke rit of dienst het is. */
+  lijn?: string;
+};
 
 /** Alles wat de server over één dienstdag weet. */
 export type DagStand = {
@@ -93,6 +97,9 @@ export function dienstDelen(dienst: MetVarianten, dagtype: string): DagDienst["d
 
 /** Twee ritten met een ander uur of een ander doel zijn er twee. */
 const ritAfdruk = (r: DagRit) => [r.begin, r.einde, r.van, r.naar].join("|");
+
+/** De rit die overbleef. Noemen haar regels niet allemaal dezelfde lijn, dan staat er geen. */
+const eneRit = (raak: readonly DagRit[]): DagRit => (raak.every((r) => r.lijn === raak[0]!.lijn) ? raak[0]! : { ...raak[0]!, lijn: undefined });
 
 /** De rit in de dienstopbouw. `kent` = de dienstopbouw kent deze loop op dit
  *  dagtype; een gekende loop zonder deze rit is een tegenspraak. */
@@ -169,7 +176,7 @@ function uitPlanning(dag: DagStand, gepland: NonNullable<DagStand["gepland"]>, l
   const raak = gepland.ritten.filter((r) => van(r) && r.loop === loop && r.rit === rit && r.begin >= deel.begin && r.einde <= deel.einde
     && minuut >= r.begin - RIT_SPELING_MIN && minuut <= r.einde + RIT_SPELING_MIN);
   if (new Set(raak.map(ritAfdruk)).size !== 1) return alleenDienst;
-  const deze = raak[0]!;
+  const deze = eneRit(raak);
 
   // Wat er na deze rit op de loop komt. Een rit van een dienst die niet gepland
   // staat telt mee als geen geplande dienst op dat uur op de loop rijdt: die
@@ -239,7 +246,7 @@ export function koppel(dag: DagStand, loopnr: string, ritnr: string, minuut: num
   const enige = waarom === null ? over[0]!.nummer.trim() : null;
   if (samen.length === 0) return { dienst: enige, rit: null, volgende: null, laatste: false, waarom };
 
-  const deze = raak[0]!;
+  const deze = eneRit(raak);
   const { rit: volgende, begin } = zoekVolgende(dag, loop, raak);
   if (klaar !== null && klaar > Math.max(deze.einde, begin ?? 0) + RIT_OUD_MIN) return geen("rit voorbij");
   return { dienst: enige, rit: deze, volgende, laatste: begin === null, waarom };

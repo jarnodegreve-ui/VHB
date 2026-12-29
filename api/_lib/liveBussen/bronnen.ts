@@ -1,4 +1,5 @@
 import { busCijfers, nummerSleutel } from "../../../shared/liveBussen.js";
+import { AANDRIJVING_LABEL, VOERTUIG_TYPE_LABEL } from "../../../shared/techniek.js";
 import { dagtypeVanDag, dienstregelingCode, isDagtypeCode, kalenderUitDekking, type DagtypeKalender } from "../../../shared/dagtype.js";
 import { perDagVan } from "../../../shared/dagtypeKalender.js";
 import { dekkingDagtypeVanDag } from "../../../shared/dekkingDagtype.js";
@@ -6,6 +7,7 @@ import { dienstenOpDag, dienstSleutel } from "../../../shared/dienstregeling.js"
 import { isReservedCoverageKey } from "../dekkingsControle.js";
 import { getActieveImport, getSegments } from "../dienstStorage.js";
 import { getCoverageExpectations, getDagtypeCodes, getDagtypeKalender, getMatrixDagen, getServicesPerVersie } from "../storage.js";
+import type { Vehicle } from "../../../shared/schemas/techniek.js";
 import { getVehicles } from "../techniekStorage.js";
 import { dienstDelen, type DagRit, type DagStand } from "./dienst.js";
 
@@ -27,15 +29,31 @@ import { dienstDelen, type DagRit, type DagStand } from "./dienst.js";
  * nooit alleen welke dienst het is.
  */
 
-export type EigenVloot = { nummers: ReadonlySet<string> };
+export type EigenVloot = {
+  nummers: ReadonlySet<string>;
+  /** Per nummer wat voor bus het is. Ontbreekt als we het niet zeker weten. */
+  voertuigen: ReadonlyMap<string, string>;
+};
+
+/** Het merk (daar staat het model in) of anders het type, met de aandrijving.
+ *  Van een voertuig gaat er verder niets mee, zeker geen nummerplaat. */
+function voertuigTekst(v: Vehicle): string {
+  const soort = v.merk?.trim() || (v.type === "ander" ? "" : VOERTUIG_TYPE_LABEL[v.type] ?? "");
+  const kracht = v.aandrijving && v.aandrijving !== "ander" ? AANDRIJVING_LABEL[v.aandrijving] ?? "" : "";
+  return soort && kracht ? `${soort}, ${kracht.toLowerCase()}` : soort || kracht;
+}
 
 /** De bussen die van ons zijn en in dienst: geen bedrijfswagens, geen privéwagens. */
 export async function leesVloot(): Promise<EigenVloot> {
-  const nummers = (await getVehicles())
-    .filter((v) => v.categorie === "bus" && v.status !== "uit_dienst")
-    .map((v) => busCijfers(v.busnr))
-    .filter(Boolean);
-  return { nummers: new Set(nummers) };
+  const alle = await getVehicles();
+  const eigen = alle.filter((v) => v.categorie === "bus" && v.status !== "uit_dienst" && busCijfers(v.busnr));
+  // Dragen twee voertuigen dezelfde cijfers, ook een wagen of een bus uit
+  // dienst, dan weten we niet welk van de twee er rijdt.
+  const enig = (nummer: string) => alle.filter((v) => busCijfers(v.busnr) === nummer).length === 1;
+  return {
+    nummers: new Set(eigen.map((v) => busCijfers(v.busnr))),
+    voertuigen: new Map(eigen.map((v) => [busCijfers(v.busnr), voertuigTekst(v)] as const).filter(([nummer, tekst]) => tekst && enig(nummer))),
+  };
 }
 
 /** Het dagtype van een dag, alleen als iemand het gezegd heeft: de planning
@@ -82,7 +100,7 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     if (s.type !== "RIT") continue;
     const code = kaleCode(s.dagtypeCode);
     if (!ritten.has(code)) ritten.set(code, []);
-    ritten.get(code)!.push({ dienst: s.serviceNumber, loop: nummerSleutel(s.loop), rit: nummerSleutel(s.rit), begin: s.startMin, einde: s.eindeMin, van: s.vertrek, naar: s.aankomst });
+    ritten.get(code)!.push({ dienst: s.serviceNumber, loop: nummerSleutel(s.loop), rit: nummerSleutel(s.rit), begin: s.startMin, einde: s.eindeMin, van: s.vertrek, naar: s.aankomst, lijn: s.lijn?.trim() || undefined });
   }
   const alleRitten = [...ritten.values()].flat();
   /** Staat er van elk deel van deze dienst een rit tussen op die loop en in die uren? */
@@ -96,7 +114,10 @@ export async function leesDagen(dagen: readonly string[]): Promise<Map<string, D
     const zelf = dagtypes.find((code) => per.has(code));
     if (zelf) return per.get(zelf)!;
     const lijsten = [...per.values()];
-    return new Set(lijsten.map((l) => JSON.stringify(l))).size === 1 ? lijsten[0]! : [];
+    // Verschilt alleen de lijn, dan valt die weg en blijft de rit staan.
+    const zonderLijn = (l: readonly DagRit[]) => JSON.stringify(l.map((r) => ({ ...r, lijn: undefined })));
+    if (new Set(lijsten.map(zonderLijn)).size !== 1) return [];
+    return lijsten[0]!.map((r, i) => (lijsten.every((l) => l[i]!.lijn === r.lijn) ? r : { ...r, lijn: undefined }));
   };
 
   const uit = new Map<string, DagStand>();

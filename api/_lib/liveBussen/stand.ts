@@ -1,4 +1,4 @@
-import { STAND_OUD_MS, STAND_WEG_MS, type LiveBus, type LiveBussenAntwoord } from "../../../shared/liveBussen.js";
+import { nummerSleutel, STAND_OUD_MS, STAND_WEG_MS, type LiveBus, type LiveBussenAntwoord, type Uren } from "../../../shared/liveBussen.js";
 import { formatHHMM } from "../../../shared/dienst/tijd.js";
 import { dagVoor } from "../../../shared/dienstregeling.js";
 import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
@@ -69,9 +69,14 @@ function telRegel(alle: readonly Gekoppeld[]): string {
 
 const klok = (minuut: number) => formatHHMM(minuut, { wrap24: true });
 
+/** De uren van elk deel van deze dienst met deze loop. */
+const urenVan = (stand: DagStand, dienst: string, loop: string): Uren[] =>
+  stand.diensten.filter((d) => d.nummer.trim() === dienst).flatMap((d) => d.delen)
+    .filter((p) => p.loop === nummerSleutel(loop)).map((p) => ({ van: klok(p.begin), tot: klok(p.einde) }));
+
 /** Eén bus zoals ze de server verlaat. Veld per veld opgebouwd: zo komt er
  *  nooit ongemerkt iets mee uit de feed, een voertuig of een dienst. */
-function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: ReadonlySet<string>, nuMs: number): Gekoppeld {
+function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: ReadonlySet<string>, voertuigen: EigenVloot["voertuigen"], nuMs: number): Gekoppeld {
   const eigenRit = b.code?.code === EIGEN_CODE ? b.code : null;
   const minuut = b.dag && b.gepland !== null ? klokMinuutOpDag(b.gepland, b.dag) : null;
   const nuMinuut = b.dag ? klokMinuutOpDag(nuMs, b.dag) : null;
@@ -81,6 +86,7 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
   const stil = eigenRit && stand && minuut === null && nuMinuut !== null && !b.vanAndere ? dienstOpNu(stand, eigenRit.loop, nuMinuut) : null;
   const waarom: ZonderDienst | null = gekoppeld ? gekoppeld.waarom : stil ? null
     : !b.code ? "geen leesbare rit" : !eigenRit ? "rit van een ander" : b.dag && !stand ? "geen zeker dagtype" : "geen uur";
+  const dienst = gekoppeld ? gekoppeld.dienst : stil;
   const rit = gekoppeld?.rit ?? null;
   // Is de volgende geschrapt, dan weten we niet welke dan wel komt.
   const straks = gekoppeld?.volgende ?? null;
@@ -95,7 +101,7 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
     richting: b.richting,
     gemeten: new Date(b.gemetenMs).toISOString(),
     loop: eigenRit?.loop ?? null,
-    dienst: gekoppeld ? gekoppeld.dienst : stil,
+    dienst,
     van: rit?.van ?? null,
     naar: rit?.naar ?? null,
     vertrek: rit ? klok(rit.begin) : null,
@@ -104,6 +110,10 @@ function naarLiveBus(b: FeedBus, stand: DagStand | undefined, geschrapt: Readonl
     vertrektOm: vertrektOm === null ? null : klok(vertrektOm),
     volgende: volgende ? { vertrek: klok(volgende.begin), naar: volgende.naar } : null,
     laatsteRit: gekoppeld?.laatste ?? false,
+    rit: eigenRit?.rit ?? null,
+    lijn: rit?.lijn ?? null,
+    dienstUren: stand && dienst && eigenRit ? urenVan(stand, dienst, eigenRit.loop) : [],
+    voertuig: voertuigen.get(b.bus) ?? null,
   };
   const langKlaar = minuut === null || (b.klaar && nuMinuut !== null && nuMinuut > minuut + RIT_OUD_MIN);
   return { bus, waarom, bezig: bus.vertrek !== null || !langKlaar, stil: stil !== null };
@@ -129,7 +139,7 @@ function elkEenKeer(alle: Gekoppeld[]): Gekoppeld[] {
     return {
       bezig,
       stil,
-      bus: { ...bus, ...(weg ? { dienst: null } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
+      bus: { ...bus, ...(weg ? { dienst: null, dienstUren: [] } : {}), ...(dubbel(loop) ? { volgende: null, laatsteRit: false } : {}) },
       waarom: !weg ? waarom : stil ? "geen uur" : "zelfde dienst twee keer",
     };
   });
@@ -181,7 +191,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
     const [feed, vloot] = await Promise.all([
       haalFeed(),
       // Zonder de lijst van de voertuigen blijven de bussen met onze ritcode over.
-      opTijd(vlootGeheugen("vloot", deps.vloot)).catch((): EigenVloot => ({ nummers: new Set() })),
+      opTijd(vlootGeheugen("vloot", deps.vloot)).catch((): EigenVloot => ({ nummers: new Set(), voertuigen: new Map() })),
     ]);
     const nuMs = deps.nu();
     const eigen = eigenBussen(feed, vloot.nummers, nuMs);
@@ -199,7 +209,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
       },
     );
     const geschrapt = geschrapteRitten(feed);
-    const gekoppeld = elkEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, geschrapt, nuMs)));
+    const gekoppeld = elkEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, geschrapt, vloot.voertuigen, nuMs)));
     const bussen = gekoppeld.map((g) => g.bus);
     return { op: nuMs, bussen, telling: telRegel(gekoppeld) };
   };

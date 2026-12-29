@@ -74,6 +74,19 @@ export const DAGTYPEKALENDER = {
   samenvatting: { aantal: 8, eerste: '2026-10-12', laatste: '2026-11-11', perRegime: [{ regime: 'school', aantal: 5 }, { regime: 'zaterdag', aantal: 1 }, { regime: 'zondag', aantal: 1 }, { regime: 'feestdag', aantal: 1 }] },
 };
 
+/** Wat er bij een aangeklikte bus staat: [rit, lijn, uren van de dienst, voertuig].
+ *  990005 rijdt zonder dienstopbouw: geen lijn. Van 990009 kennen we het voertuig niet. */
+const LIVE_GEGEVENS = {
+  990001: ['412', '77', [['05:12', '09:40'], ['15:05', '19:25']], 'Proefmerk 12, elektrisch'],
+  990002: ['418', '78', [['14:10', '21:36']], 'Proefmerk 18, elektrisch'],
+  990003: ['407', '78', [['13:20', '20:55']], 'Proefmerk 12, elektrisch'],
+  990004: ['431', '79', [['12:48', '20:12']], 'Proefmerk 9, diesel'],
+  990005: ['436', null, [['14:31', '22:04']], 'Proefmerk 12, elektrisch'],
+  990006: ['425', '77', [['13:55', '18:40']], 'Proefmerk 12, elektrisch'],
+  990007: ['440', '77', [['15:16', '23:02']], 'Lijnbus, diesel'],
+  990008: ['443', '80', [['06:02', '08:50'], ['15:44', '19:58']], 'Proefmerk 18, hybride'],
+  990009: ['451', '80', [['14:25', '21:10']], null],
+};
 /** Live voertuigen (28-12): een verzonnen vloot. Elk antwoord is van nu, dus de
  *  leeftijden kloppen op elk moment van de dag. */
 const LIVE_RITTEN = [
@@ -97,8 +110,9 @@ export const liveBussen = (nu = Date.now()) => ({
       bus, dag: dayOffset(0), lat, lon, richting, gemeten: new Date(nu - (bus === '990007' ? 260_000 : 25_000)).toISOString(), loop, dienst, van, naar,
       vertrek: van ? '16:31' : null, aankomst: van ? '17:18' : null, vertraging, vertrektOm: bus === '990009' ? '16:58' : null,
       volgende: volgende ? { vertrek: volgende[0], naar: volgende[1] } : null, laatsteRit: Boolean(van) && !volgende,
+      rit: LIVE_GEGEVENS[bus][0], lijn: LIVE_GEGEVENS[bus][1], dienstUren: LIVE_GEGEVENS[bus][2].map(([a, b]) => ({ van: a, tot: b })), voertuig: LIVE_GEGEVENS[bus][3],
     })),
-    { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null, laatsteRit: false },
+    { bus: '880010', dag: null, lat: 51.198, lon: 3.27, richting: null, gemeten: new Date(nu - 40_000).toISOString(), loop: null, dienst: null, van: null, naar: null, vertrek: null, aankomst: null, vertraging: null, vertrektOm: null, volgende: null, laatsteRit: false, rit: null, lijn: null, dienstUren: [], voertuig: null },
   ],
   zonderPlaats: [],
 });
