@@ -96,10 +96,19 @@ const midden = async (page: Page, nummer: string) => { const v = (await bus(page
 
 /** Waar de rij van een bus op het scherm staat. */
 const plaats = (page: Page, nummer: string) => page.evaluate((n) => { const v = document.getElementById(`live-bus-${n}`)!.getBoundingClientRect(); return { top: v.top, onder: v.bottom }; }, nummer);
-/** Wacht tot de pagina uitgeschoven is, en geeft de plaats dan. */
+/** Wacht tot de pagina uitgeschoven is, en geeft de plaats dan: twaalf getekende beelden
+ *  én een halve seconde op dezelfde hoogte. Een trage machine laat een lopende schuif
+ *  soms even stilvallen, en dan lijkt ze klaar. De tijd komt van de kijker zelf:
+ *  `requestAnimationFrame` en `performance.now` lopen hier op de klok van de proef. */
 const staatStil = async (page: Page, nummer: string) => {
-  let vorige = NaN;
-  await expect.poll(async () => { const nu = (await plaats(page, nummer)).top; const stil = nu === vorige; vorige = nu; return stil; }, { intervals: [150] }).toBe(true);
+  await page.evaluate(async (n) => {
+    const beeld = () => new Promise<number>((klaar) => { const kijker = new IntersectionObserver(([b]) => { kijker.disconnect(); klaar(b!.time); }); kijker.observe(document.documentElement); });
+    for (let hoogte = NaN, sinds = 0, beelden = 0, tijd = 0; beelden < 12 || tijd - sinds < 500; beelden += 1) {
+      tijd = await beeld();
+      const nu = document.getElementById(`live-bus-${n}`)!.getBoundingClientRect().top;
+      if (nu !== hoogte) [hoogte, sinds, beelden] = [nu, tijd, 0];
+    }
+  }, nummer);
   return plaats(page, nummer);
 };
 /** De hele rij is te zien: niets van de schil (bovenbalk, onderbalk) ligt erover. */
