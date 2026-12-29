@@ -90,6 +90,8 @@ const volledig = async (page: Page) => {
 };
 const bus = (page: Page, nummer: string) => kaart(page).getByRole('button', { name: new RegExp(`^Bus ${nummer}\\b`) });
 const rij = (page: Page, nummer: string) => page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').filter({ hasText: nummer });
+/** De rij zelf als knop; in een open rij staat er op een telefoon nog een, naar de kaart. */
+const kop = (page: Page, nummer: string) => rij(page, nummer).getByRole('button').first();
 const midden = async (page: Page, nummer: string) => { const v = (await bus(page, nummer).boundingBox())!; return { x: v.x + v.width / 2, y: v.y + v.height / 2 }; };
 
 /** Waar de rij van een bus op het scherm staat. */
@@ -216,7 +218,7 @@ test('het eerste beeld wacht op de lettertypes', async ({ page }) => {
 
 test('dichtbij vraagt de kaart geen tegels die niet bestaan, en tekent ze verder', async ({ page }) => {
   const { buiten } = await open(page);
-  await rij(page, '990008').getByRole('button').click();
+  await kop(page, '990008').click();
   await page.waitForTimeout(900);
   for (let i = 0; i < 4; i += 1) { await page.getByRole('button', { name: 'Dichterbij' }).click(); await page.waitForTimeout(450); }
   await expect(ondergrond(page).first()).toBeVisible();
@@ -345,14 +347,22 @@ test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {
 
 test('een tik op een rij brengt de kaart naar die bus, een tik op een bus licht haar rij op', async ({ page, isMobile }) => {
   await open(page);
-  await rij(page, '990008').getByRole('button').click();
+  await kop(page, '990008').click();
   await expect(rij(page, '990008')).toHaveAttribute('aria-current', 'true');
   // Op een telefoon blijft de pagina bij de open rij; een tweede tik gaat naar de kaart.
   await staatStil(page, '990008');
   expect(await heelInBeeld(page, '990008')).toBe(true);
-  if (isMobile) await rij(page, '990008').getByRole('button').click();
+  if (isMobile) await kop(page, '990008').click();
   await expect(kaart(page)).toBeInViewport({ ratio: 0.9 });
-  await expect(rij(page, '990008').getByRole('button')).toHaveAttribute('aria-expanded', 'true');
+  if (isMobile) {
+    // De knop in de open rij doet hetzelfde.
+    await zetOp(page, '990008', 160);
+    await staatStil(page, '990008');
+    await expect(kaart(page)).not.toBeInViewport();
+    await rij(page, '990008').getByRole('button', { name: 'Toon op de kaart' }).click();
+    await expect(kaart(page)).toBeInViewport({ ratio: 0.9 });
+  } else await expect(page.getByRole('button', { name: 'Toon op de kaart' })).toHaveCount(0);
+  await expect(kop(page, '990008')).toHaveAttribute('aria-expanded', 'true');
   await expect(async () => {
     const vak = (await kaart(page).boundingBox())!;
     const b = await midden(page, '990008');
@@ -373,13 +383,14 @@ test('een tik op een rij brengt de kaart naar die bus, een tik op een bus licht 
 test('klapt er hogerop een rij dicht, dan blijft de aangetikte rij staan waar ze staat', async ({ page }) => {
   await open(page);
   // De volgorde in de lijst is die van de vertraging: 990001 staat boven 990003.
-  await rij(page, '990001').getByRole('button').click();
+  await kop(page, '990001').click();
   await staatStil(page, '990001');
-  await zetOp(page, '990003', 200);
+  // Zo hoog dat de open rij eronder past: anders schuift ze terecht nog op.
+  await zetOp(page, '990003', 100);
   const voor = await staatStil(page, '990003');
-  await rij(page, '990003').getByRole('button').click();
-  await expect(rij(page, '990003').getByRole('button')).toHaveAttribute('aria-expanded', 'true');
-  await expect(rij(page, '990001').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+  await kop(page, '990003').click();
+  await expect(kop(page, '990003')).toHaveAttribute('aria-expanded', 'true');
+  await expect(kop(page, '990001')).toHaveAttribute('aria-expanded', 'false');
   const na = await staatStil(page, '990003');
   expect(Math.abs(na.top - voor.top)).toBeLessThan(1.5);
   expect(await heelInBeeld(page, '990003')).toBe(true);
@@ -390,7 +401,7 @@ test('een rij onderaan het scherm schuift net ver genoeg omhoog om helemaal te l
   const hoog = page.viewportSize()!.height;
   await zetOp(page, '990004', hoog - (isMobile ? 190 : 90));
   await staatStil(page, '990004');
-  await rij(page, '990004').getByRole('button').click();
+  await kop(page, '990004').click();
   await staatStil(page, '990004');
   expect(await heelInBeeld(page, '990004')).toBe(true);
   await expect(rij(page, '990004').getByText('Proefmerk 9, diesel')).toBeInViewport({ ratio: 0.99 });
@@ -414,33 +425,33 @@ test('op de kaart gekozen, dan op haar rij getikt: ze blijft bovenaan staan', as
   const eerste = page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').first();
   await bus(page, '990003').click();
   await expect(eerste).toContainText('990003');
-  await eerste.getByRole('button').click();
+  await eerste.getByRole('button').first().click();
   await staatStil(page, '990003');
   await expect(eerste).toContainText('990003');
-  await expect(eerste.getByRole('button')).toHaveAttribute('aria-expanded', 'true');
+  await expect(eerste.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
   // Een andere rij, terwijl deze van boven naar haar gewone plaats gaat: die andere blijft staan.
-  await zetOp(page, '990002', 220);
+  await zetOp(page, '990002', 100);
   const voor = await staatStil(page, '990002');
-  await rij(page, '990002').getByRole('button').click();
+  await kop(page, '990002').click();
   await expect(eerste).not.toContainText('990003');
   expect(Math.abs((await staatStil(page, '990002')).top - voor.top)).toBeLessThan(1.5);
 });
 
 test('verversen sluit de open rij niet en verschuift niets', async ({ page }) => {
   const { beurt } = await open(page, (keer) => liveBussen(Date.now() + (keer - 1) * 20_000));
-  await rij(page, '990003').getByRole('button').click();
+  await kop(page, '990003').click();
   const voor = await staatStil(page, '990003');
   const uur = rij(page, '990003').getByText(/^\d\d:\d\d:\d\d$/);
   const eerst = await uur.innerText();
   for (let i = 0; i < 2; i += 1) await beurt();
   await expect(uur).not.toHaveText(eerst);
-  await expect(rij(page, '990003').getByRole('button')).toHaveAttribute('aria-expanded', 'true');
+  await expect(kop(page, '990003')).toHaveAttribute('aria-expanded', 'true');
   expect(await staatStil(page, '990003')).toEqual(voor);
 });
 
 test('met het toetsenbord: Enter op een rij klapt ze open, de focus blijft op de rij', async ({ page }) => {
   await open(page);
-  const knop = rij(page, '990002').getByRole('button');
+  const knop = kop(page, '990002');
   await expect(knop).toHaveAttribute('aria-expanded', 'false');
   await knop.focus();
   await page.keyboard.press('Enter');
@@ -500,7 +511,7 @@ test('ruim vijf minuten geen gegevens: komt de kaart terug, dan staat ze waar ze
     const s = liveBussen(Date.now() + (keer - 1) * 20_000);
     return weg ? { ...s, staat: 'geen_antwoord', opgehaald: null as never, bussen: [] } : s;
   });
-  await rij(page, '990008').getByRole('button').click();
+  await kop(page, '990008').click();
   await page.waitForTimeout(600);
   await page.getByRole('button', { name: 'Verder weg' }).click();
   await page.waitForTimeout(600);
@@ -544,7 +555,7 @@ test('laadt de kaart niet, dan blijft de lijst volledig bruikbaar', async ({ pag
   const voor = navigaties;
   await page.clock.fastForward(2_000);
   await expect(page.getByText('De kaart kon niet laden. De lijst werkt gewoon verder.')).toBeVisible({ timeout: 10_000 });
-  await rij(page, '990002').getByRole('button').click();
+  await kop(page, '990002').click();
   await expect(rij(page, '990002')).toHaveAttribute('aria-current', 'true');
   expect(navigaties).toBe(voor);
 });

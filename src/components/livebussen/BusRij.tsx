@@ -1,11 +1,11 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Map as MapIcon } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import { plaatsLeeftijd, stiptheid, type LiveBus } from '../../../shared/liveBussen';
 import { aantal } from '../../lib/format';
 import { busGegevens, minutenGeleden, vertragingTekst, type Eigen } from '../../lib/liveBussen';
 import { cn } from '../../lib/ui';
 import { ServiceChip } from '../ServiceChip';
-import { Badge, Pressable } from '../primitives';
+import { Badge, Button, Pressable } from '../primitives';
 import { Uitklap } from '../Uitklap';
 
 /** Het volledige busnummer, zoals het ook op de kaart staat. */
@@ -42,10 +42,11 @@ const titel = (b: LiveBus): ReactNode => {
  *
  * De gekozen bus staat open met haar gegevens. Dat klapt zonder beweging in de
  * hoogte: het scherm schuift in dezelfde tik naar de rij, en dan moet haar plaats
- * al kloppen.
+ * al kloppen. `kaartKnop`: staat de kaart niet ernaast maar erboven, dan staat er
+ * een knop om ernaartoe te gaan; een tweede tik op de rij doet hetzelfde.
  */
-export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
-  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; nuMs: number; onKies: (bus: string) => void;
+export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
+  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; kaartKnop: boolean; nuMs: number; onKies: (bus: string) => void;
 }) {
   const oud = plaatsLeeftijd(bus.gemeten, nuMs) === 'oud';
   // Zonder bestemming is de dienst de titel, en staat hij er geen tweede keer.
@@ -85,6 +86,7 @@ export function BusRij({ bus, eigen, gekozen, nuMs, onKies }: {
             </Fragment>
           ))}
         </dl>
+        {kaartKnop && <Button size="sm" icon={<MapIcon size={14} aria-hidden="true" />} onClick={() => onKies(bus.bus)} className="mx-4 mb-4">Toon op de kaart</Button>}
       </Uitklap>
     </li>
   );

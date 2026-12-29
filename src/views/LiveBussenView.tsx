@@ -145,7 +145,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
                 ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." />
                 : (
                   <LijstKaart aria-label="Bussen">
-                    {sorteerBussen(bussen, eigen, breed ? null : vanKaart).map((b) => <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} nuMs={nuMs} onKies={kiesRij} />)}
+                    {sorteerBussen(bussen, eigen, breed ? null : vanKaart).map((b) => <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} kaartKnop={!breed} nuMs={nuMs} onKies={kiesRij} />)}
                   </LijstKaart>
                 )}
               {!(breed && bussen.length > 0) && voet}

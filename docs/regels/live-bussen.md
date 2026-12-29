@@ -129,7 +129,7 @@ De gekozen bus toont onder haar rij wat we nog over haar weten (Jarno 28-12). **
 - **De lijn kiest nooit mee.** Ze telt niet als twee ritten of twee lijsten met elkaar vergeleken worden. Noemt de dienstopbouw twee lijnen voor dezelfde rit, dan valt alleen de lijn weg en blijven de dienst, van en naar staan.
 - **De velden mogen ontbreken** (`rit`, `lijn`, `dienstUren`, `voertuig` in `shared/liveBussen.ts`): tijdens een uitrol krijgt een nieuw scherm soms nog een antwoord van de vorige server.
 - **De aangetikte rij blijft onder de vinger.** Klapt er hogerop een andere dicht, dan schuift de pagina even ver mee. Dat doet het scherm zelf, want Safari doet het niet. Past de open rij niet in beeld, dan schuift ze net ver genoeg op. Daarom klapt ze zonder beweging in de hoogte open: haar plaats moet in dezelfde tik al kloppen.
-- **Op een telefoon blijft de pagina bij de rij.** Vroeger schoof ze bij elke tik naar de kaart, en dan stond wat openklapt meestal buiten beeld. Een tweede tik op dezelfde rij brengt de pagina wel naar de kaart. Sluiten gaat op de kaart, met een tweede tik op de bus of een tik ernaast, of door een andere bus te kiezen.
+- **Op een telefoon blijft de pagina bij de rij.** Vroeger schoof ze bij elke tik naar de kaart, en dan stond wat openklapt meestal buiten beeld. In de open rij staat daarom de knop *Toon op de kaart*; een tweede tik op dezelfde rij doet hetzelfde. Kon de kaart niet laden, dan brengt de knop naar het vak dat dat zegt. Op een computer staat de kaart ernaast en is er geen knop. Sluiten gaat op de kaart, met een tweede tik op de bus of een tik ernaast, of door een andere bus te kiezen.
 
 ## De kaart
 
