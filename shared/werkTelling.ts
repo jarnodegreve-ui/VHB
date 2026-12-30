@@ -164,7 +164,10 @@ export function rekenWerk(t: WerkTelling, keuze: WerkKeuze) {
   }));
   const heelDit = uitpakken(t.dit);
   const dit = heelDit.filter((v) => v.binnen);
-  const vorig = uitpakken(t.vorig);
+  // Van een gekozen maand die nog moet komen is er niets om mee te vergelijken:
+  // dan is vorig jaar die hele maand, zoals ook in de grafiek.
+  const komt = t.totMet !== null && keuze.maand !== undefined && keuze.maand >= Number(t.totMet.slice(0, 2));
+  const vorig = uitpakken(t.vorig).map((v) => (komt && v.maand === keuze.maand ? { ...v, binnen: true } : v));
   const past = (v: Vak, ...zonder: Array<keyof WerkKeuze>) =>
     (Object.keys(keuze) as Array<keyof WerkKeuze>).every((k) => zonder.includes(k) || keuze[k] === undefined || v[k] === keuze[k]);
   const som = (vakken: Vak[]) => rond(vakken.reduce((s, v) => s + v.uren, 0));

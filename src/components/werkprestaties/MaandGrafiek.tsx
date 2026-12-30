@@ -14,7 +14,7 @@ export function MaandGrafiek({ telling, cijfers, jaar, gekozen, onKies }: { tell
   const hoogste = Math.max(...maanden);
   const goud = gekozen ?? (hoogste > 0 ? maanden.indexOf(hoogste) : null);
   // De top van de as: het eerste ronde getal boven de hoogste maand, zo dat ook de helft rond is.
-  const helft = Math.max(1, hoogste, ...maandenToen) / 2;
+  const helft = Math.max(2, hoogste, ...maandenToen) / 2;
   const rond = 10 ** Math.floor(Math.log10(helft)) / 2;
   const top = 2 * Math.ceil(helft / rond) * rond;
   const getoond = gewezen ?? goud;
@@ -67,7 +67,7 @@ export function MaandGrafiek({ telling, cijfers, jaar, gekozen, onKies }: { tell
       </div>
       {/* Vaste hoogte: op een telefoon kan de regel twee regels lang zijn, en de kaart mag niet verspringen bij het wijzen. */}
       <p className="mt-3 min-h-10 text-body-sm text-slate-600 sm:min-h-5" aria-hidden="true">
-        {getoond === null ? `Nog geen uren in ${jaar}.` : <><span className="font-semibold text-slate-900">{maandNaam(getoond)}</span>{regel(getoond)}</>}
+        {getoond === null ? 'Geen uren.' : <><span className="font-semibold text-slate-900">{maandNaam(getoond)}</span>{regel(getoond)}</>}
       </p>
     </Card>
   );

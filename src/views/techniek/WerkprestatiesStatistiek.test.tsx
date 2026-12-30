@@ -82,7 +82,7 @@ describe('de cijfers', () => {
     await screen.findByText('Uren per maand');
     fireEvent.click(knop('2025'));
     await screen.findByRole('group', { name: 'Uren per maand in 2025' });
-    expect(tegel('Uren')).toBe('Uren39 uniets geregistreerd in 2024');
+    expect(tegel('Uren')).toBe('Uren39 ugeen uren in 2024');
     expect(screen.queryByText(/orig jaar/)).toBeNull();
   });
 
@@ -130,7 +130,7 @@ describe('filteren', () => {
     expect(screen.queryByRole('button', { name: /^Administratie/ })).toBeNull();
 
     fireEvent.click(knop(/^mei/));
-    expect(tegel('Uren')).toBe('Uren3,5 uniets geregistreerd in mei 2025');
+    expect(tegel('Uren')).toBe('Uren3,5 ugeen uren in mei 2025');
     fireEvent.click(knop(/^Technieker A/));
     fireEvent.click(knop(/^Keuring/));
     expect(tegel('Werken')).toBe('Werken10,5 u per werk');
@@ -142,6 +142,26 @@ describe('filteren', () => {
     fireEvent.click(knop(/^mei/));
     expect(screen.queryByRole('button', { name: /^Filter/ })).toBeNull();
     expect(vragen()).toEqual(['/api/werkprestaties/rapport?jaar=2026']);
+  });
+
+  it('een bus met alleen uren vorig jaar: geen uren dit jaar, en geen zin die het hele jaar leeg noemt', async () => {
+    WERKEN[2025].push(['2025-02-03', 77, 'a', 'H', 40]);
+    try {
+      await open();
+      await screen.findByText('Uren per maand');
+      fireEvent.click(knop(/^Bus 77/));
+      expect(tegel('Uren')).toBe('Uren0 u−100 % tegenover 2025 t/m 15 jun');
+      expect(tegel('Laatste werk')).toBe('Laatste werk—geen werk in 2026');
+      expect(screen.getAllByText('Geen uren.')).toHaveLength(3);
+    } finally { WERKEN[2025].pop(); }
+  });
+
+  it('een maand die nog moet komen: bij de bussen staat vorig jaar met die hele maand', async () => {
+    await open();
+    await screen.findByText('Uren per maand');
+    fireEvent.click(knop(/^november/));
+    expect(screen.getByText('Vorig jaar: november 2025')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /^Bus \d+/ }).map((b) => b.getAttribute('aria-label') ?? b.textContent?.replace(/\u00a0|\u202f/g, ' '))).toEqual([expect.stringMatching(/^Bus 33.*2025: 20 u/)]);
   });
 
   it('jaar en keuze blijven staan na een blik op de lijst; een ander jaar wist de keuze', async () => {
@@ -170,6 +190,37 @@ describe('laden', () => {
     expect(screen.queryByRole('group', { name: 'Uren per maand in 2026' })).toBeNull();
     await act(async () => los());
     expect(await screen.findByRole('group', { name: 'Uren per maand in 2025' })).toBeTruthy();
+  });
+
+  it('een antwoord dat na een nieuwer binnenkomt, zet de cijfers niet terug', async () => {
+    const klaar: Array<() => void> = [];
+    antwoord = (jaar) => { const inhoud = rapport(jaar); return new Promise((geef) => { klaar.push(() => geef(Response.json(inhoud))); }); };
+    await open();
+    await waitFor(() => expect(klaar).toHaveLength(1));
+    // Even naar de lijst en terug: een tweede vraag, met intussen een werk erbij.
+    extra = [['2026-06-01', 21, 'a', 'H', 30]];
+    fireEvent.click(knop('Lijst'));
+    fireEvent.click(knop('Statistiek'));
+    await waitFor(() => expect(klaar).toHaveLength(2));
+    await act(async () => klaar[1]());
+    await screen.findByText('Uren per maand');
+    expect(tegel('Uren')).toMatch(/^Uren44 u/);
+    await act(async () => klaar[0]());
+    expect(tegel('Uren')).toMatch(/^Uren44 u/);
+  });
+
+  it('*Bijgewerkt om* in de kop hoort bij wat er staat: de statistiek of de lijst', async () => {
+    await open();
+    await screen.findByText('Uren per maand');
+    expect(screen.getByText('Bijgewerkt om 12:00')).toBeTruthy();
+    vi.setSystemTime(new Date(2026, 5, 15, 14, 30));
+    antwoord = async () => Response.json({ error: 'Stuk.' }, { status: 500 });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    // De lijst is nu van 14.30 uur, de cijfers nog van 12.00 uur.
+    await waitFor(() => expect(screen.getByText('Bijgewerkt om 12:00')).toBeTruthy());
+    expect(tegel('Uren')).toMatch(/^Uren14 u/);
+    fireEvent.click(knop('Lijst'));
+    expect(await screen.findByText('Bijgewerkt om 14:30')).toBeTruthy();
   });
 
   it.each([

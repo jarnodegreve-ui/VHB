@@ -1,10 +1,10 @@
-import { useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { Bus, ChevronDown, Clock, History, Home, Wrench, X } from 'lucide-react';
 import { WERKCODE_LABEL, type Werkcode } from '../../../shared/techniek';
 import { rekenWerk, type WerkKeuze } from '../../../shared/werkTelling';
 import { aantal, formatDagMaand, formatGetal } from '../../lib/format';
 import { laadWerkRapport, urenMetEenheid, vandaagIso, type WerkRapport } from '../../lib/techniek';
-import { useZelfLadend } from '../../lib/zelfLadend';
+import { useZelfLadend, type Versheid } from '../../lib/zelfLadend';
 import { Card } from '../Card';
 import { OpsStat } from '../ops';
 import { FilterChip, Pressable } from '../primitives';
@@ -29,15 +29,18 @@ const Tegel = (p: { icon: ReactNode; label: string; text: string; sub: string })
  * De statistiek van de garage-uren. De server telt één keer per jaar
  * (shared/werkTelling.ts), het filteren gebeurt hier. `versie` telt de eigen
  * wijzigingen van dit scherm: na een nieuwe prestatie laden de cijfers opnieuw.
+ * `onVersheid` zet in de kop wanneer déze cijfers geladen zijn, niet de lijst.
  */
-export function StatistiekTab({ stand, onStand, versie }: { stand: StatistiekStand; onStand: Dispatch<SetStateAction<StatistiekStand>>; versie: number }) {
+export function StatistiekTab({ stand, onStand, versie, onVersheid }: { stand: StatistiekStand; onStand: Dispatch<SetStateAction<StatistiekStand>>; versie: number; onVersheid: (v: Versheid) => void }) {
   const { jaar, keuze } = stand;
   // Alleen de cijfers van het gekozen jaar: nooit die van een ander jaar onder deze chip.
   const rapport = stand.rapport?.jaar === jaar ? stand.rapport : null;
   const zl = useZelfLadend(async () => {
+    const om = performance.now();
     const nieuw = await laadWerkRapport(jaar);
-    onStand((s) => (s.jaar === jaar ? { ...s, rapport: nieuw } : s));
+    onStand((s) => (s.jaar === jaar && om >= s.om ? { ...s, rapport: nieuw, om } : s));
   }, { deps: [jaar, versie] });
+  useEffect(() => onVersheid(zl.versheid), [zl.versheid, onVersheid]);
 
   const ditJaar = Number(vandaagIso().slice(0, 4));
   const zetKeuze = (deel: WerkKeuze) => onStand((s) => ({ ...s, keuze: { ...s.keuze, ...deel } }));
@@ -98,7 +101,7 @@ function Inhoud({ rapport, keuze, zetKeuze }: { rapport: WerkRapport; keuze: Wer
         ) : (
           /* Bij één bus zeggen *Meeste uren* en *Zonder bus* niets meer. */
           <>
-            <Tegel icon={<History size={16} />} label="Laatste werk" text={c.laatste ? formatDagMaand(`${jaar}-${twee(c.laatste.maand + 1)}-${twee(c.laatste.dag)}`) : '—'} sub={c.laatste ? c.laatste.soorten.map(soortNaam).join(' en ') : 'geen werk'} />
+            <Tegel icon={<History size={16} />} label="Laatste werk" text={c.laatste ? formatDagMaand(`${jaar}-${twee(c.laatste.maand + 1)}-${twee(c.laatste.dag)}`) : '—'} sub={c.laatste ? c.laatste.soorten.map(soortNaam).join(' en ') : `geen werk in ${jaar}`} />
             <Tegel icon={<Wrench size={16} />} label="Vaakste soort" text={c.vaakst ? aandeel(c.vaakst.aantal, c.aantal) : '—'} sub={c.vaakst ? `${soortNaam(c.vaakst.soort)}, ${c.vaakst.aantal} van ${aantal(c.aantal, 'werk', 'werken')}` : 'geen werk'} />
           </>
         )}

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { BarChart3, Clock, ClipboardList, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { User } from '../../types';
 import { notify } from '../../lib/ui';
-import { useZelfLadend } from '../../lib/zelfLadend';
+import { useZelfLadend, type Versheid } from '../../lib/zelfLadend';
 import { Callout } from '../Callout';
 import { ToonMeer, useToonMeer } from '../ToonMeer';
 import { formatShortDay } from '../../lib/format';
@@ -36,7 +36,8 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
   const [bewerk, setBewerk] = useState<{ prestatie: Werkprestatie | null } | null>(null);
   const vandaag = vandaagIso();
   // Hier en niet in het tabblad: wie even naar de lijst kijkt, vindt zijn jaar en keuze terug.
-  const [statistiek, setStatistiek] = useState<StatistiekStand>({ jaar: Number(vandaag.slice(0, 4)), keuze: {}, rapport: null });
+  const [statistiek, setStatistiek] = useState<StatistiekStand>({ jaar: Number(vandaag.slice(0, 4)), keuze: {}, rapport: null, om: 0 });
+  const [versheid, setVersheid] = useState<Versheid | null>(null);
   // Telt de eigen wijzigingen: de statistiek laadt dan opnieuw.
   const [versie, setVersie] = useState(0);
 
@@ -87,7 +88,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
         title="Werkprestaties"
         actions={(
           <>
-            <VersheidRegel {...zl.versheid} />
+            <VersheidRegel {...(tab === 'lijst' || !versheid ? zl.versheid : versheid)} />
             {!legeStaat && <Button variant="primary" icon={<Plus size={16} />} onClick={() => setBewerk({ prestatie: null })}>Prestatie registreren</Button>}
           </>
         )}
@@ -167,7 +168,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
           )}
         </>
       ) : (
-        <StatistiekTab stand={statistiek} onStand={setStatistiek} versie={versie} />
+        <StatistiekTab stand={statistiek} onStand={setStatistiek} versie={versie} onVersheid={setVersheid} />
       )}
 
       {bewerk && (

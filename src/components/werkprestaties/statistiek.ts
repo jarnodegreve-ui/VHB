@@ -3,7 +3,13 @@ import { MONTH_NAMES, formatDagMaand } from '../../lib/format';
 import { urenMetEenheid, type WerkRapport } from '../../lib/techniek';
 
 /** Wat het tabblad Statistiek onthoudt zolang het scherm open staat. */
-export type StatistiekStand = { jaar: number; keuze: WerkKeuze; rapport: WerkRapport | null };
+export type StatistiekStand = {
+  jaar: number;
+  keuze: WerkKeuze;
+  rapport: WerkRapport | null;
+  /** Wanneer de vraag van dit rapport vertrok: een ouder antwoord dat later aankomt, telt niet meer. */
+  om: number;
+};
 
 /** Uren in een grafiek of lijst: heel vanaf 10, daaronder één cijfer na de komma. De tabel geeft ze op twee. */
 export const kortUren = (n: number) => urenMetEenheid(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
@@ -33,7 +39,7 @@ export const vergelijkPeriode = (t: WerkTelling, jaar: number, maand?: number) =
 export const verschilTekst = (t: WerkTelling, jaar: number, nu: number, toen: number, maand?: number) => {
   if (maand !== undefined && maand > lopendeMaand(t)) return `${maandNaam(maand)} moet nog komen`;
   const periode = vergelijkPeriode(t, jaar - 1, maand);
-  if (toen <= 0) return `niets geregistreerd in ${periode}`;
+  if (toen <= 0) return `geen uren in ${periode}`;
   const pct = Math.round(((nu - toen) / toen) * 100);
   return `${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(pct)} % tegenover ${periode}`;
 };

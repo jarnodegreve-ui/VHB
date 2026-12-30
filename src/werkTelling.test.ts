@@ -57,6 +57,12 @@ describe('de vergelijking met vorig jaar', () => {
     expect(uit.reduce((n, b) => n + b.toen, 0)).toBe(reken('2026-11-03', DIT, VORIG).toen);
   });
 
+  it('een gekozen maand die nog moet komen, toont vorig jaar met die hele maand; de lopende maand niet', () => {
+    const uit = reken('2026-10-31', DIT, VORIG, { maand: 10 });
+    expect([uit.uren, uit.toen, uit.bussen.map((b) => [b.id, b.uren, b.toen])]).toEqual([0, 20, [['v33', 0, 20]]]);
+    expect(reken('2026-11-02', DIT, VORIG, { maand: 10 })).toMatchObject({ uren: 0, toen: 0, bussen: [] });
+  });
+
   it('29 februari: een schrikkeljaar vergelijkt met heel februari, en omgekeerd telt 29 februari pas vanaf 1 maart', () => {
     const schrikkel: Rij[] = [['2028-02-28', 21, 'a', 'H', 1], ['2028-02-29', 21, 'a', 'H', 2]];
     const gewoon: Rij[] = [['2027-02-28', 21, 'a', 'H', 4], ['2027-03-01', 21, 'a', 'H', 8]];
