@@ -19,7 +19,15 @@ import type { Shift, User } from '../types';
 
 /** Telefoon: de kaart boven de lijst. Vanaf `lg` ernaast, en de kaart blijft staan terwijl de lijst schuift. */
 const RASTER = 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start lg:gap-5';
-const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]';
+/** Onder `lg` (Jarno 30-12: ruimer) drie vijfde van wat er tussen de bovenbalk en de
+ *  onderbalk te zien is, dan staan er nog rijen onder. `svh` en niet `dvh`: anders
+ *  groeit de kaart mee met de balken van de browser. Nooit lager dan de knoppen met de
+ *  bron eronder; op een laag scherm blijft er dan ernaast plaats om te schuiven. */
+const KAART_HOOGTE = cn(
+  'max-lg:h-[calc((100svh-var(--sticky-top)-var(--dock-h)-max(0.75rem,env(safe-area-inset-bottom)))*0.6)] max-lg:min-h-[10.5rem]',
+  'max-md:[@media(max-height:27rem)]:w-[calc(100%-3.5rem)]',
+  'lg:h-[calc(100dvh-15rem)] lg:min-h-[26rem]',
+);
 
 const rijVan = (bus: string | null | undefined) => (bus ? document.getElementById(`live-bus-${bus}`) : null);
 
@@ -139,8 +147,8 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
       {!binnen ? (
         zl.fout ? <Foutkaart boodschap={zl.fout} offline={!online} onOpnieuw={zl.opnieuw} bezig={zl.laden} /> : (
           <div className={RASTER} role="status" aria-label="De bussen laden">
-            <Skeleton className={cn(KAART_HOOGTE, 'w-full rounded-2xl')} />
-            <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full rounded-2xl" />)}</div>
+            <Skeleton className={cn('w-full rounded-2xl', KAART_HOOGTE)} />
+            <div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-11 w-full rounded-2xl lg:h-12" />)}</div>
           </div>
         )
       ) : staat === 'niet_gekoppeld' ? (
