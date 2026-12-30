@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BarChart3, Clock, ClipboardList, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { User } from '../../types';
 import { notify } from '../../lib/ui';
-import { useZelfLadend } from '../../lib/zelfLadend';
+import { useZelfLadend, type Versheid } from '../../lib/zelfLadend';
 import { Callout } from '../Callout';
 import { ToonMeer, useToonMeer } from '../ToonMeer';
 import { formatShortDay } from '../../lib/format';
 import { metOngedaan } from '../../lib/ongedaan';
-import { laadVoertuigen, laadWerkRapport, laadWerkprestaties, maakWerkprestatie, urenMetEenheid, urenTekst, vandaagIso, verwijderWerkprestatie, type Vehicle, type WerkRapport, type Werkprestatie } from '../../lib/techniek';
+import { laadVoertuigen, laadWerkprestaties, maakWerkprestatie, urenMetEenheid, urenTekst, vandaagIso, verwijderWerkprestatie, type Vehicle, type Werkprestatie } from '../../lib/techniek';
 import { EmptyState, Foutkaart, PageHeader, PageShell, VersheidRegel } from '../ui';
 import { LegeLijst } from '../illustraties';
-import { meldSchrijffout } from '../../lib/fouten';
 import { OpsStat } from '../ops';
 import { SkeletonRow } from '../Skeleton';
 import { Card } from '../Card';
@@ -18,15 +17,16 @@ import { Select } from '../Field';
 import { Button, FilterChip, IconButton, Segmented } from '../primitives';
 import { schuifDag, opTijd, prestatieBody } from './prestatie';
 import { PrestatieRegel } from './PrestatieRegel';
-import { RapportTab } from './RapportTab';
+import { StatistiekTab } from './StatistiekTab';
+import type { StatistiekStand } from './statistiek';
 import { PrestatieModal } from './PrestatieModal';
 
-type Tab = 'lijst' | 'rapport';
+type Tab = 'lijst' | 'statistiek';
 type Periode = 'week' | 'maand' | 'kwartaal';
 /** Zoveel prestaties vraagt het staf-overzicht hoogstens op (de grens van de server). */
 const MAX_PRESTATIES = 5000;
 
-/** Staf: alle techniekers, periodes, cijfers en de Access-kruistabellen. */
+/** Staf: alle techniekers, periodes, cijfers en de statistiek per jaar. */
 export function StafOverzicht({ currentUser, techniekers }: { currentUser: User; techniekers: User[] }) {
   const [tab, setTab] = useState<Tab>('lijst');
   const [periode, setPeriode] = useState<Periode>('maand');
@@ -34,11 +34,13 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
   const [voertuigen, setVoertuigen] = useState<Vehicle[]>([]);
   const [mecanicienFilter, setMecanicienFilter] = useState('');
   const [bewerk, setBewerk] = useState<{ prestatie: Werkprestatie | null } | null>(null);
-  const [rapport, setRapport] = useState<WerkRapport | null>(null);
-  const [rapportJaar, setRapportJaar] = useState(new Date().getFullYear());
-  const [rapportLaden, setRapportLaden] = useState(false);
-
   const vandaag = vandaagIso();
+  // Hier en niet in het tabblad: wie even naar de lijst kijkt, vindt zijn jaar en keuze terug.
+  const [statistiek, setStatistiek] = useState<StatistiekStand>({ jaar: Number(vandaag.slice(0, 4)), keuze: {}, rapport: null, om: 0 });
+  const [versheid, setVersheid] = useState<Versheid | null>(null);
+  // Telt de eigen wijzigingen: de statistiek laadt dan opnieuw.
+  const [versie, setVersie] = useState(0);
+
   const van = schuifDag(vandaag, periode === 'week' ? -7 : periode === 'maand' ? -31 : -92);
 
   const zl = useZelfLadend(async () => {
@@ -46,12 +48,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
     // de cijfers hierboven alleen op de nieuwste en zegt het scherm dat.
     const [w, v] = await Promise.all([laadWerkprestaties({ van, mecanicienId: mecanicienFilter || undefined, limit: MAX_PRESTATIES }), laadVoertuigen()]);
     setRijen(w); setVoertuigen(v);
-  }, { deps: [van, mecanicienFilter], boodschap: (err) => (err instanceof Error && err.message ? err.message : 'Kon de werkprestaties niet laden.') });
-  useEffect(() => {
-    if (tab !== 'rapport') return;
-    setRapportLaden(true);
-    void laadWerkRapport(rapportJaar).then(setRapport).catch((err) => meldSchrijffout('Rapport laden', err)).finally(() => setRapportLaden(false));
-  }, [tab, rapportJaar]);
+  }, { deps: [van, mecanicienFilter] });
 
   const totaalUren = rijen.reduce((s, w) => s + w.werkuren, 0);
   const perDag = useMemo(() => {
@@ -65,21 +62,24 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
   const dagen = useToonMeer(perDag, { sleutel: `${periode}|${mecanicienFilter}` });
   const afgekapt = rijen.length >= MAX_PRESTATIES;
 
-  const naOpslaan = (w: Werkprestatie) => setRijen((lijst) => (lijst.some((x) => x.id === w.id) ? lijst.map((x) => (x.id === w.id ? w : x)) : [w, ...lijst]).sort((a, b) => b.datum.localeCompare(a.datum)));
+  const naOpslaan = (w: Werkprestatie) => {
+    setVersie((n) => n + 1);
+    setRijen((lijst) => (lijst.some((x) => x.id === w.id) ? lijst.map((x) => (x.id === w.id ? w : x)) : [w, ...lijst]).sort((a, b) => b.datum.localeCompare(a.datum)));
+  };
 
   const verwijderen = (w: Werkprestatie) => {
     const body = prestatieBody(w);
     void metOngedaan({
       boodschap: 'Werkprestatie verwijderd.',
-      uitvoeren: async () => { await verwijderWerkprestatie(w.id); setRijen((lijst) => lijst.filter((x) => x.id !== w.id)); },
+      uitvoeren: async () => { await verwijderWerkprestatie(w.id); setVersie((n) => n + 1); setRijen((lijst) => lijst.filter((x) => x.id !== w.id)); },
       herstellen: async () => { const terug = await maakWerkprestatie(body); naOpslaan(terug); },
       toast: (message, tone, action, opties) => notify(message, tone, { action, opties }),
     });
   };
 
   // De lege staat draagt dezelfde actie als de kopknop; dan hoort er maar
-  // één gouden knop in beeld te staan (punt 13, 16-09).
-  const legeStaat = rijen.length === 0 && !zl.laden && !zl.fout;
+  // één gouden knop in beeld te staan (punt 13, 16-09). Statistiek heeft er geen.
+  const legeStaat = tab === 'lijst' && rijen.length === 0 && !zl.laden && !zl.fout;
 
   return (
     <PageShell>
@@ -88,7 +88,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
         title="Werkprestaties"
         actions={(
           <>
-            <VersheidRegel {...zl.versheid} />
+            <VersheidRegel {...(tab === 'lijst' || !versheid ? zl.versheid : versheid)} />
             {!legeStaat && <Button variant="primary" icon={<Plus size={16} />} onClick={() => setBewerk({ prestatie: null })}>Prestatie registreren</Button>}
           </>
         )}
@@ -104,7 +104,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
           waarde={tab}
           opties={[
             { waarde: 'lijst', label: <><ClipboardList size={14} />Lijst</> },
-            { waarde: 'rapport', label: <><BarChart3 size={14} />Rapport</> },
+            { waarde: 'statistiek', label: <><BarChart3 size={14} />Statistiek</> },
           ]}
           onChange={setTab}
         />
@@ -168,7 +168,7 @@ export function StafOverzicht({ currentUser, techniekers }: { currentUser: User;
           )}
         </>
       ) : (
-        <RapportTab rapport={rapport} laden={rapportLaden} jaar={rapportJaar} onJaar={setRapportJaar} />
+        <StatistiekTab stand={statistiek} onStand={setStatistiek} versie={versie} onVersheid={setVersheid} />
       )}
 
       {bewerk && (
