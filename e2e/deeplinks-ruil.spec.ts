@@ -950,11 +950,15 @@ test.describe('beheerlijst op de telefoon bleef zoals ze was', () => {
     await expect(metRust).toContainText('Te weinig rust');
     await metRust.click();
     await expect(lijst.getByRole('region', { name: 'Rusttijd' })).toContainText('Te weinig rust');
-    await lijst.getByRole('button', { name: 'Goedkeuren', exact: true }).click();
+    const goedkeuren = lijst.getByRole('button', { name: 'Goedkeuren', exact: true });
+    await uitgeklapt(goedkeuren);
+    await goedkeuren.click();
     await expect.poll(() => patches).toEqual([{ id: 'rr1', body: { status: 'approved', ifStatus: 'accepted' } }]);
 
     await lijst.getByRole('button', { name: /Dienst 2606/ }).click();
-    await lijst.getByRole('button', { name: 'Afwijzen', exact: true }).click();
+    const afwijzen = lijst.getByRole('button', { name: 'Afwijzen', exact: true });
+    await uitgeklapt(afwijzen);
+    await afwijzen.click();
     await expect.poll(() => patches.at(-1)).toEqual({ id: 'rr2', body: { status: 'rejected', ifStatus: 'accepted' } });
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });

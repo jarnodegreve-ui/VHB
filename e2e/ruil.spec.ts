@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { uitgeklapt } from './helpers';
 
 /**
  * E2E op de tweede schrijf-flow: dienstruil. De verlofflow heeft al een spec;
@@ -569,7 +570,9 @@ test('planner keurt een geaccepteerde ruil goed (PATCH met ifStatus accepted)', 
   // Op de telefoon staat elke ruil dicht in de beheerlijst (28-09): eerst openklappen.
   const beheer = page.getByRole('list', { name: 'Beheer dienstruilen' });
   await beheer.getByRole('button', { name: /Dienst 2505/ }).click();
-  await beheer.getByRole('button', { name: 'Goedkeuren' }).click();
+  const goedkeuren = beheer.getByRole('button', { name: 'Goedkeuren' });
+  await uitgeklapt(goedkeuren);
+  await goedkeuren.click();
   await expect.poll(() => patched).not.toBeNull();
   expect(patched!.path).toMatch(/\/api\/swaps\/a1$/);
   expect(patched!.body).toMatchObject({ status: 'approved', ifStatus: 'accepted' });
