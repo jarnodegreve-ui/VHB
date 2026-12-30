@@ -512,13 +512,13 @@ test('de dichte rij blijft één regel met bredere letters en op een smaller toe
   // speling zie je dat hier niet, en springt de loop daar naar een tweede regel.
   const breder = await page.addStyleTag({ content: '[id^="live-bus-"] button * { letter-spacing: 0.028em; }' });
   await eenRegel('letters ruim 5 % breder');
-  await breder.evaluate((stijl) => (stijl as Element).remove());
   if (!isMobile) {
-    // Op Windows neemt een schuifbalk 15 punten van de lijst.
+    // Op Windows neemt een schuifbalk daar nog eens 15 punten van de lijst.
     await page.addStyleTag({ content: '[data-live-lijst] { padding-right: 15px; }' });
-    await eenRegel('met een schuifbalk');
+    await eenRegel('bredere letters en een schuifbalk');
     return;
   }
+  await breder.evaluate((stijl) => (stijl as Element).remove());
   await page.setViewportSize({ width: 375, height: 667 });
   await eenRegel('375 breed');
 });
