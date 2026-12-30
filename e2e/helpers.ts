@@ -72,10 +72,25 @@ export async function kanScrollen(page: Page) {
   expect(schuift, 'de scroll-root schuift weer').toBe(true);
 }
 
+/** Het id van de laag waarvan de stap bovenaan de browserhistoriek staat (null = een pagina). */
+export const bovensteLaag = (page: Page): Promise<string | null> => page.evaluate(() => window.history.state?.vhbOverlay ?? null);
+
 /** De bovenste history-entry is weer een pagina, geen (verweesde) overlay-entry. */
-export const historiekOpgeruimd = (page: Page) => expect.poll(
-  () => page.evaluate(() => window.history.state?.vhbOverlay ?? null),
-).toBeNull();
+export const historiekOpgeruimd = (page: Page) => expect.poll(() => bovensteLaag(page)).toBeNull();
+
+/**
+ * De stap van een gesloten vraag of viewer is weg: bovenaan staat weer wat er
+ * stond voor ze openging (`laag` komt van `bovensteLaag`).
+ *
+ * Nodig vóór een tweede `page.goBack()`. Het portaal ruimt die stap zelf op, even
+ * na het sluiten (src/lib/lagen.ts). Playwright leest in Chromium eerst waar het
+ * in de historiek staat en gaat dan naar het vaste nummer daaronder: ruimt het
+ * portaal daartussen op, dan is dat de plek waar het al staat en gebeurt er
+ * niets. Een echte terugknop zet één stap terug vanaf waar hij staat, en die
+ * vangt het portaal wel op, ook als hij tegelijk met het sluiten komt: zie
+ * "Terug op het moment zelf" in e2e/document-viewer.spec.ts.
+ */
+export const stapOpgeruimd = (page: Page, laag: string | null) => expect.poll(() => bovensteLaag(page), 'de stap van de gesloten laag is opgeruimd').toBe(laag);
 
 /**
  * Wacht tot niets tussen `doel` en de scroll-root nog afknipt: de uitklap

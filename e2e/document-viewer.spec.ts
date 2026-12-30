@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { ADMIN, CHAUFFEUR, gaIntern, kanScrollen, seed, volgPaginafouten, type Fixture } from './helpers';
+import { ADMIN, CHAUFFEUR, gaIntern, kanScrollen, seed, stapOpgeruimd, volgPaginafouten, type Fixture } from './helpers';
 
 /**
  * Persoonlijke documenten (loonbrieven, attesten) in de app, zonder iets op
@@ -139,10 +139,29 @@ test('documenten: een PDF opent in de app; bevestigd pas als hij in beeld staat;
   expect(verzoeken).toHaveLength(2);
   await viewer(page).getByRole('button', { name: 'Terug', exact: true }).click();
   await expect(viewer(page)).toHaveCount(0);
+  // Documenten is een pagina: na het opruimen ligt er geen laag meer boven.
+  await stapOpgeruimd(page, null);
 
   // Nog eens Terug: nu verlaat je Documenten.
   await page.goBack();
   await expect.poll(() => pad(page)).toBe('/');
+  await kanScrollen(page);
+  expect(pageErrors, `page errors:\n${pageErrors.join('\n')}`).toEqual([]);
+});
+
+test('documenten: Terug op het moment zelf dat de viewer sluit, verlaat Documenten in één keer', async ({ page, baseURL }) => {
+  // De proef hierboven wacht tot de stap van de viewer weg is. Deze doet het
+  // omgekeerde: de terugstap wordt gevraagd vóór het portaal kan opruimen
+  // (src/lib/lagen.ts), en mag dan niet verloren gaan.
+  const pageErrors = volgPaginafouten(page);
+  await opzet(page, baseURL!);
+  await serveer(page, PDF_PAD, alsPdf(await maakPdf('Loonbrief')));
+  await naarDocumenten(page);
+  await openKnop(page, LOONBRIEF).click();
+  await paginaGetekend(viewer(page));
+  await viewer(page).getByRole('button', { name: 'Terug', exact: true }).evaluate((knop: HTMLElement) => { knop.click(); history.back(); });
+  await expect.poll(() => pad(page)).toBe('/');
+  await expect(viewer(page)).toHaveCount(0);
   await kanScrollen(page);
   expect(pageErrors, `page errors:\n${pageErrors.join('\n')}`).toEqual([]);
 });
