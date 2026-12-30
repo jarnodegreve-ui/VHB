@@ -6,14 +6,16 @@
 # draaien.
 project_id = "vhb-portaal-lokaal"
 
-# Eigen poorten (545xx): de standaardpoorten zijn op een ontwikkelmachine vaak
-# al bezet door de lokale Supabase van een ander project.
+# Eigen poorten (245xx): de standaardpoorten zijn op een ontwikkelmachine vaak
+# al bezet door de lokale Supabase van een ander project. Onder 32768, want
+# Linux deelt 32768 tot 60999 zelf uit aan uitgaande verbindingen: op poort
+# 54522 stond op de CI-runner soms al iets, en dan startte de database niet.
 [api]
-port = 54521
+port = 24521
 
 [db]
-port = 54522
-shadow_port = 54520
+port = 24522
+shadow_port = 24520
 major_version = 17
 
 [db.seed]
