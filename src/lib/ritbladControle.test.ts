@@ -23,7 +23,7 @@ vi.mock('./ritbladPaginas', async (origineel) => ({
   laadPdfjs: async () => ({ getDocument: getDocumentMock, PDFWorker: { create: () => ({ destroy: wrapperWeg }) } }),
 }));
 
-import { controleerRitbladen, nummersMetRitblad, vergelijkRitbladen } from './ritbladControle';
+import { controleerRitbladen, splitsNummers, vergelijkRitbladen } from './ritbladControle';
 import { MAX_NUMMERS_PER_BLAD, leesPaginaTeksten, zoekPaginasMetStatus, type RitbladDocument } from './ritbladPaginas';
 
 /** Een blad met het nummer in de kop en daaronder genoeg tekst, zodat een
@@ -41,17 +41,17 @@ const maakDoc = (bladen: (string | Error)[]) => {
   return { numPages: bladen.length, getPage } satisfies RitbladDocument;
 };
 
-describe('nummersMetRitblad', () => {
-  it('telt drie of vier cijfers, één keer, op volgorde; codes zonder ritten niet', () => {
+describe('splitsNummers', () => {
+  it('telt drie of vier cijfers, één keer, op volgorde; codes zonder ritten niet, en noemt wat afvalt', () => {
     const diensten = ['2107', ' 2101 ', 'EEK6', 'BUR', '2101', '701', '', '21015', '2101A'].map((serviceNumber) => ({ serviceNumber }));
-    expect(nummersMetRitblad(diensten)).toEqual(['701', '2101', '2107']);
+    expect(splitsNummers(diensten)).toEqual({ nummers: ['701', '2101', '2107'], overig: ['2101A', '21015', 'BUR', 'EEK6'] });
   });
 });
 
 describe('vergelijkRitbladen', () => {
   it('noemt de diensten zonder blad', () => {
     expect(vergelijkRitbladen([blad('2101'), blad('2102')], ['2101', '2102', '2103'])).toEqual({
-      soort: 'vergeleken', totaal: 3, gevonden: 2, zonder: ['2103'], vermeld: [], onleesbaar: [],
+      soort: 'vergeleken', totaal: 3, gevonden: 2, zonder: ['2103'], vermeld: [], onleesbaar: [], overig: [],
     });
   });
 
@@ -77,6 +77,11 @@ describe('vergelijkRitbladen', () => {
   it('een scan is niet te controleren, en zonder diensten valt er niets te vergelijken', () => {
     expect(vergelijkRitbladen(['', '  ', null], ['2101'])).toEqual({ soort: 'geen-tekst' });
     expect(vergelijkRitbladen([blad('2101')], [])).toEqual({ soort: 'geen-diensten' });
+  });
+
+  it('een scan met een getypt voorblad is ook niet te controleren, een ander bestand met tekst wel', () => {
+    expect(vergelijkRitbladen(['Ritbladen januari', '', '', ''], ['2101'])).toEqual({ soort: 'geen-tekst' });
+    expect(vergelijkRitbladen(['Reglement', 'Artikel 1', ''], ['2101'])).toMatchObject({ gevonden: 0, zonder: ['2101'], onleesbaar: [3] });
   });
 });
 
@@ -151,15 +156,52 @@ describe('controleerRitbladen', () => {
     expect(bytesMock).not.toHaveBeenCalled();
   });
 
-  it('elk blad een leesfout is een mislukte controle, geen lijst van ontbrekende diensten', async () => {
-    metBladen([new Error('stuk'), new Error('stuk')]);
+  it.each([
+    ['elk blad', [new Error('stuk'), new Error('stuk')]],
+    ['alles behalve het voorblad', ['Ritbladen januari', new Error('stuk'), new Error('stuk')]],
+    ['alles behalve één blad', [blad('2101'), new Error('stuk'), new Error('stuk'), new Error('stuk')]],
+    ['alles, naast een leeg blad', ['', new Error('stuk'), new Error('stuk')]],
+  ])('%s een leesfout is een mislukte controle, geen lijst en geen scan', async (_, bladen) => {
+    metBladen(bladen);
     await expect(vraag({ bestand })).rejects.toThrow('stuk');
     expect(workers[0].terminate).toHaveBeenCalled();
+  });
+
+  it('één kapot blad op vier houdt de telling niet tegen', async () => {
+    metBladen([blad('2101'), new Error('stuk'), blad('2109'), blad('2108')]);
+    await expect(vraag({ bestand })).resolves.toMatchObject({ gevonden: 1, zonder: ['2102'], onleesbaar: [2] });
   });
 
   it('een antwoord dat geen lijst is, is een fout en nooit "geen diensten"', async () => {
     apiJsonMock.mockResolvedValue({ error: 'x' });
     await expect(vraag({ bestand })).rejects.toThrow();
+  });
+
+  it('een download die blijft hangen, is na drie minuten mislukt', async () => {
+    vi.useFakeTimers();
+    try {
+      bytesMock.mockReturnValue(new Promise(() => {}));
+      const lopend = expect(vraag()).rejects.toThrow('duurt te lang');
+      await vi.advanceTimersByTimeAsync(180_000);
+      await lopend;
+      expect(workers).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('afgebroken tijdens de download: pdfjs start niet meer', async () => {
+    let geef: (b: Uint8Array) => void = () => {};
+    bytesMock.mockReturnValue(new Promise<Uint8Array>((ok) => { geef = ok; }));
+    const afbreker = new AbortController();
+    const lopend = vraag({ signal: afbreker.signal });
+    await vi.waitFor(() => expect(bytesMock).toHaveBeenCalled());
+    afbreker.abort();
+    await expect(lopend).rejects.toMatchObject({ name: 'AbortError' });
+    geef(new Uint8Array(4));
+    await Promise.resolve();
+    expect(workers).toHaveLength(0);
+    expect(getDocumentMock).not.toHaveBeenCalled();
   });
 
   it('stopt midden in een blad zodra het signaal afgebroken is, en ruimt de worker op', async () => {

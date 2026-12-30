@@ -14,19 +14,19 @@ type Staat = { soort: 'rust' } | { soort: 'bezig' } | Klaar;
 
 /**
  * Controle van de ritbladen op de kaart van één dienstregeling (12-2026),
- * alleen voor de admin. Start vanzelf met `bestand` (net opgeladen), en later
- * met de knop. Alleen een melding, en nooit rood: amber zodra er iets na te
- * kijken is. Verlaat iemand het scherm, dan stopt het lezen.
+ * alleen voor de admin. Start vanzelf met `bestand` (net opgeladen); de knop
+ * leest wat bewaard is. Alleen een melding, en nooit rood: amber zodra er
+ * iets na te kijken is. Verlaat iemand het scherm, dan stopt het lezen.
  */
 export default function RitbladControle({ versieId, datum, bestand }: { versieId: string | null; datum?: string; bestand?: File }) {
   const [staat, setStaat] = useState<Staat>({ soort: bestand ? 'bezig' : 'rust' });
   const afbreker = useRef<AbortController | null>(null);
 
-  const start = () => {
+  const start = (bron?: File) => {
     afbreker.current?.abort();
     const { signal } = (afbreker.current = new AbortController());
     setStaat({ soort: 'bezig' });
-    controleerRitbladen({ versieId, datum, bestand, signal }).then(
+    controleerRitbladen({ versieId, datum, bestand: bron, signal }).then(
       (uitslag) => { if (!signal.aborted) setStaat(uitslag); },
       (err) => {
         if (signal.aborted) return; // weggaan is geen fout
@@ -37,14 +37,14 @@ export default function RitbladControle({ versieId, datum, bestand }: { versieId
   };
 
   useEffect(() => {
-    if (bestand) start();
+    if (bestand) start(bestand);
     return () => afbreker.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bestand]);
 
   return (
     <>
-      <Button variant="secondary" size="sm" icon={<ListChecks size={14} />} bezig={staat.soort === 'bezig'} onClick={start}>
+      <Button variant="secondary" size="sm" icon={<ListChecks size={14} />} bezig={staat.soort === 'bezig'} onClick={() => start()}>
         {staat.soort === 'rust' ? 'Bladen nakijken' : staat.soort === 'bezig' ? 'Bladen nakijken…' : 'Opnieuw nakijken'}
       </Button>
       {staat.soort !== 'bezig' && staat.soort !== 'rust' && <div className="mt-1 w-full"><Uitslag staat={staat} /></div>}
@@ -55,19 +55,19 @@ export default function RitbladControle({ versieId, datum, bestand }: { versieId
 function Uitslag({ staat }: { staat: Klaar }) {
   switch (staat.soort) {
     case 'fout':
-      return <Callout role="status" title="De controle lukte niet.">De ritbladen zelf staan er gewoon. Probeer het straks opnieuw.</Callout>;
+      return <Callout role="status" title="De controle lukte niet.">De ritbladen zijn bewaard. Probeer het opnieuw, of open ze zelf om ze na te kijken.</Callout>;
     case 'geen-diensten':
-      return <Callout role="status" title="Niet te controleren.">Deze dienstregeling heeft nog geen diensten om mee te vergelijken.</Callout>;
+      return <Callout role="status" title="Niet te controleren.">Deze dienstregeling heeft geen diensten met een nummer van drie of vier cijfers.</Callout>;
     case 'geen-tekst':
-      return <Callout role="status" title="Niet te controleren.">Dit bestand heeft geen leesbare tekst, zoals bij een scan. De bladen zelf zijn wel te openen.</Callout>;
+      return <Callout role="status" title="Niet te controleren.">Dit bestand heeft geen of bijna geen leesbare tekst, zoals bij een scan.</Callout>;
     default:
       return <Vergeleken {...staat} />;
   }
 }
 
-const Nummers = ({ children }: { children: string[] }) => <span className="font-mono font-semibold">{children.join(', ')}</span>;
+const Nummers = ({ children }: { children: string[] }) => <span className="font-semibold tabular-nums">{children.join(', ')}</span>;
 
-function Vergeleken({ totaal, gevonden, zonder, vermeld, onleesbaar }: Extract<RitbladUitslag, { soort: 'vergeleken' }>) {
+function Vergeleken({ totaal, gevonden, zonder, vermeld, onleesbaar, overig }: Extract<RitbladUitslag, { soort: 'vergeleken' }>) {
   const [open, setOpen] = useState(false);
   const regels: ReactNode[] = [];
   if (gevonden === 0) {
@@ -76,7 +76,7 @@ function Vergeleken({ totaal, gevonden, zonder, vermeld, onleesbaar }: Extract<R
     regels.push(
       <>
         <Button variant="ghost" size="sm" className="-ml-3" aria-expanded={open} onClick={() => setOpen((v) => !v)} iconRechts={<ChevronDown size={14} className={uitklapChevron(open)} />}>
-          {open ? 'Nummers verbergen' : `${zonder.length} diensten zonder herkenbaar blad`}
+          {zonder.length} diensten zonder herkenbaar blad
         </Button>
         <Uitklap open={open}><Nummers>{zonder}</Nummers></Uitklap>
       </>,
@@ -91,6 +91,7 @@ function Vergeleken({ totaal, gevonden, zonder, vermeld, onleesbaar }: Extract<R
       + (zonder.length > 0 ? ' Een dienst zonder herkenbaar blad kan daarop staan, dat is dus niet zeker.' : ''),
     );
   }
+  if (overig.length > 0) regels.push(`Niet meegeteld, geen nummer van drie of vier cijfers: ${overig.join(', ')}.`);
   return (
     <Callout
       role="status"

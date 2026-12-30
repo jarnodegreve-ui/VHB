@@ -16,7 +16,7 @@ import { haalBundelBytes, haalRitbladMeta, laadPdfjs, leesPaginaTeksten, zoekInT
 export type RitbladUitslag =
   /** Deze dienstregeling heeft geen enkele dienst met een ritbladnummer. */
   | { soort: 'geen-diensten' }
-  /** Geen enkel blad met leesbare tekst: een scan. */
+  /** Geen of bijna geen leesbare tekst: een scan. */
   | { soort: 'geen-tekst' }
   | {
       soort: 'vergeleken';
@@ -29,68 +29,65 @@ export type RitbladUitslag =
       vermeld: string[];
       /** Bladen (1-gebaseerd) met een leesfout of zonder tekst. */
       onleesbaar: number[];
+      /** Diensten met een ander soort nummer: niet meegeteld. */
+      overig: string[];
     };
 
 /** De nummers die een ritblad horen te hebben: drie of vier cijfers, dezelfde
  *  regel waarmee het rooster het blad van een dienst opent. Een code zonder
- *  ritten (EEK6, BUR, GAR) valt zo weg. */
-export const nummersMetRitblad = (diensten: readonly Pick<Service, 'serviceNumber'>[]): string[] =>
-  [...new Set(diensten.map((d) => String(d.serviceNumber ?? '').trim()).filter((n) => RITBLAD_NUMMER.test(n)))]
-    .sort((a, b) => Number(a) - Number(b));
+ *  ritten (EEK6, BUR, GAR) telt zo niet mee; `overig` noemt wat afvalt. */
+export function splitsNummers(diensten: readonly Pick<Service, 'serviceNumber'>[]): { nummers: string[]; overig: string[] } {
+  const alle = [...new Set(diensten.map((d) => String(d.serviceNumber ?? '').trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'nl', { numeric: true }));
+  return { nummers: alle.filter((n) => RITBLAD_NUMMER.test(n)), overig: alle.filter((n) => !RITBLAD_NUMMER.test(n)) };
+}
 
 const heeftTekst = (tekst: string | null): boolean => tekst !== null && /[\p{L}\p{N}]/u.test(tekst);
 
 /** De teksten van alle bladen naast alle nummers, zonder iets te laden. */
-export function vergelijkRitbladen(teksten: readonly (string | null)[], nummers: readonly string[]): RitbladUitslag {
+export function vergelijkRitbladen(teksten: readonly (string | null)[], nummers: readonly string[], overig: string[] = []): RitbladUitslag {
   if (nummers.length === 0) return { soort: 'geen-diensten' };
-  if (!teksten.some(heeftTekst)) return { soort: 'geen-tekst' };
   const treffers = nummers.map((nummer) => ({ nummer, ...zoekInTeksten(teksten, nummer) }));
   const metKop = new Set(treffers.flatMap((t) => t.inKop));
   const zonder = treffers.filter((t) => t.inKop.length + t.elders.length === 0).map((t) => t.nummer);
+  const gevonden = nummers.length - zonder.length;
+  const onleesbaar = teksten.flatMap((tekst, i) => (heeftTekst(tekst) ? [] : [i + 1]));
+  // Ook een scan met een getypt voorblad: niets herkend en de meeste bladen leeg.
+  if (gevonden === 0 && onleesbaar.length * 2 >= teksten.length) return { soort: 'geen-tekst' };
   return {
     soort: 'vergeleken',
     totaal: nummers.length,
-    gevonden: nummers.length - zonder.length,
+    gevonden,
     zonder,
     vermeld: treffers.filter((t) => t.inKop.length === 0 && t.elders.length > 0 && t.elders.every((n) => metKop.has(n))).map((t) => t.nummer),
-    onleesbaar: teksten.flatMap((tekst, i) => (heeftTekst(tekst) ? [] : [i + 1])),
+    onleesbaar,
+    overig,
   };
 }
 
-/** Een worker die niet meer antwoordt (geheugendruk) meldt dat nergens. */
-const MAX_LEESTIJD_MS = 120_000;
-
 /**
  * De tekst van elk blad, in een eigen pdf-worker. Niet de gedeelde van de
- * viewer: twee documenten tegelijk op één worker kunnen elkaar bij het
- * opruimen afbreken, en zo stopt een afgebroken controle ook midden in een
- * blad. De worker gaat altijd weg, ook na een fout.
+ * viewer: twee documenten op één worker kunnen elkaar bij het opruimen
+ * afbreken. De worker gaat weg zodra `signal` afgaat, ook midden in een blad.
  */
 async function leesBundel(data: Uint8Array, signal: AbortSignal): Promise<(string | null)[]> {
+  signal.throwIfAborted();
   const [pdfjs, { default: WorkerCtor }] = await Promise.all([laadPdfjs(), import('pdfjs-dist/build/pdf.worker.min.mjs?worker')]);
   signal.throwIfAborted();
   const port = new WorkerCtor();
   const worker = pdfjs.PDFWorker.create({ port });
-  let klok = 0;
-  const gestopt = new Promise<never>((_, weiger) => {
-    signal.addEventListener('abort', () => weiger(signal.reason), { once: true });
-    port.addEventListener('error', () => weiger(new Error('De pdf-worker viel uit')));
-    klok = window.setTimeout(() => weiger(new Error('Het lezen duurt te lang')), MAX_LEESTIJD_MS);
-  });
+  signal.addEventListener('abort', () => { worker.destroy(); port.terminate(); }, { once: true });
   const lees = async () => {
     const doc = await pdfjs.getDocument({ data, worker, disableWorkerRendering: true }).promise;
     const { teksten, fouten, eersteFout } = await leesPaginaTeksten(doc, signal);
-    // Elk blad een leesfout: dat zegt niets over het bestand.
-    if (fouten > 0 && fouten === teksten.length) throw new Error(eersteFout);
+    // Een leesfout op de meeste bladen komt van de worker, niet van het
+    // bestand (zie de herstart in de viewer): dan zegt de telling niets.
+    if (fouten * 2 > teksten.length) throw new Error(`${fouten} van ${teksten.length} bladen niet gelezen: ${eersteFout}`);
     return teksten;
   };
-  try {
-    return await Promise.race([lees(), gestopt]);
-  } finally {
-    window.clearTimeout(klok);
-    worker.destroy();
-    port.terminate();
-  }
+  return Promise.race([lees(), new Promise<never>((_, weiger) => {
+    port.addEventListener('error', () => weiger(new Error('De pdf-worker viel uit')));
+  })]);
 }
 
 /** De bewaarde bundel van deze versie. `/api/ritblaadje` valt voor een versie
@@ -104,19 +101,39 @@ async function haalBewaardeBundel(versieId: string | null, datum: string | undef
   return haalBundelBytes(await link(), link);
 }
 
-/** Gooit bij elke fout (diensten, bestand, lezen); de kaart zegt dan dat de
- *  controle niet lukte. `bestand` = wat de admin net koos, anders de bewaarde
- *  bundel van de versie. */
-export async function controleerRitbladen({ versieId, datum, bestand, signal }: {
+type Vraag = {
   versieId: string | null;
   datum?: string;
+  /** Wat de admin net koos; zonder = de bewaarde bundel van de versie. */
   bestand?: File;
   signal: AbortSignal;
-}): Promise<RitbladUitslag> {
+};
+
+async function vergelijkMetDiensten({ versieId, datum, bestand, signal }: Vraag): Promise<RitbladUitslag> {
   const diensten = await apiJson<Service[]>(versieId ? `/api/services?versie=${encodeURIComponent(versieId)}` : '/api/services', { cache: 'no-store', signal });
   if (!Array.isArray(diensten)) throw new Error('Geen lijst van diensten');
-  const nummers = nummersMetRitblad(diensten);
+  const { nummers, overig } = splitsNummers(diensten);
   if (nummers.length === 0) return { soort: 'geen-diensten' };
   const data = bestand ? new Uint8Array(await bestand.arrayBuffer()) : await haalBewaardeBundel(versieId, datum);
-  return vergelijkRitbladen(await leesBundel(data, signal), nummers);
+  return vergelijkRitbladen(await leesBundel(data, signal), nummers, overig);
+}
+
+/** Een download die blijft hangen, of een worker die niet meer antwoordt
+ *  (geheugendruk), meldt dat nergens: na drie minuten is het mislukt. */
+const MAX_DUUR_MS = 180_000;
+
+/** Gooit bij elke fout (diensten, bestand, lezen, te lang) en bij afbreken;
+ *  de kaart zegt dan dat de controle niet lukte. Ruimt altijd op. */
+export async function controleerRitbladen(vraag: Vraag): Promise<RitbladUitslag> {
+  vraag.signal.throwIfAborted();
+  const klaar = new AbortController();
+  const gestopt = new Promise<never>((_, weiger) => klaar.signal.addEventListener('abort', () => weiger(klaar.signal.reason), { once: true }));
+  vraag.signal.addEventListener('abort', () => klaar.abort(vraag.signal.reason), { once: true });
+  const klok = window.setTimeout(() => klaar.abort(new Error('De controle duurt te lang')), MAX_DUUR_MS);
+  try {
+    return await Promise.race([vergelijkMetDiensten({ ...vraag, signal: klaar.signal }), gestopt]);
+  } finally {
+    window.clearTimeout(klok);
+    klaar.abort();
+  }
 }
