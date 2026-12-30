@@ -124,7 +124,7 @@ describe('Verlof: eigen verlofrij', () => {
       await klik(annuleer);
       expect(onDecide).not.toHaveBeenCalled();
       await klik(knoppen()[1]);
-      expect(onDecide.mock.calls).toEqual([['nu', 'cancelled']]);
+      expect(onDecide.mock.calls).toEqual([['nu', 'cancelled', 'approved', undefined]]);
       expect(onSave).not.toHaveBeenCalled();
     },
   );
