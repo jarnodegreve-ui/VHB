@@ -22,8 +22,9 @@ import { cn } from '../lib/ui';
 import { useZelfLadend } from '../lib/zelfLadend';
 import type { Shift, User } from '../types';
 
-/** Telefoon: de kaart boven de lijst. Vanaf `lg` vult de kaart het venster en ligt de lijst erop. */
-const KADER = 'relative max-lg:space-y-4 lg:[--lijst-b:21rem] xl:[--lijst-b:23rem]';
+/** Telefoon: de kaart boven de lijst. Vanaf `lg` vult de kaart het venster en ligt de lijst erop,
+ *  net breed genoeg voor dienst, loop en "vertrekt 16:58" op één regel, ook met een schuifbalk. */
+const KADER = 'relative max-lg:space-y-4 lg:[--lijst-b:23rem]';
 const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15.5rem)] lg:min-h-[26rem]';
 const PANEEL = 'absolute bottom-3 right-3 top-3 flex w-[var(--lijst-b)] flex-col overflow-hidden rounded-2xl bg-paper ring-1 ring-hairline elev-2';
 /** Dicht: alleen de knop, op een vlak waar de kaart niet door schijnt. */

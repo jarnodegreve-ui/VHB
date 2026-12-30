@@ -488,6 +488,7 @@ test('konden defecten en keuring niet laden, dan staat dat er, met Opnieuw', asy
 });
 
 test('de rij toont dienst, loop en stand op één regel, en de rit pas na een tik', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1024, height: 768 });
   await open(page);
   for (const nummer of ['990001', '990004', '990009']) {
     await expect(kop(page, nummer)).toHaveText(/^\d{6}Dienst \d+loop \d+(\+\d+\u202Fmin te laat|vertrekt 16:58)$/);
