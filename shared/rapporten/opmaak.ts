@@ -238,11 +238,14 @@ export const sorteerRijen = (def: RapportDefinitie, rijen: readonly RapportRij[]
   });
 };
 
-/** Bevat deze rij de zoekterm? (in de opgemaakte tekst van om het even welke kolom) */
+/**
+ * Bevat deze rij de zoekterm, in om het even welke kolom? Wat op het scherm staat is te vinden
+ * ("17/09/2026", "17/09"), en een datum ook zoals de CSV ze schrijft (2026-09-17).
+ */
 export const rijBevat = (def: RapportDefinitie, rij: RapportRij, zoekterm: string): boolean => {
   const q = zoekterm.trim().toLowerCase();
   if (!q) return true;
-  return def.kolommen.some((k) => formatWaarde(k, rij[k.id], 'csv').toLowerCase().includes(q));
+  return def.kolommen.some((k) => (['beeld', 'csv'] as const).some((doel) => formatWaarde(k, rij[k.id], doel).toLowerCase().includes(q)));
 };
 
 /**

@@ -65,12 +65,8 @@ export function sorteerBussen(bussen: readonly LiveBus[], eigen: (bus: LiveBus) 
   return bussen.map((b) => ({ b, r: rang(b) })).sort((x, y) => x.r - y.r || nummer(x.b.loop, y.b.loop) || nummer(x.b.bus, y.b.bus)).map(({ b }) => b);
 }
 
-/** "5 onderweg, 2 te laat". Een bus zonder rit telt niet mee als onderweg. */
-export function tellingTekst(bussen: readonly LiveBus[]): string {
-  const onderweg = bussen.filter((b) => b.dag !== null).length;
-  const laat = bussen.filter((b) => stiptheid(b.vertraging) === 'laat').length;
-  return `${onderweg} onderweg${laat > 0 ? `, ${laat} te laat` : ''}`;
-}
+/** "5 onderweg". Een bus zonder rit telt niet mee. Hoeveel er te laat zijn staat er niet bij (Jarno 30-12). */
+export const tellingTekst = (bussen: readonly LiveBus[]): string => `${bussen.filter((b) => b.dag !== null).length} onderweg`;
 
 /** "+6 min", "−2 min" of "op tijd"; null als De Lijn het niet zegt. */
 export const vertragingTekst = (minuten: number | null): string | null =>

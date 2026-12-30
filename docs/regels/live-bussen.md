@@ -109,6 +109,7 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 - Verversen gaat via `startRustigePoll` om de 20 seconden, en nooit in een verborgen tabblad. Kijken naar dit scherm telt dus niet anders mee in *Tijd op portaal* dan kijken naar elk ander scherm.
 - De lijst draagt alle informatie. Wat we niet zeker weten staat er in woorden ("dienst onbekend", "Bestemming onbekend"), nooit als een gok.
 - Volgorde: jouw dienst, jouw loop, te laat, dan op loop. Een bus zonder loop staat achteraan.
+- **De woorden "te laat" en "te vroeg" staan nergens in beeld** (keuze van Jarno, 30-12: de tijd is genoeg). Bij een bus staat alleen "+6 min" of "−3 min", met haar kleur, en bovenaan alleen hoeveel er onderweg zijn. "op tijd" en "vertrekt 16:58" blijven. Wie het scherm laat voorlezen hoort de woorden wel (`sr-only` in `BusRij.tsx`, `busNaam`): die ziet de kleur niet.
 - Onder de lijst staan geen voertuigen zonder plaats (keuze van Jarno, 28-12). Is een plaats ouder dan een kwartier, dan verdwijnt de bus van de lijst en van de kaart, en komt ze nergens anders terug.
 - Een tik op een rij brengt altijd de kaart naar die bus, ook een tweede keer. Een bus die op de kaart gekozen is staat op een telefoon bovenaan de lijst (vlak onder de kaart); op een computer schuift de lijst naar haar rij en blijft de volgorde staan.
 

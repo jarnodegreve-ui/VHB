@@ -14,6 +14,7 @@ import { addDays, isoDate } from '../lib/availability';
 import { berekenWerkvoorraad } from '../lib/werkvoorraad';
 import { werkdagenUitShifts } from '../lib/vervangers';
 import { isShiftActiveAt } from '../lib/shiftTime';
+import { nieuwsteUpdateEerst } from '../lib/updateVolgorde';
 import { fetchMonthPlanning } from '../lib/monthPlanning';
 import { Skeleton, SkeletonRow } from '../components/Skeleton';
 import { EmptyState, KpiTegelSkelet } from '../components/ui';
@@ -303,7 +304,7 @@ export function PlannerDashboardWidgets({
         seeAllLabel="Alle updates"
       >
         <div className="space-y-1.5">
-          {updates.slice(0, 3).map((u) => (
+          {[...updates].sort(nieuwsteUpdateEerst).slice(0, 3).map((u) => (
             <OpsRow
               key={u.id}
               tone={u.isUrgent ? 'red' : 'slate'}

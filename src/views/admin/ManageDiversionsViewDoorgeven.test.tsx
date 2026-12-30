@@ -278,6 +278,71 @@ describe('Beheer omleidingen, het formulier', () => {
     expect([lijnen(), uitleg()]).toEqual([[], true]);
   });
 
+  it('zonder lijn geldt een nieuwe omleiding voor alle lijnen, zoals de uitleg bij het veld zegt', async () => {
+    await teken(DRIE);
+    await klik('Nieuwe omleiding');
+    await vul('titel', 'Marathon'); await vul('omschrijving', 'Rijd om via de ring.');
+    await klik('Toevoegen');
+    expect(fouten()).toEqual({});
+    expect(server.gevraagd).toEqual([['voeg toe', expect.objectContaining({ line: 'Alle', title: 'Marathon' })]]);
+    expect(paneel()).toBeNull();
+  });
+
+  it('haal je alle lijnen weg bij een bestaande omleiding, dan geldt ze voor alle lijnen', async () => {
+    breed = true;
+    await teken(DRIE, { adres: '/o-markt' });
+    for (const lijn of ['883', '884']) await klik(`Lijn ${lijn} verwijderen`);
+    await klik('Opslaan');
+    expect(fouten()).toEqual({});
+    expect(server.gevraagd).toEqual([['bewaar', { ...MARKT, line: 'Alle' }]]);
+    expect(paneel()).toEqual({ ...VAN['o-markt'], regel: 'Markt afgesloten, alle lijnen', lijnen: ['Alle'] });
+  });
+
+  it('een lijn die nog in het vak staat gaat mee, ook als het vak niet verlaten is', async () => {
+    // Op een telefoon blijft de focus in het vak bij een tik op de knop.
+    await teken(DRIE);
+    await klik('Nieuwe omleiding');
+    await vul('titel', 'Marathon'); await vul('omschrijving', 'Rijd om via de ring.');
+    await typLijn('883');
+    await verstuur();
+    await kiesRij('o-markt');
+    await typLijn('12, 13');
+    await verstuur();
+    expect(server.gevraagd.map(([soort, d]) => [soort, (d as Diversion).line])).toEqual([['voeg toe', '883'], ['bewaar', '883, 884, 12, 13']]);
+  });
+
+  it('een lijn die je in het vak liet staan telt als onbewaard, en gaat niet naar een andere omleiding', async () => {
+    await teken(DRIE);
+    await klik('Nieuwe omleiding');
+    await typLijn('88');
+    await klik('Sluiten');
+    await klik('Niet bewaren');
+    await kiesRij('o-markt');
+    expect(vak('lijn').value).toBe('');
+    // Alleen een spatie is niets.
+    await typLijn(' ');
+    await klik('Sluiten');
+    expect([paneel(), knoppen('Niet bewaren')]).toEqual([null, []]);
+    await kiesRij('o-markt');
+    await typLijn('77');
+    await klik('Sluiten');
+    await klik('Niet bewaren');
+    await klik('Nieuwe omleiding');
+    expect(vak('lijn').value).toBe('');
+    await klik('Annuleren');
+    await kiesRij('o-weg');
+    expect(vak('lijn').value).toBe('');
+    await verstuur();
+    expect(server.gevraagd.map(([soort, d]) => [soort, (d as Diversion).id, (d as Diversion).line])).toEqual([['bewaar', 'o-weg', '12']]);
+  });
+
+  it('wie de lijn niet aanraakt, bewaart ze zoals ze er stond', async () => {
+    await teken([omleiding('o-oud', 'Oude schrijfwijze', '2026-11-02', undefined, { line: '883/884' })]);
+    await kiesRij('o-oud');
+    await verstuur();
+    expect(server.gevraagd.map(([, d]) => (d as Diversion).line)).toEqual(['883/884']);
+  });
+
   it('bewaart een omleiding met wat er in elk veld staat, en sluit', async () => {
     await teken(DRIE);
     await kiesRij('o-markt');

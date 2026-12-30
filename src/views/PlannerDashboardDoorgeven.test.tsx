@@ -450,6 +450,19 @@ describe('Dashboard van de staf, de panelen', () => {
     expect(onNavigate.mock.calls).toEqual([['dekking']]);
   });
 
+  it('Recente updates: de nieuwste drie, de nieuwste eerst, ook over de maandgrens en met een oude datumvorm', async () => {
+    const update = (id: string, date: string) => ({ id, date, title: `Bericht ${id}`, content: 'x', isUrgent: false });
+    // Zo komen ze van de server: op id, de oudste eerst.
+    const updates = [update('1', '2026-09-21'), update('2', '2/10/2026'), update('3', '14/10/2026'), update('4', '30/11/2026'), update('5', '30/11/2026')];
+    const onNavigate = await teken({ updates }, { role: 'planner' });
+    const rijen = () => within(paneel('Recente updates')).getAllByRole('button').map((k) => k.textContent).filter((t) => t?.startsWith('Bericht'));
+    expect(rijen()).toEqual(['Bericht 530/11/2026', 'Bericht 430/11/2026', 'Bericht 314/10/2026']);
+    // De lijst van de app zelf blijft staan zoals ze binnenkwam.
+    expect(updates.map((u) => u.id)).toEqual(['1', '2', '3', '4', '5']);
+    await tik(/^Bericht 5/, paneel('Recente updates'));
+    expect(onNavigate.mock.calls).toEqual([['updates']]);
+  });
+
   it('tijdens het laden staat er een skelet zonder knoppen, met evenveel tegels', async () => {
     await teken({ isInitialLoad: true });
     expect(screen.queryAllByRole('button')).toEqual([]);

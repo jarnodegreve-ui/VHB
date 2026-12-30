@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Bus, Plus, ShieldCheck, Wrench, Zap } from 'lucide-react';
 import type { User } from '../../types';
 import { isStaf } from '../../types';
@@ -63,8 +63,14 @@ export function VoertuigenView({ currentUser }: { currentUser: User }) {
   const sort = useSort<string>('kort');
   const voorkeur = useTabelVoorkeur('voertuigen', KOLOMMEN);
 
+  // Een lijst die vertrok voor een vervaldatum bewaard was en daarna aankomt, kent die nog niet: dan vraagt het
+  // scherm ze opnieuw. De fiche volgt de lijst, dus anders stond de oude datum daar weer (30-12).
+  const bewaard = useRef(0);
   const zl = useZelfLadend(async () => {
-    const [v, e, d] = await Promise.all([laadVoertuigen(), laadVoertuigVervaldata(), laadDefecten({ status: 'open', limit: 2000 })]);
+    let bijVertrek = bewaard.current;
+    const [v, eerste, d] = await Promise.all([laadVoertuigen(), laadVoertuigVervaldata(), laadDefecten({ status: 'open', limit: 2000 })]);
+    let e = eerste;
+    while (bijVertrek !== bewaard.current) { bijVertrek = bewaard.current; e = await laadVoertuigVervaldata(); }
     setVoertuigen(v); setExpiries(e); setOpenDefecten(d);
   }, { boodschap: (err) => (err instanceof Error && err.message ? err.message : 'Kon de voertuigen niet laden.') });
 
@@ -256,6 +262,7 @@ export function VoertuigenView({ currentUser }: { currentUser: User }) {
 
       {detail && (
         <DetailModal
+          key={detail.id}
           voertuig={detail}
           staf={staf}
           currentUser={currentUser}
@@ -265,6 +272,7 @@ export function VoertuigenView({ currentUser }: { currentUser: User }) {
           onBewerk={() => setBewerk({ voertuig: detail })}
           onVervaldatum={async (soort, validUntil, opmerking) => {
             await zetVoertuigVervaldatum(detail.id, { soort, validUntil: validUntil || null, opmerking: opmerking || null });
+            bewaard.current += 1;
             setExpiries((lijst) => {
               const zonder = lijst.filter((e) => !(e.vehicleId === detail.id && e.soort === soort));
               return validUntil ? [...zonder, { vehicleId: detail.id, soort, validUntil, opmerking: opmerking || null }] : zonder;
