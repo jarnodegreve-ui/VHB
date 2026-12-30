@@ -41,9 +41,15 @@ export const PAGINAS_CACHE_KEY = 'vhb-ritblad-paginas';
 
 /** Boven dit aantal verschillende viercijferige nummers is een pagina
  *  geen ritblad maar een inhoudsopgave/overzicht (die bevat álle diensten)
- *  en telt hij niet mee. Een echt blad noemt hooguit een paar nummers
- *  (eigen dienst, aflossing). */
-export const MAX_NUMMERS_PER_BLAD = 8;
+ *  en telt hij niet mee.
+ *
+ *  Stond tot 30-12 op 8, en dat was te laag: een late rit heeft ook een
+ *  nummer van vier cijfers. Het blad van 2517 draagt er tien (zes late ritten,
+ *  twee loops, de dienst en het jaartal onderaan) en werd overgeslagen, dus de
+ *  chauffeur kreeg "geen blad" en de hele bundel. Een dienst telt hoogstens 11
+ *  ritten, met loops, dienst en jaartal erbij ±17 nummers; een inhoudsopgave
+ *  noemt er 67 tot 74. Twintig ligt daartussen, met ruimte aan beide kanten. */
+export const MAX_NUMMERS_PER_BLAD = 20;
 
 const VIERCIJFERIG = /(^|[^0-9])(\d{4})(?![0-9])/g;
 
