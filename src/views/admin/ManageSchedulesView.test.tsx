@@ -59,7 +59,7 @@ afterEach(() => {
 
 const teken = async (history: PlanningMatrixImportHistory[], { beheerder = true, onMatrixImported = vi.fn().mockResolvedValue(undefined) } = {}) => {
   const scherm = (lijst: PlanningMatrixImportHistory[], alsBeheerder = beheerder) => (
-    <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={lijst} canAdminOverride={alsBeheerder} onMatrixImported={onMatrixImported} />
+    <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={lijst} canAdminOverride={alsBeheerder} onNavigate={vi.fn()} onMatrixImported={onMatrixImported} />
   );
   const { rerender } = render(scherm(history));
   await act(async () => {});

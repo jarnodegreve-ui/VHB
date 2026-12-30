@@ -33,6 +33,9 @@ export type RouteDef = {
   rollen: readonly Role[];
   /** Niet in de sidebar tonen (wel bereikbaar via URL). */
   verborgen?: boolean;
+  /** Het scherm met de knop hierheen, voor een verborgen scherm: zijn regel
+   *  licht op in het menu zolang dit scherm openstaat (SidebarNav). */
+  ouder?: View;
   /** Brede kolom (--content-max-breed i.p.v. --content-max): schermen met
    *  een matrix of brede tabel. Schil (topbar, #hoofdinhoud) en PageShell
    *  `breed` volgen hetzelfde veld, anders staat de kop smaller dan de inhoud. */
@@ -73,14 +76,14 @@ export const ROUTES: readonly RouteDef[] = [
   // — Beheer › Planning —
   { view: 'werkvoorraad', pad: 'overzicht', label: 'Overzicht', omschrijving: 'Alles wat op een beslissing van de planning wacht, op één scherm.', icoon: ListChecks, sectie: 'planning', rollen: STAF },
   { view: 'beheer-roosters', pad: 'beheer/planning', label: 'Beheer planning', kort: 'Planning', omschrijving: 'Importeer en herbouw de planning.', icoon: CalendarCog, sectie: 'planning', rollen: STAF },
-  { view: 'planning-matrix', pad: 'beheer/planningsoverzicht', label: 'Planningsoverzicht', kort: 'Matrix', omschrijving: 'Controleer de geïmporteerde matrix per dag en chauffeur.', icoon: FileText, sectie: 'planning', breed: true, rollen: STAF },
-  { view: 'planning-codes', pad: 'beheer/planningscodes', label: 'Planningscodes', kort: 'Codes', omschrijving: 'Betekenis van matrixcodes.', icoon: Hash, sectie: 'planning', rollen: STAF },
+  { view: 'planning-matrix', pad: 'beheer/planningsoverzicht', label: 'Planningsoverzicht', kort: 'Matrix', omschrijving: 'Controleer de geïmporteerde matrix per dag en chauffeur.', icoon: FileText, sectie: 'planning', breed: true, rollen: STAF, verborgen: true, ouder: 'beheer-roosters' },
+  { view: 'planning-codes', pad: 'beheer/planningscodes', label: 'Planningscodes', kort: 'Codes', omschrijving: 'Betekenis van matrixcodes.', icoon: Hash, sectie: 'planning', rollen: STAF, verborgen: true, ouder: 'beheer-roosters' },
   // 11-10 (keuze Jarno): het De Lijn-dagtype en het verlofmaximum per dag, uit het CSV van De Lijn.
-  { view: 'dagtypekalender', pad: 'beheer/dagtypekalender', label: 'Dagtypekalender', kort: 'Dagtypes', omschrijving: 'Welk dagtype elke dag heeft (schooldag, vakantie, examen, feestdag) en hoeveel verlof er dan kan.', icoon: CalendarRange, sectie: 'planning', rollen: STAF },
+  { view: 'dagtypekalender', pad: 'beheer/dagtypekalender', label: 'Dagtypekalender', kort: 'Dagtypes', omschrijving: 'Welk dagtype elke dag heeft (schooldag, vakantie, examen, feestdag) en hoeveel verlof er dan kan.', icoon: CalendarRange, sectie: 'planning', rollen: STAF, verborgen: true, ouder: 'beheer-roosters' },
   // 3D (23-09): Dienstoverzicht en Beheer dienstoverzicht zijn één scherm,
   // alleen voor planner en admin; het oude pad /dienstoverzicht is een alias.
   { view: 'dienstoverzicht', pad: 'beheer/dienstoverzicht', label: 'Dienstoverzicht', kort: 'Diensten', omschrijving: 'Alle diensten, uren en loopnummers; hier onderhoud je ze.', icoon: Bus, sectie: 'planning', rollen: STAF },
-  { view: 'dienstopbouw', pad: 'beheer/dienstopbouw', label: 'Dienstopbouw', kort: 'Opbouw', omschrijving: 'Ritdelen per dienst uit de ET-export: controles, ritbladen en looncomponenten.', icoon: Route, sectie: 'planning', rollen: STAF },
+  { view: 'dienstopbouw', pad: 'beheer/dienstopbouw', label: 'Dienstopbouw', kort: 'Opbouw', omschrijving: 'Ritdelen per dienst uit de ET-export: controles, ritbladen en looncomponenten.', icoon: Route, sectie: 'planning', rollen: STAF, verborgen: true, ouder: 'dienstoverzicht' },
   { view: 'dagafsluiting', pad: 'beheer/dagadministratie', label: 'Dagadministratie', kort: 'Dagadmin', omschrijving: 'Bevestig per dag wie wat werkelijk reed, met overminuten en premies.', icoon: CalendarCheck2, sectie: 'planning', rollen: STAF },
   { view: 'looncontrole', pad: 'beheer/looncontrole', label: 'Looncontrole', kort: 'Loon', omschrijving: 'Maandstand, looncodes, matricules en de Easypay-export.', icoon: Coins, sectie: 'planning', breed: true, rollen: STAF },
   { view: 'dekking', pad: 'openstaande-diensten', label: 'Openstaande diensten', kort: 'Open diensten', omschrijving: 'Niet-ingevulde diensten per dag t.o.v. het dag-type.', icoon: AlertTriangle, sectie: 'planning', breed: true, rollen: STAF },
@@ -112,7 +115,7 @@ export const ROUTES: readonly RouteDef[] = [
   { view: 'activiteit', pad: 'beheer/activiteit', label: 'Activiteit', omschrijving: 'Recente beheeracties en aanmeldingen.', icoon: Activity, sectie: 'systeem', breed: true, rollen: ADMIN },
   { view: 'ocpi-monitoring', pad: 'beheer/laadplein', label: 'Laadplein', omschrijving: 'Live status, maandrapport, historiek en sessies van de laadpalen (ChargEye).', icoon: Zap, sectie: 'systeem', rollen: ADMIN },
   // Niet in het menu (30-12, keuze Jarno): te openen via de rij onderaan Systeemstatus.
-  { view: 'designsysteem', pad: 'beheer/designsysteem', label: 'Designsysteem', omschrijving: 'Alle bouwstenen, tokens en toestanden op één pagina.', icoon: Palette, sectie: 'systeem', rollen: ADMIN, verborgen: true },
+  { view: 'designsysteem', pad: 'beheer/designsysteem', label: 'Designsysteem', omschrijving: 'Alle bouwstenen, tokens en toestanden op één pagina.', icoon: Palette, sectie: 'systeem', rollen: ADMIN, verborgen: true, ouder: 'beheer-debug' },
   { view: 'beheer-debug', pad: 'beheer/systeemstatus', label: 'Systeemstatus', kort: 'Status', omschrijving: 'Koppelingen, tabellen en health checks.', icoon: HeartPulse, sectie: 'systeem', rollen: ADMIN },
   // — Account —
   { view: 'instellingen', pad: 'instellingen', label: 'Instellingen', omschrijving: 'Thema, meldingen, wachtwoord en agenda-koppeling.', icoon: Settings, sectie: 'account', rollen: IEDEREEN, verborgen: true },
