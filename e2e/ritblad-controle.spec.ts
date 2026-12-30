@@ -4,7 +4,7 @@ import { ADMIN, seed } from './helpers';
 
 /**
  * Controle van de ritbladen op de kaart van een dienstregeling (12-2026), met
- * echte pdfjs op zelfgemaakte PDF's (verzonnen nummers en haltes). De API is
+ * echte pdfjs op zelfgemaakte PDF's (geen echte ritbladen). De API is
  * nagebootst; de regels zelf staan in src/lib/ritbladControle.test.ts.
  */
 
