@@ -4,14 +4,13 @@ import { MAAND_KORT } from '../../lib/format';
 import { cn } from '../../lib/ui';
 import { Card, CardHeader } from '../Card';
 import { Pressable } from '../primitives';
-import { balkMaat, kortUren, lopendeMaand, maandNaam } from './statistiek';
+import { balkMaat, kortUren, maandNaam, maandRegel } from './statistiek';
 
 /** Uren per maand met vorig jaar ernaast; een maand is een knop die filtert. */
 export function MaandGrafiek({ telling, cijfers, jaar, gekozen, onKies }: { telling: WerkTelling; cijfers: WerkCijfers; jaar: number; gekozen?: number; onKies: (m: number) => void }) {
   const [gewezen, setGewezen] = useState<number | null>(null);
   const { maanden, maandenToen } = cijfers;
   const metVorig = telling.vorig.length > 0;
-  const nu = lopendeMaand(telling);
   const hoogste = Math.max(...maanden);
   const goud = gekozen ?? (hoogste > 0 ? maanden.indexOf(hoogste) : null);
   // De top van de as: het eerste ronde getal boven de hoogste maand, zo dat ook de helft rond is.
@@ -20,11 +19,8 @@ export function MaandGrafiek({ telling, cijfers, jaar, gekozen, onKies }: { tell
   const top = 2 * Math.ceil(helft / rond) * rond;
   const getoond = gewezen ?? goud;
 
-  /** De regel onder de grafiek, en de naam van de knop. Vorig jaar staat er per hele maand, dus bij de lopende maand zegt de tekst dat. */
-  const regel = (m: number) => {
-    const toen = metVorig ? `, vorig jaar ${m === nu ? 'in de hele maand ' : ''}${kortUren(maandenToen[m])}` : '';
-    return (m > nu ? ' moet nog komen' : `${m === nu ? ' tot en met vandaag' : ''}: ${kortUren(maanden[m])}`) + toen;
-  };
+  /** De regel onder de grafiek, en de naam van de knop. */
+  const regel = (m: number) => maandRegel(telling, m, maanden[m], maandenToen[m]);
   const legende: Array<[string, string]> = [
     ['bg-slate-500', String(jaar)], ...(metVorig ? [['bg-slate-200', String(jaar - 1)] as [string, string]] : []),
     ...(goud !== null ? [['bg-oker-500', gekozen === undefined ? 'drukste maand' : 'gekozen maand'] as [string, string]] : []),

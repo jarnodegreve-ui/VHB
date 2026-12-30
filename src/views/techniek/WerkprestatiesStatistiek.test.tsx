@@ -94,6 +94,17 @@ describe('de cijfers', () => {
     expect(knop(/^Cijfers als tabel/).textContent).toMatch(/19,25/);
   });
 
+  it('wijzen met de muis leest het vakje, en zegt bij de lopende maand wat er naast staat', async () => {
+    await open();
+    await screen.findByText('Uren per maand');
+    const vakjes = knop(/^Bus 21/).querySelectorAll('span.min-w-0');
+    expect(vakjes).toHaveLength(12);
+    const lees = (m: number) => { fireEvent.pointerEnter(vakjes[m], { pointerType: 'mouse' }); return screen.getByText(/^Bus 21, /).parentElement?.textContent?.replace(/\u00a0|\u202f/g, ' '); };
+    expect(lees(0)).toBe('Bus 21, januari: 5,5 u, vorig jaar 2 u');
+    expect(lees(5)).toBe('Bus 21, juni tot en met vandaag: 0 u, vorig jaar in de hele maand 11 u');
+    expect(lees(10)).toBe('Bus 21, november moet nog komen, vorig jaar 0 u');
+  });
+
   it('eerst twaalf bussen, de rest met één tik', async () => {
     extra = Array.from({ length: 13 }, (_, i): Rij => ['2026-02-01', 40 + i, 'a', 'H', 0.5]);
     await open();

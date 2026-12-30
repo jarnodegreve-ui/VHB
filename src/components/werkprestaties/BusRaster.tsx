@@ -5,7 +5,7 @@ import { cn } from '../../lib/ui';
 import { Card, CardHeader } from '../Card';
 import { Pressable } from '../primitives';
 import { ToonMeer } from '../ToonMeer';
-import { kortUren, lopendeMaand, maandNaam, vergelijkPeriode } from './statistiek';
+import { kortUren, lopendeMaand, maandNaam, maandRegel, vergelijkPeriode } from './statistiek';
 
 /** Zoveel bussen staan er eerst; de rest komt met één tik. */
 const EERST = 12;
@@ -47,7 +47,7 @@ export function BusRaster({ telling, bussen, jaar, gekozen, maand, onKies }: { t
           <div className="z-10 px-5 pb-1 pt-1 sm:sticky sm:top-(--sticky-top)" style={{ background: 'var(--laag-kaart)' }}>
             <p className="min-h-5 truncate text-body-sm text-slate-500">
               {wijs && gewezen ? (
-                <><span className="font-semibold text-slate-900">{wijs.label}, {maandNaam(gewezen[1])}</span>{gewezen[1] > nu ? ' moet nog komen' : `: ${kortUren(wijs.maanden[gewezen[1]])}`}{metVorig && `, vorig jaar ${kortUren(wijs.maandenToen[gewezen[1]])}`}</>
+                <><span className="font-semibold text-slate-900">{wijs.label}, {maandNaam(gewezen[1])}</span>{maandRegel(telling, gewezen[1], wijs.maanden[gewezen[1]], wijs.maandenToen[gewezen[1]])}</>
               ) : metVorig && `Vorig jaar: ${vergelijkPeriode(telling, jaar - 1, maand)}`}
             </p>
             {/* 2xs: kolomkoppen, twaalf maanden naast elkaar */}

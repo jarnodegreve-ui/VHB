@@ -15,6 +15,13 @@ export const maandNaam = (m: number) => MONTH_NAMES[m].toLowerCase();
 /** De maand die nu loopt; 12 = het jaar is voorbij, dus geen enkele maand moet nog komen. */
 export const lopendeMaand = (t: WerkTelling) => (t.totMet ? Number(t.totMet.slice(0, 2)) - 1 : 12);
 
+/** Wat er achter de naam van een maand komt. Vorig jaar staat er per hele maand, dus bij de lopende maand zegt de tekst dat. */
+export const maandRegel = (t: WerkTelling, m: number, uren: number, toen: number) => {
+  const nu = lopendeMaand(t);
+  return (m > nu ? ' moet nog komen' : `${m === nu ? ' tot en met vandaag' : ''}: ${kortUren(uren)}`)
+    + (t.vorig.length ? `, vorig jaar ${m === nu ? 'in de hele maand ' : ''}${kortUren(toen)}` : '');
+};
+
 /** "2025", "2025 t/m 30 dec", "mei 2025" of "1 t/m 30 dec 2025": waarmee het gekozen cijfer vergeleken wordt. */
 export const vergelijkPeriode = (t: WerkTelling, jaar: number, maand?: number) => {
   const grens = t.totMet && formatDagMaand(`${jaar}-${t.totMet}`);
