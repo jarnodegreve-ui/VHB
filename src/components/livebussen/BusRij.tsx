@@ -88,7 +88,7 @@ export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
             ))}
           </dl>
         </div>
-        {kaartKnop && <Button size="sm" icon={<MapIcon size={14} aria-hidden="true" />} onClick={() => onKies(bus.bus)} className="mx-4 mb-4">Toon op de kaart</Button>}
+        {kaartKnop && <Button size="sm" icon={<MapIcon size={14} aria-hidden="true" />} onClick={() => onKies(bus.bus)} className="mx-3 mb-4">Toon op de kaart</Button>}
       </Uitklap>
     </li>
   );

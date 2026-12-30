@@ -433,7 +433,8 @@ test('telefoon: de dichte rijen zijn laag, maar groot genoeg om te tikken en te 
   const rijen = await page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').evaluateAll((lijst) => lijst.map((li) => {
     const knop = li.querySelector('button')!;
     const letters = [...knop.querySelectorAll('*')].filter((e) => !e.closest('.sr-only') && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()));
-    return { hoog: knop.getBoundingClientRect().height, tweede: /jouw|geleden/.test(knop.textContent!), letter: Math.min(...letters.map((e) => parseFloat(getComputedStyle(e).fontSize))) };
+    // Afgerond: zolang het scherm nog inschuift meet 44 als 43,99994.
+    return { hoog: Math.round(knop.getBoundingClientRect().height * 100) / 100, tweede: /jouw|geleden/.test(knop.textContent!), letter: Math.min(...letters.map((e) => parseFloat(getComputedStyle(e).fontSize))) };
   }));
   expect(rijen).toHaveLength(10);
   for (const r of rijen) {
