@@ -12,6 +12,14 @@ import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
 type Antwoord = ReturnType<typeof liveBussen>;
 /** Het scherm is voorlopig alleen voor planner en admin; deze planner rijdt ook zelf. */
 const PLANNER = { ...CHAUFFEUR, role: 'planner' };
+/** De bussen van de fixture als voertuig, zonder nummerplaat. Alleen 990003 heeft open defecten, en een keuring die bijna vervalt. */
+const over = (dagen: number) => new Date(Date.now() + dagen * 864e5).toISOString();
+const VOERTUIGEN = Array.from({ length: 9 }, (_, i) => ({ id: `p${i + 1}`, busnr: `990 00${i + 1}`, type: 'lijnbus', categorie: 'bus', status: 'actief' }));
+const KEURINGEN = [{ vehicleId: 'p3', soort: 'keuring', validUntil: over(10).slice(0, 10) }, { vehicleId: 'p1', soort: 'keuring', validUntil: over(300).slice(0, 10) }];
+const DEFECTEN = [['T', 'Achterdeur sluit traag bij koud weer', 2], ['I', 'Lader op rij 4 werkt niet', 8]].map(([werktype, omschrijving, geleden], i) => ({
+  id: `d${i}`, vehicleId: 'p3', busnr: '990 003', werktype, omschrijving, status: 'open', gemeldOp: over(-Number(geleden)), gemeldDoor: '55', gemeldDoorNaam: 'Technieker A', opmerking: 'Technieker A kijkt ernaar',
+}));
+const techniek = (pad: string) => (pad.endsWith('/api/vehicles') ? VOERTUIGEN : pad.endsWith('/api/vehicle-expiries') ? KEURINGEN : pad.endsWith('/api/defecten') ? DEFECTEN : undefined);
 const KAART_IN_KLEUR = 'https://tiles.openfreemap.org';
 
 /** Opent het scherm; `antwoord` maakt elk antwoord van de server (de eerste keer is 1). */
@@ -38,7 +46,7 @@ async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liv
       return inhoud;
     };
   });
-  await seed(page, { user: PLANNER, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : undefined) });
+  await seed(page, { user: PLANNER, view: 'live-bussen', thema, extra: (pad) => (pad.endsWith('/api/live-bussen') ? antwoord((keer += 1)) : techniek(pad)) });
   await stuk?.(page);
   await page.goto('/live-voertuigen');
   await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
@@ -418,6 +426,67 @@ test('wisselt het thema terwijl de kaart openstaat, dan tekent ze zich opnieuw',
   await expect.poll(() => grond(page)).toBeGreaterThan(200);
 });
 
+for (const thema of ['light', 'dark'] as const) {
+  test(`defecten en keuring staan bij de open bus, de lijst pas na een tik (${thema})`, async ({ page, isMobile }) => {
+    const gevraagd: string[] = [];
+    page.on('request', (r) => { const pad = new URL(r.url()).pathname; if (/^\/api\/(vehicles|vehicle-expiries|defecten)$/.test(pad)) gevraagd.push(pad); });
+    const { beurt, fouten } = await open(page, (keer) => liveBussen(Date.now() + (keer - 1) * 20_000), thema);
+    expect(gevraagd).toEqual([]);
+    await kop(page, '990003').click();
+    const tegel = rij(page, '990003').getByRole('button', { name: /^Defecten/ });
+    await expect(tegel).toHaveText('Defecten2 open');
+    await expect(rij(page, '990003').getByText(/^vervalt \w\w \d+ \w+$/)).toBeVisible();
+    await staatStil(page, '990003');
+    expect(await heelInBeeld(page, '990003')).toBe(true);
+    const lijst = page.getByRole('list', { name: 'Open defecten' });
+    await expect(lijst).toHaveCount(0);
+    // Onderaan het scherm: de lijst schuift bij die ene tik zelf in beeld.
+    await tegel.evaluate((el) => { const vak = el.closest('[data-live-lijst], [data-scroll-root]')!; const onder = el.closest('[data-live-lijst]')?.getBoundingClientRect().bottom ?? window.innerHeight; vak.scrollTop -= onder - 170 - el.getBoundingClientRect().bottom; });
+    await staatStil(page, '990003');
+    await tegel.click();
+    await expect(lijst.getByRole('listitem')).toHaveText([/^Achterdeur sluit traag bij koud weerTechniekgemeld \w\w \d+ \w+$/, /^Lader op rij 4 werkt nietInterieurgemeld \w\w \d+ \w+$/]);
+    await staatStil(page, '990003');
+    const fiche = page.getByRole('button', { name: 'Open de fiche van deze bus' });
+    expect(await fiche.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 30, y))); })).toBe(true);
+    await expect(page.locator('main')).not.toContainText('Technieker');
+    const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).include('main').analyze();
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
+    // Verversen vraagt ze niet opnieuw, en laat de lijst open.
+    for (let i = 0; i < 3; i += 1) await beurt();
+    await expect(lijst).toBeVisible();
+    expect(gevraagd.sort()).toEqual(['/api/defecten', '/api/vehicle-expiries', '/api/vehicles']);
+    // Een bus zonder defecten, en een die niet in Voertuigen staat.
+    await kop(page, '990001').click();
+    await expect(rij(page, '990001').getByText('In orde')).toBeVisible();
+    await expect(rij(page, '990001').getByText('Geen', { exact: true })).toBeVisible();
+    await expect(rij(page, '990001').getByRole('button', { name: /^Defecten/ })).toHaveCount(0);
+    await kop(page, '880010').click();
+    await expect(kop(page, '880010')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Keuring', { exact: true })).toHaveCount(0);
+    if (isMobile) await expect(rij(page, '880010').getByRole('button', { name: 'Toon op de kaart' })).toBeVisible();
+    expect(fouten).toEqual([]);
+  });
+}
+
+test('van de defecten naar de fiche van dat voertuig', async ({ page }) => {
+  await open(page);
+  await kop(page, '990003').click();
+  await rij(page, '990003').getByRole('button', { name: /^Defecten/ }).click();
+  await page.getByRole('button', { name: 'Open de fiche van deze bus' }).click();
+  await expect(page).toHaveURL(/\/techniek\/voertuigen\/p3$/);
+});
+
+test('konden defecten en keuring niet laden, dan staat dat er, met Opnieuw', async ({ page }) => {
+  let stuk = true;
+  await open(page, undefined, undefined, (p) => p.route('**/api/defecten?*', (route) => (stuk ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"kapot"}' }) : route.fallback())));
+  await kop(page, '990001').click();
+  await expect(rij(page, '990001').getByText('Defecten en keuring konden niet laden.')).toBeVisible();
+  await expect(rij(page, '990001').getByText(/^(Geen|In orde|geen datum)$/)).toHaveCount(0);
+  stuk = false;
+  await rij(page, '990001').getByRole('button', { name: 'Opnieuw' }).click();
+  await expect(rij(page, '990001').getByText('Geen', { exact: true })).toBeVisible();
+});
+
 test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').first()).toContainText(/990006.*jouw dienst/);
@@ -488,7 +557,7 @@ test('een rij onderaan het scherm schuift net ver genoeg omhoog om helemaal te l
 
 test('een tik op de kaart toont de hele rij, ook wat openklapt', async ({ page, isMobile }) => {
   test.skip(isMobile, 'op een telefoon staat haar rij dan bovenaan de lijst');
-  await page.setViewportSize({ width: 1280, height: 620 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await open(page);
   await staatStil(page, '990008');
   for (const nummer of ['990008', '990001']) {
@@ -496,6 +565,16 @@ test('een tik op de kaart toont de hele rij, ook wat openklapt', async ({ page, 
     await expect(rij(page, nummer)).toHaveAttribute('aria-current', 'true');
     await staatStil(page, nummer);
     expect(await heelInBeeld(page, nummer), nummer).toBe(true);
+  }
+  // Een laag venster: ze past niet in haar geheel in de lijst, en staat er dan vanaf haar begin. Van onder en van boven.
+  await page.setViewportSize({ width: 1280, height: 620 });
+  for (const nummer of ['990008', '990001']) {
+    await page.getByRole('button', { name: 'Toon alle bussen' }).click();
+    await kaartStil(page);
+    await bus(page, nummer).click();
+    await expect(rij(page, nummer)).toHaveAttribute('aria-current', 'true');
+    const { top } = await staatStil(page, nummer);
+    expect(Math.abs(top - (await page.locator('[data-live-lijst]').boundingBox())!.y), nummer).toBeLessThan(2);
   }
 });
 
@@ -506,35 +585,35 @@ test.describe('computer: de lijst ligt op de kaart', () => {
   const lijst = (page: Page) => page.getByRole('list', { name: 'Bussen' });
   const nietVrij = async (page: Page) => { const uit: string[] = []; for (const n of ALLE) if (!(await inVrij(page, n))) uit.push(n); return uit; };
 
-  test('de kaart vult de breedte en de hoogte, en past de bussen telkens in naast wat er ligt', async ({ page }) => {
-    await open(page);
-    for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900], [1920, 1080]] as const) {
-      const waar = `${width} x ${height}`;
+  for (const [width, height] of [[1024, 768], [1280, 720], [1440, 900], [1920, 1080]] as const) {
+    test(`${width} x ${height}: de kaart vult het venster, en past de bussen telkens in naast wat er ligt`, async ({ page }) => {
       await page.setViewportSize({ width, height });
+      await open(page);
       await kaartStil(page);
       const maat = await page.evaluate(() => {
         const rol = document.querySelector('[data-scroll-root]')!;
         const k = document.querySelector('.live-kaart')!.getBoundingClientRect();
         return { schuift: rol.scrollHeight - rol.clientHeight, naast: Math.round(document.querySelector('h1')!.getBoundingClientRect().left - k.left), breed: k.width / rol.clientWidth };
       });
-      expect(maat.schuift, waar).toBeLessThanOrEqual(0);
-      expect(Math.abs(maat.naast), waar).toBeLessThan(3);
-      expect(maat.breed, waar).toBeGreaterThan(0.9);
-      expect(await nietVrij(page), waar).toEqual([]);
-      expect(await overElkaar(page), waar).toEqual([]);
+      expect(maat.schuift).toBeLessThanOrEqual(0);
+      expect(Math.abs(maat.naast)).toBeLessThan(3);
+      expect(maat.breed).toBeGreaterThan(0.9);
+      const vrijEnLeesbaar = async (wat: string) => {
+        expect(await nietVrij(page), wat).toEqual([]);
+        expect(await overElkaar(page), wat).toEqual([]);
+      };
+      await vrijEnLeesbaar('bij het openen');
       await knop(page, 'Verberg lijst').click();
       await kaartStil(page);
       await expect(lijst(page)).toHaveCount(0);
       await expect(knop(page, 'Toon lijst')).toBeFocused();
-      expect(await nietVrij(page), `${waar}, dicht`).toEqual([]);
-      expect(await overElkaar(page), `${waar}, dicht`).toEqual([]);
+      await vrijEnLeesbaar('dicht');
       await knop(page, 'Toon lijst').click();
       await kaartStil(page);
       await expect(knop(page, 'Verberg lijst')).toBeFocused();
-      expect(await nietVrij(page), `${waar}, weer open`).toEqual([]);
-      expect(await overElkaar(page), `${waar}, weer open`).toEqual([]);
-    }
-  });
+      await vrijEnLeesbaar('weer open');
+    });
+  }
 
   test('de keuze blijft op dat toestel', async ({ page }) => {
     await open(page);

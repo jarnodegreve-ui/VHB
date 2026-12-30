@@ -7,6 +7,8 @@ const { apiJson, online, breed, kaart, maakKaart } = vi.hoisted(() => {
   return { apiJson: vi.fn(), online: vi.fn(() => true), breed: vi.fn(() => false), kaart, maakKaart: vi.fn() };
 });
 vi.mock('../lib/api', () => ({ apiJson }));
+const techniek = vi.hoisted(() => ({ laadVoertuigen: vi.fn(), laadVoertuigVervaldata: vi.fn(), laadDefecten: vi.fn() }));
+vi.mock('../lib/techniek', () => techniek);
 vi.mock('../lib/useOnline', () => ({ useOnline: () => online(), pingBereik: async () => true }));
 vi.mock('../lib/useMinWidth', () => ({ useMinWidth: () => breed() }));
 // De kaart zelf toetst e2e/live-bussen.spec.ts in echte browsers.
@@ -23,14 +25,15 @@ const bus = (nummer: string, o: Partial<LiveBus> = {}): LiveBus => ({
 });
 const stand = (o: Partial<LiveBussenAntwoord> = {}): LiveBussenAntwoord => ({ staat: 'vers', nu: iso(Date.now()), opgehaald: iso(Date.now()), bussen: [bus('990001')], zonderPlaats: [], ...o });
 const PERSOON = { id: '7', name: 'Test Chauffeur', role: 'chauffeur' } as never;
-const toon = (shifts: unknown[] = []) => render(<LiveBussenView currentUser={PERSOON} shifts={shifts as never} />);
+const toon = (shifts: unknown[] = [], wie: object = PERSOON) => render(<LiveBussenView currentUser={wie as never} shifts={shifts as never} />);
 const wacht = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const zichtbaar = (aan: boolean) => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (aan ? 'visible' : 'hidden') });
   document.dispatchEvent(new Event('visibilitychange'));
 };
 const schuif = vi.fn();
-const rijen = () => within(screen.getByRole('list', { name: 'Bussen' })).getAllByRole('listitem');
+/** De rijen zelf, niet de defecten in een open rij. */
+const rijen = () => [...screen.getByRole('list', { name: 'Bussen' }).children] as HTMLElement[];
 /** De rij zelf als knop; in een open rij staat er op een telefoon nog een, naar de kaart. */
 const kop = (i = 0) => within(rijen()[i]).getAllByRole('button')[0]!;
 
@@ -362,6 +365,109 @@ describe('Live voertuigen, de lijst en de kaart', () => {
     await wacht();
     unmount();
     expect(kaart.weg).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Live voertuigen, defecten en keuring bij een bus', () => {
+  const PLANNER = { id: '8', name: 'Test Planner', role: 'planner' };
+  const voertuig = (id: string, busnr: string, o: object = {}) => ({ id, busnr, categorie: 'bus', status: 'actief', type: 'lijnbus', nummerplaat: '1-PRO-001', ...o });
+  const defect = (id: string, o: object = {}) => ({ id, vehicleId: 'v1', busnr: '990 001', gemeldOp: '2026-06-10T22:30:00Z', gemeldDoor: '55', gemeldDoorNaam: 'Technieker A', werktype: 'T', omschrijving: 'Deur sluit traag', status: 'open', opmerking: 'Technieker A kijkt ernaar', ...o });
+  const tik = async (i = 0) => { fireEvent.click(kop(i)); await wacht(); };
+  const vragen = () => Object.values(techniek).map((f) => f.mock.calls.length);
+  const tegel = () => screen.queryByRole('button', { name: /^Defecten/ });
+  beforeEach(() => {
+    techniek.laadVoertuigen.mockReset().mockResolvedValue([voertuig('v1', '990 001'), voertuig('v2', '990002')]);
+    techniek.laadVoertuigVervaldata.mockReset().mockResolvedValue([{ vehicleId: 'v1', soort: 'keuring', validUntil: '2026-06-20' }]);
+    techniek.laadDefecten.mockReset().mockImplementation(async ({ vehicleId }) => (vehicleId === 'v1' ? [defect('d1'), defect('d2', { werktype: 'I', omschrijving: 'Lader rij 4 werkt niet' })] : []));
+    apiJson.mockImplementation(async () => stand({ bussen: [bus('990001'), bus('990002', { loop: '9902' })] }));
+  });
+
+  it.each([['planner', PLANNER], ['admin', { ...PLANNER, role: 'admin' }]])('%s: twee tegels, en na een tik de lijst zonder wie het meldde', async (_wie, wie) => {
+    toon([], wie);
+    await wacht();
+    // Zolang er geen bus open is vertrekt er niets.
+    expect(vragen()).toEqual([0, 0, 0]);
+    await tik();
+    expect(tegel()!.textContent).toBe('Defecten2 open');
+    expect(rijen()[0].textContent).toContain('Keuringvervalt za 20 jun');
+    expect(tegel()!.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Deur sluit traag')).toBeNull();
+    schuif.mockClear();
+    fireEvent.click(tegel()!);
+    expect(tegel()!.getAttribute('aria-expanded')).toBe('true');
+    expect(within(screen.getByRole('list', { name: 'Open defecten' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual(['Deur sluit traagTechniekgemeld do 11 jun', 'Lader rij 4 werkt nietInterieurgemeld do 11 jun']);
+    expect(schuif).toHaveBeenCalledTimes(1);
+    expect(document.body.innerHTML).not.toMatch(/Technieker|1-PRO-001|kijkt ernaar/);
+    fireEvent.click(tegel()!);
+    expect(screen.queryByRole('list', { name: 'Open defecten' })).toBeNull();
+    // Dichtklappen schuift niets.
+    expect(schuif).toHaveBeenCalledTimes(1);
+  });
+  it.each([['chauffeur', PERSOON], ['technieker', { ...PLANNER, role: 'technieker' }], ['chauffeur met Ook technieker', { ...PLANNER, role: 'chauffeur', ookTechnieker: true }]])('%s: geen tegels, en er vertrekt geen enkele vraag, ook als het scherm later voor iedereen opengaat', async (_wie, wie) => {
+    toon([], wie);
+    await wacht();
+    await tik();
+    await wacht(40_000);
+    expect(kop().getAttribute('aria-expanded')).toBe('true');
+    expect(vragen()).toEqual([0, 0, 0]);
+    expect(document.body.textContent).not.toMatch(/Defecten|Keuring/);
+  });
+  it('vraagt niets opnieuw bij het verversen, en de lijst blijft open', async () => {
+    toon([], PLANNER);
+    await wacht();
+    await tik();
+    fireEvent.click(tegel()!);
+    await wacht(60_000);
+    expect(apiJson.mock.calls.length).toBeGreaterThan(2);
+    expect([vragen(), tegel()!.getAttribute('aria-expanded')]).toEqual([[1, 1, 1], 'true']);
+    // Een andere bus vraagt alleen haar eigen defecten, en terug vraagt niets.
+    await tik(1);
+    expect(rijen()[1].textContent).toContain('DefectenGeenKeuringgeen datum');
+    await tik(0);
+    expect([vragen(), tegel()!.textContent]).toEqual([[1, 1, 2], 'Defecten2 open']);
+  });
+  it.each([['voertuigen', 'laadVoertuigen'], ['vervaldata', 'laadVoertuigVervaldata'], ['defecten', 'laadDefecten']] as const)('mislukt de lezing van de %s, dan staat dat er, nooit "Geen" of "In orde", en Opnieuw haalt het op', async (_wat, lader) => {
+    techniek[lader].mockRejectedValueOnce(new Error('kapot'));
+    toon([], PLANNER);
+    await wacht();
+    await tik();
+    expect(screen.getByText('Defecten en keuring konden niet laden.')).toBeTruthy();
+    expect(rijen()[0].textContent).not.toMatch(/Geen|In orde|geen datum|open|kapot/);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw' }));
+    await wacht();
+    expect(tegel()!.textContent).toBe('Defecten2 open');
+    expect(screen.queryByText('Defecten en keuring konden niet laden.')).toBeNull();
+  });
+  it('zolang het laadt staat er geen woord, ook niet "Geen"', async () => {
+    let klaar!: (v: unknown[]) => void;
+    techniek.laadDefecten.mockImplementation(() => new Promise((r) => { klaar = r; }));
+    toon([], PLANNER);
+    await wacht();
+    await tik();
+    expect(rijen()[0].textContent).toMatch(/DefectenKeuring/);
+    expect(rijen()[0].textContent).not.toMatch(/Geen|In orde|geen datum|\d open/);
+    await act(async () => { klaar([]); });
+    expect(rijen()[0].textContent).toContain('DefectenGeen');
+    expect(tegel()).toBeNull();
+  });
+  it('weten we niet zeker welk voertuig het is, dan staan er geen tegels', async () => {
+    techniek.laadVoertuigen.mockResolvedValue([voertuig('v1', '990001'), voertuig('v9', '0990001', { status: 'uit_dienst' })]);
+    toon([], PLANNER);
+    await wacht();
+    await tik();
+    expect(document.body.textContent).not.toMatch(/Defecten|Keuring/);
+    expect(techniek.laadDefecten).not.toHaveBeenCalled();
+  });
+  it('onderaan de lijst staat de weg naar de fiche van dat voertuig', async () => {
+    window.history.replaceState(null, '', '/live-voertuigen');
+    toon([], PLANNER);
+    await wacht();
+    await tik();
+    fireEvent.click(tegel()!);
+    fireEvent.click(screen.getByRole('button', { name: 'Open de fiche van deze bus' }));
+    await wacht(1_000);
+    expect(window.location.pathname).toBe('/techniek/voertuigen/v1');
+    window.history.replaceState(null, '', '/');
   });
 });
 

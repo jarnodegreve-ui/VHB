@@ -138,9 +138,21 @@ De gekozen bus toont onder haar rij wat we nog over haar weten (Jarno 28-12). **
 - **Van een voertuig gaat er verder niets mee**: geen nummerplaat, geen chassisnummer, geen opmerking (`voertuigTekst` in `bronnen.ts`). Dragen twee voertuigen dezelfde cijfers, ook als er een uit dienst is, dan staat er geen: we weten niet welk van de twee er rijdt.
 - **De lijn kiest nooit mee.** Ze telt niet als twee ritten of twee lijsten met elkaar vergeleken worden. Noemt de dienstopbouw twee lijnen voor dezelfde rit, dan valt alleen de lijn weg en blijven de dienst, van en naar staan.
 - **De velden mogen ontbreken** (`rit`, `lijn`, `dienstUren`, `voertuig` in `shared/liveBussen.ts`): tijdens een uitrol krijgt een nieuw scherm soms nog een antwoord van de vorige server.
-- **De aangetikte rij blijft onder de vinger.** Klapt er hogerop een andere dicht, dan schuift de pagina even ver mee. Dat doet het scherm zelf, want Safari doet het niet. Past de open rij niet in beeld, dan schuift ze net ver genoeg op. Daarom klapt ze zonder beweging in de hoogte open: haar plaats moet in dezelfde tik al kloppen.
+- **De aangetikte rij blijft onder de vinger.** Klapt er hogerop een andere dicht, dan schuift de pagina even ver mee. Dat doet het scherm zelf, want Safari doet het niet. Past de open rij niet in beeld, dan schuift ze net ver genoeg op. Is het venster te laag voor de hele rij, dan staat ze vanaf haar begin. Daarom klapt ze zonder beweging in de hoogte open: haar plaats moet in dezelfde tik al kloppen.
 - **Ook bij een verversing blijft de open rij staan waar je ze leest** (`metRijVast` in `LiveBussenView.tsx`). Wordt een bus te laat of weer op tijd, dan verandert haar plaats in de lijst; de pagina schuift dan even ver mee, zover ze kan. Is op een telefoon de kaart in beeld, dan schuift er niets.
 - **Op een telefoon blijft de pagina bij de rij.** Vroeger schoof ze bij elke tik naar de kaart, en dan stond wat openklapt meestal buiten beeld. In de open rij staat daarom de knop *Toon op de kaart*; een tweede tik op dezelfde rij doet hetzelfde. Kon de kaart niet laden, dan brengt de knop naar het vak dat dat zegt. Op een computer staat de kaart ernaast en is er geen knop. Sluiten gaat op de kaart, met een tweede tik op de bus of een tik ernaast, of door een andere bus te kiezen.
+
+### Defecten en keuring
+
+Onder de gegevens van de open bus staan twee tegels: *Defecten* ("2 open" of "Geen") en *Keuring* ("vervalt za 9 jan", "vervallen sinds …", "In orde" of "geen datum"). De lijst met defecten komt pas na een tik op de tegel (Jarno 30-12): omschrijving, soort, de dag van de melding, en een weg naar de fiche van het voertuig.
+
+- **Alleen admin en planner**, met een eigen lijst (`BUS_TECHNIEK_ROLLEN` in `src/lib/busTechniek.ts`), apart van wie het scherm ziet. Gaat het scherm later open voor de chauffeurs, dan staan de tegels er bij hen niet en vertrekt er geen enkele vraag. "Ook technieker" telt hier niet.
+- **Nooit wie het defect meldde**, en geen nummerplaat. De routes geven dat aan planner en admin wel mee; `busTechniek.ts` neemt veld per veld over wat het scherm nodig heeft en laat de rest vallen. Een nieuw veld komt er dus alleen met opzet bij.
+- **Nooit in `/api/live-bussen`.** Dat antwoord is voor iedereen die het scherm ziet hetzelfde. De tegels laden uit `/api/vehicles`, `/api/vehicle-expiries` en `/api/defecten`, op het moment dat iemand een bus openklapt.
+- **Het voertuig wordt gezocht zoals de server dat doet**, met dezelfde functie (`zekerVoertuig` in `shared/liveBussen.ts`): alleen als er in de hele lijst, ook uit dienst, maar één voertuig met die cijfers is. Anders staan er geen tegels, want de defecten van een andere bus tonen is erger dan niets tonen.
+- **Zuinig**: een antwoord geldt vijf minuten (`TECHNIEK_VERS_MS`), de verversing van 20 seconden vraagt niets. Een bus die open blijft staan toont dus wat er was bij het openklappen. Het geheugen is van het scherm en verdwijnt ermee.
+- **Een laadfout zegt dat**, met *Opnieuw*. Er staat dan nooit "Geen", "In orde" of "geen datum", en zolang het laadt ook niet.
+- De keuring volgt de termijnen van *Voertuigen* en *Vervaldata* (`vervalToon`): tot 90 dagen vooraf staat de dag er, vanaf 30 dagen in amber, daarna rood. Langer dan 90 dagen is "In orde".
 
 ## De kaart
 

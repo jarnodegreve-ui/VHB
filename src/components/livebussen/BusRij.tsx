@@ -44,9 +44,10 @@ const titel = (b: LiveBus): ReactNode => {
  * hoogte: het scherm schuift in dezelfde tik naar de rij, en dan moet haar plaats
  * al kloppen. `kaartKnop`: staat de kaart niet ernaast maar erboven, dan staat er
  * een knop om ernaartoe te gaan; een tweede tik op de rij doet hetzelfde.
+ * `extra` komt onder de gegevens van de open bus.
  */
-export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
-  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; kaartKnop: boolean; nuMs: number; onKies: (bus: string) => void;
+export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies, extra }: {
+  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; kaartKnop: boolean; nuMs: number; onKies: (bus: string) => void; extra?: ReactNode;
 }) {
   const oud = plaatsLeeftijd(bus.gemeten, nuMs) === 'oud';
   // Zonder bestemming is de dienst de titel, en staat hij er geen tweede keer.
@@ -86,6 +87,7 @@ export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
             </Fragment>
           ))}
         </dl>
+        {gekozen && extra}
         {kaartKnop && <Button size="sm" icon={<MapIcon size={14} aria-hidden="true" />} onClick={() => onKies(bus.bus)} className="mx-4 mb-4">Toon op de kaart</Button>}
       </Uitklap>
     </li>

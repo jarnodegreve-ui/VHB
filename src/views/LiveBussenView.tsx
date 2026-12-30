@@ -2,7 +2,9 @@ import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { LIVE_VERVERS_MS, type LiveBus, type LiveBussenAntwoord } from '../../shared/liveBussen';
+import { heeftRol } from '../../shared/toegang';
 import { BusRij } from '../components/livebussen/BusRij';
+import { BusTechniek } from '../components/livebussen/BusTechniek';
 import { KaartVak, type KaartGeheugen, type Keuze } from '../components/livebussen/KaartVak';
 import { Callout } from '../components/Callout';
 import { Skeleton } from '../components/Skeleton';
@@ -10,6 +12,7 @@ import { LijstKaart } from '../components/RecordRij';
 import { Button } from '../components/primitives';
 import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { apiJson } from '../lib/api';
+import { BUS_TECHNIEK_ROLLEN, type TechniekGeheugen } from '../lib/busTechniek';
 import { formatSyncedTime } from '../lib/format';
 import { bussenInBeeld, eigenRit, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst } from '../lib/liveBussen';
 import { verminderdeBeweging } from '../lib/motion';
@@ -56,13 +59,16 @@ const metRijVast = (rij: HTMLElement | null, wijzig: () => void) => {
  * je op in de planning. Uitleg: docs/regels/live-bussen.md.
  *
  * Er wordt niets bewaard, ook niet in het geheugen van het scherm: een plaats
- * van een kwartier geleden zegt niets.
+ * van een kwartier geleden zegt niets. Alleen de defecten en de keuring van een
+ * opengeklapte bus gelden vijf minuten, tot het scherm weggaat.
  */
 export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shifts: Shift[] }) {
   // De stand met het moment waarop ze op dit toestel binnenkwam: samen met het
   // uur van de server geeft dat het juiste uur, ook op een toestel dat voorloopt.
   const [binnen, setBinnen] = useState<{ stand: LiveBussenAntwoord; op: number } | null>(null);
   const [gekozen, setGekozen] = useState<Keuze | null>(null);
+  const metTechniek = heeftRol(currentUser, BUS_TECHNIEK_ROLLEN);
+  const techniek = useRef<TechniekGeheugen>(new Map());
   const kaartGeheugen = useRef<KaartGeheugen>({ stand: null, geschoven: null, gevolgd: null });
   const breed = useMinWidth(1024);
   const [lijst, setLijst] = useState(lijstKeuze);
@@ -115,8 +121,12 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const mijnDiensten = useMemo(() => shifts.filter((s) => String(s.driverId) === String(currentUser.id)), [shifts, currentUser.id]);
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
 
-  /** De rij van een bus helemaal in beeld, met de gegevens die openklapten. */
-  const toonRij = (bus: string) => rijVan(bus)?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  /** De rij van een bus helemaal in beeld, met de gegevens die openklapten. Past dat niet (een laag venster), dan vanaf haar begin. */
+  const toonRij = (bus: string) => {
+    const rij = rijVan(bus);
+    const past = !rij || rij.offsetHeight <= (schuifVak(rij)?.clientHeight ?? Infinity);
+    rij?.scrollIntoView({ block: past ? 'nearest' : 'start', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
+  };
 
   // Een rij klapt open en brengt de kaart naar haar bus. Klapt er hogerop een
   // andere dicht, dan blijft de rij onder de vinger.
@@ -149,7 +159,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
 
   const lijstOpen = breed && lijst;
   const rijen = sorteerBussen(bussen, eigen, breed ? null : vanKaart).map((b) => (
-    <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} kaartKnop={!breed} nuMs={nuMs} onKies={kiesRij} />
+    <BusRij key={b.bus} bus={b} eigen={eigen(b)} gekozen={gekozen?.bus === b.bus} kaartKnop={!breed} nuMs={nuMs} onKies={kiesRij} extra={metTechniek && <BusTechniek bus={b.bus} geheugen={techniek} />} />
   ));
 
   return (

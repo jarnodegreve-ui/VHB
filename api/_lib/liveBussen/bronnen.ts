@@ -1,4 +1,4 @@
-import { busCijfers, nummerSleutel } from "../../../shared/liveBussen.js";
+import { busCijfers, isEigenBus, nummerSleutel, zekerVoertuig } from "../../../shared/liveBussen.js";
 import { AANDRIJVING_LABEL, VOERTUIG_TYPE_LABEL } from "../../../shared/techniek.js";
 import { dagtypeVanDag, dienstregelingCode, isDagtypeCode, kalenderUitDekking, type DagtypeKalender } from "../../../shared/dagtype.js";
 import { perDagVan } from "../../../shared/dagtypeKalender.js";
@@ -46,13 +46,10 @@ function voertuigTekst(v: Vehicle): string {
 /** De bussen die van ons zijn en in dienst: geen bedrijfswagens, geen privéwagens. */
 export async function leesVloot(): Promise<EigenVloot> {
   const alle = await getVehicles();
-  const eigen = alle.filter((v) => v.categorie === "bus" && v.status !== "uit_dienst" && busCijfers(v.busnr));
-  // Dragen twee voertuigen dezelfde cijfers, ook een wagen of een bus uit
-  // dienst, dan weten we niet welk van de twee er rijdt.
-  const enig = (nummer: string) => alle.filter((v) => busCijfers(v.busnr) === nummer).length === 1;
+  const eigen = alle.filter(isEigenBus);
   return {
     nummers: new Set(eigen.map((v) => busCijfers(v.busnr))),
-    voertuigen: new Map(eigen.map((v) => [busCijfers(v.busnr), voertuigTekst(v)] as const).filter(([nummer, tekst]) => tekst && enig(nummer))),
+    voertuigen: new Map(eigen.map((v) => [busCijfers(v.busnr), voertuigTekst(v)] as const).filter(([nummer, tekst]) => tekst && zekerVoertuig(alle, nummer))),
   };
 }
 
