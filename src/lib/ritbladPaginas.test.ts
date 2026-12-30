@@ -9,6 +9,7 @@ import {
   laatDocumentLos,
   wachtOpOpruiming,
   zoekPaginasGecachedMetStatus,
+  zoekPaginasMetStatus,
   zoekPaginasVoorDienst,
   zoekPaginasVoorDienstGecached,
   type RitbladDocument,
@@ -29,6 +30,13 @@ const maakDoc = (paginas: string[][]): RitbladDocument & { getPage: ReturnType<t
 
 /** Inhoudsopgave-achtige pagina: 2101 … 2101+n als losse items. */
 const overzicht = (aantal: number) => Array.from({ length: aantal }, (_, i) => `Dienst ${2101 + i}`);
+
+/** Nagebouwd blad van een late dienst: alleen nummers van ritten en loops. */
+const LAAT_BLAD = [
+  'Ritblad', 'Dienst', '2517', 'Loop', '4513', 'Loop', '4514',
+  ...[1021, 1023, 1040, 1042, 1081, 1141].flatMap((rit, i) => [`rit ${rit}`, `${17 + i}:05 halte markt`, `${17 + i}:48 halte station`]),
+  'geldig in', '2026',
+];
 
 describe('dienstnummerRegex', () => {
   it('matcht het nummer als los woord en in gangbare varianten', () => {
@@ -86,6 +94,33 @@ describe('zoekPaginasVoorDienst', () => {
   it('laat een blad met een handvol nummers wél toe (eigen dienst + aflossing)', async () => {
     const doc = maakDoc([['Dienst', '2116', 'aflossing', '2118', 'bus', '3045', 'jaar', '2026']]);
     await expect(zoekPaginasVoorDienst(doc, '2116')).resolves.toEqual([1]);
+  });
+
+  // Melding 30-12: de chauffeur kreeg "geen blad" en de hele bundel. Late
+  // ritten hebben een nummer van vier cijfers, dus dit blad draagt er tien.
+  it('vindt het blad van een late dienst: zes late ritten, twee loops, de dienst en het jaartal', async () => {
+    const doc = maakDoc([['Ritblad', 'Dienst', '2515'], LAAT_BLAD, ['Ritblad', 'Dienst', '2518']]);
+    expect(telViercijferigeNummers(LAAT_BLAD.join(' '))).toBe(10);
+    await expect(zoekPaginasMetStatus(doc, '2517')).resolves.toEqual({ paginas: [2], fouten: 0 });
+  });
+
+  it('laat twintig verschillende nummers toe en eentje meer niet', async () => {
+    const doc = maakDoc([overzicht(20), overzicht(21)]);
+    await expect(zoekPaginasVoorDienst(doc, '2116')).resolves.toEqual([1]);
+  });
+
+  it('negeert een inhoudsopgave met alle diensten, ook naast een blad met veel nummers', async () => {
+    const inhoud = [...overzicht(67), 'Dienst 2517'];
+    await expect(zoekPaginasVoorDienst(maakDoc([inhoud]), '2517')).resolves.toEqual([]);
+    await expect(zoekPaginasVoorDienst(maakDoc([inhoud, LAAT_BLAD]), '2517')).resolves.toEqual([2]);
+  });
+
+  it('kiest het blad met het nummer in de kop boven een vermelding op een ander blad met veel nummers', async () => {
+    const vulling = Array.from({ length: 20 }, (_, i) => `06:${10 + i} halte ${i}`);
+    const ander = ['Ritblad', 'Dienst', '2114', ...vulling, ...Array.from({ length: 12 }, (_, i) => `rit ${1001 + i}`), 'aflossing', 'dienst', '2517'];
+    // Alleen op het andere blad: dan telt de vermelding, zoals bij elk blad.
+    await expect(zoekPaginasVoorDienst(maakDoc([ander]), '2517')).resolves.toEqual([1]);
+    await expect(zoekPaginasVoorDienst(maakDoc([ander, LAAT_BLAD]), '2517')).resolves.toEqual([2]);
   });
 
   it('laat een vermelding op andermans blad vallen als het nummer elders in de kop staat', async () => {
