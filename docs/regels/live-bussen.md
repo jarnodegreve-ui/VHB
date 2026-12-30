@@ -150,8 +150,8 @@ Onder de gegevens van de open bus staan twee tegels: *Defecten* ("2 open" of "Ge
 - **Nooit wie het defect meldde**, en geen nummerplaat. De routes geven dat aan planner en admin wel mee; `busTechniek.ts` neemt veld per veld over wat het scherm nodig heeft en laat de rest vallen. Een nieuw veld komt er dus alleen met opzet bij.
 - **Nooit in `/api/live-bussen`.** Dat antwoord is voor iedereen die het scherm ziet hetzelfde. De tegels laden uit `/api/vehicles`, `/api/vehicle-expiries` en `/api/defecten`, op het moment dat iemand een bus openklapt.
 - **Het voertuig wordt gezocht zoals de server dat doet**, met dezelfde functie (`zekerVoertuig` in `shared/liveBussen.ts`): alleen als er in de hele lijst, ook uit dienst, maar één voertuig met die cijfers is. Anders staan er geen tegels, want de defecten van een andere bus tonen is erger dan niets tonen.
-- **Zuinig**: een antwoord geldt vijf minuten (`TECHNIEK_VERS_MS`), de verversing van 20 seconden vraagt niets. Een bus die open blijft staan toont dus wat er was bij het openklappen. Het geheugen is van het scherm en verdwijnt ermee.
-- **Een laadfout zegt dat**, met *Opnieuw*. Er staat dan nooit "Geen", "In orde" of "geen datum", en zolang het laadt ook niet.
+- **Zuinig**: een antwoord geldt vijf minuten (`TECHNIEK_VERS_MS`), de verversing van 20 seconden vraagt niets. Een bus die open blijft staan toont dus wat er was bij het openklappen. Alleen als het bereik weg was en terugkomt, wordt er na die vijf minuten opnieuw gevraagd. Het geheugen is van het scherm en verdwijnt ermee.
+- **Een laadfout zegt dat**, met *Opnieuw*. Er staat dan nooit "Geen", "In orde" of "geen datum", ook niet van een vorige lezing, en zolang het laadt ook niet.
 - De keuring volgt de termijnen van *Voertuigen* en *Vervaldata* (`vervalToon`): tot 90 dagen vooraf staat de dag er, vanaf 30 dagen in amber, daarna rood. Langer dan 90 dagen is "In orde".
 
 ## De kaart

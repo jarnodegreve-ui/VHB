@@ -42,19 +42,21 @@ function Inhoud({ icoon, toon = 'slate', naam, tekst, pijl }: { icoon: ReactNode
  * een tweede regel. Een laadfout zegt dat, en toont nooit "Geen" of "In orde".
  */
 export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObject<TechniekGeheugen> }) {
-  // undefined = nog niet geladen, null = niet zeker welk voertuig dit is.
-  const [stand, setStand] = useState<Stand | null | undefined>(undefined);
+  // undefined = nog niet geladen, null = niet zeker welk voertuig dit is. Een
+  // fout staat hier zelf bij: de hook zwijgt over een stille lading die mislukt
+  // (bereik weg en terug), en dan bleef het laadvlak of een oude "Geen" staan.
+  const [stand, setStand] = useState<Stand | null | 'fout' | undefined>(undefined);
   const [open, setOpen] = useState(false);
   const vak = useRef<HTMLDivElement>(null);
   const lijst = useId();
-  const zl = useZelfLadend(async () => setStand(await laadBusTechniek(geheugen.current, bus)), { deps: [bus], boodschap: 'Defecten en keuring konden niet laden.', focusRefresh: false });
+  const zl = useZelfLadend(() => laadBusTechniek(geheugen.current, bus).then(setStand, () => setStand('fout')), { deps: [bus], focusRefresh: false });
 
   if (stand === null) return null;
-  if (!stand && zl.fout) {
+  if (stand === 'fout') {
     return (
       <div role="status" className="mx-4 mb-4 flex min-h-20 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl bg-paper p-3 text-body-sm text-slate-600 ring-1 ring-hairline">
-        <p>{zl.fout}</p>
-        <Button size="sm" onClick={() => void zl.opnieuw()}>Opnieuw</Button>
+        <p>Defecten en keuring konden niet laden.</p>
+        <Button size="sm" onClick={() => { setStand(undefined); void zl.opnieuw(); }}>Opnieuw</Button>
       </div>
     );
   }

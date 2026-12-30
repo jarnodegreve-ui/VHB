@@ -438,6 +438,25 @@ describe('Live voertuigen, defecten en keuring bij een bus', () => {
     expect(tegel()!.textContent).toBe('Defecten2 open');
     expect(screen.queryByText('Defecten en keuring konden niet laden.')).toBeNull();
   });
+  it.each([['tijdens de eerste lezing', 0], ['na meer dan vijf minuten', 6 * 60_000]])('bereik weg en terug %s, en de lezing mislukt: dat staat er, met Opnieuw', async (_wanneer, open) => {
+    const { rerender } = toon([], PLANNER);
+    const opnieuwGetekend = async (bereik: boolean) => { online.mockReturnValue(bereik); rerender(<LiveBussenView currentUser={PLANNER as never} shifts={[]} />); await wacht(); };
+    await wacht();
+    let mislukt!: (e: Error) => void;
+    const hangt = () => new Promise<never>((_, nee) => { mislukt = nee; });
+    if (!open) techniek.laadDefecten.mockImplementationOnce(hangt);
+    await tik();
+    await wacht(open);
+    if (open) { expect(tegel()!.textContent).toBe('Defecten2 open'); techniek.laadDefecten.mockImplementationOnce(hangt); }
+    await opnieuwGetekend(false);
+    await opnieuwGetekend(true);
+    await act(async () => { mislukt(new Error('kapot')); });
+    expect(screen.getByText('Defecten en keuring konden niet laden.')).toBeTruthy();
+    expect(rijen()[0].textContent).not.toMatch(/Geen|In orde|geen datum|\d open|kapot/);
+    fireEvent.click(screen.getByRole('button', { name: 'Opnieuw' }));
+    await wacht();
+    expect(tegel()!.textContent).toBe('Defecten2 open');
+  });
   it('zolang het laadt staat er geen woord, ook niet "Geen"', async () => {
     let klaar!: (v: unknown[]) => void;
     techniek.laadDefecten.mockImplementation(() => new Promise((r) => { klaar = r; }));
