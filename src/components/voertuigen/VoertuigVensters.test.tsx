@@ -111,9 +111,9 @@ describe('Voertuigen: de fiche', () => {
     expect(verzoeken.filter((v) => v.pad.includes('/werken'))).toEqual([{ methode: 'GET', pad: '/api/vehicles/b1/werken?limit=8' }]);
   });
 
-  it('zonder gegevens staan er streepjes en lege staten, ook als de werken niet laden', async () => {
+  it('zonder gegevens staan er streepjes en lege staten', async () => {
     antwoorden['GET /api/defecten'] = [];
-    antwoorden['GET /api/vehicles/b2/werken'] = weiger(500, { error: 'Even niet' });
+    antwoorden['GET /api/vehicles/b2/werken'] = [];
     await toon();
     const el = await fiche(2);
     expect(gegevens(el)).toEqual({ Nummerplaat: '—', Chassisnummer: '—', Status: 'Actief', Zitplaatsen: '—', 'In dienst sinds': '—', 'Uit dienst': '—' });
@@ -121,6 +121,27 @@ describe('Voertuigen: de fiche', () => {
     expect(within(el).getByText('Niets open')).toBeTruthy();
     expect(await within(el).findByText('Nog geen werkprestaties')).toBeTruthy();
     expect(verzoeken).toContainEqual({ methode: 'GET', pad: '/api/vehicles/b2/werken?limit=8' });
+    expect(within(el).queryByRole('alert')).toBeNull();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it('laden de werken niet, dan staat er een fout met Opnieuw proberen en nooit dat er geen zijn', async () => {
+    antwoorden['GET /api/vehicles/b1/werken'] = weiger(500, { error: 'Even niet' });
+    await toon();
+    const el = await fiche(1);
+    const fout = await within(el).findByRole('alert');
+    expect(tekst(fout)).toContain('De werkprestaties konden niet laden.');
+    expect(within(el).queryByText('Nog geen werkprestaties')).toBeNull();
+    // Nog eens mis: de kaart blijft, met dezelfde knop.
+    await klik(knop(fout, 'Opnieuw proberen'));
+    await waitFor(() => expect(knop(within(el).getByRole('alert'), 'Opnieuw proberen')).toHaveProperty('disabled', false));
+    // De rest van de fiche blijft gewoon te gebruiken, ook wat er al getypt is.
+    await typ(opmerking(el, 'Keuring SBAT'), 'Mijn opmerking');
+    antwoorden['GET /api/vehicles/b1/werken'] = [werk('w1', 'Remmen nagekeken')];
+    await klik(knop(within(el).getByRole('alert'), 'Opnieuw proberen'));
+    await waitFor(() => expect(lijst(el, 'Laatste werkprestaties')).toEqual(['H · Remmen nagekekenvr 18 december · Bert Voorbeeld1,5 u']));
+    expect(within(el).queryByRole('alert')).toBeNull();
+    expect(opmerking(el, 'Keuring SBAT')).toHaveProperty('value', 'Mijn opmerking');
     expect(notifyMock).not.toHaveBeenCalled();
   });
 

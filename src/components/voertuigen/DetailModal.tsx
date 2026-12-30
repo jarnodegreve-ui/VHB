@@ -12,13 +12,14 @@ import { meldSchrijffout } from '../../lib/fouten';
 import { lazyWithRetry } from '../../lib/lazyRetry';
 import { laadVoertuigWerken, TechniekFout, urenMetEenheid, type Defect, type Vehicle, type VehicleExpiry, type Werkprestatie } from '../../lib/techniek';
 import { notify } from '../../lib/ui';
+import { useZelfLadend } from '../../lib/zelfLadend';
 import { CardHeader } from '../Card';
 import { DateInput, Field, Input } from '../Field';
 import { Formulier } from '../Formulier';
 import { Modal, SluitKnop } from '../Modal';
 import { Button } from '../primitives';
 import { SkeletonRow } from '../Skeleton';
-import { EmptyState, ViewLoader } from '../ui';
+import { EmptyState, Foutkaart, ViewLoader } from '../ui';
 
 const LazyDefectMeldenModal = lazyWithRetry(() => import('../DefectMeldenModal').then((m) => ({ default: m.DefectMeldenModal })));
 
@@ -75,7 +76,7 @@ export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten,
   const [melden, setMelden] = useState(false);
   // Alle werken aan deze bus, niet alleen die van de kijker: /api/werkprestaties
   // beperkt een technieker tot zijn eigen rijen en toonde hem dus een halve fiche.
-  useEffect(() => { void laadVoertuigWerken(voertuig.id, { limit: 8 }).then(setPrestaties).catch(() => setPrestaties([])); }, [voertuig.id]);
+  const werken = useZelfLadend(async () => { setPrestaties(await laadVoertuigWerken(voertuig.id, { limit: 8 })); }, { deps: [voertuig.id], boodschap: 'De werkprestaties konden niet laden.', focusRefresh: false });
 
   const vervalFouten = useVeldfouten();
   // Gelijk aan de server is geen eigen wijziging meer (bewaard, of zelf teruggezet): vanaf dan volgt het veld weer.
@@ -183,7 +184,9 @@ export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten,
 
         <section className="space-y-2">
           <CardHeader title="Laatste werkprestaties" />
-          {prestaties === null ? <SkeletonRow className="px-2 py-2" /> : prestaties.length === 0 ? (
+          {prestaties === null && werken.fout ? (
+            <Foutkaart compact titel="Dit kon niet laden" boodschap={werken.fout} offline={!werken.online} onOpnieuw={werken.opnieuw} bezig={werken.laden} />
+          ) : prestaties === null ? <SkeletonRow className="px-2 py-2" /> : prestaties.length === 0 ? (
             <EmptyState compact title="Nog geen werkprestaties" message="Wat de garage aan deze bus doet, verschijnt hier." />
           ) : (
             <ul className="divide-y divide-hairline-subtle rounded-2xl border border-hairline">
