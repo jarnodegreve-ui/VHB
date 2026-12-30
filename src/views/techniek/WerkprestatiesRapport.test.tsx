@@ -30,11 +30,13 @@ it('toont per jaar de eigen rijen en kwartalen van bus en technieker', async () 
         { label: 'Ploeg B', uren: 3, aantal: 1, perKwartaal: [0, 0, 3, 0] },
       ],
       perWerkcode: [{ werkcode: 'H', uren: 5, aantal: 2 }],
+      telling: { vandaag: '2026-06-15', totMet: null, bussen: [], techniekers: [], dit: [], vorig: [] },
     } : []);
   });
   render(<WerkprestatiesView currentUser={planner} users={[planner]} />);
   await screen.findByText(/Bijgewerkt om/);
-  fireEvent.click(screen.getByRole('button', { name: 'Rapport' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Statistiek' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Cijfers als tabel/ }));
   const rijen = async (name: string) => {
     const tabel = await screen.findByRole('table', { name });
     return within(tabel).getAllByRole('row').slice(1).map((rij) =>
@@ -47,6 +49,8 @@ it('toont per jaar de eigen rijen en kwartalen van bus en technieker', async () 
   ]);
   expect((await rijen('Per werkcode'))[0].slice(1)).toEqual(['2', '5']);
   fireEvent.click(screen.getByRole('button', { name: '2025' }));
+  // Een ander jaar begint met de tabellen dicht.
+  fireEvent.click(await screen.findByRole('button', { name: /Heel 2025/ }));
   await screen.findAllByText('Bus 2025');
   expect(await rijen('Per bus')).toEqual([['Bus 2025', '2', '—', '3', '—', '5', '2']]);
   expect(apiFetch.mock.calls.map(([url]) => url).filter((url) => url.includes('/rapport'))).toEqual([

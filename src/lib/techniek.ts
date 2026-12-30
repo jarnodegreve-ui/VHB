@@ -1,4 +1,5 @@
 import type { Defect, DefectPatch, DefectMeldingBody, Vehicle, VehicleBody, VehicleExpiry, VehicleExpiryBody, VehicleKort, Werkprestatie, WerkprestatieBody } from '../../shared/schemas/techniek';
+import type { WerkRapport } from '../../shared/werkTelling';
 import { apiFetch } from './api';
 import { veldfoutenUitAntwoord } from './valideer';
 import { metEenheid } from './format';
@@ -88,15 +89,13 @@ export const maakWerkprestatie = (body: WerkprestatieBody) => vraag<Werkprestati
 export const bewaarWerkprestatie = (id: string, body: WerkprestatieBody) => vraag<Werkprestatie>(`/api/werkprestaties/${encodeURIComponent(id)}`, json('PUT', body));
 export const verwijderWerkprestatie = (id: string) => vraag<{ success: true }>(`/api/werkprestaties/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-export type WerkRapport = {
-  jaar: number;
-  totaalUren: number;
-  aantal: number;
-  perBus: Array<{ label: string; uren: number; aantal: number; perKwartaal: number[] }>;
-  perMecanicien: Array<{ label: string; uren: number; aantal: number; perKwartaal: number[] }>;
-  perWerkcode: Array<{ werkcode: string; uren: number; aantal: number }>;
+export type { WerkRapport };
+export const laadWerkRapport = async (jaar: number): Promise<WerkRapport> => {
+  const rapport = await vraag<Partial<WerkRapport>>(`/api/werkprestaties/rapport?jaar=${jaar}`);
+  // Een server van vóór de statistiek geeft geen telling: dan een fout, geen lege grafiek.
+  if (!rapport.telling) throw new Error('Kon de statistiek niet laden.');
+  return rapport as WerkRapport;
 };
-export const laadWerkRapport = (jaar: number) => vraag<WerkRapport>(`/api/werkprestaties/rapport?jaar=${jaar}`);
 
 /** Vandaag als ISO-dag in lokale tijd (zoals de rest van de app rekent). */
 export const vandaagIso = (): string => {

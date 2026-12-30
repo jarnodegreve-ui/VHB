@@ -493,7 +493,7 @@ test('de rij toont dienst, loop en stand op één regel, en de rit pas na een ti
   for (const nummer of ['990001', '990004', '990009']) {
     await expect(kop(page, nummer)).toHaveText(/^\d{6}Dienst \d+loop \d+(\+\d+\u202Fmin te laat|vertrekt 16:58)$/);
     // Eén regel hoog, ook met de langste stand ernaast.
-    expect((await kop(page, nummer).boundingBox())!.height, nummer).toBeLessThan(isMobile ? 60 : 56);
+    expect((await kop(page, nummer).boundingBox())!.height, nummer).toBeLessThan(isMobile ? 47 : 56);
   }
   await expect(kop(page, '880010')).toHaveText('880010Geen rit');
   await expect(page.getByRole('list', { name: 'Bussen' })).not.toContainText(/Westhoek|daarna|laatste rit/);
@@ -501,6 +501,133 @@ test('de rij toont dienst, loop en stand op één regel, en de rit pas na een ti
   await expect(rij(page, '990003')).toContainText(/Lindedorp Sint-Pietersplein\s+naar\s+Molenwijkdaarna 17:25 naar Oosterdam Markt/);
   await kop(page, '990001').click();
   await expect(rij(page, '990001')).toContainText(/Oosterdam Markt\s+naar\s+Westhoek Stationlaatste rit van deze loop/);
+});
+
+test('de dichte rij blijft één regel met bredere letters en op een smaller toestel', async ({ page, isMobile }) => {
+  await open(page);
+  const eenRegel = async (wat: string) => {
+    for (const nummer of ['990001', '990002', '990004', '990009']) expect((await kop(page, nummer).boundingBox())!.height, `${nummer}, ${wat}`).toBeLessThan(isMobile ? 47 : 56);
+  };
+  // Op Linux zijn dezelfde letters ongeveer 5 % breder dan op een Mac of een iPhone. Zonder
+  // speling zie je dat hier niet, en springt de loop daar naar een tweede regel.
+  const breder = await page.addStyleTag({ content: '[id^="live-bus-"] button * { letter-spacing: 0.028em; }' });
+  await eenRegel('letters ruim 5 % breder');
+  await breder.evaluate((stijl) => (stijl as Element).remove());
+  if (!isMobile) {
+    // Op Windows neemt een schuifbalk 15 punten van de lijst.
+    await page.addStyleTag({ content: '[data-live-lijst] { padding-right: 15px; }' });
+    await eenRegel('met een schuifbalk');
+    return;
+  }
+  await page.setViewportSize({ width: 375, height: 667 });
+  await eenRegel('375 breed');
+});
+
+test('telefoon: de dichte rijen zijn laag, maar groot genoeg om te tikken en te lezen', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'op een computer houden de rijen hun hoogte');
+  await open(page);
+  const rijen = await page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').evaluateAll((lijst) => lijst.map((li) => {
+    const knop = li.querySelector('button')!;
+    const letters = [...knop.querySelectorAll('*')].filter((e) => !e.closest('.sr-only') && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()));
+    // Afgerond: zolang het scherm nog inschuift meet 44 als 43,99994.
+    return { hoog: Math.round(knop.getBoundingClientRect().height * 100) / 100, tweede: /jouw|geleden/.test(knop.textContent!), letter: Math.min(...letters.map((e) => parseFloat(getComputedStyle(e).fontSize))) };
+  }));
+  expect(rijen).toHaveLength(10);
+  for (const r of rijen) {
+    expect(r.hoog).toBeGreaterThanOrEqual(44);
+    expect(r.hoog).toBeLessThan(r.tweede ? 67 : 47);
+    expect(r.letter).toBeGreaterThanOrEqual(12);
+  }
+});
+
+/** Zoals vanaf het beginscherm van een iPhone: Playwright kent de veilige zones van iOS niet.
+ *  De onderbalk zet de zijne in het script. Vervang daar alleen die ene: in een klassenaam
+ *  zou ze de klasse stukmaken. */
+const metInsets = (page: Page, boven: number, onder: number) => page.route(/\/assets\/index-[^/]*\.(css|js)$/, async (route) => {
+  const response = await route.fetch();
+  const inhoud = await response.text();
+  await route.fulfill({
+    response,
+    body: route.request().url().endsWith('.js')
+      ? inhoud.replaceAll('max(0.75rem, env(safe-area-inset-bottom))', `max(0.75rem, ${onder}px)`)
+      : inhoud.replace(/env\(safe-area-inset-top(?:,[^)]*)?\)/g, `${boven}px`).replace(/env\(safe-area-inset-bottom(?:,[^)]*)?\)/g, `${onder}px`),
+  });
+});
+/** Hoe hoog het eerste laadvlak van de kaart en van een rij was. */
+const metSkelet = (page: Page) => page.addInitScript(() => {
+  new MutationObserver((_, kijker) => {
+    const [vak, rijen] = document.querySelector('[aria-label="De bussen laden"]')?.children ?? [];
+    if (!vak || !rijen) return;
+    (window as unknown as { skelet: number[] }).skelet = [vak, rijen.children[0]!].map((e) => e.getBoundingClientRect().height);
+    kijker.disconnect();
+  }).observe(document, { childList: true, subtree: true });
+});
+/** De ruimte waarin de pagina te zien is: onder de bovenbalk en boven de onderbalk. */
+const zichtbaar = (page: Page) => page.evaluate(() => {
+  const balk = document.querySelector('nav[aria-label="Hoofdnavigatie"]')?.getBoundingClientRect();
+  return { boven: document.querySelector('.topbar')!.getBoundingClientRect().bottom, onder: balk?.height ? balk.top : window.innerHeight };
+});
+
+for (const [toestel, width, height, boven, onder, rijen] of [
+  ['390 x 844', 390, 844, 0, 0, 2],
+  // Vanaf het beginscherm: de statusbalk staat boven de pagina, of ligt eroverheen.
+  ['390 x 844 als app, statusbalk erboven', 390, 797, 0, 34, 2],
+  ['390 x 844 als app, statusbalk eroverheen', 390, 844, 47, 34, 2],
+  ['390 x 664, in Safari met zijn balken', 390, 664, 0, 0, 1],
+  ['375 x 667', 375, 667, 0, 0, 1],
+  ['375 x 667 als app, statusbalk erboven', 375, 647, 0, 0, 1],
+] as const) {
+  test(`telefoon ${toestel}: een ruime kaart, en toch rijen in beeld`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'op een computer staat de kaart naast de lijst');
+    await page.setViewportSize({ width, height });
+    await open(page, undefined, undefined, async (p) => { await metInsets(p, boven, onder); await metSkelet(p); });
+    await staatStil(page, '990006');
+    const vak = (await kaart(page).boundingBox())!;
+    const ruimte = await zichtbaar(page);
+    // De proef zelf: de balken laten de veilige zones vrij.
+    expect(ruimte.boven).toBeCloseTo(65 + boven, 0);
+    expect(height - (await page.getByRole('navigation', { name: 'Hoofdnavigatie' }).boundingBox().then((b) => b!.y + b!.height))).toBeCloseTo(Math.max(12, onder), 0);
+    expect(vak.height).toBeGreaterThan(280);
+    expect(vak.height / (ruimte.onder - ruimte.boven)).toBeLessThan(0.62);
+    const heel = await page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').evaluateAll((lijst, grens) => lijst.filter((li) => li.getBoundingClientRect().bottom <= grens).length, ruimte.onder);
+    expect(heel).toBeGreaterThanOrEqual(rijen);
+    // Wat laadt is even hoog als wat erna komt: er verspringt niets.
+    const skelet = await page.evaluate(() => (window as unknown as { skelet: number[] }).skelet);
+    expect(skelet[0]).toBeCloseTo(vak.height, 0);
+    expect(Math.abs(skelet[1]! - (await kop(page, '990004').boundingBox())!.height)).toBeLessThan(3);
+    await kaartStil(page);
+    expect(await overElkaar(page)).toEqual([]);
+    // Een rij laag in de lijst klapt helemaal open boven de onderbalk, en de kaart is van daar te vinden.
+    await kop(page, '990008').click();
+    await staatStil(page, '990008');
+    expect(await heelInBeeld(page, '990008')).toBe(true);
+    await rij(page, '990008').getByRole('button', { name: 'Toon op de kaart' }).click();
+    await staatStil(page, '990008');
+    const terug = (await kaart(page).boundingBox())!;
+    expect(terug.y).toBeGreaterThanOrEqual(ruimte.boven);
+    expect(terug.y + terug.height).toBeLessThanOrEqual(ruimte.onder);
+  });
+}
+
+test('liggend en op een tablet: de kaart vult nooit het hele scherm', async ({ page, isMobile }) => {
+  test.skip(!isMobile);
+  await open(page);
+  for (const [width, height] of [[844, 390], [844, 338], [740, 304], [667, 331], [768, 1024], [1023, 768]] as const) {
+    await page.setViewportSize({ width, height });
+    await staatStil(page, '990006');
+    const vak = (await kaart(page).boundingBox())!;
+    const ruimte = await zichtbaar(page);
+    // Wie de kaart helemaal in beeld heeft, moet de pagina ernaast of eronder nog kunnen schuiven.
+    const eronder = ruimte.onder - ruimte.boven - vak.height;
+    const ernaast = width - vak.x - vak.width;
+    expect(Math.max(eronder, ernaast), `${width} x ${height}`).toBeGreaterThanOrEqual(64);
+    if (height > 700) expect(vak.height / (ruimte.onder - ruimte.boven), `${width} x ${height}`).toBeGreaterThan(0.45);
+    // De knoppen en de naam van de bron passen erin, boven elkaar.
+    const [knop, bron] = [(await page.getByRole('button', { name: 'Toon alle bussen' }).boundingBox())!, (await page.locator('[data-kaartbron]').boundingBox())!];
+    expect(knop.y + knop.height, `${width} x ${height}`).toBeLessThanOrEqual(bron.y);
+    await kaartStil(page);
+    expect(await overElkaar(page), `${width} x ${height}`).toEqual([]);
+  }
 });
 
 test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {

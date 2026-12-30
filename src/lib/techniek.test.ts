@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { apiFetchMock } = vi.hoisted(() => ({ apiFetchMock: vi.fn() }));
 vi.mock('./api', () => ({ apiFetch: apiFetchMock }));
 
+import { maakWerkRapport } from '../../shared/werkTelling';
 import {
   TechniekFout, bewaarVoertuig, bewaarWerkprestatie, dagenTot, laadDefecten, laadOpenDefectenAantal, laadVoertuigVervaldata, laadVoertuigWerken,
   laadVoertuigen, laadVoertuigenKort, laadWerkRapport, laadWerkprestaties, maakVoertuig, maakWerkprestatie, meldDefect, urenMetEenheid, urenTekst,
@@ -180,8 +181,16 @@ describe('wat er gevraagd wordt', () => {
   it('de andere lijsten', async () => {
     await laadVoertuigVervaldata();
     await laadOpenDefectenAantal();
-    await laadWerkRapport(2026);
+    const rapport = maakWerkRapport({ jaar: 2026, vandaag: '2026-12-30', dit: [], vorig: [], naamVan: () => undefined });
+    apiFetchMock.mockResolvedValueOnce(antwoord(200, rapport));
+    expect(await laadWerkRapport(2026)).toEqual(rapport);
     expect(gevraagd()).toEqual(['/api/vehicle-expiries', '/api/defecten/aantal-open', '/api/werkprestaties/rapport?jaar=2026'].map((adres) => ({ adres, methode: 'GET', body: undefined })));
+  });
+
+  it('een rapport zonder telling (een server van vóór de statistiek) is een fout, geen lege statistiek', async () => {
+    apiFetchMock.mockResolvedValueOnce(antwoord(200, { jaar: 2026, totaalUren: 3, aantal: 1, perBus: [], perMecanicien: [], perWerkcode: [] }));
+    await expect(laadWerkRapport(2026)).rejects.toThrow('Kon de statistiek niet laden.');
+    expect(gevraagd().map((v) => v.adres)).toEqual(['/api/werkprestaties/rapport?jaar=2026']);
   });
 });
 

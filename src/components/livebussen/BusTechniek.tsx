@@ -54,7 +54,7 @@ export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObjec
   if (stand === null) return null;
   if (stand === 'fout') {
     return (
-      <div role="status" className="mx-4 mb-4 flex min-h-20 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl bg-paper p-3 text-body-sm text-slate-600 ring-1 ring-hairline">
+      <div role="status" className="mx-4 mb-4 flex min-h-20 max-lg:mx-3 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl bg-paper p-3 text-body-sm text-slate-600 ring-1 ring-hairline">
         <p>Defecten en keuring konden niet laden.</p>
         <Button size="sm" onClick={() => { setStand(undefined); void zl.opnieuw(); }}>Opnieuw</Button>
       </div>
@@ -69,7 +69,7 @@ export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObjec
   };
   const defecten = <Inhoud icoon={<Wrench size={16} />} toon={!stand ? 'slate' : aantal ? 'amber' : 'emerald'} naam="Defecten" tekst={!stand ? undefined : aantal ? `${aantal} open` : 'Geen'} pijl={aantal > 0 && <ChevronDown size={16} aria-hidden="true" className={uitklapChevron(open, 180, 'shrink-0 text-slate-400')} />} />;
   return (
-    <div ref={vak} aria-busy={!stand || undefined} className="mx-4 mb-4 scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4 lg:scroll-my-3">
+    <div ref={vak} aria-busy={!stand || undefined} className="mx-4 mb-4 max-lg:mx-3 scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4 lg:scroll-my-3">
       <div className="grid grid-cols-2 gap-2">
         {aantal > 0 ? <Pressable onClick={wissel} aria-expanded={open} aria-controls={lijst} className={cn(TEGEL, 'tikbaar hover:bg-surface-soft-hover', open && 'ring-hairline-strong')}>{defecten}</Pressable> : <div className={TEGEL}>{defecten}</div>}
         <div className={TEGEL}><Inhoud icoon={keuring && keuring.toon !== 'emerald' ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />} toon={keuring?.toon} naam="Keuring" tekst={keuring?.tekst} /></div>

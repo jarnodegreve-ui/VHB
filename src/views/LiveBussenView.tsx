@@ -25,7 +25,15 @@ import type { Shift, User } from '../types';
 /** Telefoon: de kaart boven de lijst. Vanaf `lg` vult de kaart het venster en ligt de lijst erop,
  *  net breed genoeg voor dienst, loop en "vertrekt 16:58" op één regel, ook met een schuifbalk. */
 const KADER = 'relative max-lg:space-y-4 lg:[--lijst-b:23rem]';
-const KAART_HOOGTE = 'h-[16.5rem] sm:h-[22rem] lg:h-[calc(100dvh-15.5rem)] lg:min-h-[26rem]';
+/** Onder `lg` (Jarno 30-12: ruimer) drie vijfde van wat er tussen de bovenbalk en de
+ *  onderbalk te zien is, dan staan er nog rijen onder. `svh` en niet `dvh`: anders
+ *  groeit de kaart mee met de balken van de browser. Nooit lager dan de knoppen met de
+ *  bron eronder; op een laag scherm blijft er dan ernaast plaats om te schuiven. */
+const KAART_HOOGTE = cn(
+  'max-lg:h-[calc((100svh-var(--sticky-top)-var(--dock-h)-max(0.75rem,env(safe-area-inset-bottom)))*0.6)] max-lg:min-h-[10.5rem]',
+  'max-md:[@media(max-height:27rem)]:w-[calc(100%-3.5rem)]',
+  'lg:h-[calc(100dvh-15.5rem)] lg:min-h-[26rem]',
+);
 const PANEEL = 'absolute bottom-3 right-3 top-3 flex w-[var(--lijst-b)] flex-col overflow-hidden rounded-2xl bg-paper ring-1 ring-hairline elev-2';
 /** Dicht: alleen de knop, op een vlak waar de kaart niet door schijnt. */
 const PANEEL_DICHT = 'absolute right-3 top-3 rounded-lg bg-paper elev-1';
@@ -179,8 +187,8 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
       {!binnen ? (
         zl.fout ? <Foutkaart boodschap={zl.fout} offline={!online} onOpnieuw={zl.opnieuw} bezig={zl.laden} /> : (
           <div className={KADER} role="status" aria-label="De bussen laden">
-            <Skeleton className={cn(KAART_HOOGTE, 'w-full rounded-2xl')} />
-            {(!breed || lijst) && <div className={cn('space-y-3', breed && PANEEL, breed && 'p-4')}>{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12 w-full shrink-0 rounded-2xl" />)}</div>}
+            <Skeleton className={cn('w-full rounded-2xl', KAART_HOOGTE)} />
+            {(!breed || lijst) && <div className={cn('space-y-3', breed && PANEEL, breed && 'p-4')}>{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-11 w-full shrink-0 rounded-2xl lg:h-12" />)}</div>}
           </div>
         )
       ) : staat === 'niet_gekoppeld' ? (
