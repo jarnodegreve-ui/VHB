@@ -53,8 +53,19 @@ describe('Live voertuigen, de lijst', () => {
     toon();
     await wacht();
     expect(rijen()[0].textContent).toBe('990001Oosterdam  naar  Westkapel+6\u202Fmin te laatdienst901loop 9901daarna 12:40 naar Oosterdam');
-    expect(screen.getByText('1 onderweg, 1 te laat · bijgewerkt om 12:00')).toBeTruthy();
+    expect(screen.getByText('1 onderweg · bijgewerkt om 12:00')).toBeTruthy();
     expect(screen.getByText(/^Bron: De Lijn/)).toBeTruthy();
+  });
+  it('toont alleen de tijd: "te laat" en "te vroeg" staan er enkel voor wie het scherm laat voorlezen', async () => {
+    apiJson.mockResolvedValue(stand({ bussen: [bus('990001', { vertraging: 6 }), bus('990002', { vertraging: -3 })] }));
+    const { container } = toon();
+    await wacht();
+    const scherm = container.cloneNode(true) as HTMLElement;
+    expect(scherm.textContent).toMatch(/te laat.*te vroeg/);
+    for (const el of scherm.querySelectorAll('.sr-only')) el.remove();
+    expect(scherm.textContent).toContain('+6\u202Fmin');
+    expect(scherm.textContent).toContain('−3\u202Fmin');
+    expect(scherm.textContent).not.toMatch(/te laat|te vroeg/);
   });
   it('zegt het als iets niet zeker is', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [
