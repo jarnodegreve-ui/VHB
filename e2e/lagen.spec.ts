@@ -438,10 +438,15 @@ test.describe('toast: van onder op de telefoon, weg in de richting van de veeg',
         if (!el.isConnected) return;
         const transform = getComputedStyle(el).transform;
         const x = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
-        const r = knop.getBoundingClientRect();
-        const px = r.left + r.width / 2;
-        if (x < -120 && px > 0 && px < window.innerWidth) {
-          const geraakt = document.elementFromPoint(px, r.top + r.height / 2);
+        if (x < -120) {
+          // De uitgang loopt. Haar knop is dan nog maar zo'n 20 ms in beeld, dus
+          // op een drukke machine staat hij in dit eerste beeld soms al naast het
+          // scherm. Leg de melding voor deze ene meting terug op -120 px; motion
+          // schrijft in het volgende beeld weer haar echte plaats.
+          el.style.transform = 'translateX(-120px)';
+          const r = knop.getBoundingClientRect();
+          const geraakt = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          el.style.transform = transform;
           knop.focus();
           w.__toastUitKlik = {
             onbedienbaar: !!knop.closest('[inert]') && document.activeElement !== knop,
