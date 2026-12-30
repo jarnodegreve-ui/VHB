@@ -12,7 +12,8 @@ import { busOnderTik, plaatsNummers, type Merk, type Plek, type Vak } from './nu
  * nergens anders dan daar, anders laadt Leaflet mee met een ander scherm.
  *
  * De kaart past zichzelf in beeld tot iemand ze verschuift, inzoomt of een bus
- * kiest. Daarna beweegt ze nooit meer uit zichzelf, tot `toonAlles`.
+ * kiest. Daarna beweegt ze nooit meer uit zichzelf, tot `toonAlles`. De ene
+ * uitzondering: gaat de lijst open over de gekozen bus, dan schuift ze op.
  */
 export type KaartBus = {
   bus: string; lat: number; lon: number; richting: number | null;
@@ -31,6 +32,8 @@ export type LiveKaart = {
   toonAlles: () => void;
   naar: (bus: string) => void;
   zoom: (stap: 1 | -1) => void;
+  /** De lijst op de kaart ging open of dicht. Een gekozen bus komt nooit onder de lijst te liggen. */
+  lijst: (gekozen: string | null) => void;
   /** Null zolang de kaart zichzelf in beeld past. */
   stand: () => KaartStand | null;
   weg: () => void;
@@ -41,6 +44,8 @@ const STREEK: L.LatLngTuple = [51.1, 3.47];
 /** Dichter gaat de kaart niet vanzelf: één bus alleen vult anders het scherm met één straat. */
 const DICHTST = 13;
 const PASSEND: L.FitBoundsOptions = { paddingTopLeft: [36, 40], paddingBottomRight: [56, 34], maxZoom: DICHTST };
+/** Met de lijst op de kaart staan de knoppen links: zoveel ruimte vraagt een pijl ernaast. */
+const NAAST_KNOPPEN = 64;
 /** Bij een veeg op een trackpad: zoveel pixels voor nog een stap, en zo lang stil voor een nieuwe veeg. */
 const WIEL_PX = 200;
 const WIEL_STIL_MS = 200;
@@ -61,6 +66,8 @@ export function maakKaart(vak: HTMLElement, opties: {
   opKies: (bus: string | null) => void;
   /** Wat op de kaart ligt en waar geen nummer onder mag. */
   knoppen: () => readonly HTMLElement[];
+  /** De lijst, als ze op de kaart ligt: open een strook rechts over de hele hoogte, dicht alleen haar knop. */
+  paneel?: () => HTMLElement | null;
   /** De plaats waar iemand een vorige kaart liet staan. */
   begin?: KaartStand | null;
   /** Welke ondergrond er staat: daar hoort haar eigen bronvermelding bij. */
@@ -113,9 +120,23 @@ export function maakKaart(vak: HTMLElement, opties: {
     return { id: bus.bus, x: p.x, y: p.y, w: nummer.offsetWidth, h: nummer.offsetHeight, rang: bus.bus === gekozen ? 0 : bus.laat ? 1 : 2 };
   });
 
+  /**
+   * Wat de lijst van de kaart afdekt, gemeten op het moment zelf: rechts als ze
+   * open is, bovenaan als alleen haar knop er staat. Null als ze onder de kaart
+   * staat, zoals op een telefoon.
+   */
+  const bedekt = () => {
+    const lijst = opties.paneel?.()?.getBoundingClientRect();
+    const rand = vak.getBoundingClientRect();
+    if (!lijst || lijst.top >= rand.bottom) return null;
+    return lijst.height > rand.height / 2
+      ? { rechts: Math.round(rand.right - lijst.left), boven: 0 }
+      : { rechts: 0, boven: Math.round(lijst.bottom - rand.top) };
+  };
+
   const schikNummers = () => {
     const rand = vak.getBoundingClientRect();
-    const bezet: Vak[] = opties.knoppen().map((k) => {
+    const bezet: Vak[] = [...opties.knoppen(), opties.paneel?.()].filter((k) => k != null).map((k) => {
       const r = k.getBoundingClientRect();
       // Schuift het scherm nog binnen, dan scheelt een maat een duizendste, en
       // dan past een nummer dat er juist naast hoort zogezegd niet.
@@ -136,15 +157,25 @@ export function maakKaart(vak: HTMLElement, opties: {
   kaart.on('moveend', () => { zoomt = false; });
 
   const grenzen = () => L.latLngBounds([...tekens.values()].map((t) => t.marker.getLatLng()));
+  const passend = (): L.FitBoundsOptions => {
+    const af = bedekt();
+    return af ? { paddingTopLeft: [NAAST_KNOPPEN, Math.max(40, af.boven + 14)], paddingBottomRight: [af.rechts + 24, 34], maxZoom: DICHTST } : PASSEND;
+  };
   const pasIn = (animate: boolean) => naZoom(() => {
-    if (tekens.size && !eigenKeuze) zelf(() => kaart.fitBounds(grenzen(), { ...PASSEND, animate }));
+    if (tekens.size && !eigenKeuze) zelf(() => kaart.fitBounds(grenzen(), { ...passend(), animate }));
   });
   const alleInBeeld = () => {
     const maat = kaart.getSize();
+    const rechts = maat.x - (bedekt()?.rechts ?? 0);
     return [...tekens.values()].every(({ marker }) => {
       const p = kaart.latLngToContainerPoint(marker.getLatLng());
-      return p.x >= 10 && p.y >= 10 && p.x <= maat.x - 10 && p.y <= maat.y - 10;
+      return p.x >= 10 && p.y >= 10 && p.x <= rechts - 10 && p.y <= maat.y - 10;
     });
+  };
+  /** Schuif net genoeg op om deze bus te zien. Staat ze al vrij, dan beweegt er niets. */
+  const brengVrij = (marker: L.Marker) => {
+    const af = bedekt();
+    kaart.panInside(marker.getLatLng(), { paddingTopLeft: [af ? NAAST_KNOPPEN : 50, 50], paddingBottomRight: [50 + (af?.rechts ?? 0), 50], animate: beweeg });
   };
 
   // Het wiel van Leaflet maakt van elk groepje tikken minstens een stap: met hele
@@ -207,7 +238,7 @@ export function maakKaart(vak: HTMLElement, opties: {
     // dat weer vooraan komt geeft de bus opnieuw focus, en dan zou de kaart
     // verschuiven zonder dat iemand ze aanraakt.
     knop.addEventListener('keyup', (e) => {
-      if (e.key === 'Tab') kaart.panInside(marker.getLatLng(), { padding: [50, 50], animate: beweeg });
+      if (e.key === 'Tab') brengVrij(marker);
     });
     return { bus, marker, el: knop, pijl, nummer, lijn };
   };
@@ -242,7 +273,8 @@ export function maakKaart(vak: HTMLElement, opties: {
         tekens.set(bus.bus, t);
         teken(t);
       }
-      if (!eigenKeuze && (eerste || !alleInBeeld())) pasIn(false);
+      // Past de kaart zich net zelf in beeld, dan maakt ze dat eerst af.
+      if (!eigenKeuze && (eerste || (!vanOns && !alleInBeeld()))) pasIn(false);
       schikNummers();
     },
     toonAlles: () => { eigenKeuze = false; pasIn(beweeg); },
@@ -250,9 +282,28 @@ export function maakKaart(vak: HTMLElement, opties: {
       const t = tekens.get(bus);
       if (!t) return;
       eigenKeuze = true;
-      naZoom(() => { kaart.setView(t.marker.getLatLng(), Math.max(kaart.getZoom(), DICHTST), { animate: beweeg }); });
+      naZoom(() => {
+        // In het midden van wat er naast de lijst overblijft, niet van de hele kaart.
+        const zoom = Math.max(kaart.getZoom(), DICHTST);
+        const opzij = (bedekt()?.rechts ?? 0) / 2;
+        const waar = t.marker.getLatLng();
+        kaart.setView(opzij ? kaart.unproject(kaart.project(waar, zoom).add([opzij, 0]), zoom) : waar, zoom, { animate: beweeg });
+      });
     },
-    zoom: (stap) => { eigenKeuze = true; kaart.setZoom(Math.round(kaart.getZoom()) + stap, { animate: beweeg }); },
+    zoom: (stap) => {
+      eigenKeuze = true;
+      const doel = Math.round(kaart.getZoom()) + stap;
+      const rechts = bedekt()?.rechts;
+      // Rond het midden naast de lijst: anders schuift een gekozen bus eronder.
+      if (rechts && doel >= kaart.getMinZoom() && doel <= kaart.getMaxZoom()) kaart.setZoomAround(kaart.getSize().subtract([rechts, 0]).divideBy(2), doel, { animate: beweeg });
+      else kaart.setZoom(doel, { animate: beweeg });
+    },
+    lijst: (bus) => {
+      const t = bus === null ? undefined : tekens.get(bus);
+      if (!eigenKeuze) pasIn(beweeg);
+      else if (t) naZoom(() => brengVrij(t.marker));
+      schikNummers();
+    },
     stand: () => {
       if (!eigenKeuze) return null;
       const { lat, lng } = kaart.getCenter();

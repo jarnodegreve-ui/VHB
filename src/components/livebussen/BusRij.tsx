@@ -1,5 +1,5 @@
 import { ArrowRight, Map as MapIcon } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { plaatsLeeftijd, stiptheid, type LiveBus } from '../../../shared/liveBussen';
 import { aantal } from '../../lib/format';
 import { busGegevens, minutenGeleden, vertragingTekst, type Eigen } from '../../lib/liveBussen';
@@ -17,8 +17,8 @@ export function BusNummer({ nummer, oud, className }: { nummer: string; oud?: bo
 }
 
 function Stand({ bus }: { bus: LiveBus }) {
-  // Op een telefoon zonder puntje: grijs zegt het niets, en die plaats is nodig voor de loop.
-  if (bus.vertrektOm) return <Badge kaal className="shrink-0 whitespace-nowrap max-lg:[&>span]:hidden">vertrekt {bus.vertrektOm}</Badge>;
+  // Zonder puntje: grijs zegt het niets, en die plaats is nodig voor de loop.
+  if (bus.vertrektOm) return <Badge kaal className="shrink-0 whitespace-nowrap [&>span]:hidden">vertrekt {bus.vertrektOm}</Badge>;
   const tekst = vertragingTekst(bus.vertraging);
   if (!tekst) return null;
   const uitleg = bus.vertraging ? <span className="sr-only"> te {bus.vertraging > 0 ? 'laat' : 'vroeg'}</span> : null;
@@ -45,15 +45,16 @@ const titel = (b: LiveBus): [string, string | null] => {
  * hoogte: het scherm schuift in dezelfde tik naar de rij, en dan moet haar plaats
  * al kloppen. `kaartKnop`: staat de kaart niet ernaast maar erboven, dan staat er
  * een knop om ernaartoe te gaan; een tweede tik op de rij doet hetzelfde.
+ * `extra` komt onder de gegevens van de open bus.
  */
-export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
-  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; kaartKnop: boolean; nuMs: number; onKies: (bus: string) => void;
+export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies, extra }: {
+  bus: LiveBus; eigen: Eigen | null; gekozen: boolean; kaartKnop: boolean; nuMs: number; onKies: (bus: string) => void; extra?: ReactNode;
 }) {
   const oud = plaatsLeeftijd(bus.gemeten, nuMs) === 'oud';
   const [naam, ernaast] = titel(bus);
   const paneel = `live-bus-${bus.bus}-gegevens`;
   return (
-    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
+    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4 lg:scroll-my-0', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
       {eigen && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-oker-500" />}
       <Pressable onClick={() => onKies(bus.bus)} aria-expanded={gekozen} aria-controls={paneel} className="tikbaar flex w-full items-start gap-2.5 px-4 py-3 hover:bg-surface-soft-hover max-lg:min-h-11 max-lg:gap-2 max-lg:px-3 max-lg:py-2.5">
         <BusNummer nummer={bus.bus} oud={oud} />
@@ -88,6 +89,7 @@ export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
             ))}
           </dl>
         </div>
+        {gekozen && extra}
         {kaartKnop && <Button size="sm" icon={<MapIcon size={14} aria-hidden="true" />} onClick={() => onKies(bus.bus)} className="mx-3 mb-4">Toon op de kaart</Button>}
       </Uitklap>
     </li>

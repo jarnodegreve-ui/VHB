@@ -13,7 +13,7 @@ import { Button, Meter, MeterVulling } from './primitives';
  * bestaan alleen nog op het chauffeursdashboard (planner-kant weg, 03-08),
  * zodat beide schermen niet uit elkaar groeien.
  */
-const STAT_TONES = {
+export const STAT_TONES = {
   // In donker een tikje meer vulling (…/18 i.p.v. /12): 12%-alpha op
   // near-black werd modderig — een signaal hoort daar juist te dragen.
   emerald: 'bg-emerald-500/12 text-emerald-700',
@@ -27,7 +27,7 @@ const STAT_TONES = {
   slate: 'bg-slate-500/12 text-slate-600',
 } as const;
 
-type StatTone = keyof typeof STAT_TONES;
+export type StatTone = keyof typeof STAT_TONES;
 
 /**
  * Dagdeel-greeting in NL, voor de kop van beide dashboards.

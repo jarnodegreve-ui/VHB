@@ -105,5 +105,19 @@ export const plaatsLeeftijd = (gemeten: string, nuMs: number): PlaatsLeeftijd =>
 /** Een busnummer om mee te vergelijken: alleen de cijfers, zonder nullen vooraan ("880 001" = "0880001"). */
 export const busCijfers = (nummer: unknown): string => String(nummer ?? '').replace(/\D/g, '').replace(/^0+/, '');
 
+type InVloot = { busnr: string; categorie?: string; status?: string };
+/** Een bus van ons die in dienst is: geen bedrijfswagen, geen privéwagen. */
+export const isEigenBus = (v: InVloot): boolean => v.categorie === 'bus' && v.status !== 'uit_dienst' && busCijfers(v.busnr) !== '';
+
+/**
+ * Welk voertuig er met dit busnummer rijdt, of null als we het niet zeker weten:
+ * dragen twee voertuigen dezelfde cijfers, ook een wagen of een bus uit dienst,
+ * dan kan het elk van de twee zijn. Geef dus altijd de hele lijst mee.
+ */
+export const zekerVoertuig = <V extends InVloot>(alle: readonly V[], nummer: string): V | null => {
+  const zelfde = alle.filter((v) => busCijfers(v.busnr) === busCijfers(nummer));
+  return zelfde.length === 1 && isEigenBus(zelfde[0]!) ? zelfde[0]! : null;
+};
+
 /** Een loop- of ritnummer om mee te vergelijken. */
 export const nummerSleutel = (v: unknown): string => String(v ?? '').trim().toLowerCase().replace(/^0+(?=\d)/, '');
