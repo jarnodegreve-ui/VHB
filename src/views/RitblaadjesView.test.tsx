@@ -280,6 +280,18 @@ describe('Ritbladen per dienstregelingversie', () => {
     expect(controleMock.mock.calls.some(([p]) => p.versieId === 'v-jan')).toBe(true);
   });
 
+  it('admin: valt de controle uit, dan blijft de kaart met haar knoppen staan en zegt ze dat', async () => {
+    mockApi();
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => {});
+    controleMock.mockImplementation(() => { throw new Error('module niet geladen'); });
+    render(<RitblaadjesView currentUser={ADMIN} />);
+    const nu = within(await screen.findByRole('region', { name: 'Huidige ritbladen' }));
+    expect(await nu.findByText(/controle van de bladen kon niet laden/)).toBeTruthy();
+    expect(nu.getByRole('button', { name: 'Openen' })).toBeTruthy();
+    expect(nu.getByRole('button', { name: 'Vervangen' })).toBeTruthy();
+    stil.mockRestore();
+  });
+
   it.each([['planner', PLANNER], ['chauffeur', CHAUFFEUR]])('%s: geen controle van de bladen', async (_, gebruiker) => {
     mockApi();
     render(<RitblaadjesView currentUser={gebruiker} />);

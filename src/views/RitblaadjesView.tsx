@@ -16,6 +16,7 @@ import { Field, Input } from '../components/Field';
 import { RitbladViewer } from '../components/RitbladViewer';
 import { Skeleton } from '../components/Skeleton';
 import { meldSchrijffout } from '../lib/fouten';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { MededelingStrook } from '../components/MededelingStrook';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { cacheVeiligeRitbladen, datumVoorVersie, haalRitbladen, kaartKop, volgordeVoorScherm, vorigeVoor, type RitbladRegel, type Ritbladen } from '../lib/ritbladen';
@@ -391,9 +392,12 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
                         </Button>
                       )}
                       {canEdit && (
-                        <Suspense fallback={null}>
-                          <LazyRitbladControle key={regel.bundel.storagePath} versieId={regel.versie?.id ?? null} datum={datum} bestand={netOpgeladen[regel.bundel.storagePath]} />
-                        </Suspense>
+                        // Laadt de controle zelf niet, dan blijft de rest van het scherm staan.
+                        <ErrorBoundary fallback={<p className="w-full text-body-sm text-slate-500">De controle van de bladen kon niet laden. De ritbladen zelf zijn bewaard.</p>}>
+                          <Suspense fallback={null}>
+                            <LazyRitbladControle key={regel.bundel.storagePath} versieId={regel.versie?.id ?? null} datum={datum} bestand={netOpgeladen[regel.bundel.storagePath]} />
+                          </Suspense>
+                        </ErrorBoundary>
                       )}
                     </div>
                     {toontPreview && regel.bundel.url && (
