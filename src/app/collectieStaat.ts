@@ -21,6 +21,7 @@ const BOODSCHAP: Record<Collectie, string> = {
   meldingen: 'De meldingen konden niet laden.',
   planning: 'De planning kon niet laden.',
   leave: 'De verlofaanvragen konden niet laden.',
+  feestdagen: 'De extra vrije dagen konden niet laden. Het aantal verlofdagen en het saldo zijn niet zeker.',
   importHistoriek: 'De importgeschiedenis kon niet laden.',
   notities: 'De notities konden niet laden.',
   logins: 'De aanmeldingen konden niet laden.',

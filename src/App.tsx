@@ -299,7 +299,7 @@ export default function App() {
   // Voorschermen (src/app/Voorschermen.tsx, stap 5 van de splitsing): laden,
   // printblad, configuratie, uitnodiging, wachtwoordherstel, tweede stap,
   // toestel wacht, inlogscherm. Pas daarna de app zelf.
-  const voorscherm = kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitialLoad, printGeweigerdVoor, geenPrintblad });
+  const voorscherm = kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitialLoad, feestdagen: appData.collectieStaat.feestdagen, printGeweigerdVoor, geenPrintblad });
   if (voorscherm) return voorscherm;
   // Zonder gebruiker gaf kiesVoorscherm het inlogscherm terug; dit is alleen
   // de typevernauwing voor wat volgt.

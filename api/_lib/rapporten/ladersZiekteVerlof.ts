@@ -15,12 +15,12 @@ import { bouwZiekteDetails, bouwZiekteKalenderdagen, bouwZiektePerMaand } from "
  * api/_lib/rapportRoutes.ts de tabellen alleen samenvoegt.
  */
 
-/** Extra vrije dagen zoals GET /api/verlof/feestdagen ze geeft: bij een fout leeg, zodat scherm en rapport hetzelfde tellen. */
+/** Extra vrije dagen zoals GET /api/verlof/feestdagen ze geeft: leeg zolang de tabel niet bestaat, bij een storing een fout (dan geen rapport met een verkeerd saldo). */
 const extraFeestdagen = async (): Promise<ReadonlySet<string>> => {
   try {
     return new Set(parseVerlofFeestdagen(await getAppSetting(VERLOF_FEESTDAGEN_KEY)).extra.map((d) => d.datum));
   } catch (err) {
-    if (!isMissingTableError(err)) console.error("Extra vrije dagen laden is mislukt.", err);
+    if (!isMissingTableError(err)) throw err;
     return new Set();
   }
 };

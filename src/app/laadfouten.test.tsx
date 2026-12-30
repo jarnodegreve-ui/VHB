@@ -278,6 +278,81 @@ describe('een mislukte lezing is geen lege lijst', () => {
     expect(data!.collectieStaat).toEqual({});
   });
 
+  describe('de extra vrije dagen', () => {
+    const VRIJE_DAGEN = '/api/verlof/feestdagen';
+    const KERST = { id: 'x1', datum: '2026-12-24', naam: 'Testdag' };
+    const gevraagd = () => net.verzoeken.filter((u) => u === VRIJE_DAGEN).length;
+    beforeEach(() => { net.lijst[VRIJE_DAGEN] = { extra: [KERST] }; });
+
+    it.each(['chauffeur', 'technieker', 'planner', 'admin'] as const)('%s: een storing staat in de laadstaat, zonder melding bovenaan', async (rol) => {
+      zet(VRIJE_DAGEN, 'serverfout');
+      await start(rol);
+      await laad();
+      expect(staat('feestdagen')).toEqual({ geslaagd: false, mislukt: true });
+      expect(meldLaadfout).not.toHaveBeenCalled();
+      expect(data!.lastSyncedAt).toBe(Date.now());
+    });
+
+    it('na een fout wordt de lijst vanzelf opnieuw gevraagd bij de volgende verversing van het verlof, na een geslaagde keer niet meer', async () => {
+      zet(VRIJE_DAGEN, 'serverfout');
+      await start('chauffeur');
+      await laad();
+      const eerst = gevraagd();
+      zet(VRIJE_DAGEN, 'goed');
+      await act(async () => { await data!.fetchLeave(); });
+      expect(gevraagd()).toBe(eerst + 1);
+      expect(data!.feestdagenExtra).toEqual([KERST]);
+      expect(staat('feestdagen')).toEqual({ geslaagd: true, mislukt: false });
+      await act(async () => { await data!.fetchLeave(); });
+      expect(gevraagd()).toBe(eerst + 1);
+    });
+
+    it('zonder storing blijft het bij één vraag per sessie', async () => {
+      await start('chauffeur');
+      await laad();
+      await act(async () => { await data!.fetchLeave(); });
+      expect(gevraagd()).toBe(1);
+      expect(staat('feestdagen')).toEqual({ geslaagd: true, mislukt: false });
+    });
+
+    it('de knop "Opnieuw proberen" haalt de lijst', async () => {
+      zet(VRIJE_DAGEN, 'geenBereik');
+      await start('planner');
+      await laad();
+      expect(staat('feestdagen')).toEqual({ geslaagd: false, mislukt: true });
+      zet(VRIJE_DAGEN, 'goed');
+      await act(async () => { await data!.herlaadCollectie('feestdagen'); });
+      expect(data!.feestdagenExtra).toEqual([KERST]);
+      expect(staat('feestdagen')).toEqual({ geslaagd: true, mislukt: false });
+    });
+
+    it.each(['gelukt', 'mislukt'])('een antwoord dat na het afmelden binnenkomt (%s), zet niets meer', async (hoe) => {
+      zet(VRIJE_DAGEN, 'serverfout');
+      await start('chauffeur');
+      await laad();
+      let los = () => {};
+      const poort = new Promise<void>((klaar) => { los = klaar; });
+      const api = await import('../lib/api');
+      const echt = api.apiJson;
+      let gewacht = 0;
+      const spion = vi.spyOn(api, 'apiJson').mockImplementation((async (...args: Parameters<typeof echt>) => {
+        if (args[0] !== VRIJE_DAGEN) return echt(...args);
+        gewacht += 1;
+        await poort;
+        if (hoe === 'mislukt') throw new Error('verbinding weg');
+        return { extra: [KERST] };
+      }) as typeof echt);
+      // De herkansing die met een verversing van het verlof meegaat: niemand anders houdt dat antwoord tegen.
+      await act(async () => { await data!.fetchLeave(); });
+      expect(gewacht).toBe(1);
+      await act(async () => { data!.resetAll(); });
+      await act(async () => { los(); await poort; await Promise.resolve(); });
+      expect(data!.feestdagenExtra).toEqual([]);
+      expect(data!.collectieStaat).toEqual({});
+      spion.mockRestore();
+    });
+  });
+
   describe('de vier andere lezingen: de fout staat in de laadstaat, zonder melding bovenaan', () => {
     it.each([
       { sleutel: 'importHistoriek', pad: '/api/planning-matrix/history', rol: 'planner' as const, view: 'dashboard' as View, leeg: [] as unknown },

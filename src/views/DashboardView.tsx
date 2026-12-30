@@ -86,6 +86,8 @@ export function DashboardView({ notes = [],
   const [aanpassen, setAanpassen] = useState<boolean | null>(null);
   const [defectMelden, setDefectMelden] = useState(false);
   // Laadfout ≠ leeg (26-12). Een technieker heeft geen diensten en geen notities.
+  // Zonder de extra vrije dagen klopt het aantal niet: geen kaart hier, Verlof legt het uit.
+  const saldoNietZeker = useLaadfouten('feestdagen').mist('feestdagen');
   const { mist, kaart } = useLaadfouten(...(isRijdend(user.role) ? ['planning', 'leave', 'notities'] as const : ['leave'] as const));
 
   useEffect(() => {
@@ -293,7 +295,7 @@ export function DashboardView({ notes = [],
         // twee verschillende getallen gaven voor hetzelfde saldo.
         value={balans.betaaldVrij}
         suffix={` / ${balans.betaaldBudget}`}
-        sub={balans.betaaldAangevraagd > 0 ? `dagen vrij, ${balans.betaaldAangevraagd} aangevraagd` : 'dagen vrij aan te vragen'}
+        sub={saldoNietZeker ? 'dagen vrij, niet zeker' : balans.betaaldAangevraagd > 0 ? `dagen vrij, ${balans.betaaldAangevraagd} aangevraagd` : 'dagen vrij aan te vragen'}
         meter={balans.betaaldBudget > 0 ? Math.round(((balans.betaaldGebruikt + balans.betaaldAangevraagd) / balans.betaaldBudget) * 100) : 0}
         onClick={onNavigate ? () => onNavigate('verlof') : undefined}
       />
