@@ -44,7 +44,6 @@ export const UITGESTELD_PER_VIEW: Partial<Record<View, Uitgesteld[]>> = {
   'mijn-dag': ['diversions'],
   omleidingen: ['diversions'],
   'beheer-omleidingen': ['diversions'],
-  vandaag: ['diversions'],
   updates: ['updates'],
   meldingen: ['meldingen'],
   dienstoverzicht: ['services'],

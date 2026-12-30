@@ -112,7 +112,7 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   // Beoordeling in een side panel: alle ruil-context + beslis-acties
   // zonder paginawissel (zelfde patroon als LeaveManagementView).
   // Eén ruil staat in de URL (`/dienstruil/<id>`, tranche 3C): de link uit
-  // een melding, het dashboard, Vandaag of een klik in de beheertabel. Staf
+  // een melding, het dashboard, het Overzicht of een klik in de beheertabel. Staf
   // krijgt het beoordelingspaneel; een chauffeur de ruil in zijn eigen lijst
   // (open en in beeld), of een alleen-lezen kaart als ze daar niet (meer)
   // staat. Wat niet in zijn gegevens staat geeft één nette melding.

@@ -58,7 +58,7 @@ const SCHERMEN = [
   'dashboard', 'mijn-dag', 'rooster', 'omleidingen', 'ritblaadjes', 'filmnummers', 'documenten',
   'contacten', 'updates', 'ruil-verzoeken', 'verlof', 'bezetting',
   'dekking', 'verlof-kalender', 'dienstoverzicht', 'planning-codes',
-  'vervaldata', 'gebruikers', 'toestellen', 'activiteit', 'vandaag',
+  'vervaldata', 'gebruikers', 'toestellen', 'activiteit', 'werkvoorraad',
 ] as const;
 
 for (const view of SCHERMEN) {

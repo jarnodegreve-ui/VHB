@@ -68,7 +68,7 @@ async function toonGroepen(groepen: FoutGroep[], statusBeschikbaar = true) {
   });
   const bewaar = vi.fn();
   render(<DebugView currentUser={{ id: 'test', name: 'Testbeheer', employeeId: 'test', role: 'admin' }}
-    shifts={[]} services={[]} onSaveShifts={bewaar} />);
+    shifts={[]} services={[]} onSaveShifts={bewaar} onNavigate={vi.fn()} />);
   const melding = await screen.findByText(groepen[0].message);
   const element = melding.closest('table')!;
   return { tabel: within(element), rijen: element.tBodies[0].rows, bewaar, opslaan };

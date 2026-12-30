@@ -28,7 +28,7 @@ export const voorbeeldMail = (soort: string): MailTekst | null => {
         reden: "Die week zijn er al te veel collega's vrij. Probeer de week erna.",
       });
     case "ziekmelding":
-      return bouwZiekmeldingMail({ naam: "Dirk Maes", periode: "02/09/2026 t/m 03/09/2026", gemeldDoor: "Els Goossens", openDiensten: ["wo 2 sep, 4407", "do 3 sep, 4408"] });
+      return bouwZiekmeldingMail({ naam: "Dirk Maes", periode: "02/09/2026 t/m 03/09/2026", gemeldDoor: "Els Goossens", openDiensten: ["wo 2 sep, 4407", "do 3 sep, 4408"], doelPad: "/beheer/ziekte/voorbeeld" });
     case "ruilaanvraag":
       return bouwRuilaanvraagMail({
         aanvrager: "Dirk Maes",

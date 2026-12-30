@@ -38,7 +38,7 @@ om de systeemstroken en de terugknop te beoordelen.
 | Maandplanning, buitenscherm | Kies een dag buiten de getoonde twee weken, open een cel en typ een notitie. Vouw open, draai naar liggend en vouw opnieuw dicht. | Het raster bevat de gekozen dag. Dezelfde cel en conceptnotitie blijven open. Alleen ‘Notitie opslaan’ schrijft. |
 | Maandplanning, volledig open binnenscherm | Blader liggend naar twee andere weken. Draai naar staand en terug. Herhaal met een open dienst en een conceptnotitie. | De daglijst start binnen de gekozen periode. Liggend keren dezelfde veertien dagen terug. De dienst en het concept blijven open. |
 | Beheer planning of Werkprestaties, binnenscherm | Open de maand- of dagkiezer en wissel naar het liggende buitenscherm. | De actieve keuze blijft behouden en de bovenste en onderste bediening zijn bereikbaar. |
-| Vandaag, binnenscherm | Open een gevulde meldingenlijst en vouw dicht. Probeer Terug. Open de lijst opnieuw en kies ‘Alle meldingen’. | Terug sluit de lijst op Vandaag. De laatste actie is boven het dock aantikbaar. |
+| Overzicht, binnenscherm | Open een gevulde meldingenlijst en vouw dicht. Probeer Terug. Open de lijst opnieuw en kies ‘Alle meldingen’. | Terug sluit de lijst op Overzicht. De laatste actie is boven het dock aantikbaar. |
 | Dashboard, staand buitenscherm | Heropen als beheerder, kies ‘Bekijk als chauffeur’ en schakel terug. | De planner benut de vrije kant van het scherm. De chauffeursweergave volgt haar bestaande marges. |
 | Maandplanning, liggend binnenscherm | Tik op het midden van de accountknop, naast de iOS-klok. | Het accountmenu opent. Alle veertien dagkolommen blijven beschikbaar voor de planning. |
 

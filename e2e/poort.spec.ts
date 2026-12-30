@@ -207,7 +207,7 @@ test('chauffeur: Updates en Meldingen tonen het skelet en nooit een lege lijst t
   await expect(page.locator('[aria-label="Scherm wordt geladen"]')).toHaveCount(0);
 });
 
-test('staf: de cockpit en Vandaag staan er vóór de omleidingen binnen zijn, zonder "Geen omleidingen"', async ({ page }) => {
+test('staf: de cockpit staat er vóór de omleidingen binnen zijn', async ({ page }) => {
   await seed(page, { user: ADMIN, view: 'dashboard' });
   const diversions = await houdTegen(page, '/api/diversions');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -215,9 +215,6 @@ test('staf: de cockpit en Vandaag staan er vóór de omleidingen binnen zijn, zo
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Jarno');
   await diversions.aangevraagd;
   await expect(page.getByText('omleidingen laden').first()).toBeVisible();
-  await page.goto('/vandaag');
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByText('Geen omleidingen op deze dag.')).toHaveCount(0);
   diversions.laatLos();
   await expect(page.getByText('omleidingen laden')).toHaveCount(0);
 });

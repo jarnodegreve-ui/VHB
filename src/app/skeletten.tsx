@@ -37,7 +37,6 @@ export const SKELET_PER_VIEW: Partial<Record<View, SkeletVorm>> = {
   rooster: { beschrijving: true },
   ritblaadjes: { beschrijving: true },
   filmnummers: { beschrijving: true },
-  vandaag: { beschrijving: true },
   werkvoorraad: { soort: 'tabel', kpis: 7, beschrijving: true },
   ziekte: { beschrijving: true, kpis: 3 },
   rapporten: { beschrijving: true },

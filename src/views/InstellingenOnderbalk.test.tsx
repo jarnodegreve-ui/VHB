@@ -63,7 +63,7 @@ describe('Instellingen › Weergave › Onderbalk (14-12)', () => {
   it('alleen een admin ziet de rij', () => {
     render(<Proef start={ADMIN} />);
     expect(screen.getByText('Onderbalk')).toBeTruthy();
-    expect(screen.getByText(/Onderaan je telefoon staan Dashboard, Vandaag, Verlof, Dienstruil, Vervaldata en Meer\./)).toBeTruthy();
+    expect(screen.getByText(/Onderaan je telefoon staan Dashboard, Live voertuigen, Verlof, Dienstruil, Vervaldata en Meer\./)).toBeTruthy();
     cleanup();
     render(<Proef start={PLANNER} />);
     expect(screen.queryByText('Onderbalk')).toBeNull();
@@ -87,7 +87,7 @@ describe('Instellingen › Weergave › Onderbalk (14-12)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Vervaldata uit de balk halen' }));
     // De balk heeft een nieuw profiel gekregen; de spiegel van het
     // startscherm mag daarop niet de waarde van bij het aanmelden terugzetten.
-    expect(screen.getByText(/staan Dashboard, Vandaag, Verlof, Dienstruil en Meer\./)).toBeTruthy();
+    expect(screen.getByText(/staan Dashboard, Live voertuigen, Verlof, Dienstruil en Meer\./)).toBeTruthy();
     expect(localStorage.getItem(STARTSCHERM_KEY)).toBe('rooster');
   });
 });

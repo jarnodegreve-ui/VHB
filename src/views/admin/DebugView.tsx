@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Gauge, DownloadCloud, FlaskConical, Mail, Plus, Trash2, UploadCloud } from 'lucide-react';
-import type { Service, Shift, User } from '../../types';
+import { Gauge, DownloadCloud, FlaskConical, Mail, Palette, Plus, Trash2, UploadCloud } from 'lucide-react';
+import type { Service, Shift, User, View } from '../../types';
+import { routeVan } from '../../app/routes';
 import { cn, downloadBlob, notify } from '../../lib/ui';
 import { Foutkaart, PageHeader, PageShell, VersheidRegel } from '../../components/ui';
 import { useZelfLadend } from '../../lib/zelfLadend';
@@ -22,6 +23,7 @@ import { vandaagBrussel } from '../../lib/brussel';
 import { FoutenSectie, type PlatteFout } from '../../components/systeemstatus/FoutenSectie';
 import { VersieKaart } from '../../components/systeemstatus/VersieKaart';
 import { SysteemKaarten } from '../../components/systeemstatus/SysteemKaarten';
+import { Rij } from '../../components/instellingen/Rij';
 
 const COLLECTION_LABELS: Record<string, string> = {
   users: 'Gebruikers',
@@ -124,7 +126,7 @@ function PrestatieTrend() {
 // Promise<boolean> (false = de save is afgewezen). Het type stond op
 // Promise<void> en verzweeg dat — zichtbaar geworden toen de React-types
 // eindelijk meededen. Zelfde vorm als onSave elders in de app.
-export function DebugView({ currentUser, shifts, services, onSaveShifts }: { currentUser: User; shifts: Shift[]; services: Service[]; onSaveShifts: (s: Shift[]) => void | boolean | Promise<void | boolean> }) {
+export function DebugView({ currentUser, shifts, services, onSaveShifts, onNavigate }: { currentUser: User; shifts: Shift[]; services: Service[]; onSaveShifts: (s: Shift[]) => void | boolean | Promise<void | boolean>; onNavigate: (view: View) => void }) {
   const [healthData, setHealthData] = useState<any>(null);
   const [schemaStatus, setSchemaStatus] = useState<SchemaStatus | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
@@ -472,6 +474,17 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts }: { cur
             Fictieve diensten verwijderen ({myTestShifts.length})
           </Button>
         </div>
+      </Card>
+
+      {/* Het Designsysteem staat niet in het menu (30-12, keuze Jarno): dit is
+          de weg erheen, ook als de status hierboven niet te lezen was. */}
+      <Card padding="lg">
+        <Rij
+          icoon={<Palette size={16} />}
+          titel={routeVan('designsysteem').label}
+          uitleg={routeVan('designsysteem').omschrijving}
+          rechts={<Button variant="secondary" size="sm" onClick={() => onNavigate('designsysteem')}>Bekijken</Button>}
+        />
       </Card>
 
       <HerstelPlanModal

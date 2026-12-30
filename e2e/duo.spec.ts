@@ -37,7 +37,6 @@ const ROLLEN: { naam: string; user: Fixture; schermen: { view: string; pad: stri
     user: ADMIN,
     schermen: [
       { view: 'dashboard', pad: '/' },
-      { view: 'vandaag', pad: '/vandaag' },
       { view: 'bezetting', pad: '/maandplanning' },
       { view: 'werkvoorraad', pad: '/overzicht' },
       { view: 'gebruikers', pad: '/beheer/gebruikers' },

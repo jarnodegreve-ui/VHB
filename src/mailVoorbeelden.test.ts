@@ -72,7 +72,7 @@ describe('voorbeelden van de mails', () => {
   });
 
   it('het voorbeeld is letterlijk wat de bouwer met dezelfde gegevens geeft', () => {
-    expect(voorbeeldMail('ziekmelding')).toEqual(bouwZiekmeldingMail({ naam: 'Dirk Maes', periode: '02/09/2026 t/m 03/09/2026', gemeldDoor: 'Els Goossens', openDiensten: ['wo 2 sep, 4407', 'do 3 sep, 4408'] }));
+    expect(voorbeeldMail('ziekmelding')).toEqual(bouwZiekmeldingMail({ naam: 'Dirk Maes', periode: '02/09/2026 t/m 03/09/2026', gemeldDoor: 'Els Goossens', openDiensten: ['wo 2 sep, 4407', 'do 3 sep, 4408'], doelPad: '/beheer/ziekte/voorbeeld' }));
     expect(voorbeeldMail('verlof-beslissing')).toEqual(bouwVerlofBeslissingMail({ recipientName: 'Jan', decidedByName: 'Els Goossens', typeLabel: 'Betaald verlof', startDate: '2026-10-06', endDate: '2026-10-10', action: 'rejected', reden: "Die week zijn er al te veel collega's vrij. Probeer de week erna." }));
     // Het weekoverzicht linkt naar hetzelfde adres als de echte mail.
     expect(voorbeeldMail('weekoverzicht')!.html).toContain(`href="${portalUrl()}/?view=beheer-debug"`);

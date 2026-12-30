@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Activity, AlertTriangle, ArrowLeftRight, Bell, Bus, BusFront, Calendar, CalendarCheck, CalendarCog, ClipboardList, FileText, FolderOpen,
   Hash, HeartPulse, History, IdCard, Inbox, LayoutDashboard, ListChecks, Map as MapIcon, MapPin, Palette, Phone, Plus, Settings, Smartphone,
-  Sun, Sunrise, Thermometer, Users, Wrench, Zap, CalendarCheck2, Coins, Route, FileBarChart, Mail, CalendarRange } from 'lucide-react';
+  Sunrise, Thermometer, Users, Wrench, Zap, CalendarCheck2, Coins, Route, FileBarChart, Mail, CalendarRange } from 'lucide-react';
 import type { Role, View } from '../types';
 import { heeftRol, LIVE_BUSSEN_ROLLEN, type Toegang } from '../../shared/toegang';
 
@@ -71,7 +71,6 @@ export const ROUTES: readonly RouteDef[] = [
   { view: 'contacten', pad: 'contacten', label: 'Contacten', omschrijving: 'Contactgegevens van alle medewerkers.', icoon: Phone, sectie: 'algemeen', rollen: IEDEREEN },
   { view: 'bezetting', pad: 'maandplanning', label: 'Maandplanning', kort: 'Maandplan', omschrijving: 'Wie rijdt welke dienst, zoals in het chauffeurslokaal.', icoon: Users, sectie: 'algemeen', breed: true, rollen: RIJDEND_EN_STAF },
   // — Beheer › Planning —
-  { view: 'vandaag', pad: 'vandaag', label: 'Vandaag', omschrijving: 'Afwezigen, open diensten, ruilen en omleidingen van één dag, met de weg naar de beslissing.', icoon: Sun, sectie: 'planning', rollen: STAF },
   { view: 'werkvoorraad', pad: 'overzicht', label: 'Overzicht', omschrijving: 'Alles wat op een beslissing van de planning wacht, op één scherm.', icoon: ListChecks, sectie: 'planning', rollen: STAF },
   { view: 'beheer-roosters', pad: 'beheer/planning', label: 'Beheer planning', kort: 'Planning', omschrijving: 'Importeer en herbouw de planning.', icoon: CalendarCog, sectie: 'planning', rollen: STAF },
   { view: 'planning-matrix', pad: 'beheer/planningsoverzicht', label: 'Planningsoverzicht', kort: 'Matrix', omschrijving: 'Controleer de geïmporteerde matrix per dag en chauffeur.', icoon: FileText, sectie: 'planning', breed: true, rollen: STAF },
@@ -112,7 +111,8 @@ export const ROUTES: readonly RouteDef[] = [
   { view: 'toestellen', pad: 'beheer/toestellen', label: 'Toestellen', omschrijving: 'Keur toestellen goed of blokkeer ze.', icoon: Smartphone, sectie: 'systeem', rollen: ADMIN },
   { view: 'activiteit', pad: 'beheer/activiteit', label: 'Activiteit', omschrijving: 'Recente beheeracties en aanmeldingen.', icoon: Activity, sectie: 'systeem', breed: true, rollen: ADMIN },
   { view: 'ocpi-monitoring', pad: 'beheer/laadplein', label: 'Laadplein', omschrijving: 'Live status, maandrapport, historiek en sessies van de laadpalen (ChargEye).', icoon: Zap, sectie: 'systeem', rollen: ADMIN },
-  { view: 'designsysteem', pad: 'beheer/designsysteem', label: 'Designsysteem', kort: 'Design', omschrijving: 'Alle bouwstenen, tokens en toestanden op één pagina.', icoon: Palette, sectie: 'systeem', rollen: ADMIN },
+  // Niet in het menu (30-12, keuze Jarno): te openen via de rij onderaan Systeemstatus.
+  { view: 'designsysteem', pad: 'beheer/designsysteem', label: 'Designsysteem', omschrijving: 'Alle bouwstenen, tokens en toestanden op één pagina.', icoon: Palette, sectie: 'systeem', rollen: ADMIN, verborgen: true },
   { view: 'beheer-debug', pad: 'beheer/systeemstatus', label: 'Systeemstatus', kort: 'Status', omschrijving: 'Koppelingen, tabellen en health checks.', icoon: HeartPulse, sectie: 'systeem', rollen: ADMIN },
   // — Account —
   { view: 'instellingen', pad: 'instellingen', label: 'Instellingen', omschrijving: 'Thema, meldingen, wachtwoord en agenda-koppeling.', icoon: Settings, sectie: 'account', rollen: IEDEREEN, verborgen: true },
@@ -134,6 +134,9 @@ const OUDE_PADEN = new Map<string, string>([
   ['dienstoverzicht', 'beheer/dienstoverzicht'],
   // 30-09: Laadpalen heet Laadplein.
   ['beheer/laadpalen', 'beheer/laadplein'],
+  // 30-12: het scherm Vandaag is weg (keuze Jarno). Een oude link, ook met een
+  // datum erachter, opent het Overzicht.
+  ['vandaag', 'overzicht'],
 ]);
 
 /** Verdwenen view-sleutels (in `?view=` van oude pushberichten of het
@@ -145,6 +148,9 @@ const OUDE_VIEWS = new Map<string, View>([
   // het toestel staat, landt hiermee alsnog; de rij in Meldingen van die
   // dagen kreeg geen doel en blijft zonder link.
   ['ritbladen', 'ritblaadjes'],
+  // 30-12: het scherm Vandaag is weg. Een bewaarde plek in de onderbalk wordt
+  // Live voertuigen (src/app/onderbalk.ts), een link het Overzicht.
+  ['vandaag', 'werkvoorraad'],
 ]);
 
 export const routeVan = (view: View): RouteDef => PER_VIEW.get(view) ?? ROUTES[0];

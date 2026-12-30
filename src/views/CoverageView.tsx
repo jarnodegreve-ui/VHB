@@ -44,8 +44,8 @@ const DAG_PARAM = /^\d{4}-\d{2}-\d{2}$/;
  */
 export function CoverageView({ isAdmin = false }: { isAdmin?: boolean }) {
   const [maandParam, zetMaandParam] = useRouteParam(0);
-  // De dag na de maand (ronde 6, punt 17): wie van het Overzicht, het
-  // dashboard of Vandaag komt, landt op de rij van die dag. Zelfde plek in
+  // De dag na de maand (ronde 6, punt 17): wie van het Overzicht of
+  // het dashboard komt, landt op de rij van die dag. Zelfde plek in
   // het adres als bij de Maandplanning (segment 1, altijd replace).
   const [dagRuw, zetDagParam] = useRecordParam(1, { view: 'dekking' });
   const [viewMonth, setViewMonth] = useState(() => {

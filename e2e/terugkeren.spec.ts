@@ -95,7 +95,7 @@ async function start(page: Page, info: TestInfo, opties: { lijst?: Rij[]; extra?
   return { poort, user };
 }
 
-const PAD = { Dashboard: '/', Vandaag: '/vandaag', Vervaldata: '/beheer/vervaldata' } as const;
+const PAD = { Dashboard: '/', Verlof: '/verlof', Vervaldata: '/beheer/vervaldata' } as const;
 
 /** Naar een scherm via de dock (tik) of de zijbalk (muis). Tussen 768 en
  *  1024 px is er geen van beide in beeld: dan via de router, zoals het menu. */
@@ -213,9 +213,9 @@ test.describe('het skelet zoals vroeger', () => {
   test('na een eigen schrijfactie op een ander scherm (meldingen gelezen bij de schermwissel)', async ({ page }, info) => {
     alleenIn(info, IPHONE);
     const schrijf = volgSchrijfacties(page);
-    // Eén ongelezen melding die naar Vandaag wijst: aankomen op Vandaag
+    // Eén ongelezen melding die naar Verlof wijst: aankomen op Verlof
     // markeert ze gelezen met een gewone (niet-stille) POST.
-    const meldingen = { ongelezen: 1, meldingen: [{ id: 'm1', titel: 'Open dienst', tekst: 'Dienst 2607 heeft nog geen chauffeur.', soort: 'planning', doel: 'vandaag', createdAt: new Date().toISOString() }] };
+    const meldingen = { ongelezen: 1, meldingen: [{ id: 'm1', titel: 'Nieuwe verlofaanvraag', tekst: 'Er wacht een verlofaanvraag.', soort: 'verlof', doel: 'verlof', createdAt: new Date().toISOString() }] };
     const { poort } = await start(page, info, { extra: (pad, req) => (pad.endsWith('/api/meldingen') && req.method() === 'GET' ? meldingen : undefined) });
     const voor = poort.gets;
     await ga(page, info, 'Vervaldata');
@@ -223,7 +223,7 @@ test.describe('het skelet zoals vroeger', () => {
     await expect(zichtbaar(page, '27 nov 2029')).toBeVisible();
 
     const gelezen = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/meldingen/gelezen' && r.request().method() === 'POST');
-    await ga(page, info, 'Vandaag');
+    await ga(page, info, 'Verlof');
     await gelezen;
     expect(schrijf.filter((s) => s === 'POST /api/meldingen/gelezen')).toHaveLength(1);
 

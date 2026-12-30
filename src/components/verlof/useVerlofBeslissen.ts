@@ -70,7 +70,7 @@ export function useVerlofBeslissen({ user, users, leaveRequests, verlofRequests,
   const [selectedPendingIds, setSelectedPendingIds] = useState<Set<string>>(new Set());
   const [historyLeave, setHistoryLeave] = useState<LeaveRequest | null>(null);
   // Eén aanvraag staat in de URL (`/verlof/<id>`, tranche 3C): de link uit
-  // een melding, het dashboard of Vandaag, en ook een klik in de lijst hier.
+  // een melding, het dashboard of het Overzicht, en ook een klik in de lijst hier.
   // Staf krijgt het beoordelingspaneel, een chauffeur zijn eigen rij open en
   // in beeld; wat niet in zijn gegevens staat (weg, of van een collega) geeft
   // één nette melding. Het paneel leest het record altijd vers uit de lijst.

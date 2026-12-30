@@ -101,7 +101,8 @@ it('rond nieuwjaar staan alleen de eigen diensten per dag in volgorde in de mail
   const res = await meld({ startDate: '2026-12-30', endDate: '2027-02-02' });
   expect(res.status).toBe(200);
   expect(mem.planningMaandFilters).toEqual(['2026-12', '2027-01', '2027-02']);
-  const tekst = mem.emailsSent[0].text ?? '';
+  // Zonder de link van de knop: het nummer van de melding is willekeurig en kan zelf op een dienst lijken.
+  const tekst = (mem.emailsSent[0].text ?? '').replace(res.json.leave.id, '');
   expect(tekst.match(/81[0-9]{2}/g)).toEqual(['8101', '8101', '8102', '8100', '8103']);
   expect(tekst).toMatch(/30 dec.*, 8101/);
   expect(tekst).toMatch(/5 jan.*, 8101/);
@@ -137,6 +138,10 @@ it('de invoerder krijgt als beheerder wel mail, de toelichting blijft privé', a
     expect(brief.soort).toBe('ziekmelding');
     expect(brief.door).toBe('Beheer Proef');
     expect(brief.text).toContain('Beheer Proef');
+    // De knop opent de melding zelf op Ziekte (30-12, het scherm Vandaag is weg).
+    for (const inhoud of [brief.text, brief.html]) expect(inhoud).toContain(`/beheer/ziekte/${res.json.leave.id}`);
+    expect(brief.html).toContain('Open de ziekmelding');
+    expect(brief.html).not.toContain('/vandaag');
   }
   expect(JSON.stringify([uitgaand.mock.calls, mem.meldingen, mem.pushesSent, mem.activity])).not.toContain('Vertrouwelijke proeftekst');
 });

@@ -42,7 +42,7 @@ const SCHERMEN: Scherm[] = [
   { naam: 'chauffeur-rooster', user: CHAUFFEUR, view: 'rooster', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Rooster', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
   { naam: 'chauffeur-verlof', user: CHAUFFEUR, view: 'verlof', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Verlof', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
   { naam: 'admin-dashboard', user: ADMIN, view: 'dashboard', klaar: async (page) => { await expect(page.getByText('Open taken').first()).toBeVisible({ timeout: 15_000 }); } },
-  { naam: 'admin-vandaag', user: ADMIN, view: 'vandaag', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Vandaag', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
+  { naam: 'admin-overzicht', user: ADMIN, view: 'werkvoorraad', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Overzicht', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
   { naam: 'admin-gebruikers', user: ADMIN, view: 'gebruikers', klaar: async (page) => { await expect(page.getByRole('heading', { name: 'Gebruikers', level: 1 })).toBeVisible({ timeout: 15_000 }); } },
   // Ronde 5 (22-09): de schermen die chauffeurs het meest openen en de
   // twee brede stafschermen stonden nog buiten de scan.

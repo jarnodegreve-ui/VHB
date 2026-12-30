@@ -17,8 +17,9 @@ import { MAIL_KLEUR, type MailStatusToon } from "./mailLayout.js";
  */
 
 /** Ziekmelding aan planners en admins. De medische toelichting gaat bewust
- *  niet mee (mailtranche 25-09); `openDiensten` = "do 6 aug, 4407". */
-export const bouwZiekmeldingMail = (o: { naam: string; periode: string; gemeldDoor: string; openDiensten: string[] }): MailTekst => {
+ *  niet mee (mailtranche 25-09); `openDiensten` = "do 6 aug, 4407" en
+ *  `doelPad` = de melding zelf op het scherm Ziekte. */
+export const bouwZiekmeldingMail = (o: { naam: string; periode: string; gemeldDoor: string; openDiensten: string[]; doelPad: string }): MailTekst => {
   const { html, text } = mailOpbouw({
     kicker: "Ziekmelding",
     titel: `${o.naam} is ziek gemeld`,
@@ -32,7 +33,7 @@ export const bouwZiekmeldingMail = (o: { naam: string; periode: string; gemeldDo
       { label: "Gemeld door", waarde: o.gemeldDoor },
     ],
     ...(o.openDiensten.length > 0 ? { lijst: { kop: "Openstaande dienst(en)", items: o.openDiensten } } : {}),
-    knop: { tekst: "Open Vandaag", url: `${portalUrl()}/vandaag` },
+    knop: { tekst: "Open de ziekmelding", url: `${portalUrl()}${o.doelPad}` },
   });
   return { onderwerp: `Ziekmelding, ${o.naam} (${o.periode})`, html, text };
 };

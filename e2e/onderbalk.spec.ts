@@ -22,7 +22,7 @@ const COMBINATIES = [
   { naam: 'de langste namen', plekken: LANGSTE, tabs: ['Dashboard', 'Beheer omleidingen', 'Werkprestaties', 'Beheer updates', 'Open diensten', 'Meer'], voluit: ['Dashboard', 'Meer'] },
   { naam: 'een korte naam tussen lange', plekken: KORT_TUSSEN_LANG, tabs: ['Dashboard', 'Beheer omleidingen', 'Werkprestaties', 'Beheer updates', 'Loon', 'Meer'], voluit: ['Dashboard', 'Meer', 'Loon'] },
 ];
-const STANDAARD = ['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer'];
+const STANDAARD = ['Dashboard', 'Live', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer'];
 
 const adminMetBalk = (onderbalk?: string[]) => ({ ...ADMIN, dashboardVoorkeuren: { verborgen: [], volgorde: [], ...(onderbalk ? { onderbalk } : {}) } });
 
@@ -121,7 +121,7 @@ test('aanpassen in Instellingen: de balk volgt meteen, het getal schuift naar Me
   await venster.getByRole('button', { name: 'Klaar' }).click();
   await expect(venster).toHaveCount(0);
 
-  await expect.poll(() => tabs(page)).toEqual(['Dashboard', 'Vandaag', 'Dienstruil', 'Vervaldata', 'Maandplan', 'Meer']);
+  await expect.poll(() => tabs(page)).toEqual(['Dashboard', 'Live', 'Dienstruil', 'Vervaldata', 'Maandplan', 'Meer']);
   await expect.poll(() => teller(page, 'Meer')).toBe(verlofGetal);
   expect(await teller(page, 'Dienstruil'), 'Dienstruil houdt zijn eigen getal').not.toBeNull();
 
@@ -131,12 +131,12 @@ test('aanpassen in Instellingen: de balk volgt meteen, het getal schuift naar Me
   // mag; wat moet: de laatste PATCH is de eindstand en er gaat niets dubbel of
   // extra. Dat twee keuzes vlak na elkaar één PATCH geven, legt de unitproef
   // vast (src/views/instellingen/OnderbalkAanpassen.test.tsx).
-  const tussenstand = { dashboard: { onderbalk: ['vandaag', 'ruil-verzoeken', 'vervaldata'] } };
-  const eindstand = { dashboard: { onderbalk: ['vandaag', 'ruil-verzoeken', 'vervaldata', 'bezetting'] } };
+  const tussenstand = { dashboard: { onderbalk: ['live-bussen', 'ruil-verzoeken', 'vervaldata'] } };
+  const eindstand = { dashboard: { onderbalk: ['live-bussen', 'ruil-verzoeken', 'vervaldata', 'bezetting'] } };
   const toegelaten = [[eindstand], [tussenstand, eindstand]];
   await expect.poll(() => patches[patches.length - 1]).toEqual(eindstand);
   expect(toegelaten).toContainEqual(patches);
-  await expect(inhoud.getByText(/staan Dashboard, Vandaag, Dienstruil, Vervaldata, Maandplanning en Meer\./)).toBeVisible();
+  await expect(inhoud.getByText(/staan Dashboard, Live voertuigen, Dienstruil, Vervaldata, Maandplanning en Meer\./)).toBeVisible();
 
   await balk(page).getByRole('button', { name: 'Maandplan', exact: true }).click();
   await expect(page).toHaveURL(/\/maandplanning/);
@@ -163,4 +163,50 @@ test('een planner: geen rij Onderbalk en altijd de standaardbalk', async ({ page
   const inhoud = page.locator('#hoofdinhoud');
   await expect(inhoud.getByRole('combobox', { name: 'Startscherm' })).toBeVisible();
   await expect(inhoud.getByText('Onderbalk', { exact: true })).toHaveCount(0);
+});
+
+test('een bewaarde plek van het verdwenen scherm Vandaag toont Live voertuigen (30-12)', async ({ page }) => {
+  await seed(page, { user: adminMetBalk(['bezetting', 'vandaag', 'verlof']) });
+  await page.goto('/');
+  await expect.poll(() => tabs(page), { timeout: 15_000 }).toEqual(['Dashboard', 'Maandplan', 'Live', 'Verlof', 'Meer']);
+  await balk(page).getByRole('button', { name: 'Live', exact: true }).click();
+  await expect(page).toHaveURL(/\/live-voertuigen$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Live voertuigen' })).toBeVisible();
+});
+
+test('Live voertuigen in de standaardbalk: Bekijk als chauffeur toont het nergens, en een chauffeur evenmin', async ({ page }) => {
+  await seed(page, { user: ADMIN });
+  await page.goto('/');
+  await expect.poll(() => tabs(page), { timeout: 15_000 }).toEqual(STANDAARD);
+  await page.getByRole('button', { name: 'Bekijk als chauffeur' }).click();
+  await expect.poll(() => tabs(page)).toEqual(['Dashboard', 'Mijn dag', 'Rooster', 'Omleidingen', 'Verlof', 'Meer']);
+  await expect(page.locator('aside[aria-label="Zijbalk"]').getByText('Live voertuigen')).toHaveCount(0);
+});
+
+test('de balk tonen haalt niets van Live voertuigen op: de kaart en de stand van de bussen komen pas bij het openen (30-12)', async ({ page }) => {
+  // De kaartbibliotheek (chunk `kaart-*`), de kaartdienst en de oproep naar de
+  // server die bij De Lijn aanklopt. `scherm` = de code van het scherm zelf:
+  // die mag al komen bij het aanraken van de tab, zoals bij elke tab.
+  const zwaar: string[] = [];
+  const scherm: string[] = [];
+  let warm = 0;
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.endsWith('/api/live-bussen') || /\/assets\/kaart-/.test(u.pathname) || /openfreemap|openstreetmap/.test(u.hostname)) zwaar.push(r.url());
+    if (/\/assets\/LiveBussenView-/.test(u.pathname)) scherm.push(r.url());
+    if (/\/assets\/(CoverageView|VerlofKalenderView|SwapRequestsView)-.*\.js/.test(u.pathname)) warm += 1;
+  });
+  await seed(page, { user: ADMIN });
+  await page.goto('/');
+  await expect.poll(() => tabs(page), { timeout: 15_000 }).toEqual(STANDAARD);
+  // Het stille opwarmen na het inloggen (uiterlijk 4 s na het laden) is voorbij.
+  await expect.poll(() => warm, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(1_000);
+  expect(zwaar, 'bij het opstarten en het tonen van de balk').toEqual([]);
+  expect(scherm, 'ook de code van het scherm wacht').toEqual([]);
+
+  await balk(page).getByRole('button', { name: 'Live', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Bussen' })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => zwaar.some((u) => u.endsWith('/api/live-bussen'))).toBe(true);
+  await expect.poll(() => zwaar.some((u) => /\/assets\/kaart-/.test(u))).toBe(true);
 });

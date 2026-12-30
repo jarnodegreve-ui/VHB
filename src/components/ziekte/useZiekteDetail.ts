@@ -31,7 +31,7 @@ export function useZiekteDetail(
   // --- Detail: einddatum bijstellen of intrekken ----------------------------
   // Welk record open is staat in het adres (`/beheer/ziekte/<leaveId>`, ronde
   // 6, punt 17), volgens het recept van de andere recordlinks (useRecordLink):
-  // een rij van het Overzicht, het dashboard of Vandaag opent zo het juiste
+  // een rij van het Overzicht of het dashboard opent zo het juiste
   // detail, een herlaad houdt het open en Terug sluit het. Alleen het adres
   // beslist of het detail open is; alleen goedgekeurde meldingen tellen, zoals
   // in de lijsten (een oud ingetrokken record is "niet beschikbaar").
