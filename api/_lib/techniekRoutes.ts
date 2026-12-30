@@ -11,6 +11,7 @@ import {
   defectMeldingBodySchema, defectPatchSchema, vehicleBodySchema, vehicleExpiryBodySchema, werkprestatieBodySchema,
   VOERTUIG_VERVAL_LABEL, WERKTYPE_LABEL, voertuigNaam, type Defect, type Werkprestatie,
 } from "../../shared/schemas/techniek.js";
+import { maakWerkRapport } from "../../shared/werkTelling.js";
 import { valideerRecord } from "./valideer.js";
 import { viewUrl } from "./collectie.js";
 import {
@@ -35,6 +36,9 @@ import {
  */
 const TECHNIEK: Role[] = ["technieker", "planner", "admin"];
 const magTechniek = (wie: Toegang) => heeftRol(wie, TECHNIEK);
+
+/** De leesgrens van getWerkprestaties; een jaar telt nu ±1.500 werken. */
+const MAX_WERKEN_PER_JAAR = 5000;
 
 const migratieOntbreekt = (res: express.Response) =>
   res.status(503).json({ error: `De techniek-tabellen bestaan nog niet: draai ${TECHNIEK_MIGRATIE} in de SQL Editor.` });
@@ -337,41 +341,26 @@ export function mountTechniekRoutes(app: express.Express) {
     }
   });
 
-  /** Rapport: uren per bus / per mecanicien / per kwartaal voor een jaar (de drie Access-kruistabellen). */
+  /**
+   * Statistiek: de uren van één jaar en die van het jaar ervoor, geteld per
+   * maand, bus, technieker en soort werk (shared/werkTelling.ts). De technieker
+   * leest in beide jaren alleen de eigen rijen, dus ook de namen in het antwoord
+   * komen alleen uit die rijen.
+   */
   app.get("/api/werkprestaties/rapport", authenticate, requireRole(...TECHNIEK), async (req: AuthenticatedRequest, res) => {
     try {
-      const jaar = Number(req.query.jaar) || new Date().getFullYear();
-      const rol = req.appUser!.role;
-      const rijen = await getWerkprestaties({ van: `${jaar}-01-01`, tot: `${jaar}-12-31`, limit: 5000, mecanicienId: isStafRol(rol) ? undefined : String(req.appUser!.id) });
-      const users = await getUsersData();
-      const perBus = new Map<string, { label: string; uren: number; aantal: number; perKwartaal: number[] }>();
-      const perMecanicien = new Map<string, { label: string; uren: number; aantal: number; perKwartaal: number[] }>();
-      const perCode = new Map<string, { uren: number; aantal: number }>();
-      for (const w of rijen) {
-        const kw = Math.floor((Number(w.datum.slice(5, 7)) - 1) / 3);
-        const busLabel = w.vehicleId ? voertuigNaam({ busnr: w.busnr ?? "", kortNr: w.kortNr }) : "Garage / algemeen";
-        const b = perBus.get(busLabel) ?? { label: busLabel, uren: 0, aantal: 0, perKwartaal: [0, 0, 0, 0] };
-        b.uren += w.werkuren; b.aantal += 1; b.perKwartaal[kw] += w.werkuren; perBus.set(busLabel, b);
-        const mLabel = naamVan(users, w.mecanicienId) ?? w.mecanicienId;
-        const m = perMecanicien.get(mLabel) ?? { label: mLabel, uren: 0, aantal: 0, perKwartaal: [0, 0, 0, 0] };
-        m.uren += w.werkuren; m.aantal += 1; m.perKwartaal[kw] += w.werkuren; perMecanicien.set(mLabel, m);
-        const c = perCode.get(w.werkcode) ?? { uren: 0, aantal: 0 };
-        c.uren += w.werkuren; c.aantal += 1; perCode.set(w.werkcode, c);
-      }
-      const rond = (n: number) => Math.round(n * 100) / 100;
-      const lijst = (m: Map<string, { label: string; uren: number; aantal: number; perKwartaal: number[] }>) =>
-        [...m.values()].map((r) => ({ ...r, uren: rond(r.uren), perKwartaal: r.perKwartaal.map(rond) })).sort((a, b) => b.uren - a.uren);
+      const vandaag = brusselsDay(new Date().toISOString());
+      const jaar = Number(req.query.jaar) || Number(vandaag.slice(0, 4));
+      const mecanicienId = isStafRol(req.appUser!.role) ? undefined : String(req.appUser!.id);
+      const leesJaar = (j: number) => getWerkprestaties({ van: `${j}-01-01`, tot: `${j}-12-31`, limit: MAX_WERKEN_PER_JAAR, mecanicienId });
+      const [dit, vorig, users] = await Promise.all([leesJaar(jaar), leesJaar(jaar - 1), getUsersData()]);
+      // Aan de grens is niet te zien of er nog rijen volgen: dan liever geen cijfer dan een half.
+      const vol = dit.length >= MAX_WERKEN_PER_JAAR ? jaar : vorig.length >= MAX_WERKEN_PER_JAAR ? jaar - 1 : null;
+      if (vol !== null) return res.status(422).json({ error: `Er staan ${MAX_WERKEN_PER_JAAR} of meer werken in ${vol}. Zoveel kan de statistiek niet volledig tellen, daarom staat er geen cijfer.` });
       res.setHeader("Cache-Control", "no-store");
-      res.json({
-        jaar,
-        totaalUren: rond(rijen.reduce((s, w) => s + w.werkuren, 0)),
-        aantal: rijen.length,
-        perBus: lijst(perBus),
-        perMecanicien: lijst(perMecanicien),
-        perWerkcode: [...perCode.entries()].map(([werkcode, r]) => ({ werkcode, uren: rond(r.uren), aantal: r.aantal })).sort((a, b) => b.uren - a.uren),
-      });
+      res.json(maakWerkRapport({ jaar, vandaag, dit, vorig, naamVan: (id) => naamVan(users, id) }));
     } catch (err) {
-      fout(res, err, "Kon het rapport niet maken.");
+      fout(res, err, "Kon de statistiek niet maken.");
     }
   });
 

@@ -555,7 +555,9 @@ describe('de werkprestaties', () => {
 });
 
 describe('het jaarrapport van de werkprestaties', () => {
-  const rapport = (deel = '', token = ADMIN) => lees(`/api/werkprestaties/rapport${deel}`, token);
+  const statistiek = (deel = '', token = ADMIN) => lees(`/api/werkprestaties/rapport${deel}`, token);
+  /** De velden van vóór de statistiek: een tabblad dat nog open stond, leest precies deze. */
+  const rapport = async (deel = '', token = ADMIN) => { const { telling, ...rest } = await statistiek(deel, token); expect(telling, deel).toBeTruthy(); return rest; };
 
   it('telt de uren per bus, per technieker en per soort werk, elk per kwartaal, de meeste uren eerst', async () => {
     techniek.rijen.vehicle_work = [
@@ -601,6 +603,64 @@ describe('het jaarrapport van de werkprestaties', () => {
     expect(await rapport('', PLANNER)).toMatchObject({ totaalUren: 9, aantal: 3 });
   });
 
+  it('een technieker krijgt ook in de telling alleen het eigen werk: in beide jaren, en zonder de naam van een collega of een bus waaraan alleen een ander werkte', async () => {
+    techniek.rijen.vehicle_work = [
+      werk('a', { vehicle_id: 'v1', werkuren: 2 }), werk('b', { vehicle_id: 'v2', mecanicien_id: '6', werkuren: 3 }), werk('c', { vehicle_id: 'v4', mecanicien_id: '4', werkuren: 4 }),
+      werk('d', { datum: '2025-03-02', vehicle_id: 'v3', werkuren: 5 }), werk('e', { datum: '2025-03-02', vehicle_id: 'v2', mecanicien_id: '6', werkuren: 6 }), werk('f', { datum: '2025-03-02', vehicle_id: 'v5', mecanicien_id: '4', werkuren: 7 }),
+    ];
+    const verwacht = [
+      [TECHNIEKER, [{ id: '5', label: 'Tom Technieker' }], ['v1', 'v3'], 2, 5],
+      [OOK_TECHNIEKER, [{ id: '4', label: 'Chauffeur B' }], ['v4', 'v5'], 4, 7],
+    ] as const;
+    for (const [token, techniekers, bussen, dit, vorig] of verwacht) {
+      const { telling } = await statistiek('', token);
+      expect(telling.techniekers, token).toEqual(techniekers);
+      expect(ids(telling.bussen), token).toEqual(bussen);
+      expect([telling.dit, telling.vorig].map((rijen) => rijen.map((r: number[]) => r[5])), token).toEqual([[dit], [vorig]]);
+      expect(JSON.stringify(await statistiek('', token)), token).not.toContain('Tina');
+    }
+    // De database zelf kreeg in elke vraag de technieker mee.
+    expect(techniek.vragen.filter((v) => !v.some((deel) => deel.startsWith('mecanicien_id = ')))).toEqual([]);
+    expect((await statistiek('', PLANNER)).telling.techniekers).toHaveLength(3);
+  });
+
+  it('de telling geeft beide jaren per maand, bus, technieker en soort, met de laatste dag en de grens van vandaag', async () => {
+    techniek.rijen.vehicle_work = [
+      werk('a', { datum: '2026-06-03', vehicle_id: 'v1', werkuren: 1 }), werk('b', { datum: '2026-06-15', vehicle_id: 'v1', werkuren: 2 }),
+      // Zelfde vakje, maar na vandaag: apart, want het telt niet mee in de vergelijking.
+      werk('c', { datum: '2026-06-16', vehicle_id: 'v1', werkuren: 4 }), werk('d', { datum: '2026-01-01', mecanicien_id: '6', werkcode: 'A', werkuren: 0.25 }),
+      werk('e', { datum: '2025-06-15', vehicle_id: 'v2', werkuren: 8 }), werk('f', { datum: '2025-06-16', vehicle_id: 'v2', werkuren: 16 }),
+      werk('g', { datum: '2024-12-31', werkuren: 100 }),
+    ];
+    const { telling } = await statistiek();
+    expect(telling).toMatchObject({ vandaag: '2026-06-15', totMet: '06-15' });
+    const leesbaar = (rijen: any[]) => rijen.map(([maand, bus, wie, ...rest]) => [maand, telling.bussen[bus]?.label ?? 'geen bus', telling.techniekers[wie].label, ...rest]).sort((a, b) => a[0] - b[0] || a[4] - b[4]);
+    expect(leesbaar(telling.dit)).toEqual([
+      [0, 'geen bus', 'Tina Technieker', 'A', 1, 0.25, 1, 1], [5, 'Bus 61', 'Tom Technieker', 'H', 15, 3, 2, 1], [5, 'Bus 61', 'Tom Technieker', 'H', 16, 4, 1, 0],
+    ]);
+    expect(leesbaar(telling.vorig)).toEqual([[5, 'Schoolbus T', 'Tom Technieker', 'H', 15, 8, 1, 1], [5, 'Schoolbus T', 'Tom Technieker', 'H', 16, 16, 1, 0]]);
+    // Een jaar dat voorbij is, vergelijkt twee hele jaren.
+    const vorigJaar = (await statistiek('?jaar=2025')).telling;
+    expect([vorigJaar.totMet, vorigJaar.dit.map((r: number[]) => r[7]), vorigJaar.vorig.map((r: number[]) => r[5])]).toEqual([null, [1], [100]]);
+  });
+
+  it('twee bussen met hetzelfde korte nummer tellen elk apart, met hun busnummer erbij', async () => {
+    techniek.rijen.vehicles.push(voertuig('v9', { busnr: '900 099', kort_nr: 61 }));
+    techniek.rijen.vehicle_work = [werk('a', { vehicle_id: 'v1', werkuren: 2 }), werk('b', { vehicle_id: 'v9', werkuren: 3 }), werk('c', { vehicle_id: 'v3', werkuren: 1 })];
+    const uit = await statistiek();
+    expect(uit.perBus.map((b: any) => [b.label, b.uren])).toEqual([['Bus 61 (900 099)', 3], ['Bus 61 (900 001)', 2], ['Bus 63', 1]]);
+    expect(Object.fromEntries(uit.telling.bussen.map((b: any) => [b.id, b.label]))).toEqual({ v1: 'Bus 61 (900 001)', v9: 'Bus 61 (900 099)', v3: 'Bus 63' });
+  });
+
+  it('rekent met de Brusselse dag: in de nacht van oud op nieuw is het hier al een nieuw jaar', async () => {
+    techniek.rijen.vehicle_work = [werk('a', { datum: '2026-12-31', werkuren: 3 }), werk('b', { datum: '2027-01-01', werkuren: 2 }), werk('c', { datum: '2026-01-01', werkuren: 5 })];
+    // 23.30 uur in Londen op oudejaar, 00.30 uur in Brussel op nieuwjaar.
+    zetKlok('2026-12-31T23:30:00Z');
+    const uit = await statistiek();
+    expect(uit).toMatchObject({ jaar: 2027, totaalUren: 2, telling: { vandaag: '2027-01-01', totMet: '01-01' } });
+    expect(uit.telling.vorig.filter((r: number[]) => r[7] === 1).map((r: number[]) => r[5])).toEqual([5]);
+  });
+
   it('zonder jaar, of met een jaar dat geen getal is, telt dit jaar', async () => {
     techniek.rijen.vehicle_work = [werk('a', { datum: '2026-05-01' }), werk('b', { datum: '2025-05-01', werkuren: 7 })];
     for (const deel of ['', '?jaar=', '?jaar=0', '?jaar=vorig']) expect(await rapport(deel), deel).toMatchObject({ jaar: 2026, totaalUren: 1, aantal: 1 });
@@ -608,10 +668,24 @@ describe('het jaarrapport van de werkprestaties', () => {
     expect(await rapport('?jaar=2024')).toEqual({ jaar: 2024, totaalUren: 0, aantal: 0, perBus: [], perMecanicien: [], perWerkcode: [] });
   });
 
-  it('leest tot 5000 werken, ook boven de 1000 per antwoord van de database', async () => {
-    techniek.rijen.vehicle_work = Array.from({ length: 5100 }, (_, i) => werk(`w${i}`));
-    expect(await rapport()).toMatchObject({ aantal: 5000, totaalUren: 5000 });
-    expect(techniek.vragen.map((v) => v[v.length - 1])).toEqual([0, 1000, 2000, 3000, 4000].map((van) => `rij ${van} tot ${van + 999}`));
+  it('telt ook boven de 1000 rijen per antwoord van de database, in beide jaren', async () => {
+    techniek.rijen.vehicle_work = [...Array.from({ length: 4999 }, (_, i) => werk(`w${i}`)), ...Array.from({ length: 1200 }, (_, i) => werk(`x${i}`, { datum: '2025-02-01' }))];
+    const uit = await statistiek();
+    expect(uit).toMatchObject({ aantal: 4999, totaalUren: 4999 });
+    expect([uit.telling.dit, uit.telling.vorig].map((rijen) => rijen.map((r: number[]) => [r[5], r[6]]))).toEqual([[[4999, 4999]], [[1200, 1200]]]);
+  });
+
+  it.each([['dit jaar', '2026-05-01', 2026], ['vorig jaar', '2025-05-01', 2025]])('aan de leesgrens van 5000 werken in %s komt er een fout, geen half cijfer', async (_wat, datum, jaar) => {
+    techniek.rijen.vehicle_work = [werk('a'), ...Array.from({ length: 5100 }, (_, i) => werk(`w${i}`, { datum }))];
+    const { status, json } = await vraag('GET', '/api/werkprestaties/rapport', ADMIN);
+    expect([status, json]).toEqual([422, { error: `Er staan 5000 of meer werken in ${jaar}. Zoveel kan de statistiek niet volledig tellen, daarom staat er geen cijfer.` }]);
+  });
+
+  it('lukt het lezen van één van beide jaren niet, dan is er geen antwoord met een leeg vorig jaar', async () => {
+    techniek.rijen.vehicle_work = [werk('a')];
+    let keer = 0;
+    techniek.faalt = (soort, tabel) => (soort === 'lees' && tabel === 'vehicle_work' && ++keer === 2 ? { code: '57014', message: 'canceling statement due to statement timeout' } : null);
+    expect(await vraag('GET', '/api/werkprestaties/rapport', ADMIN)).toMatchObject({ status: 500, json: { error: 'Kon de statistiek niet maken.' } });
   });
 });
 
@@ -774,7 +848,7 @@ describe('de database geeft een fout', () => {
     ['PUT', '/api/vehicles/v1/vervaldata', { soort: 'keuring', validUntil: '2027-01-01' }, 'Kon de vervaldatum niet opslaan.'], ['GET', '/api/defecten', undefined, 'Kon het gele boek niet lezen.'],
     ['GET', '/api/defecten/aantal-open', undefined, 'Kon het aantal open meldingen niet lezen.'], ['POST', '/api/defecten', { vehicleId: 'v1', werktype: 'T', omschrijving: 'Lamp stuk' }, 'Kon de melding niet bewaren.'],
     ['PATCH', '/api/defecten/d1', { status: 'uitgevoerd' }, 'Kon de melding niet bijwerken.'], ['GET', '/api/werkprestaties', undefined, 'Kon de werkprestaties niet lezen.'],
-    ['GET', '/api/werkprestaties/rapport', undefined, 'Kon het rapport niet maken.'], ['POST', '/api/werkprestaties', WERK, 'Kon de werkprestatie niet bewaren.'],
+    ['GET', '/api/werkprestaties/rapport', undefined, 'Kon de statistiek niet maken.'], ['POST', '/api/werkprestaties', WERK, 'Kon de werkprestatie niet bewaren.'],
     ['PUT', '/api/werkprestaties/w1', WERK, 'Kon de werkprestatie niet bewaren.'], ['DELETE', '/api/werkprestaties/w1', undefined, 'Kon de werkprestatie niet verwijderen.'],
   ] as const;
 
