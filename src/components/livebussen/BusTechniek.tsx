@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ShieldCheck, Wrench } from 'lucide-react';
+import { ChevronDown, ChevronRight, ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { WERKTYPE_LABEL } from '../../../shared/techniek';
@@ -70,7 +70,7 @@ export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObjec
     <div ref={vak} aria-busy={!stand || undefined} className="mx-4 mb-4 scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4 lg:scroll-my-3">
       <div className="grid grid-cols-2 gap-2">
         {aantal > 0 ? <Pressable onClick={wissel} aria-expanded={open} aria-controls={lijst} className={cn(TEGEL, 'tikbaar hover:bg-surface-soft-hover', open && 'ring-hairline-strong')}>{defecten}</Pressable> : <div className={TEGEL}>{defecten}</div>}
-        <div className={TEGEL}><Inhoud icoon={<ShieldCheck size={16} />} toon={keuring?.toon} naam="Keuring" tekst={keuring?.tekst} /></div>
+        <div className={TEGEL}><Inhoud icoon={keuring && keuring.toon !== 'emerald' ? <ShieldAlert size={16} /> : <ShieldCheck size={16} />} toon={keuring?.toon} naam="Keuring" tekst={keuring?.tekst} /></div>
       </div>
       {stand && aantal > 0 && (
         <Uitklap open={open} id={lijst} style={{ transition: 'none' }}>
