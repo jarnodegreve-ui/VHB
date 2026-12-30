@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, ChevronDown, ChevronRight, FileText, X } from 'lucide-react';
 import { LijnTegel } from '../components/LijnTegel';
 import { isAlleLijnen, lijnLabel, lijnenVan, raaktLijn } from '../../shared/lijnen';
@@ -7,7 +7,7 @@ import { isoDate } from '../lib/availability';
 import type { Diversion } from '../types';
 import { cn } from '../lib/ui';
 import { kiesRecord } from '../lib/overgang';
-import { useRecordParam } from '../app/router';
+import { useRecordLink } from '../app/useRecordLink';
 import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { useCollectieStaat } from '../app/collectieStaat';
 import { Badge, Button, MicroLabel, TOON_NAAR_BADGE } from '../components/primitives';
@@ -16,6 +16,7 @@ import { Uitklap, uitklapChevron } from '../components/Uitklap';
 import { Card } from '../components/Card';
 import { ToonMeer, useToonMeer } from '../components/ToonMeer';
 import { OmleidingDetail } from '../components/OmleidingDetail';
+import { RecordOnbekend } from '../components/RecordOnbekend';
 import { SearchField, Select } from '../components/Field';
 import { DetailPaneel, MasterDetail, useInlinePaneel } from '../components/DetailPaneel';
 import { LegeLijst, NietGevonden } from '../components/illustraties';
@@ -32,10 +33,6 @@ import { LegeLijst, NietGevonden } from '../components/illustraties';
 const FILTER_VANAF = 5;
 
 export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSyncedAt?: number | null }) {
-  // De keuze staat in de URL (/omleidingen/<id>): deelbaar, en een melding
-  // over één omleiding landt meteen op dat item. Alleen een klik schrijft;
-  // de desktop-voorselectie hieronder blijft afgeleid.
-  const [selectedId, setSelectedId] = useRecordParam(0, { view: 'omleidingen' });
   // De omleidingen laden ná de poort (poort.ts, 15-10): mislukte de eerste
   // laad, dan een Foutkaart met "Opnieuw proberen", geen lege staat.
   const laad = useCollectieStaat('diversions');
@@ -44,6 +41,14 @@ export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSy
   const [toonVerlopen, setToonVerlopen] = useState(false);
   const inline = useInlinePaneel();
   const vandaag = isoDate(new Date());
+  // Te lang voorbij staat niet meer op dit scherm.
+  const opScherm = useMemo(() => diversions.filter((d) => isRecentGenoeg(d, vandaag)), [diversions, vandaag]);
+  // De keuze staat in de URL (/omleidingen/<id>): deelbaar, en een melding
+  // over één omleiding landt meteen op dat item. Alleen een klik schrijft;
+  // de desktop-voorselectie hieronder blijft afgeleid. De link kijkt niet in
+  // de gefilterde lijst: een filter is geen dode link.
+  const link = useRecordLink('omleidingen', opScherm, laad.geslaagd);
+  const selectedId = link.staat === 'gevonden' ? link.id : null;
 
   // Per lijn, niet per omleiding: "883, 884" telt als twee lijnen in de filter.
   // "Alle" is geen lijn maar een bereik; die omleidingen vallen onder elke filterkeuze.
@@ -56,8 +61,7 @@ export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSy
   // op een telefoon hoger dan de lijst zelf en duwde ze die onder de vouw.
   const toonFilters = diversions.length >= FILTER_VANAF || heeftFilter;
   const wisFilters = () => { setSearchQuery(''); setSelectedLine('all'); };
-  const gefilterd = diversions.filter((div) => {
-    if (!isRecentGenoeg(div, vandaag)) return false;
+  const gefilterd = opScherm.filter((div) => {
     const matchesSearch = !zoek
       || div.title.toLowerCase().includes(zoek)
       || (div.location ?? '').toLowerCase().includes(zoek)
@@ -84,9 +88,11 @@ export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSy
   // Mobiel: alleen wat de chauffeur zelf opentikte (SlideOver). Desktop: valt
   // terug op de eerste zichtbare omleiding, zodat het paneel nooit leeg opent;
   // verdwijnt de keuze uit de lijst door een filter, dan springt het paneel mee.
+  // Wijst de link naar een omleiding die weg is, dan opent er geen andere (30-12).
   const gekozen = zichtbaar.find((d) => d.id === selectedId) ?? null;
-  const detail = inline ? gekozen ?? zichtbaar[0] ?? null : gekozen;
-  const kies = (id: string) => kiesRecord(id, detail?.id ?? null, () => setSelectedId(id));
+  const voorselectie = inline && (link.staat === 'geen' || link.staat === 'gevonden') ? zichtbaar[0] ?? null : null;
+  const detail = gekozen ?? voorselectie;
+  const kies = (id: string) => kiesRecord(id, detail?.id ?? null, () => link.open(id));
 
   const secties: { fase: OmleidingsFase; titel: string; items: Diversion[] }[] = [
     { fase: 'lopend', titel: 'Nu geldig', items: groepen.lopend },
@@ -162,6 +168,7 @@ export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSy
         title="Omleidingen"
         description="Welke lijnen anders rijden en tot wanneer."
       />
+      {link.staat === 'onbekend' && <RecordOnbekend soort="omleiding" onSluit={link.sluit} />}
 
       {toonFilters ? (
       <Card padding="sm" className="space-y-3">
@@ -209,7 +216,7 @@ export function DiversionsView({ diversions }: { diversions: Diversion[]; lastSy
         paneel={gefilterd.length > 0 ? (
           <DetailPaneel
             open={!!detail}
-            onClose={() => setSelectedId(null)}
+            onClose={link.sluit}
             title={detail?.title ?? 'Omleiding'}
             titelTerugloop
             subtitle={detail ? [lijnLabel(detail.line), detail.location].filter(Boolean).join(' · ') : undefined}
