@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { User } from '../types';
 
-const { apiFetchMock, openPdfMock, notifyMock } = vi.hoisted(() => ({
+const { apiFetchMock, openPdfMock, notifyMock, controleMock } = vi.hoisted(() => ({
+  controleMock: vi.fn(),
   apiFetchMock: vi.fn(),
   openPdfMock: vi.fn(),
   notifyMock: vi.fn(),
@@ -18,6 +19,8 @@ vi.mock('../lib/ui', async (importOriginal) => ({
 vi.mock('../lib/dataUrl', () => ({ leesAlsDataUrl: async () => 'data:application/pdf;base64,JVBERi0=' }));
 // Het beheerblok van de mededeling is lui en brengt zod mee: niet nodig hier.
 vi.mock('../components/MededelingBeheer', () => ({ default: () => null }));
+// De controle van de bladen heeft eigen proeven; hier telt wat ze meekrijgt.
+vi.mock('../components/RitbladControle', () => ({ default: (props: unknown) => { controleMock(props); return <span>controle</span>; } }));
 
 import { RitblaadjesView } from './RitblaadjesView';
 
@@ -72,6 +75,7 @@ beforeEach(() => {
   apiFetchMock.mockReset();
   openPdfMock.mockReset();
   notifyMock.mockReset();
+  controleMock.mockReset();
   const opslag = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => opslag.get(key) ?? null,
@@ -242,6 +246,58 @@ describe('Ritbladen per dienstregelingversie', () => {
     const aanroep = apiFetchMock.mock.calls.find((c) => c[0] === '/api/ritblaadje?versie=v-jan')!;
     expect(JSON.parse(aanroep[1].body)).toMatchObject({ filename: 'januari.pdf', melden: false });
     await waitFor(() => expect(notifyMock).toHaveBeenCalledWith('Ritbladen bijgewerkt.', 'success'));
+  });
+
+  it('admin: de controle krijgt het gekozen bestand, alleen op de kaart van die oplading', async () => {
+    // De server geeft het nieuwe pad terug, en daarna staat het in de lijst.
+    let opgeladen: string | null = null;
+    apiFetchMock.mockImplementation(async (pad: string, init?: RequestInit) => {
+      if (pad.startsWith('/api/ritbladen')) {
+        const l = lijst();
+        return json({ ...l, bundels: l.bundels.map((b) => (opgeladen && b.versie.id === 'v-jan' ? { ...b, bundel: bundel(opgeladen) } : b)) });
+      }
+      if (init?.method === 'POST') { opgeladen = 'jan-nieuw'; return json({ ...bundel(opgeladen), versie: JAN }); }
+      return json(null);
+    });
+    render(<RitblaadjesView currentUser={ADMIN} />);
+    const jan = within(await screen.findByRole('region', { name: 'Vanaf 01/01/2027' }));
+    // Zonder bundel valt er niets na te kijken; de andere kaarten starten niet vanzelf.
+    expect(jan.queryByText('controle')).toBeNull();
+    expect((await screen.findAllByText('controle')).length).toBe(2);
+    expect(controleMock.mock.calls.every(([p]) => p.bestand === undefined)).toBe(true);
+    controleMock.mockClear();
+    fireEvent.click(jan.getByRole('button', { name: 'Upload PDF' }));
+    const bestand = new File(['%PDF-1.4'], 'januari.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText('PDF kiezen'), { target: { files: [bestand] } });
+    await waitFor(() => expect(controleMock).toHaveBeenCalledWith({ versieId: 'v-jan', datum: '2027-01-01', bestand }));
+    expect(controleMock.mock.calls.filter(([p]) => p.bestand).every(([p]) => p.versieId === 'v-jan')).toBe(true);
+    // Een collega verving de bundel intussen: het oude bestand telt niet meer.
+    opgeladen = 'jan-collega';
+    fireEvent.click(within(screen.getByRole('region', { name: 'Tot en met 08/11/2026' })).getByRole('button', { name: /^Verwijder / }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Verwijderen' }));
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith('/api/ritblaadje?versie=v-sep', { method: 'DELETE' }));
+    await waitFor(() => expect(controleMock.mock.calls.filter(([p]) => p.versieId === 'v-jan').at(-1)?.[0].bestand).toBeUndefined());
+    expect(controleMock.mock.calls.some(([p]) => p.versieId === 'v-jan')).toBe(true);
+  });
+
+  it('admin: valt de controle uit, dan blijft de kaart met haar knoppen staan en zegt ze dat', async () => {
+    mockApi();
+    const stil = vi.spyOn(console, 'error').mockImplementation(() => {});
+    controleMock.mockImplementation(() => { throw new Error('module niet geladen'); });
+    render(<RitblaadjesView currentUser={ADMIN} />);
+    const nu = within(await screen.findByRole('region', { name: 'Huidige ritbladen' }));
+    expect(await nu.findByText(/controle van de bladen kon niet laden/)).toBeTruthy();
+    expect(nu.getByRole('button', { name: 'Openen' })).toBeTruthy();
+    expect(nu.getByRole('button', { name: 'Vervangen' })).toBeTruthy();
+    stil.mockRestore();
+  });
+
+  it.each([['planner', PLANNER], ['chauffeur', CHAUFFEUR]])('%s: geen controle van de bladen', async (_, gebruiker) => {
+    mockApi();
+    render(<RitblaadjesView currentUser={gebruiker} />);
+    await screen.findByRole('region', { name: 'Huidige ritbladen' });
+    await new Promise((r) => { setTimeout(r, 20); });
+    expect(controleMock).not.toHaveBeenCalled();
   });
 
   it('admin: verwijderen vraagt een bevestiging en richt zich op die versie', async () => {

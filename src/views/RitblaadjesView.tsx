@@ -16,6 +16,7 @@ import { Field, Input } from '../components/Field';
 import { RitbladViewer } from '../components/RitbladViewer';
 import { Skeleton } from '../components/Skeleton';
 import { meldSchrijffout } from '../lib/fouten';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { MededelingStrook } from '../components/MededelingStrook';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { cacheVeiligeRitbladen, datumVoorVersie, haalRitbladen, kaartKop, volgordeVoorScherm, vorigeVoor, type RitbladRegel, type Ritbladen } from '../lib/ritbladen';
@@ -23,6 +24,8 @@ import { cacheVeiligeRitbladen, datumVoorVersie, haalRitbladen, kaartKop, volgor
 // Alleen voor de admin, lui: het beheerblok brengt het zod-schema mee en
 // hoort niet in wat elke chauffeur voor Ritbladen binnenhaalt.
 const LazyMededelingBeheer = lazyWithRetry(() => import('../components/MededelingBeheer'));
+// Idem: heeft elke dienst een blad in het bestand? (12-2026)
+const LazyRitbladControle = lazyWithRetry(() => import('../components/RitbladControle'));
 
 const MAX_PDF_MB = 20;
 
@@ -64,6 +67,9 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
   const [isLoading, setIsLoading] = useState(true);
   /** De versie waarvoor een upload loopt (regelSleutel), null = geen. */
   const [uploadBezig, setUploadBezig] = useState<string | null>(null);
+  /** Wat hier net opgeladen is, per pad in de opslag (elke oplading krijgt een
+   *  nieuw): de controle leest dat bestand, en nooit dat van een vorige bundel. */
+  const [netOpgeladen, setNetOpgeladen] = useState<Record<string, File>>({});
   const [teVerwijderen, setTeVerwijderen] = useState<RitbladRegel | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -205,6 +211,8 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
         'success',
       );
       await fetchLijst();
+      // Pas nu: tijdens het herladen van de lijst staan de kaarten er niet.
+      if (mountedRef.current) setNetOpgeladen((eerder) => ({ ...eerder, [updated?.storagePath]: file }));
     } catch (error) {
       meldSchrijffout('Uploaden', error);
     } finally {
@@ -382,6 +390,14 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
                         <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={() => setTeVerwijderen(regel)} aria-label={`Verwijder ${kop.titel.toLowerCase()}`}>
                           Verwijderen
                         </Button>
+                      )}
+                      {canEdit && (
+                        // Laadt de controle zelf niet, dan blijft de rest van het scherm staan.
+                        <ErrorBoundary fallback={<p className="w-full text-body-sm text-slate-500">De controle van de bladen kon niet laden. De ritbladen zelf zijn bewaard.</p>}>
+                          <Suspense fallback={null}>
+                            <LazyRitbladControle key={regel.bundel.storagePath} versieId={regel.versie?.id ?? null} datum={datum} bestand={netOpgeladen[regel.bundel.storagePath]} />
+                          </Suspense>
+                        </ErrorBoundary>
                       )}
                     </div>
                     {toontPreview && regel.bundel.url && (

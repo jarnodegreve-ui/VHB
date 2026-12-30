@@ -31,7 +31,7 @@ export type RitbladBundelDetail = { datum?: string; dienstnummer?: string[] };
 /** Een dienstnummer waarop de viewer een blad kan zoeken: drie of vier cijfers
  *  (zelfde vorm als de dienstcodes in shared/coverageGaps.ts). Een code-dienst
  *  of "--" zou alleen "geen apart blad gevonden" en een foutrapport geven. */
-const RITBLAD_NUMMER = /^\d{3,4}$/;
+export const RITBLAD_NUMMER = /^\d{3,4}$/;
 
 const toonBundelInApp = (datum?: string, dienstnummer?: string[]): boolean => {
   if (typeof window === 'undefined') return false;
