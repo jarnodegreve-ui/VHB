@@ -1,7 +1,7 @@
 /**
  * Volgorde van de updates (15-10). Een eigen module en niet in format.ts:
- * dat zit in de startbundel, en alleen de twee updateschermen (lui) hebben
- * dit nodig.
+ * dat zit in de startbundel, en alleen de twee updateschermen en het dashboard
+ * van de staf (lui) hebben dit nodig.
  */
 
 /** Sorteersleutel voor de datum van een update: 'YYYY-MM-DD'. Het veld is
