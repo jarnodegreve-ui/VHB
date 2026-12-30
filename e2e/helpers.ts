@@ -116,6 +116,21 @@ export const uitgeklapt = (doel: Locator) => expect.poll(() => doel.evaluate((el
 }), 'de uitklap is klaar met openen').toBe(true);
 
 /**
+ * Wacht tot een vlak op zijn plaats staat: niets eraan verschuift of schaalt
+ * nog. Een venster groeit uit 95 procent en komt 20 px omhoog (Modal), een
+ * zijpaneel schuift van rechts in (SlideOver).
+ *
+ * Nodig vóór een maat (`boundingBox`, `getBoundingClientRect`): `toBeVisible`
+ * is al waar bij het eerste beeld van die beweging. `wachtOpAnimaties` ziet ze
+ * niet, want motion zet de verschuiving beeld per beeld in de stijl en niet als
+ * animatie van de browser. Een vlak dat scheef blijft staan, laat de proef zakken.
+ */
+export const opZijnPlaats = (vlak: Locator) => expect.poll(() => vlak.evaluate((el) => {
+  const { transform } = getComputedStyle(el);
+  return transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity;
+}), 'het vlak staat op zijn plaats').toBe(true);
+
+/**
  * Houdt de fouten bij die de pagina zelf meldt (`pageerror`), voor de controle
  * "geen paginafouten" aan het einde van een proef. Gebruik in een proef die ook
  * in WebKit draait deze functie, geen eigen `page.on('pageerror')`.
