@@ -66,7 +66,6 @@ const VIEWS: Record<View, { pad: string; laad: Loader }> = {
   looncontrole: view('views/admin/LooncontroleView', () => import('../views/admin/LooncontroleView')),
   dienstopbouw: view('views/admin/DienstopbouwView', () => import('../views/admin/DienstopbouwView')),
   werkvoorraad: view('views/WerkvoorraadView', () => import('../views/WerkvoorraadView')),
-  vandaag: view('views/VandaagView', () => import('../views/VandaagView')),
   rapporten: view('views/admin/RapportenView', () => import('../views/admin/RapportenView')),
   'beheer-mails': view('views/admin/MailsView', () => import('../views/admin/MailsView')),
 };
@@ -118,7 +117,7 @@ export function prefetchView(view: View, opts: { ookZwaar?: boolean } = {}) {
  */
 export const WARMUP_VIEWS: Record<'chauffeur' | 'staf', readonly View[]> = {
   chauffeur: ['dashboard', 'mijn-dag', 'rooster', 'omleidingen', 'ruil-verzoeken'],
-  staf: ['dashboard', 'mijn-dag', 'rooster', 'vandaag', 'dekking', 'bezetting', 'verlof-kalender', 'ruil-verzoeken'],
+  staf: ['dashboard', 'mijn-dag', 'rooster', 'dekking', 'bezetting', 'verlof-kalender', 'ruil-verzoeken'],
 };
 
 /** Chunk-kaart uit de build (vite.config.ts, plugin vhb-view-chunks); in dev

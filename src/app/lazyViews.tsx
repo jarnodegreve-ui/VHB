@@ -59,7 +59,6 @@ export const LazyManageUpdatesView = scherm<typeof import('../views/admin/Manage
 export const LazyManageUsersView = scherm<typeof import('../views/admin/ManageUsersView'), 'ManageUsersView'>('gebruikers', 'ManageUsersView');
 export const LazyDevicesView = scherm<typeof import('../views/admin/DevicesView'), 'DevicesView'>('toestellen', 'DevicesView');
 export const LazyRapportenView = scherm<typeof import('../views/admin/RapportenView'), 'RapportenView'>('rapporten', 'RapportenView');
-export const LazyVandaagView = scherm<typeof import('../views/VandaagView'), 'VandaagView'>('vandaag', 'VandaagView');
 export const LazyWerkvoorraadView = scherm<typeof import('../views/WerkvoorraadView'), 'WerkvoorraadView'>('werkvoorraad', 'WerkvoorraadView');
 // De ingang is VerlofPoort (02-12): zij toont LeaveManagementView, of voor een
 // chauffeur of technieker de melding zolang het verlof dicht staat. De naam

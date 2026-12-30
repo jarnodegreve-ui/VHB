@@ -65,15 +65,15 @@ describe('hulpjes', () => {
   it('opsomming en verplaatsen', () => {
     expect(opsomming(['A'])).toBe('A');
     expect(opsomming(['A', 'B', 'C'])).toBe('A, B en C');
-    expect(verplaatsPlek(['vandaag', 'verlof', 'bezetting'], 1, -1)).toEqual(['verlof', 'vandaag', 'bezetting']);
-    expect(verplaatsPlek(['vandaag', 'verlof'], 1, 1)).toEqual(['vandaag', 'verlof']);
+    expect(verplaatsPlek(['live-bussen', 'verlof', 'bezetting'], 1, -1)).toEqual(['verlof', 'live-bussen', 'bezetting']);
+    expect(verplaatsPlek(['live-bussen', 'verlof'], 1, 1)).toEqual(['live-bussen', 'verlof']);
   });
 });
 
 describe('Onderbalk aanpassen (14-12)', () => {
   it('zonder eigen keuze: de standaard, Dashboard en Meer vast, toevoegen kan pas na wegnemen', () => {
     render(<Proef />);
-    expect(inDeBalk()).toEqual(['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
+    expect(inDeBalk()).toEqual(['Dashboard', 'Live voertuigen', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
     expect(knop('Maandplanning toevoegen').disabled).toBe(true);
     expect(screen.getByText(/Je balk is vol/)).toBeTruthy();
     expect(knop('Standaard herstellen').disabled).toBe(true);
@@ -84,18 +84,18 @@ describe('Onderbalk aanpassen (14-12)', () => {
   it('wegnemen en toevoegen staan meteen in de balk en gaan als één wijziging naar de server', async () => {
     render(<Proef />);
     fireEvent.click(knop('Vervaldata uit de balk halen'));
-    expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof', 'ruil-verzoeken']);
+    expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof', 'ruil-verzoeken']);
     fireEvent.click(knop('Maandplanning toevoegen'));
-    expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof', 'ruil-verzoeken', 'bezetting']);
-    expect(inDeBalk()).toEqual(['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Maandplanning', 'Meer']);
+    expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof', 'ruil-verzoeken', 'bezetting']);
+    expect(inDeBalk()).toEqual(['Dashboard', 'Live voertuigen', 'Verlof', 'Dienstruil', 'Maandplanning', 'Meer']);
     expect(screen.getByText('Maandplanning staat nu in je balk.')).toBeTruthy();
     expect(bewaarMock).not.toHaveBeenCalled();
     await waitFor(() => expect(bewaarMock).toHaveBeenCalledTimes(1));
-    expect(bewaarMock).toHaveBeenCalledWith({ onderbalk: ['vandaag', 'verlof', 'ruil-verzoeken', 'bezetting'] });
+    expect(bewaarMock).toHaveBeenCalledWith({ onderbalk: ['live-bussen', 'verlof', 'ruil-verzoeken', 'bezetting'] });
   });
 
   it('terug in de standaardvolgorde bewaart geen eigen keuze meer (null)', async () => {
-    render(<Proef start={server(['verlof', 'vandaag', 'ruil-verzoeken', 'vervaldata'])} />);
+    render(<Proef start={server(['verlof', 'live-bussen', 'ruil-verzoeken', 'vervaldata'])} />);
     expect(knop('Standaard herstellen').disabled).toBe(false);
     fireEvent.click(knop('Verlof omlaag'));
     expect(profiel?.onderbalk).toBeUndefined();
@@ -106,7 +106,7 @@ describe('Onderbalk aanpassen (14-12)', () => {
     render(<Proef start={server(['bezetting', 'looncontrole'])} />);
     fireEvent.click(knop('Standaard herstellen'));
     expect(profiel?.onderbalk).toBeUndefined();
-    expect(inDeBalk()).toEqual(['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
+    expect(inDeBalk()).toEqual(['Dashboard', 'Live voertuigen', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
     fireEvent.click(knop('Klaar'));
     expect(bewaarMock).toHaveBeenCalledTimes(1);
     expect(bewaarMock).toHaveBeenCalledWith({ onderbalk: null });
@@ -121,13 +121,13 @@ describe('Onderbalk aanpassen (14-12)', () => {
 
   it('mislukt bewaren: terug naar wat de server bevestigde, met een melding en opnieuw proberen', async () => {
     bewaarMock.mockRejectedValueOnce(Object.assign(new Error('Netwerk weg'), { status: 0 }));
-    render(<Proef start={server(['bezetting', 'vandaag'])} />);
-    fireEvent.click(knop('Vandaag uit de balk halen'));
+    render(<Proef start={server(['bezetting', 'live-bussen'])} />);
+    fireEvent.click(knop('Live voertuigen uit de balk halen'));
     expect(profiel?.onderbalk).toEqual(['bezetting']);
     fireEvent.click(knop('Nu bewaren'));
     await waitFor(() => expect(foutMock).toHaveBeenCalledTimes(1));
     expect(foutMock.mock.calls[0][0]).toBe('Onderbalk opslaan');
-    expect(profiel?.onderbalk).toEqual(['bezetting', 'vandaag']);
+    expect(profiel?.onderbalk).toEqual(['bezetting', 'live-bussen']);
     // Opnieuw proberen stuurt dezelfde keuze nog eens, meteen.
     await act(async () => { foutMock.mock.calls[0][2](); });
     expect(bewaarMock).toHaveBeenLastCalledWith({ onderbalk: ['bezetting'] });
@@ -143,20 +143,20 @@ describe('Onderbalk aanpassen (14-12)', () => {
     fireEvent.click(knop('Dienstruil uit de balk halen'));
     await act(async () => { faal(Object.assign(new Error('Netwerk weg'), { status: 0 })); });
     expect(foutMock).not.toHaveBeenCalled();
-    expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof']);
-    await waitFor(() => expect(bewaarMock).toHaveBeenLastCalledWith({ onderbalk: ['vandaag', 'verlof'] }));
+    expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof']);
+    await waitFor(() => expect(bewaarMock).toHaveBeenLastCalledWith({ onderbalk: ['live-bussen', 'verlof'] }));
   });
 
   it('opnieuw proberen na een fout overschrijft geen keuze die daarna kwam', async () => {
     bewaarMock.mockRejectedValueOnce(Object.assign(new Error('Netwerk weg'), { status: 0 }));
-    render(<Proef start={server(['bezetting', 'vandaag'])} />);
-    fireEvent.click(knop('Vandaag uit de balk halen'));
+    render(<Proef start={server(['bezetting', 'live-bussen'])} />);
+    fireEvent.click(knop('Live voertuigen uit de balk halen'));
     fireEvent.click(knop('Nu bewaren'));
     await waitFor(() => expect(foutMock).toHaveBeenCalledTimes(1));
     fireEvent.click(knop('Looncontrole toevoegen'));
-    expect(profiel?.onderbalk).toEqual(['bezetting', 'vandaag', 'looncontrole']);
+    expect(profiel?.onderbalk).toEqual(['bezetting', 'live-bussen', 'looncontrole']);
     await act(async () => { foutMock.mock.calls[0][2](); });
-    expect(profiel?.onderbalk).toEqual(['bezetting', 'vandaag', 'looncontrole']);
+    expect(profiel?.onderbalk).toEqual(['bezetting', 'live-bussen', 'looncontrole']);
   });
 
   it('een laat antwoord op een oudere keuze zet de balk niet terug', async () => {
@@ -167,12 +167,12 @@ describe('Onderbalk aanpassen (14-12)', () => {
     fireEvent.click(knop('Nu bewaren'));
     expect(bewaarMock).toHaveBeenCalledTimes(1);
     fireEvent.click(knop('Dienstruil uit de balk halen'));
-    expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof']);
-    await act(async () => { geefAntwoord(server(['vandaag', 'verlof', 'ruil-verzoeken'])); });
-    expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof']);
+    expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof']);
+    await act(async () => { geefAntwoord(server(['live-bussen', 'verlof', 'ruil-verzoeken'])); });
+    expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof']);
     await waitFor(() => expect(bewaarMock).toHaveBeenCalledTimes(2));
-    expect(bewaarMock).toHaveBeenLastCalledWith({ onderbalk: ['vandaag', 'verlof'] });
-    await waitFor(() => expect(profiel?.onderbalk).toEqual(['vandaag', 'verlof']));
+    expect(bewaarMock).toHaveBeenLastCalledWith({ onderbalk: ['live-bussen', 'verlof'] });
+    await waitFor(() => expect(profiel?.onderbalk).toEqual(['live-bussen', 'verlof']));
   });
 
   it('weggaan terwijl er nog iets wacht: meteen bewaren', () => {
@@ -180,6 +180,6 @@ describe('Onderbalk aanpassen (14-12)', () => {
     fireEvent.click(knop('Vervaldata uit de balk halen'));
     expect(bewaarMock).not.toHaveBeenCalled();
     unmount();
-    expect(bewaarMock).toHaveBeenCalledWith({ onderbalk: ['vandaag', 'verlof', 'ruil-verzoeken'] });
+    expect(bewaarMock).toHaveBeenCalledWith({ onderbalk: ['live-bussen', 'verlof', 'ruil-verzoeken'] });
   });
 });

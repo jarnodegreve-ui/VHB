@@ -24,10 +24,10 @@ test('planner kan het laatste menu-item bereiken na het dichtvouwen naar liggend
     });
   });
   await seed(page, {
-    user: { ...ADMIN, role: 'planner' }, view: 'vandaag',
+    user: { ...ADMIN, role: 'planner' }, view: 'werkvoorraad',
     extra: pad => pad.endsWith('/api/meldingen') ? { meldingen, ongelezen: 6 } : undefined,
   });
-  await page.goto('/vandaag');
+  await page.goto('/overzicht');
   const bel = page.getByRole('button', { name: 'Meldingen (6 ongelezen)' });
   await bel.tap();
   const menu = page.getByRole('menu', { name: 'Meldingen' });
@@ -35,7 +35,7 @@ test('planner kan het laatste menu-item bereiken na het dichtvouwen naar liggend
   await page.setViewportSize({ width: 594, height: 368 });
   await page.goBack();
   await expect(menu).toBeHidden();
-  await expect(page).toHaveURL(/\/vandaag$/);
+  await expect(page).toHaveURL(/\/overzicht$/);
   await expect(bel).toBeFocused();
   await bel.tap();
 

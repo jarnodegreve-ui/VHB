@@ -26,7 +26,7 @@ describe('Ook technieker: routetabel', () => {
   });
 
   it('krijgt geen staf-schermen: het loonscherm Dagadministratie en Gebruikers blijven dicht', () => {
-    for (const view of ['dagafsluiting', 'looncontrole', 'vandaag', 'gebruikers', 'rapporten'] as const) {
+    for (const view of ['dagafsluiting', 'looncontrole', 'werkvoorraad', 'live-bussen', 'gebruikers', 'rapporten'] as const) {
       expect(magView(beide, view), view).toBe(false);
     }
   });

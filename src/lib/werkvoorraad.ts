@@ -48,7 +48,7 @@ const VERVAL_VENSTER_DAGEN = 30;
  * Waar een "te herverdelen"-rij landt (ronde 6, punt 17). De vroegste dienst
  * van de chauffeur beslist. Dekt een goedgekeurde ziekmelding die dag, dan
  * het detail van die melding (`/beheer/ziekte/<id>`: daar staan de
- * herverdeelknoppen); ziekte wint bij overlap, zoals op Vandaag. Verlof en
+ * herverdeelknoppen); ziekte wint bij overlap. Verlof en
  * klein verlet hebben geen blad op Ziekte: dan de Maandplanning op die dag
  * (`/maandplanning/<maand>/<dag>`), waar het celdetail het overzetten
  * aanbiedt aan wie dat mag.

@@ -19,7 +19,9 @@ describe('chunk-kaart van de warmup', () => {
     expect(padPerView.get('mijn-dag')).toBe('views/MijnDagView');
     expect(drift).toEqual([]);
     expect(warmup.chauffeur).toContain('mijn-dag');
-    expect(warmup.staf).toContain('vandaag');
+    expect(warmup.staf).toContain('dekking');
+    // Live voertuigen staat in de onderbalk (30-12) maar laadt pas bij het openen.
+    expect(warmup.staf).not.toContain('live-bussen');
   });
 
   it('de kaart draagt de paden van elke warmup-view en de zod-vrije startschermen, en niets anders', () => {

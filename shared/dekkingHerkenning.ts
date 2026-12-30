@@ -62,7 +62,7 @@ import { lijstenVanLater, weekdagVan } from './dekkingDagtype.js';
  * (twee open diensten van de ene tegen twee van de andere). Wie de regel
  * aanscherpt rekent eerst opnieuw na op echte dagen.
  *
- * De kern gooit nooit: ze voedt het scherm, de badge, Vandaag, de dagmail, de
+ * De kern gooit nooit: ze voedt het scherm, de badge, de dagmail, de
  * push en het rapport tegelijk.
  */
 

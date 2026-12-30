@@ -45,7 +45,7 @@ const lijstNamenVan = (stored: Record<string, unknown>): string[] => Object.keys
  *  (shared/dekkingHerkenning.ts): staat er een dienst die de voorspelde lijst
  *  niet kent, dan kan een andere lijst gelden, en dan reist er een opmerking
  *  mee. Dit is de enige plek waar dat gebeurt, zodat het scherm, de check, het
- *  import-voorbeeld, het lijstenvoorstel, de badge, Vandaag, de dagmail, de
+ *  import-voorbeeld, het lijstenvoorstel, de badge, de dagmail, de
  *  push en het rapport dezelfde lijst zien. De herkenning leest de ruwe cellen
  *  van de rij (`assignments`), ook die van afwezigen. */
 type DekkingRij = { source_date?: unknown; day_type?: unknown; assignments?: unknown };

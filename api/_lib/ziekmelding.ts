@@ -14,6 +14,7 @@ import { type BeslisActor, actorReq, viewUrl } from "./collectie.js";
 import { sendEmail } from "./email.js";
 import { DAG_DMJ, PERIODE_DMJ, brusselsDay, isActieveStaf } from "./helpers.js";
 import { bouwZiekmeldingMail } from "./mailTeksten.js";
+import { recordUrl } from "./meldingen.js";
 import { sendPushToUsers } from "./push.js";
 import { getLeaveData, getPlanningData, getUsersData, logActivity, saveLeaveData } from "./storage.js";
 import type { AppUser } from "./types.js";
@@ -93,8 +94,8 @@ const openvallendeDiensten = async (forUserId: string, startDate: string, endDat
 // registreerde (een melding over je eigen klik is ruis), maar de mail
 // wél — die dient als vastlegging in de mailbox, en de registrerende
 // planner wil hem juist óók (verzoek Jarno 04-08).
-const verwittigPlanning = async ({ actor, users, forUserId, target, period, dagDiensten }: {
-  actor: BeslisActor; users: AppUser[]; forUserId: string; target: AppUser; period: string; dagDiensten: Map<string, string[]>;
+const verwittigPlanning = async ({ actor, users, forUserId, target, period, dagDiensten, leaveId }: {
+  actor: BeslisActor; users: AppUser[]; forUserId: string; target: AppUser; period: string; dagDiensten: Map<string, string[]>; leaveId: string;
 }): Promise<void> => {
   const selfId = String(actor.id);
   const dagLabel = (iso: string) =>
@@ -133,6 +134,9 @@ const verwittigPlanning = async ({ actor, users, forUserId, target, period, dagD
     periode: period,
     gemeldDoor: actorNaam,
     openDiensten: openDiensten.map((o) => `${o.label}, ${o.nummers}`),
+    // De melding zelf op het scherm Ziekte, daar staan de knoppen om de
+    // diensten te herverdelen (tot 30-12 was dit het scherm Vandaag).
+    doelPad: recordUrl("ziekte", leaveId),
   });
   for (const adres of recipients) {
     await sendEmail({
@@ -209,7 +213,7 @@ export async function registreerZiekmeldingIntern(
     await logActivity(actorReq(actor), "leave", "Ziekmelding", `${target.name} ziek gemeld voor ${period} (door ${actor.name}).`, { type: "leave", id: record.id });
 
     const dagDiensten = await openvallendeDiensten(forUserId, startDate, endDate);
-    await verwittigPlanning({ actor, users, forUserId, target, period, dagDiensten });
+    await verwittigPlanning({ actor, users, forUserId, target, period, dagDiensten, leaveId: record.id });
 
     return {
       leave: record,

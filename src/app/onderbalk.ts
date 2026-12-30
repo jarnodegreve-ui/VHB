@@ -14,10 +14,11 @@ import { bekendeView, magView, routeVan } from './routes';
 /** Plekken tussen Dashboard en Meer: evenveel als in de standaardbalk. */
 export const ONDERBALK_VRIJ = 4;
 
-/** De standaardbalk van planner en admin, tussen Dashboard en Meer. Vandaag
- *  i.p.v. Open diensten (Jarno 22-09): de dagbriefing bevat de open diensten
- *  van de dag én afwezigen, ruilen en omleidingen. */
-export const STANDAARD_ONDERBALK_STAF: readonly View[] = ['vandaag', 'verlof', 'ruil-verzoeken', 'vervaldata'];
+/** De standaardbalk van planner en admin, tussen Dashboard en Meer. Live
+ *  voertuigen staat er sinds 30-12 (Jarno), op de plek van het verdwenen
+ *  scherm Vandaag. De balk tonen laadt niets van dat scherm: de kaart en de
+ *  stand van de bussen komen pas als iemand het opent. */
+export const STANDAARD_ONDERBALK_STAF: readonly View[] = ['live-bussen', 'verlof', 'ruil-verzoeken', 'vervaldata'];
 
 /** Kan dit scherm op een vrije plek? Alles uit het menu van de persoon,
  *  behalve Dashboard (dat staat al vast links). */
@@ -29,12 +30,18 @@ export const kiesbaarInOnderbalk = (view: View, wie: Toegang): boolean =>
  * standaardbalk. Een sleutel die niet (meer) bestaat, niet in het menu staat,
  * dubbel staat of te veel is, valt stil weg: een hernoemd of verdwenen scherm
  * maakt de balk zo nooit stuk. Hernoemde sleutels volgen hun opvolger.
+ *
+ * Een bewaarde plek van het verdwenen scherm Vandaag wordt Live voertuigen
+ * (30-12, Jarno), zoals in de standaardbalk; staat dat er al, dan valt de plek
+ * weg. Een oude link naar Vandaag gaat wel naar het Overzicht (OUDE_VIEWS in
+ * routes.tsx).
  */
 export const eigenOnderbalk = (keuze: unknown, wie: Toegang): View[] | null => {
   if (!Array.isArray(keuze)) return null;
   const plekken: View[] = [];
   for (const sleutel of keuze) {
-    const view = typeof sleutel === 'string' ? bekendeView(sleutel) : null;
+    if (sleutel === 'vandaag' && keuze.includes('live-bussen')) continue;
+    const view = sleutel === 'vandaag' ? 'live-bussen' : typeof sleutel === 'string' ? bekendeView(sleutel) : null;
     if (!view || plekken.includes(view) || !kiesbaarInOnderbalk(view, wie)) continue;
     plekken.push(view);
     if (plekken.length === ONDERBALK_VRIJ) break;

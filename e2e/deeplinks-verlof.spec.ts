@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, seed, type Extra } from './helpers';
+import { ADMIN, CHAUFFEUR, seed } from './helpers';
 import { LEAVE } from '../scripts/audit-fixtures.mjs';
-import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
+import { logIn, zonderSessie } from './deeplinkHulp';
 
 /**
  * Deeplinks V1, verlof (tranche 3C, 23-09): `/verlof/<id>` opent die ene
@@ -15,7 +15,6 @@ import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
  */
 
 const ALEX = 'Alex De Paepe';
-const DIMITRI = 'Dimitri Van Hecke';
 const paneelKop = (page: Page, naam: string) => page.getByRole('heading', { name: naam, exact: true });
 const pad = (page: Page) => new URL(page.url()).pathname;
 const onbekend = (page: Page) => page.getByText('Deze verlofaanvraag is niet beschikbaar');
@@ -36,10 +35,6 @@ async function terugNaar(page: Page, herkomst: string) {
   }
   await expect.poll(() => pad(page)).toBe(herkomst);
 }
-
-/** Goedgekeurd verlof van Dimitri (geen dienst vandaag): een rustige afwezige op Vandaag. */
-const L3 = { id: 'l3', userId: '44', startDate: vandaagIso(0), endDate: vandaagIso(2), type: 'betaald_verlof', status: 'approved', createdAt: new Date().toISOString(), decidedAt: new Date().toISOString() };
-const metL3: Extra = (p) => (p.endsWith('/api/leave') ? [...LEAVE, L3] : undefined);
 
 test.describe('verlof-deeplink met sessie', () => {
   test('staf: de link opent het beoordelingspaneel van die aanvraag, ook na herladen', async ({ page }) => {
@@ -125,13 +120,13 @@ test.describe('verlof-deeplink vanuit het portaal', () => {
     }
   });
 
-  test('Vandaag → de aanvraag achter een afwezigheid', async ({ page }) => {
-    await seed(page, { user: ADMIN, extra: metL3 });
-    await page.goto('/vandaag');
-    await page.getByRole('button', { name: `Verlofaanvraag van ${DIMITRI} openen` }).click();
-    await expect(paneelKop(page, DIMITRI)).toBeVisible();
-    expect(pad(page)).toBe('/verlof/l3');
-    await terugNaar(page, '/vandaag');
+  test('Overzicht → dezelfde aanvraag, terug = Overzicht', async ({ page }) => {
+    await seed(page, { user: ADMIN });
+    await page.goto('/overzicht');
+    await page.getByText(`Verlofaanvraag · ${ALEX}`, { exact: true }).locator('visible=true').click();
+    await expect(paneelKop(page, ALEX)).toBeVisible();
+    expect(pad(page)).toBe('/verlof/l1');
+    await terugNaar(page, '/overzicht');
   });
 
   test('melding → dezelfde aanvraag als vanuit het dashboard', async ({ page }) => {

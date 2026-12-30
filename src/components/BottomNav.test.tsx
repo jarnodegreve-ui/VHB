@@ -21,7 +21,7 @@ describe('BottomNav: eigen onderbalk van een admin (14-12)', () => {
   it('zonder eigen keuze: de standaardbalk van staf, met de getallen op Verlof en Dienstruil', () => {
     for (const role of ['planner', 'admin'] as const) {
       const { nav, tabs } = balk({ role, pendingLeaveCount: 2, pendingSwapsCount: 3 });
-      expect(tabs).toEqual(['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
+      expect(tabs).toEqual(['Dashboard', 'Live', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
       expect(getalOp(nav, 'Verlof')).toBe('2');
       expect(getalOp(nav, 'Dienstruil')).toBe('3');
       expect(getalOp(nav, 'Meer')).toBeNull();
@@ -30,12 +30,12 @@ describe('BottomNav: eigen onderbalk van een admin (14-12)', () => {
   });
 
   it('eigen plekken tussen Dashboard en Meer, met de korte namen', () => {
-    const { tabs } = balk({ role: 'admin', eigenPlekken: ['bezetting', 'vandaag', 'looncontrole', 'dekking'] });
-    expect(tabs).toEqual(['Dashboard', 'Maandplan', 'Vandaag', 'Loon', 'Open diensten', 'Meer']);
+    const { tabs } = balk({ role: 'admin', eigenPlekken: ['bezetting', 'live-bussen', 'looncontrole', 'dekking'] });
+    expect(tabs).toEqual(['Dashboard', 'Maandplan', 'Live', 'Loon', 'Open diensten', 'Meer']);
   });
 
   it('het getal volgt het scherm: wat niet in de balk staat, telt mee op Meer', () => {
-    const { nav } = balk({ role: 'admin', eigenPlekken: ['bezetting', 'vandaag', 'looncontrole', 'dekking'], pendingLeaveCount: 2, pendingSwapsCount: 3 });
+    const { nav } = balk({ role: 'admin', eigenPlekken: ['bezetting', 'live-bussen', 'looncontrole', 'dekking'], pendingLeaveCount: 2, pendingSwapsCount: 3 });
     expect(getalOp(nav, 'Meer')).toBe('5');
     const meer = within(nav).getByRole('button', { name: 'Meer' });
     expect(meer.getAttribute('aria-describedby')).toBe('dock-meer-wacht');
@@ -57,9 +57,17 @@ describe('BottomNav: eigen onderbalk van een admin (14-12)', () => {
 
   it('alleen de admin: een planner of chauffeur houdt zijn balk, ook als er plekken meekomen', () => {
     const eigen: View[] = ['bezetting', 'looncontrole'];
-    expect(balk({ role: 'planner', eigenPlekken: eigen }).tabs).toEqual(['Dashboard', 'Vandaag', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
+    expect(balk({ role: 'planner', eigenPlekken: eigen }).tabs).toEqual(['Dashboard', 'Live', 'Verlof', 'Dienstruil', 'Vervaldata', 'Meer']);
     cleanup();
     expect(balk({ role: 'chauffeur', eigenPlekken: eigen }).tabs).toEqual(['Dashboard', 'Mijn dag', 'Rooster', 'Omleidingen', 'Verlof', 'Meer']);
+  });
+
+  it('Live voertuigen staat nooit in de balk van een chauffeur of technieker, ook niet via "Bekijk als chauffeur" met een eigen balk (30-12)', () => {
+    // "Bekijk als chauffeur" geeft de balk de rol chauffeur, met de plekken van de admin erbij.
+    for (const role of ['chauffeur', 'technieker'] as const) for (const eigenPlekken of [null, ['live-bussen', 'verlof'] as View[]]) {
+      expect(balk({ role, eigenPlekken }).tabs, role).not.toContain('Live');
+      cleanup();
+    }
   });
 
   it('alleen in een eigen balk: elke tab minstens 44 px, Dashboard en Meer krimpen niet; elke andere balk blijft zoals hij was', () => {

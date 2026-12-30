@@ -5,7 +5,7 @@ import { ArrowLeftRight, Handshake } from 'lucide-react';
  * pijlen, behalve bij een overname (wissel zonder tegenprestatie), die houdt
  * de hand. Tot dan stonden er vier verschillende tekens voor hetzelfde
  * begrip: pijl-terug in de navigatie en de meldingen, herhaal-pijlen in de
- * werkvoorraad en op Vandaag, ververs-pijlen op het dashboard en de
+ * werkvoorraad, ververs-pijlen op het dashboard en de
  * tegengestelde pijlen in het rooster en de wizard. De navigatie zelf
  * gebruikt ArrowLeftRight rechtstreeks (routes.tsx wil een LucideIcon).
  */

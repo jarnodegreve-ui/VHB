@@ -419,7 +419,7 @@ export function DashboardView({ notes = [],
           tegel. Amber = vraagt een beslissing; de bevestiging van een
           goedgekeurde ruil is rustiger (slate). Een rij opent de ruil zelf
           (/dienstruil/<id>), waar de knoppen staan; hier wordt niets
-          geschreven, zoals op Vandaag. */}
+          geschreven. */}
       {wachtOpMij.length > 0 && (
         <RuilWachtPaneel wachtOpMij={wachtOpMij} users={users} />
       )}

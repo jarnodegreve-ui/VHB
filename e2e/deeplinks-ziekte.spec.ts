@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
 import { ADMIN, USERS, historiekOpgeruimd, kanScrollen, seed, wachtOpAnimaties } from './helpers';
+import { logIn, zonderSessie } from './deeplinkHulp';
 
 /**
  * Elke rij opent het juiste record (ronde 6, punt 17).
@@ -8,12 +9,13 @@ import { ADMIN, USERS, historiekOpgeruimd, kanScrollen, seed, wachtOpAnimaties }
  *   recept van de andere recordlinks (deeplinks-voertuigen): een koude link
  *   en een herlaad openen het detail, sluiten en Terug gaan naar de lijst,
  *   een onbekend id geeft de nette melding.
- * - "Te herverdelen" op Vandaag, het Overzicht en het dashboard: van een
+ * - "Te herverdelen" op het Overzicht en het dashboard: van een
  *   zieke het detail van zijn ziekmelding, van iemand met verlof de
  *   Maandplanning op die dag.
  * - Een vervaldatum opent de persoon, een open dienst opent Openstaande
- *   diensten op de dag (`/openstaande-diensten/<maand>/<dag>`), ook via de
- *   dienstchips op Vandaag.
+ *   diensten op de dag (`/openstaande-diensten/<maand>/<dag>`).
+ * - De knop in de ziekmeldingsmail opent die ene melding (30-12), ook wie
+ *   eerst nog moet inloggen.
  * - Ziek melden op het scherm Ziekte schakelt door naar het detail van de
  *   nieuwe melding (alleen als het melden lukte), en "Stel kandidaten voor"
  *   vult de keuzelijsten in op één klik, in het detail (ook bij één dienst)
@@ -125,6 +127,15 @@ test.describe('het adres van één ziekmelding', () => {
     await expect(detail(page).getByLabel('Ziek tot en met', { exact: true })).toHaveAttribute('data-datum', dag(2));
   });
 
+  test('de knop in de ziekmeldingsmail zonder sessie: inloggen en dan die ene melding', async ({ page }) => {
+    await zonderSessie(page, ADMIN, extra);
+    await page.goto(`${ZIEKTE}/z1`);
+    await logIn(page);
+    await expect(detail(page)).toBeVisible({ timeout: 15_000 });
+    expect(pad(page)).toBe(`${ZIEKTE}/z1`);
+    await expect(detail(page).getByText('Dienst 2101', { exact: true })).toBeVisible();
+  });
+
   test('sluiten op een koude link gaat naar de lijst zonder dubbele entry', async ({ page }) => {
     await seed(page, { user: ADMIN, extra });
     await page.goto(`${ZIEKTE}/z1`);
@@ -201,41 +212,7 @@ test.describe('het adres van één ziekmelding', () => {
 });
 
 test.describe('te herverdelen landt op de juiste plek', () => {
-  test('Vandaag: de rij van een zieke opent het detail van zijn ziekmelding; terug brengt je weer naar Vandaag', async ({ page }) => {
-    await seed(page, { user: ADMIN, extra });
-    await page.goto('/vandaag');
-    await expect(page.getByRole('heading', { level: 1, name: 'Vandaag' })).toBeVisible({ timeout: 15_000 });
-    const rij = page.getByRole('button', { name: new RegExp(ZIEK.name) });
-    await expect(rij).toContainText('Ziek · 2101 (05:30) te herverdelen');
-    await rij.click();
-    await expect(detail(page)).toBeVisible({ timeout: 15_000 });
-    expect(pad(page)).toBe(`${ZIEKTE}/z1`);
-    await expect(detail(page).getByText('Dienst 2101', { exact: true })).toBeVisible();
-
-    // Eén keer terug sluit het detail (de lijst van Ziekte), nog eens terug is Vandaag.
-    await page.goBack();
-    await expect(detail(page)).toHaveCount(0);
-    await expect.poll(() => pad(page)).toBe(ZIEKTE);
-    await page.goBack();
-    await expect(page.getByRole('heading', { level: 1, name: 'Vandaag' })).toBeVisible();
-    expect(pad(page)).toBe('/vandaag');
-  });
-
-  test('Vandaag: de rij van iemand met verlof opent de Maandplanning op die dag', async ({ page, isMobile }) => {
-    await seed(page, { user: ADMIN, extra });
-    await page.goto('/vandaag');
-    const rij = page.getByRole('button', { name: new RegExp(VERLOF.name) });
-    await expect(rij).toContainText('Verlof · 2607 (14:00) te herverdelen', { timeout: 15_000 });
-    await rij.click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Maandplanning' })).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => pad(page)).toBe(`/maandplanning/${MAAND}/${dag(0)}`);
-    // Geen ziektedetail, geen melding "niet beschikbaar": verlof heeft geen blad op Ziekte.
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    // Op de telefoon toont de dagweergave die dag, met de dienst die nog op zijn naam staat.
-    if (isMobile) await expect(page.getByText('dienst 2607 open')).toBeVisible();
-  });
-
-  test('Overzicht: de rij van een zieke opent zijn ziekmelding, die van verlof de Maandplanning', async ({ page }) => {
+  test('Overzicht: de rij van een zieke opent zijn ziekmelding en terug brengt je weer naar het Overzicht, die van verlof de Maandplanning', async ({ page, isMobile }) => {
     await seed(page, { user: ADMIN, extra });
     await page.goto('/overzicht');
     const rijVan = (naam: string) => page.getByText(`1 dienst nog niet herverdeeld, ${naam}`, { exact: true }).locator('visible=true');
@@ -243,12 +220,24 @@ test.describe('te herverdelen landt op de juiste plek', () => {
     await rijVan(ZIEK.name).click();
     await expect(detail(page)).toBeVisible({ timeout: 15_000 });
     expect(pad(page)).toBe(`${ZIEKTE}/z1`);
+    await expect(detail(page).getByText('Dienst 2101', { exact: true })).toBeVisible();
 
-    await page.goto('/overzicht');
+    // Eén keer terug sluit het detail (de lijst van Ziekte), nog eens terug is het Overzicht.
+    await page.goBack();
+    await expect(detail(page)).toHaveCount(0);
+    await expect.poll(() => pad(page)).toBe(ZIEKTE);
+    await page.goBack();
+    await expect(page.getByRole('heading', { level: 1, name: 'Overzicht' })).toBeVisible();
+    expect(pad(page)).toBe('/overzicht');
+
     await expect(rijVan(VERLOF.name)).toBeVisible({ timeout: 15_000 });
     await rijVan(VERLOF.name).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Maandplanning' })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => pad(page)).toBe(`/maandplanning/${MAAND}/${dag(0)}`);
+    // Geen ziektedetail, geen melding "niet beschikbaar": verlof heeft geen blad op Ziekte.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    // Op de telefoon toont de dagweergave die dag, met de dienst die nog op zijn naam staat.
+    if (isMobile) await expect(page.getByText('dienst 2607 open')).toBeVisible();
   });
 
   test('dashboard, Open taken: de rij van een zieke opent zijn ziekmelding', async ({ page }) => {
@@ -377,7 +366,7 @@ test.describe('de dag uit het adres staat in beeld, ook buiten de twee weken', (
     await expect(kolom(page, plus(start, -14))).toBeInViewport({ ratio: 1 });
     await expect(kolom(page, VER)).toHaveCount(0);
 
-    // De knop in de kop van het scherm, niet het menu-item Vandaag in de zijbalk.
+    // De knop in de kop van het scherm.
     await page.locator('#hoofdinhoud').getByRole('button', { name: 'Vandaag', exact: true }).click();
     await expect(kolom(page, dag(0))).toBeInViewport({ ratio: 1 });
     await expect(kolom(page, maandagVan(dag(0)))).toBeInViewport({ ratio: 1 });
@@ -523,13 +512,13 @@ test.describe('vervaldata en open diensten', () => {
     expect(pad(page)).toBe(`/beheer/vervaldata/${DERDE.id}`);
   });
 
-  test('Vandaag: een dienstchip opent Openstaande diensten op de dag, net als "Chauffeur toewijzen"', async ({ page }) => {
+  test('Overzicht: een open dienst opent Openstaande diensten op de dag', async ({ page }) => {
     await seed(page, { user: ADMIN, extra });
-    await page.goto('/vandaag');
-    const open = page.getByRole('list', { name: 'Diensten zonder chauffeur' });
-    // 2101 en 2607 staan al onder "te herverdelen": alleen 4407 is een open dienst.
-    await expect(open.getByRole('listitem')).toHaveCount(1, { timeout: 15_000 });
-    await open.getByRole('button', { name: 'Chauffeur toewijzen voor dienst 4407', exact: true }).click();
+    await page.goto('/overzicht');
+    // Vandaag telt één open dienst (4407): 2101 en 2607 staan onder "te herverdelen".
+    const rij = page.getByText(/^1 open dienst, /).locator('visible=true').first();
+    await expect(rij).toBeVisible({ timeout: 15_000 });
+    await rij.click();
     await expect(page.getByRole('heading', { level: 1, name: 'Openstaande diensten' })).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => pad(page)).toBe(`/openstaande-diensten/${MAAND}/${dag(0)}`);
     await dagInBeeld(page, dag(0));
@@ -538,19 +527,9 @@ test.describe('vervaldata en open diensten', () => {
     await dagInBeeld(page, dag(0));
     expect(pad(page)).toBe(`/openstaande-diensten/${MAAND}/${dag(0)}`);
 
+    // Terug is het Overzicht, en de rij brengt je er opnieuw heen.
     await page.goBack();
-    await expect(page.getByRole('heading', { level: 1, name: 'Vandaag' })).toBeVisible();
-    await page.getByRole('button', { name: 'Chauffeur toewijzen', exact: true }).click();
-    await expect.poll(() => pad(page)).toBe(`/openstaande-diensten/${MAAND}/${dag(0)}`);
-    await dagInBeeld(page, dag(0));
-  });
-
-  test('Overzicht: een open dienst opent Openstaande diensten op de dag', async ({ page }) => {
-    await seed(page, { user: ADMIN, extra });
-    await page.goto('/overzicht');
-    // Vandaag telt één open dienst (4407): 2101 en 2607 staan onder "te herverdelen".
-    const rij = page.getByText(/^1 open dienst, /).locator('visible=true').first();
-    await expect(rij).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Overzicht' })).toBeVisible();
     await rij.click();
     await expect.poll(() => pad(page)).toBe(`/openstaande-diensten/${MAAND}/${dag(0)}`);
     await dagInBeeld(page, dag(0));

@@ -9,23 +9,23 @@ describe('eigen onderbalk (14-12): opgeslagen keuze → plekken in de balk', () 
   it('geen of geen bruikbare keuze = de standaardbalk (null)', () => {
     expect(eigenOnderbalk(undefined, ADMIN)).toBeNull();
     expect(eigenOnderbalk(null, ADMIN)).toBeNull();
-    expect(eigenOnderbalk('vandaag', ADMIN)).toBeNull();
+    expect(eigenOnderbalk('verlof', ADMIN)).toBeNull();
     expect(eigenOnderbalk([], ADMIN)).toBeNull();
     expect(eigenOnderbalk(['bestaat-niet', 'dashboard', 7], ADMIN)).toBeNull();
   });
 
   it('houdt de volgorde en hoogstens vier plekken', () => {
-    expect(eigenOnderbalk(['bezetting', 'vandaag'], ADMIN)).toEqual(['bezetting', 'vandaag']);
-    expect(eigenOnderbalk(['looncontrole', 'bezetting', 'vandaag', 'verlof', 'ruil-verzoeken'], ADMIN))
-      .toEqual(['looncontrole', 'bezetting', 'vandaag', 'verlof']);
+    expect(eigenOnderbalk(['bezetting', 'dekking'], ADMIN)).toEqual(['bezetting', 'dekking']);
+    expect(eigenOnderbalk(['looncontrole', 'bezetting', 'dekking', 'verlof', 'ruil-verzoeken'], ADMIN))
+      .toEqual(['looncontrole', 'bezetting', 'dekking', 'verlof']);
     expect(ONDERBALK_VRIJ).toBe(4);
   });
 
   it('laat stil weg wat niet kan: onbekend, dubbel, Dashboard, verborgen, niet in het menu van de rol', () => {
-    expect(eigenOnderbalk(['vandaag', 'vandaag', 'dashboard', 'instellingen', 'documenten', 'oud-scherm', 'verlof'], ADMIN))
-      .toEqual(['vandaag', 'verlof']);
+    expect(eigenOnderbalk(['dekking', 'dekking', 'dashboard', 'instellingen', 'documenten', 'oud-scherm', 'verlof'], ADMIN))
+      .toEqual(['dekking', 'verlof']);
     // Gebruikers is alleen voor de admin.
-    expect(eigenOnderbalk(['gebruikers', 'vandaag'], PLANNER)).toEqual(['vandaag']);
+    expect(eigenOnderbalk(['gebruikers', 'dekking'], PLANNER)).toEqual(['dekking']);
   });
 
   it('een hernoemde sleutel volgt zijn opvolger', () => {
@@ -34,8 +34,22 @@ describe('eigen onderbalk (14-12): opgeslagen keuze → plekken in de balk', () 
     expect(eigenOnderbalk(['dienstoverzicht', 'beheer-dienstoverzicht'], ADMIN)).toEqual(['dienstoverzicht']);
   });
 
-  it('de standaardbalk van staf blijft Vandaag, Verlof, Dienstruil, Vervaldata', () => {
-    expect(STANDAARD_ONDERBALK_STAF).toEqual(['vandaag', 'verlof', 'ruil-verzoeken', 'vervaldata']);
+  it('een bewaarde plek van het verdwenen scherm Vandaag wordt Live voertuigen, op dezelfde plek (30-12)', () => {
+    expect(eigenOnderbalk(['bezetting', 'vandaag', 'verlof'], ADMIN)).toEqual(['bezetting', 'live-bussen', 'verlof']);
+    // De enige keuze: de balk blijft een eigen balk, geen lege of standaardbalk.
+    expect(eigenOnderbalk(['vandaag'], ADMIN)).toEqual(['live-bussen']);
+    // Staat Live voertuigen er al, ervoor of erna, dan houdt het zijn eigen plek en valt die van Vandaag weg.
+    expect(eigenOnderbalk(['live-bussen', 'vandaag', 'verlof'], ADMIN)).toEqual(['live-bussen', 'verlof']);
+    expect(eigenOnderbalk(['vandaag', 'verlof', 'live-bussen'], ADMIN)).toEqual(['verlof', 'live-bussen']);
+    // Wie Live voertuigen niet mag zien, krijgt er niets voor in de plaats.
+    for (const wie of [{ role: 'chauffeur' }, { role: 'technieker' }, { role: 'chauffeur', ookTechnieker: true }]) {
+      expect(eigenOnderbalk(['vandaag', 'verlof'], wie)).toEqual(['verlof']);
+      expect(eigenOnderbalk(['vandaag'], wie)).toBeNull();
+    }
+  });
+
+  it('de standaardbalk van staf is Live voertuigen, Verlof, Dienstruil, Vervaldata', () => {
+    expect(STANDAARD_ONDERBALK_STAF).toEqual(['live-bussen', 'verlof', 'ruil-verzoeken', 'vervaldata']);
     expect(STANDAARD_ONDERBALK_STAF.every((v) => kiesbaarInOnderbalk(v, PLANNER))).toBe(true);
   });
 

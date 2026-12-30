@@ -9,7 +9,7 @@ import { bepaalRecordLink, type RecordLink } from '../lib/recordLink';
  * pad-segment van de view (useRecordParam), het record komt uit de collectie
  * die de view al heeft. `open` en `sluit` vervangen de entry (een record
  * kiezen binnen het scherm is geen terugstap waard); wie van buiten linkt
- * (dashboard, Vandaag, meldingen) pusht met `navigeer(view, { params: [id] })`,
+ * (dashboard, Overzicht, meldingen) pusht met `navigeer(view, { params: [id] })`,
  * dus terug brengt je daar weer.
  */
 export function useRecordLink<T extends { id: string | number }>(

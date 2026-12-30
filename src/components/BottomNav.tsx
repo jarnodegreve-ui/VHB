@@ -24,7 +24,7 @@ type NavSlot = {
  * 5 hoofdacties — sneller dan een menu openen.
  *
  * Rolbewust: chauffeurs krijgen hun rij-tabs, planners/admins hun
- * dagelijkse plannerwerk (dekking, verlof- en ruilaanvragen, vervaldata) —
+ * dagelijkse plannerwerk (Live voertuigen, verlof- en ruilaanvragen, vervaldata);
  * die zaten eerst allemaal achter "Meer". De preview-schakelaar ("bekijk
  * als chauffeur") stuurt hier de effectieve rol in, dus de balk wisselt mee.
  *

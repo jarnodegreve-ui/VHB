@@ -26,7 +26,7 @@ const SW2 = { id: 'sw2', shiftId: 't1', requesterId: '42', targetDriverId: '44',
 const SW3 = { id: 'sw3', shiftId: 's1', requesterId: '43', targetDriverId: '42', status: 'rejected', reason: '', createdAt: nu, decidedAt: nu, returnDate: SWAPS[0].returnDate, returnCode: 'VRIJ' };
 /** Ruil tussen twee collega's: een chauffeur krijgt hem nooit van de server. */
 const SW9 = { id: 'sw9', shiftId: 's2', requesterId: '43', targetDriverId: '44', status: 'pending', reason: 'Geheim', createdAt: nu, returnDate: SWAPS[0].returnDate, returnCode: 'VRIJ' };
-/** Geaccepteerde ruil op een dienst van vandaag (fixture t1, 2101): staat op Vandaag. */
+/** Geaccepteerde ruil op een dienst van vandaag (fixture t1, 2101): wacht op validatie en staat op het Overzicht. */
 const SW4 = { id: 'sw4', shiftId: 't1', requesterId: '42', targetDriverId: '43', status: 'accepted', reason: '', createdAt: nu, shiftDate: vandaagIso(0), shiftLine: '2101', returnDate: vandaagIso(5), returnCode: 'vrij' };
 const ALLE = [...SWAPS, SW2, SW3, SW9, SW4];
 
@@ -137,13 +137,14 @@ test.describe('ruil-deeplink vanuit het portaal', () => {
     await terugNaar(page, '/');
   });
 
-  test('Vandaag → dezelfde ruil', async ({ page }) => {
+  test('Overzicht → een ruil die op validatie wacht, terug = Overzicht', async ({ page }) => {
     await seed(page, { user: ADMIN, extra: ruilenVoor(null) });
-    await page.goto('/vandaag');
-    await page.getByRole('button', { name: /Dienst 2101/ }).filter({ hasText: 'wacht op validatie' }).click();
+    await page.goto('/overzicht');
+    await expect(page.getByText('Collega akkoord, wacht op validatie').locator('visible=true')).toHaveCount(1);
+    await page.getByText(`Dienstruil · Test Chauffeur → ${ALEX}`, { exact: true }).locator('visible=true').click();
     await expect(paneel(page, 'Test Chauffeur')).toBeVisible();
     expect(pad(page)).toBe('/dienstruil/sw4');
-    await terugNaar(page, '/vandaag');
+    await terugNaar(page, '/overzicht');
   });
 
   test('melding → dezelfde ruil', async ({ page }) => {
