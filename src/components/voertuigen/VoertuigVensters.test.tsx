@@ -464,6 +464,27 @@ describe('Voertuigen: een open fiche als een collega intussen iets wijzigt', () 
     expect(stand(el)).toEqual(['05/05/2029', 'Tweede proef']);
   });
 
+  it.each([
+    ['Escape', async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); }],
+    ['een klik ernaast', async () => { fireEvent.pointerDown(document.body); }],
+    ['de terugknop', async () => { window.history.back(); }],
+  ])('getypt en de kalender gesloten met %s: de fiche bewaart de getypte datum, ook als een collega intussen iets wijzigde', async (_, sluit) => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    await typ(datumveld(el), '05/05/2029');
+    const kiezer = await kalender(el);
+    await naar(kiezer.querySelector<HTMLElement>('[data-iso="2029-05-05"]')!);
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await act(sluit);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Datum kiezen' })).toBeNull());
+    expect(stand(el)).toEqual(['05/05/2029', 'Tweede proef']);
+    await naar(knop(el, 'Vervaldata opslaan'));
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([{ soort: 'keuring', validUntil: '2029-05-05', opmerking: 'Tweede proef' }]);
+  });
+
   it('Enter in het datumveld houdt de focus daar, ook na een verversing', async () => {
     await toon();
     const el = await fiche(1);

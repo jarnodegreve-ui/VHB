@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { forwardRef, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../lib/ui';
 import { DUR, EASE, EASE_SPRING, scrimTransitie } from '../lib/motion';
@@ -12,6 +12,7 @@ import {
 import { useLaag } from '../lib/lagen';
 import { Button, IconButton } from './primitives';
 import { inputClass, invalidClass } from './controlClass';
+import { useGetypt } from './useGetypt';
 import { useKiezerPositie } from './useKiezerPositie';
 
 /**
@@ -22,10 +23,12 @@ import { useKiezerPositie } from './useKiezerPositie';
  *
  * Eén eigenaar voor alles: dit component houdt de getypte tekst (concept), leest
  * ze met `leesDmj` (src/lib/kalender.ts, geen Date.parse), controleert min/max
- * en geeft pas door (`onChange(iso)`) bij een logisch moment: blur, Enter of
- * een keuze in de kalender. Tijdens het typen blijft onvolledige invoer staan
- * en verschijnt er geen fout; plakken volgt hetzelfde pad. Een ongeldige
- * invoer geeft niets door, toont de fout bij het veld en markeert het veld
+ * en geeft pas door (`onChange(iso)`) bij een logisch moment: Enter, een keuze
+ * in de kalender, of het verlaten van het hele veld (tekst, knop en kalender
+ * samen, `useGetypt`; ook de kalender sluiten zonder keuze). Tijdens het typen
+ * blijft onvolledige invoer staan en verschijnt er geen fout; plakken volgt
+ * hetzelfde pad. Een ongeldige invoer geeft niets door, toont de fout bij het
+ * veld en markeert het veld
  * (aria-invalid + customValidity + `data-datum-fout`), zodat `Formulier` niet
  * indient met de oude waarde.
  *
@@ -129,6 +132,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
   // volgt, behalve terwijl iemand erin typt.
   useEffect(() => {
     if (typeof document !== 'undefined' && document.activeElement === veldRef.current) return;
+    getypt.current = false;
     setTekst(isoNaarDmj(value));
     zetFout(null);
     setHersteld(null);
@@ -158,6 +162,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
   /** Concept lezen en doorgeven; false = ongeldig (niets doorgegeven). */
   const bevestig = (): boolean => {
     const r = leesDmj(tekst);
+    getypt.current = false;
     setHersteld(null);
     if (r.staat === 'leeg') {
       zetFout(null);
@@ -183,6 +188,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     if (r.iso !== value) onChange(r.iso);
     return true;
   };
+  const { getypt, bijVerlaten } = useGetypt(open, bevestig, veldRef, dialoogRef);
 
   // Focus na het sluiten (a11y-rest, 24-09): een keuze of Wissen zet hem in
   // het veld (daar staat nu de waarde); Escape of de knop zelf geeft hem terug
@@ -208,8 +214,10 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
 
   const kies = (iso: string) => {
     if (!binnenBereik(iso, min, max)) return;
+    getypt.current = false;
     setTekst(isoNaarDmj(iso));
     zetFout(null);
+    setHersteld(null);
     if (iso !== value) onChange(iso);
     sluit(true, 'veld');
   };
@@ -293,14 +301,6 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     if (!open && !zonderKalender && e.key === 'ArrowDown') { e.preventDefault(); openKiezer(); return; }
     // Enter = bevestigen. Ongeldig: niet indienen (de fout staat bij het veld).
     if (e.key === 'Enter' && !bevestig()) e.preventDefault();
-  };
-
-  const onVeldBlur = (e: FocusEvent<HTMLInputElement>) => {
-    // Naar de kalenderknop of in de dialoog: nog niet bevestigen, de keuze
-    // daar is zelf een bevestiging.
-    const naar = e.relatedTarget as Node | null;
-    if (naar && (knopRef.current?.contains(naar) || dialoogRef.current?.contains(naar))) return;
-    bevestig();
   };
 
   const grid = maandGrid(maand);
@@ -398,14 +398,14 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
       <div className="mt-2 flex items-center justify-between border-t fine-divider pt-2">
         <Button variant="ghost" size="sm" disabled={!binnenBereik(vandaag, min, max)} onClick={() => kies(vandaag)}>Vandaag</Button>
         {wisbaar && (
-          <Button variant="ghost" size="sm" disabled={!value && !tekst} onClick={() => { setTekst(''); zetFout(null); if (value) onChange(''); sluit(true, 'veld'); }}>Wissen</Button>
+          <Button variant="ghost" size="sm" disabled={!value && !tekst} onClick={() => { getypt.current = false; setTekst(''); zetFout(null); if (value) onChange(''); sluit(true, 'veld'); }}>Wissen</Button>
         )}
       </div>
     </motion.div>
   );
 
   return (
-    <div className={cn(size === 'sm' ? 'inline-block' : 'block w-full', className)}>
+    <div className={cn(size === 'sm' ? 'inline-block' : 'block w-full', className)} onBlur={bijVerlaten}>
       <div ref={wortelRef} className="relative">
         <input
           ref={zetVeld}
@@ -426,12 +426,12 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
           aria-describedby={beschrijving}
           data-datum={geldig || undefined}
           onChange={(e) => {
+            getypt.current = true;
             setTekst(e.target.value);
             // Tijdens het typen geen fout; bij de volgende bevestiging opnieuw.
             if (fout) zetFout(null);
             if (hersteld) setHersteld(null);
           }}
-          onBlur={onVeldBlur}
           onKeyDown={onVeldKey}
           className={cn(
             inputClass,
@@ -449,6 +449,9 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? dialoogId : undefined}
+          // Safari geeft een knop bij een klik geen focus: het veld verloor hem dan aan
+          // niets, wat op verlaten lijkt. Wie nog typt, houdt hem tot de kalender er staat.
+          onMouseDown={(e) => { if (document.activeElement === veldRef.current) e.preventDefault(); }}
           onClick={() => (open ? sluit(true) : openKiezer(true))}
           className="absolute right-0.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
         >

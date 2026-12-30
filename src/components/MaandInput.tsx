@@ -1,6 +1,6 @@
 import { CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../lib/ui';
 import { DUR, EASE, EASE_SPRING, scrimTransitie } from '../lib/motion';
@@ -10,6 +10,7 @@ import { isMaand, leesMj, maandBereikFout, maandNaarMj } from '../lib/maand';
 import { useLaag } from '../lib/lagen';
 import { Button, IconButton } from './primitives';
 import { inputClass, invalidClass } from './controlClass';
+import { useGetypt } from './useGetypt';
 import { useKiezerPositie } from './useKiezerPositie';
 
 /**
@@ -20,7 +21,8 @@ import { useKiezerPositie } from './useKiezerPositie';
  *
  * Eén eigenaar voor concept, lezen (`leesMj`, geen browserparsing),
  * validatie (min/max als 'YYYY-MM') en doorgeven: `onChange('YYYY-MM')` pas
- * bij blur, Enter of een keuze in het raster; tijdens het typen geen fout.
+ * bij Enter, een keuze in het raster of het verlaten van het hele veld
+ * (`useGetypt`); tijdens het typen geen fout.
  * Ongeldig: niets doorgegeven, fout onder het veld, `data-datum-fout` zodat
  * `Formulier` niet indient. Raster: 12 maanden in 4 × 3, pijlen per maand
  * (↑/↓ = drie maanden), PageUp/PageDown per jaar, Enter/Spatie kiest, Esc
@@ -81,6 +83,7 @@ export function MaandInput({
 
   useEffect(() => {
     if (typeof document !== 'undefined' && document.activeElement === veldRef.current) return;
+    getypt.current = false;
     setTekst(maandNaarMj(value));
     zetFout(null);
     setHersteld(null);
@@ -95,6 +98,7 @@ export function MaandInput({
 
   const bevestig = (): boolean => {
     const r = leesMj(tekst);
+    getypt.current = false;
     setHersteld(null);
     if (r.staat === 'leeg') {
       zetFout(null);
@@ -112,6 +116,7 @@ export function MaandInput({
     if (r.maand !== value) onChange(r.maand);
     return true;
   };
+  const { getypt, bijVerlaten } = useGetypt(open, bevestig, veldRef, dialoogRef);
 
   // Focus na het sluiten (a11y-rest, 24-09): een keuze of Wissen zet hem in
   // het veld (daar staat nu de waarde); Escape of de knop zelf geeft hem terug
@@ -135,6 +140,7 @@ export function MaandInput({
 
   const kies = (maand: string) => {
     if (!binnen(maand, min, max)) return;
+    getypt.current = false;
     setTekst(maandNaarMj(maand));
     zetFout(null);
     setHersteld(null);
@@ -195,12 +201,6 @@ export function MaandInput({
     if (open && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); sluit(true); return; }
     if (!open && e.key === 'ArrowDown') { e.preventDefault(); openKiezer(); return; }
     if (e.key === 'Enter' && !bevestig()) e.preventDefault();
-  };
-
-  const onVeldBlur = (e: FocusEvent<HTMLInputElement>) => {
-    const naar = e.relatedTarget as Node | null;
-    if (naar && (knopRef.current?.contains(naar) || dialoogRef.current?.contains(naar))) return;
-    bevestig();
   };
 
   const ongeldig = invalid || !!fout;
@@ -282,14 +282,14 @@ export function MaandInput({
       <div className="mt-2 flex items-center justify-between border-t fine-divider pt-2">
         <Button variant="ghost" size="sm" disabled={!binnen(huidigeMaand(), min, max)} onClick={() => kies(huidigeMaand())}>Deze maand</Button>
         {wisbaar && (
-          <Button variant="ghost" size="sm" disabled={!value && !tekst} onClick={() => { setTekst(''); zetFout(null); if (value) onChange(''); sluit(true, 'veld'); }}>Wissen</Button>
+          <Button variant="ghost" size="sm" disabled={!value && !tekst} onClick={() => { getypt.current = false; setTekst(''); zetFout(null); if (value) onChange(''); sluit(true, 'veld'); }}>Wissen</Button>
         )}
       </div>
     </motion.div>
   );
 
   return (
-    <div className={cn('block w-full', className)}>
+    <div className={cn('block w-full', className)} onBlur={bijVerlaten}>
       <div ref={wortelRef} className="relative">
         <input
           ref={veldRef}
@@ -309,11 +309,11 @@ export function MaandInput({
           aria-describedby={beschrijving}
           data-maand={geldig || undefined}
           onChange={(e) => {
+            getypt.current = true;
             setTekst(e.target.value);
             if (fout) zetFout(null);
             if (hersteld) setHersteld(null);
           }}
-          onBlur={onVeldBlur}
           onKeyDown={onVeldKey}
           className={cn(inputClass, 'pr-12 sm:pointer-fine:pr-10', ongeldig && invalidClass)}
         />
@@ -326,6 +326,8 @@ export function MaandInput({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? dialoogId : undefined}
+          // Wie nog typt, houdt de focus tot de kiezer er staat (Safari, zie DatePicker).
+          onMouseDown={(e) => { if (document.activeElement === veldRef.current) e.preventDefault(); }}
           onClick={() => (open ? sluit(true) : openKiezer(true))}
           className="absolute right-0.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
         >
