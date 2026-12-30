@@ -60,6 +60,11 @@ describe('vergelijkRitbladen', () => {
     expect(vergelijkRitbladen([inhoud, blad('2101')], ['2101', '2102'])).toMatchObject({ gevonden: 1, zonder: ['2102'] });
   });
 
+  it('het blad van een late dienst telt mee, ook met tien nummers van vier cijfers (melding 30-12)', () => {
+    const laat = blad('2517', 'loop 4513 loop 4514 rit 1021 rit 1023 rit 1040 rit 1042 rit 1081 rit 1141 geldig in 2026');
+    expect(vergelijkRitbladen([blad('2101'), laat], ['2101', '2517'])).toMatchObject({ totaal: 2, gevonden: 2, zonder: [], vermeld: [] });
+  });
+
   it('een nummer dat alleen op andermans blad staat telt mee zoals in de viewer, en staat apart', () => {
     // 4511 is een loopnummer op het blad van 2101, en ook een dienst.
     expect(vergelijkRitbladen([blad('2101', 'loop 4511'), blad('2102', 'aflossing 2101')], ['2101', '2102', '4511']))
@@ -94,7 +99,7 @@ describe('één bron met de viewer', () => {
     const bladen = Array.from({ length: 60 }, () => {
       if (kies(12) === 0) return new Error('kapot blad');
       if (kies(12) === 0) return '';
-      const stukken = Array.from({ length: 1 + kies(11) }, () => `${['', 'x', '1', 'D-'][kies(4)]}${nummers[kies(nummers.length)]}${['', '/1', '9', 'a'][kies(4)]}`);
+      const stukken = Array.from({ length: 1 + kies(kies(3) === 0 ? 60 : 11) }, () => `${['', 'x', '1', 'D-'][kies(4)]}${nummers[kies(nummers.length)]}${['', '/1', '9', 'a'][kies(4)]}`);
       return stukken.map((s) => `${s} ${VULLING.slice(0, kies(200))}`).join(' ');
     });
     const doc = maakDoc(bladen);
