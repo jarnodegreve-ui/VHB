@@ -23,6 +23,8 @@ import { cacheVeiligeRitbladen, datumVoorVersie, haalRitbladen, kaartKop, volgor
 // Alleen voor de admin, lui: het beheerblok brengt het zod-schema mee en
 // hoort niet in wat elke chauffeur voor Ritbladen binnenhaalt.
 const LazyMededelingBeheer = lazyWithRetry(() => import('../components/MededelingBeheer'));
+// Idem: heeft elke dienst een blad in het bestand? (12-2026)
+const LazyRitbladControle = lazyWithRetry(() => import('../components/RitbladControle'));
 
 const MAX_PDF_MB = 20;
 
@@ -64,6 +66,8 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
   const [isLoading, setIsLoading] = useState(true);
   /** De versie waarvoor een upload loopt (regelSleutel), null = geen. */
   const [uploadBezig, setUploadBezig] = useState<string | null>(null);
+  /** Wat hier net opgeladen is, per versie: de controle leest dat bestand. */
+  const [netOpgeladen, setNetOpgeladen] = useState<Record<string, File>>({});
   const [teVerwijderen, setTeVerwijderen] = useState<RitbladRegel | null>(null);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -205,6 +209,8 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
         'success',
       );
       await fetchLijst();
+      // Pas nu: tijdens het herladen van de lijst staan de kaarten er niet.
+      if (mountedRef.current) setNetOpgeladen((eerder) => ({ ...eerder, [versieId ?? 'huidig']: file }));
     } catch (error) {
       meldSchrijffout('Uploaden', error);
     } finally {
@@ -382,6 +388,11 @@ export function RitblaadjesView({ currentUser }: { currentUser: User }) {
                         <Button variant="danger" size="sm" icon={<Trash2 size={14} />} onClick={() => setTeVerwijderen(regel)} aria-label={`Verwijder ${kop.titel.toLowerCase()}`}>
                           Verwijderen
                         </Button>
+                      )}
+                      {canEdit && (
+                        <Suspense fallback={null}>
+                          <LazyRitbladControle key={regel.bundel.uploadedAt} versieId={regel.versie?.id ?? null} datum={datum} bestand={netOpgeladen[sleutel]} />
+                        </Suspense>
                       )}
                     </div>
                     {toontPreview && regel.bundel.url && (
