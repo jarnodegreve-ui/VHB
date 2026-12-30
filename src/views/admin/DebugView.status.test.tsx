@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { DebugView } from './DebugView';
 
 // C3: alleen de statuskaarten lezen via het scherm. Geen echte omgeving,
@@ -58,7 +58,7 @@ async function toon(antwoord: unknown = schema(), gegevens: object = details) {
   });
   const bewaar = vi.fn();
   render(<DebugView currentUser={{ id: 'test', name: 'Testbeheer', employeeId: 'test', role: 'admin' }}
-    shifts={[]} services={[]} onSaveShifts={bewaar} />);
+    shifts={[]} services={[]} onSaveShifts={bewaar} onNavigate={vi.fn()} />);
   await screen.findByText('Schema-controle');
   expect(apiFetch).toHaveBeenCalledWith('/api/health/schema');
   expect(apiFetch).toHaveBeenCalledWith('/api/health/details');
@@ -222,5 +222,35 @@ describe('Systeemstatus · versie en diensten', () => {
     await toon(schema(['Afwijking buiten het antwoord']), data);
     const kaart = screen.getByText('Ruwe health-data').closest('.surface-card')!;
     expect(kaart.querySelector('pre')?.textContent).toBe(JSON.stringify(data, null, 2));
+  });
+});
+
+describe('Systeemstatus · de rij Designsysteem onderaan (30-12)', () => {
+  // Het scherm staat niet in het menu: deze rij is de weg erheen.
+  it.each([
+    ['met de status', () => Response.json(details)],
+    ['ook als het ophalen van de status mislukt', () => new Response(null, { status: 503 })],
+  ] as const)('staat er %s en gaat naar het Designsysteem', async (_, status) => {
+    apiFetch.mockImplementation(async (pad: string) => {
+      if (pad === '/api/health/details') return status();
+      if (pad === '/api/health/schema') return Response.json(schema());
+      if (pad === '/api/client-errors?groepeer=1') return Response.json({ groepen: [], statusBeschikbaar: true });
+      throw new Error('Onverwacht verzoek');
+    });
+    apiJson.mockResolvedValue([]);
+    const ga = vi.fn();
+    render(<DebugView currentUser={{ id: 'test', name: 'Testbeheer', employeeId: 'test', role: 'admin' }}
+      shifts={[]} services={[]} onSaveShifts={vi.fn()} onNavigate={ga} />);
+    if (status().ok) await screen.findByText('Schema-controle');
+    else {
+      await screen.findByRole('button', { name: 'Opnieuw proberen' });
+      expect(screen.queryByText('Schema-controle')).toBeNull();
+    }
+    const kaart = screen.getByText('Designsysteem').closest<HTMLElement>('.surface-card')!;
+    expect(within(kaart).getByText('Alle bouwstenen, tokens en toestanden op één pagina.')).toBeTruthy();
+    // De laatste kaart van het scherm.
+    expect(Array.from(document.querySelectorAll('.surface-card')).at(-1)).toBe(kaart);
+    fireEvent.click(within(kaart).getByRole('button', { name: 'Bekijken' }));
+    expect(ga.mock.calls).toEqual([['designsysteem']]);
   });
 });

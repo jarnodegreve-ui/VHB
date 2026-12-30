@@ -190,7 +190,7 @@ export function SchermInhoud(props: SchermInhoudProps) {
         onVoorkeuren={werkVoorkeurenBij}
       />
     )}
-    {resolvedCurrentView === 'beheer-debug' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyDebugView currentUser={currentUser!} shifts={shifts} services={services} onSaveShifts={savePlanning} />))}
+    {resolvedCurrentView === 'beheer-debug' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyDebugView currentUser={currentUser!} shifts={shifts} services={services} onSaveShifts={savePlanning} onNavigate={setCurrentView} />))}
   </SchermInloop>
     </>
   );

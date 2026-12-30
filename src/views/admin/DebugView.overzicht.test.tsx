@@ -48,7 +48,7 @@ async function toon(antwoord: unknown) {
     throw new Error('Onverwacht verzoek');
   });
   render(<DebugView currentUser={{ id: 'proef', employeeId: 'proef', name: 'Beheer', role: 'admin' }}
-    shifts={[]} services={[]} onSaveShifts={opslaan} />);
+    shifts={[]} services={[]} onSaveShifts={opslaan} onNavigate={vi.fn()} />);
   await screen.findByText('Schema-controle');
 }
 

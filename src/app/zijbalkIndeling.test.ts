@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { padVan, routeVanPad, sectieLabel, sidebarRoutes } from './routes';
+import { magView, padVan, routeVanPad, sectieLabel, sidebarRoutes } from './routes';
 import { routeUitPad } from './router';
 
 /**
@@ -25,11 +25,21 @@ describe('Zijbalk: indeling per sectie', () => {
   });
 
   it('Rapporten staat bovenaan Systeem; de planner ziet daar alleen Rapporten', () => {
-    expect(views('admin', 'systeem')).toEqual(['rapporten', 'gebruikers', 'toestellen', 'activiteit', 'ocpi-monitoring', 'designsysteem', 'beheer-debug']);
+    expect(views('admin', 'systeem')).toEqual(['rapporten', 'gebruikers', 'toestellen', 'activiteit', 'ocpi-monitoring', 'beheer-debug']);
     expect(views('planner', 'systeem')).toEqual(['rapporten']);
     expect(views('chauffeur', 'systeem')).toEqual([]);
     expect(views('technieker', 'systeem')).toEqual([]);
     expect(sectieLabel('rapporten')).toBe('Systeem');
+  });
+});
+
+describe('Designsysteem: niet in het menu, wel te openen (30-12)', () => {
+  it('staat voor niemand in het menu; adres, naam en rol blijven', () => {
+    for (const rol of ['admin', 'planner', 'chauffeur', 'technieker'] as const) expect(views(rol, 'systeem')).not.toContain('designsysteem');
+    expect(routeUitPad('/beheer/designsysteem')).toEqual({ view: 'designsysteem', params: [] });
+    expect(routeVanPad('beheer/designsysteem')?.label).toBe('Designsysteem');
+    expect(sectieLabel('designsysteem')).toBe('Systeem');
+    expect((['chauffeur', 'technieker', 'planner', 'admin'] as const).filter((rol) => magView(rol, 'designsysteem'))).toEqual(['admin']);
   });
 });
 

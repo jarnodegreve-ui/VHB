@@ -59,6 +59,9 @@ describe('eigen onderbalk (14-12): opgeslagen keuze → plekken in de balk', () 
     expect(menu.filter((v) => kiesbaarInOnderbalk(v, ADMIN))).toEqual(menu.filter((v) => v !== 'dashboard'));
     expect(kiesbaarInOnderbalk('dashboard', ADMIN)).toBe(false);
     expect(kiesbaarInOnderbalk('instellingen', ADMIN)).toBe(false);
+    // Sinds 30-12 niet meer in het menu, dus ook hier niet; een bewaarde plek valt weg.
+    expect(kiesbaarInOnderbalk('designsysteem', ADMIN)).toBe(false);
+    expect(eigenOnderbalk(['designsysteem', 'verlof'], ADMIN)).toEqual(['verlof']);
   });
 });
 
@@ -75,7 +78,6 @@ describe('korte namen voor de balk (14-12)', () => {
     dagafsluiting: 'Dagadmin',
     looncontrole: 'Loon',
     'verlof-kalender': 'Kalender',
-    designsysteem: 'Design',
     'beheer-debug': 'Status',
     dekking: 'Open diensten',
     'voertuig-werken': 'Per bus',
