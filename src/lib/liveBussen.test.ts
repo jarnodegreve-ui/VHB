@@ -93,8 +93,8 @@ describe('de volgorde van de lijst', () => {
 });
 
 describe('de teksten', () => {
-  it('telt wie onderweg is en wie te laat is', () => {
-    expect(tellingTekst([bus('990001'), bus('990002', { vertraging: 5 }), bus('990003', { dag: null, loop: null })])).toBe('2 onderweg, 1 te laat');
+  it('telt alleen wie onderweg is, ook als er een te laat is', () => {
+    expect(tellingTekst([bus('990001'), bus('990002', { vertraging: 5 }), bus('990003', { dag: null, loop: null })])).toBe('2 onderweg');
     expect(tellingTekst([bus('990001', { vertraging: 4 })])).toBe('1 onderweg');
   });
   it('de vertraging', () => {

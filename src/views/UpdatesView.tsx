@@ -6,12 +6,13 @@ import { fetchMijnUpdateReads, markUpdatesRead } from '../lib/updateReads';
 import { formatUpdateDate } from '../lib/format';
 import { nieuwsteUpdateEerst } from '../lib/updateVolgorde';
 import { kiesRecord } from '../lib/overgang';
-import { useRecordParam } from '../app/router';
+import { useRecordLink } from '../app/useRecordLink';
 import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { useCollectieStaat } from '../app/collectieStaat';
 import { Badge, Button } from '../components/primitives';
 import { DetailPaneel, MasterDetail, useInlinePaneel } from '../components/DetailPaneel';
 import { LegeLijst } from '../components/illustraties';
+import { RecordOnbekend } from '../components/RecordOnbekend';
 import { LijstKaart, RecordRij } from '../components/RecordRij';
 import { ToonMeer, useToonMeer } from '../components/ToonMeer';
 import { UpdateBijlagenLezen } from '../components/UpdateBijlagenLezen';
@@ -28,12 +29,12 @@ import { UpdateBijlagenLezen } from '../components/UpdateBijlagenLezen';
  * bevestiging "Begrepen, ik rijd deze dienst").
  */
 export function UpdatesView({ updates }: { updates: Update[] }) {
+  // Voor een chauffeur laden de updates ná de poort (poort.ts, 15-10).
+  const laad = useCollectieStaat('updates');
   // De keuze staat in de URL (/updates/<id>): deelbaar, en een melding over
   // één update landt meteen op dat bericht. Alleen een klik schrijft; de
   // desktop-voorselectie hieronder blijft afgeleid.
-  const [selectedId, setSelectedId] = useRecordParam(0, { view: 'updates' });
-  // Voor een chauffeur laden de updates ná de poort (poort.ts, 15-10).
-  const laad = useCollectieStaat('updates');
+  const link = useRecordLink('updates', updates, laad.geslaagd);
   const inline = useInlinePaneel();
 
   // Wat deze gebruiker al las (server), aangevuld met wat hij in deze sessie
@@ -54,10 +55,6 @@ export function UpdatesView({ updates }: { updates: Update[] }) {
     return () => { actief = false; };
   }, []);
 
-  // Desktop: het nieuwste bericht staat standaard open; verdwijnt de keuze
-  // (bericht verwijderd), dan valt het paneel terug op het eerste. Mobiel:
-  // alleen wat de chauffeur zelf opentikte.
-  const gekozen = updates.find((u) => u.id === selectedId) ?? null;
   // K (24-09): een dringend bericht dat nog niet bevestigd is staat bovenaan,
   // daarna alles van nieuw naar oud (de lijst kwam van oud naar nieuw binnen).
   // Op de datum als dag, niet als tekst: '2/10/2026' stond vóór '14/10/2026'.
@@ -66,11 +63,14 @@ export function UpdatesView({ updates }: { updates: Update[] }) {
     return [...updates].sort((a, b) => Number(dringendOpen(b)) - Number(dringendOpen(a)) || nieuwsteUpdateEerst(a, b));
   }, [updates, gelezen]);
   // Desktop zonder keuze: het bovenste bericht van de lijst, niet het oudste.
-  const detail = inline ? gekozen ?? gesorteerd[0] ?? null : gekozen;
+  // Mobiel: alleen wat de chauffeur zelf opentikte. Wijst de link naar een
+  // bericht dat weg is, dan opent er geen ander: openen telt als gelezen (30-12).
+  const voorselectie = inline && link.staat === 'geen' ? gesorteerd[0] ?? null : null;
+  const detail = link.staat === 'gevonden' ? link.record : voorselectie;
   // Tien berichten tegelijk, de rest achter "Toon oudere" (Jarno 15-10): de
   // lijst groeit met elk bericht mee. Een link naar een ouder bericht toont
   // de lijst tot en met dat bericht.
-  const berichten = useToonMeer(gesorteerd, { doel: selectedId ? (u) => u.id === selectedId : undefined });
+  const berichten = useToonMeer(gesorteerd, { doel: link.staat === 'gevonden' ? (u) => u.id === link.id : undefined });
 
   const markeer = (id: string) => {
     setGelezen((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
@@ -105,6 +105,7 @@ export function UpdatesView({ updates }: { updates: Update[] }) {
         title="Updates"
         description="Berichten en mededelingen."
       />
+      {link.staat === 'onbekend' && <RecordOnbekend soort="update" onSluit={link.sluit} />}
 
       {laad.foutZonderData ? (
         <Foutkaart boodschap={laad.fout ?? 'De updates konden niet laden.'} onOpnieuw={laad.opnieuw} bezig={laad.bezig} />
@@ -143,7 +144,7 @@ export function UpdatesView({ updates }: { updates: Update[] }) {
                   voorproef={update.content}
                   richting="rechts"
                   actief={detail?.id === update.id}
-                  onClick={() => kiesRecord(update.id, detail?.id ?? null, () => setSelectedId(update.id))}
+                  onClick={() => kiesRecord(update.id, detail?.id ?? null, () => link.open(update.id))}
                 />
               ))}
             </LijstKaart>
@@ -151,7 +152,7 @@ export function UpdatesView({ updates }: { updates: Update[] }) {
           paneel={(
             <DetailPaneel
               open={!!detail}
-              onClose={() => setSelectedId(null)}
+              onClose={link.sluit}
               title={detail?.title ?? 'Bericht'}
               subtitle={detail ? formatUpdateDate(detail.date) : undefined}
               sleutel={detail?.id}
