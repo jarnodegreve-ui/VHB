@@ -10,6 +10,7 @@ import { formatDateHuman, formatRelatief } from '../../lib/format';
 import { useVeldfouten } from '../../lib/formulier';
 import { meldSchrijffout } from '../../lib/fouten';
 import { lazyWithRetry } from '../../lib/lazyRetry';
+import { DefectFotoKnop } from '../DefectFoto';
 import { laadVoertuigWerken, TechniekFout, urenMetEenheid, type Defect, type Vehicle, type VehicleExpiry, type Werkprestatie } from '../../lib/techniek';
 import { notify } from '../../lib/ui';
 import { useZelfLadend } from '../../lib/zelfLadend';
@@ -55,7 +56,7 @@ function VervalDatum({ label, fout, waarde, onWijzig }: { label: string; fout?: 
 /** De fiche van een voertuig: de gegevens, de drie vervaldata, de open defecten en
  *  de laatste werkprestaties. De vervaldata en de defecten houdt het scherm
  *  (VoertuigenView), de werkprestaties haalt de fiche zelf op. */
-export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten, onClose, onBewerk, onVervaldatum, onDefectGemeld }: {
+export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten, onClose, onBewerk, onVervaldatum, onDefectGemeld, onDefectGewijzigd }: {
   voertuig: Vehicle;
   staf: boolean;
   currentUser: User;
@@ -65,6 +66,7 @@ export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten,
   onBewerk: () => void;
   onVervaldatum: (soort: VoertuigVervalSoort, validUntil: string, opmerking: string) => Promise<void>;
   onDefectGemeld: (d: Defect) => void;
+  onDefectGewijzigd: (d: Defect) => void;
 }) {
   // Een veld toont wat de server nu heeft, tenzij de gebruiker het zelf wijzigde (30-12). Een kopie van alles bij
   // het openen zette de wijziging van een collega terug: het oude getal telde dan als "gewijzigd".
@@ -173,9 +175,12 @@ export function DetailModal({ voertuig, staf, currentUser, vervaldata, defecten,
           ) : (
             <ul className="divide-y divide-hairline-subtle rounded-2xl border border-hairline">
               {defecten.map((d) => (
-                <li key={d.id} className="px-3.5 py-2.5">
-                  <p className="text-sm text-slate-800"><span className="font-semibold">{WERKTYPE_LABEL[d.werktype]}</span> · {d.omschrijving}</p>
-                  <p className="text-xs text-slate-500">{d.gemeldDoorNaam ?? 'onbekend'} · {formatRelatief(d.gemeldOp)}</p>
+                <li key={d.id} className="flex items-start gap-3 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-slate-800"><span className="font-semibold">{WERKTYPE_LABEL[d.werktype]}</span> · {d.omschrijving}</p>
+                    <p className="text-xs text-slate-500">{d.gemeldDoorNaam ?? 'onbekend'} · {formatRelatief(d.gemeldOp)}</p>
+                  </div>
+                  {d.foto && <DefectFotoKnop defect={d} onGewist={() => onDefectGewijzigd({ ...d, foto: false })} />}
                 </li>
               ))}
             </ul>

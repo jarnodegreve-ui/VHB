@@ -31,6 +31,10 @@ describe('defecten en keuring van een bus', () => {
     expect(laadVoertuigen.mock.calls).toEqual([[]]);
     expect(JSON.stringify([stand, await Promise.all([...geheugen.values()].map((g) => g.belofte.then((v) => (v instanceof Map ? [...v] : v))))])).not.toMatch(/Technieker|gemeldDoor/);
   });
+  it('of er een foto bij een melding is, blijft in de techniekschermen (30-12)', async () => {
+    laadDefecten.mockResolvedValue([defect('d1', 'v1', { foto: true })]);
+    expect(Object.keys((await laadBusTechniek(geheugen, '990001'))!.defecten[0]).sort()).toEqual(['gemeldOp', 'id', 'omschrijving', 'werktype']);
+  });
   it('een melding die al klaar is of van een ander voertuig komt telt niet, wat de server ook stuurt', async () => {
     laadDefecten.mockResolvedValue([defect('d1', 'v1', { status: 'uitgevoerd' }), defect('d2', 'v2'), defect('d3', 'v1')]);
     expect((await laadBusTechniek(geheugen, '990001'))!.defecten.map((d) => d.id)).toEqual(['d3']);

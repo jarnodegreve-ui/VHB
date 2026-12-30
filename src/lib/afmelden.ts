@@ -25,8 +25,12 @@
  *     met bereik, of uit de cache van de service worker.
  *  4. **De sessie zelf** gaat altijd uit de opslag, ook als `signOut` dat
  *     niet deed (`meldAfBijSupabase`).
+ *  5. **De bewaarde tekst van een defectmelding** (30-12, defectConcept.ts)
+ *     gaat samen met de privé-caches weg. Het is de enige tekst van iemand die
+ *     buiten Cache Storage op het toestel staat, en alleen van vlak voor de
+ *     camera opent tot de melding vertrekt of geannuleerd wordt.
  *
- * Buiten Cache Storage staat er verder niets persoonlijks op het toestel dat
+ * Verder staat er buiten Cache Storage niets persoonlijks op het toestel dat
  * een volgende gebruiker te zien krijgt: localStorage bevat voorkeuren en
  * tijdstempels per gebruikers-id, bedrijfsbrede lijsten (filmnummers,
  * ritblad-metadata) en voorkeuren van het toestel zelf (de laatst gekozen
@@ -49,6 +53,11 @@ export const WIS_PRIVE_BERICHT = 'wis-prive';
  *  (schermGeheugen.ts) gaat mee, ook zonder herlaad. */
 export const WIS_PRIVE_GEBEURTENIS = 'vhb-wis-prive';
 
+/** localStorage-sleutel van de bewaarde defectmelding. Hier en niet in
+ *  defectConcept.ts: het wissen moet ook zonder dat iemand in deze sessie het
+ *  meldvenster opende, en dat venster hoort niet in de startbundel. */
+export const DEFECT_CONCEPT_KEY = 'vhb-defect-concept';
+
 /**
  * De privé-caches weg: bij afmelden, bij een gebruikerswissel en zodra een
  * toestel geblokkeerd of ingetrokken is. De schil blijft. Best-effort: zonder
@@ -57,6 +66,11 @@ export const WIS_PRIVE_GEBEURTENIS = 'vhb-wis-prive';
 export async function wisPriveCaches(): Promise<void> {
   // Eerst en synchroon: vóór elke await is het geheugen van de schermen leeg.
   window.dispatchEvent(new Event(WIS_PRIVE_GEBEURTENIS));
+  try {
+    window.localStorage.removeItem(DEFECT_CONCEPT_KEY);
+  } catch {
+    // opslag geblokkeerd: dan stond er ook niets
+  }
   try {
     navigator.serviceWorker?.controller?.postMessage({ type: WIS_PRIVE_BERICHT });
   } catch {

@@ -28,6 +28,7 @@ import { Badge, Button, FilterChip, Switch, TOON_NAAR_BADGE } from '../../compon
 import { DEFECT_STATUS, statusVan } from '../../../shared/status';
 import { SortTh, StickyThead, TableToolbar, useSort } from '../../components/Table';
 import { Td, Th } from '../../components/TabelBasis';
+import { DefectFotoKnop } from '../../components/DefectFoto';
 import { ToonMeer, useToonMeer } from '../../components/ToonMeer';
 import type { ActieMenuItem } from '../../components/ActieMenu';
 
@@ -255,12 +256,17 @@ export function GeleBoekView({ currentUser }: { currentUser: User }) {
                         </Td>
                         <Td>{werktypeBadge(d.werktype)}</Td>
                         <Td className="max-w-md">
-                          <p className="whitespace-pre-wrap text-sm text-slate-800">{d.omschrijving}</p>
-                          {d.status === 'uitgevoerd' && (d.uitgevoerdWerk || d.uitgevoerdOp) && (
-                            <p className="mt-1 text-xs text-emerald-700">
-                              {d.uitgevoerdOp ? `${formatDateHuman(d.uitgevoerdOp)}${d.uitgevoerdDoorNaam ? `, ${d.uitgevoerdDoorNaam}` : ''}` : ''}{d.uitgevoerdWerk ? `: ${d.uitgevoerdWerk}` : ''}{d.manuren ? ` (${urenTekst(d.manuren)} u)` : ''}
-                            </p>
-                          )}
+                          <div className="flex items-start gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="whitespace-pre-wrap text-sm text-slate-800">{d.omschrijving}</p>
+                              {d.status === 'uitgevoerd' && (d.uitgevoerdWerk || d.uitgevoerdOp) && (
+                                <p className="mt-1 text-xs text-emerald-700">
+                                  {d.uitgevoerdOp ? `${formatDateHuman(d.uitgevoerdOp)}${d.uitgevoerdDoorNaam ? `, ${d.uitgevoerdDoorNaam}` : ''}` : ''}{d.uitgevoerdWerk ? `: ${d.uitgevoerdWerk}` : ''}{d.manuren ? ` (${urenTekst(d.manuren)} u)` : ''}
+                                </p>
+                              )}
+                            </div>
+                            {d.foto && <DefectFotoKnop defect={d} onGewist={() => vervang({ ...d, foto: false })} />}
+                          </div>
                         </Td>
                         <Td>
                           <span className="inline-flex items-center gap-2 text-sm text-slate-700"><Avatar naam={d.gemeldDoorNaam ?? '?'} size="sm" />{d.gemeldDoorNaam ?? 'onbekend'}</span>
@@ -283,6 +289,7 @@ export function GeleBoekView({ currentUser }: { currentUser: User }) {
                         {statusBadge(d)}
                       </div>
                       <p className="whitespace-pre-wrap text-sm text-slate-700">{d.omschrijving}</p>
+                      {d.foto && <DefectFotoKnop defect={d} onGewist={() => vervang({ ...d, foto: false })} className="my-1.5 block h-20 w-28" />}
                       <p className="text-xs text-slate-500">{d.gemeldDoorNaam ?? 'onbekend'} · {formatRelatief(d.gemeldOp)}</p>
                       {d.status === 'uitgevoerd' && d.uitgevoerdWerk && <p className="text-xs text-emerald-700">{d.uitgevoerdWerk}</p>}
                     </div>

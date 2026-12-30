@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 import { isStaf, type User } from '../types';
 import { isTechnieker } from '../../shared/toegang';
@@ -9,7 +9,12 @@ import { useVeldfouten, useVuil } from '../lib/formulier';
 import { meldSchrijffout } from '../lib/fouten';
 import { notify } from '../lib/ui';
 import { formatDateHuman } from '../lib/format';
-import { laadDefecten, laadVoertuigenKort, meldDefect, TechniekFout, type Defect, type VehicleKort } from '../lib/techniek';
+import { laadVoertuigenKort, meldDefect, TechniekFout, type Defect, type VehicleKort } from '../lib/techniek';
+import { bewaarConcept, leesConcept, wisConcept } from '../lib/defectConcept';
+import { laadMijnDefecten, redenFotoBleef, stuurDefectFoto } from '../lib/defectFotoSturen';
+import { verkleinFoto, type VerkleindeFoto } from '../lib/fotoVerkleinen';
+import { Callout } from './Callout';
+import { FotoVeld } from './FotoVeld';
 import { Modal, SluitKnop } from './Modal';
 import { ModalHeader } from './ui';
 import { Field, Select, Textarea } from './Field';
@@ -23,10 +28,15 @@ import { Button, FilterChip, StatusBadge } from './primitives';
  * klik komt deze chunk (mét zod-schema) binnen, de chauffeursschermen zelf
  * blijven licht. Onderaan de laatste eigen meldingen met hun status, zodat
  * niemand tweemaal hetzelfde meldt.
+ *
+ * Sinds 30-12 mag er een foto bij, als de server ze kan bewaren. De melding
+ * vertrekt altijd eerst, precies zoals zonder foto; de foto volgt apart. Lukt
+ * die niet, dan zegt het venster dat de melding binnen is en kan alleen de foto
+ * opnieuw: zo gaat er geen melding verloren en komt er geen dubbele.
  */
 export function DefectMeldenModal({
   open,
-  onClose,
+  onClose: sluitVenster,
   currentUser,
   onGemeld,
   vasteBusId,
@@ -34,7 +44,8 @@ export function DefectMeldenModal({
   open: boolean;
   onClose: () => void;
   currentUser: User;
-  /** Na een geslaagde melding (bv. lijst verversen in de gele boek). */
+  /** Na een geslaagde melding (bv. lijst verversen in de gele boek), en nog eens
+   *  met dezelfde melding zodra de foto erbij hangt. */
   onGemeld?: (defect: Defect) => void;
   /** Bus al gekozen (vanuit het voertuigdetail). */
   vasteBusId?: string;
@@ -46,15 +57,90 @@ export function DefectMeldenModal({
   const [vehicleId, setVehicleId] = useState(vasteBusId ?? '');
   const [werktype, setWerktype] = useState<Werktype>('T');
   const [omschrijving, setOmschrijving] = useState('');
+  const [fotoKan, setFotoKan] = useState(false);
+  const [foto, setFoto] = useState<(VerkleindeFoto & { url: string }) | null>(null);
+  const [fotoBezig, setFotoBezig] = useState(false);
+  const [fotoFout, setFotoFout] = useState<string>();
+  /** De melding is binnen, met waarom de foto nog niet mee is (undefined = onderweg). */
+  const [gemeld, setGemeld] = useState<{ defect: Defect; reden?: string } | null>(null);
+  const [teruggezet, setTeruggezet] = useState(false);
   const fouten = useVeldfouten();
-  const { vuil } = useVuil({ vehicleId, werktype, omschrijving }, open);
+  const { vuil } = useVuil({ vehicleId, werktype, omschrijving, foto: foto?.url ?? '' }, open && !gemeld);
+
+  // Vanaf de eerste keer dat de camera opent houdt het toestel de tekst bij,
+  // ook wat er daarna nog bijgetypt wordt (src/lib/defectConcept.ts).
+  const houdBij = useRef(false);
+  const bewaarTekst = () => { houdBij.current = true; bewaarConcept(currentUser.id, { vehicleId, werktype, omschrijving }); };
+  useEffect(() => { if (houdBij.current) bewaarConcept(currentUser.id, { vehicleId, werktype, omschrijving }); }, [currentUser.id, vehicleId, werktype, omschrijving]);
+  const vergeetTekst = () => { houdBij.current = false; wisConcept(); };
+  const onClose = () => { vergeetTekst(); sluitVenster(); };
+
+  // Staat het venster nog open als de foto aankomt of mislukt? Wie het intussen
+  // sloot, krijgt het nieuws in een melding onderaan.
+  const dicht = useRef(false);
+  const fotoUrl = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    dicht.current = false;
+    return () => { dicht.current = true; if (fotoUrl.current) URL.revokeObjectURL(fotoUrl.current); };
+  }, []);
+  const zetFoto = (nieuw: VerkleindeFoto | null) => {
+    if (fotoUrl.current) URL.revokeObjectURL(fotoUrl.current);
+    fotoUrl.current = nieuw ? URL.createObjectURL(nieuw.klein) : undefined;
+    setFoto(nieuw && fotoUrl.current ? { ...nieuw, url: fotoUrl.current } : null);
+  };
+
+  const kiesFoto = async (bestand: File) => {
+    setFotoFout(undefined);
+    setFotoBezig(true);
+    try {
+      const klaar = await verkleinFoto(bestand);
+      if (!dicht.current) zetFoto(klaar);
+    } catch {
+      setFotoFout('Deze foto lukt niet. Kies een andere, of meld zonder foto.');
+    } finally {
+      setFotoBezig(false);
+    }
+  };
+
+  /** De foto naar een melding die al binnen is. Geeft terug of ze erbij hangt. */
+  const stuurFoto = async (defect: Defect, beelden: VerkleindeFoto): Promise<boolean> => {
+    try {
+      await stuurDefectFoto(defect.id, beelden);
+      onGemeld?.({ ...defect, foto: true });
+      return true;
+    } catch (err) {
+      if (dicht.current) meldSchrijffout('De foto sturen', err, () => void stuurFoto(defect, beelden).then((ok) => { if (ok) notify('De foto staat bij je melding.', 'success'); }));
+      else setGemeld({ defect, reden: redenFotoBleef(err) });
+      return false;
+    }
+  };
+
+  const fotoOpnieuw = async () => {
+    if (!gemeld || !foto || bezig) return;
+    setBezig(true);
+    const gelukt = await stuurFoto(gemeld.defect, foto);
+    setBezig(false);
+    if (!gelukt) return;
+    notify('De foto staat bij je melding.', 'success');
+    if (!dicht.current) onClose();
+  };
 
   useEffect(() => {
     if (!open) return;
     fouten.wis();
+    // De app herlaadde terwijl de camera open was: zet de tekst terug. Niet als
+    // het venster nu voor een andere bus opengaat.
+    const vorige = leesConcept(currentUser.id);
+    if (vorige && (!vasteBusId || vorige.vehicleId === vasteBusId)) {
+      setVehicleId(vorige.vehicleId);
+      setWerktype(WERKTYPES.find((t) => t === vorige.werktype) ?? 'T');
+      setOmschrijving(vorige.omschrijving);
+      setTeruggezet(true);
+      houdBij.current = true;
+    }
     setLaden(true);
-    void Promise.all([laadVoertuigenKort(), laadDefecten({ mijn: true, status: 'alles', limit: 5 })])
-      .then(([v, d]) => { setBussen(v); setEigen(d); })
+    void Promise.all([laadVoertuigenKort(), laadMijnDefecten()])
+      .then(([v, d]) => { setBussen(v); setEigen(d.lijst); setFotoKan(d.foto); })
       .catch((err) => meldSchrijffout('Bussen laden', err))
       .finally(() => setLaden(false));
   }, [open]);
@@ -78,17 +164,22 @@ export function DefectMeldenModal({
   }, [bussen, magPrivewagen]);
 
   const verstuur = async () => {
-    if (bezig) return;
+    if (bezig || fotoBezig) return;
     const data = fouten.controleer(defectMeldingBodySchema, { vehicleId, werktype, omschrijving });
     if (!data) return;
     setBezig(true);
     try {
       const d = await meldDefect(data);
+      // Vanaf hier staat de melding er: nooit meer opnieuw melden, en de
+      // bewaarde tekst mag niet terugkomen.
+      vergeetTekst();
+      if (foto) setGemeld({ defect: d });
+      onGemeld?.(d);
+      if (foto && !(await stuurFoto(d, foto))) return;
       notify('Gemeld, de garage ziet het in de gele boek.', 'success');
       setOmschrijving('');
       fouten.wis();
-      onGemeld?.(d);
-      onClose();
+      if (!dicht.current) onClose();
     } catch (err) {
       // Veldfouten horen bij het veld; alles daarbuiten is één toast met een
       // vervolgstap. Geen "Opnieuw proberen"-knop: een melding aanmaken is
@@ -108,7 +199,24 @@ export function DefectMeldenModal({
         leading={<span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-surface-muted text-slate-700"><Wrench size={18} /></span>}
         onClose={onClose}
       />
+      {gemeld?.reden ? (
+        <div className="space-y-4 p-6 md:p-7">
+          <Callout tone="success" role="status" title="Je melding is binnen">De garage ziet ze al in de gele boek, je hoeft niets opnieuw te melden.</Callout>
+          <div className="flex items-center gap-3 rounded-2xl border border-hairline p-2.5">
+            {foto && <img src={foto.url} alt="De gekozen foto" className="h-20 w-20 shrink-0 rounded-xl object-cover ring-1 ring-hairline" />}
+            <div role="status" className="min-w-0 flex-1">
+              <p className="text-body-sm font-semibold text-slate-800">De foto kon niet mee</p>
+              <p className="mt-0.5 text-xs text-slate-500">{gemeld.reden}</p>
+            </div>
+          </div>
+          <div className="flex gap-3 pt-1">
+            <Button variant="ghost" className="flex-1" onClick={onClose}>Sluiten</Button>
+            <Button variant="primary" className="flex-1" bezig={bezig} onClick={() => void fotoOpnieuw()}>Opnieuw sturen</Button>
+          </div>
+        </div>
+      ) : (
       <Formulier onVerstuur={verstuur} noValidate className="space-y-4 p-6 md:p-7">
+        {teruggezet && <Callout compact role="status">Je tekst van daarnet staat er nog. Een foto kies je opnieuw.</Callout>}
         <Field label="Bus" required error={fouten.fouten.vehicleId}>
           <Select value={vehicleId} disabled={laden || Boolean(vasteBusId)} onChange={(e) => { setVehicleId(e.target.value); fouten.wisVeld('vehicleId'); }}>
             <option value="">{laden ? 'Bussen laden…' : 'Kies een bus'}</option>
@@ -137,6 +245,7 @@ export function DefectMeldenModal({
             onChange={(e) => { setOmschrijving(e.target.value); fouten.wisVeld('omschrijving'); }}
           />
         </Field>
+        {fotoKan && <FotoVeld url={foto?.url ?? null} bezig={fotoBezig} fout={fotoFout} onOpen={bewaarTekst} onKies={(f) => void kiesFoto(f)} onWeg={() => { setFotoFout(undefined); zetFoto(null); }} />}
         {eigen.length > 0 && (
           <div>
             <p className="text-micro mb-2">Jouw laatste meldingen</p>
@@ -156,9 +265,10 @@ export function DefectMeldenModal({
         )}
         <div className="flex gap-3 pt-1">
           <SluitKnop onClose={onClose} variant="ghost" className="flex-1" disabled={bezig}>Annuleren</SluitKnop>
-          <Button type="submit" variant="primary" className="flex-1" bezig={bezig} disabled={laden}>Melden</Button>
+          <Button type="submit" variant="primary" className="flex-1" bezig={bezig} disabled={laden || fotoBezig}>Melden</Button>
         </div>
       </Formulier>
+      )}
     </Modal>
   );
 }
