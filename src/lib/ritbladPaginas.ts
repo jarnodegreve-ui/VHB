@@ -105,6 +105,50 @@ export async function zoekPaginasVoorDienst(doc: RitbladDocument, dienstnummer: 
   return (await zoekPaginasMetStatus(doc, dienstnummer, signal)).paginas;
 }
 
+/** Eerste helft van de zoektocht: de tekst van elk blad (index 0 = blad 1),
+ *  één keer door het document. `null` = dit blad gaf een leesfout. De viewer
+ *  zoekt er één nummer in, de controle bij het opladen alle nummers
+ *  (ritbladControle.ts). */
+export async function leesPaginaTeksten(
+  doc: RitbladDocument,
+  signal?: AbortSignal,
+): Promise<{ teksten: (string | null)[]; fouten: number; eersteFout?: string }> {
+  const teksten: (string | null)[] = [];
+  let fouten = 0;
+  // De eerste fouttekst gaat mee in het rapport: zonder die tekst bleef de
+  // oorzaak van "68 van 68 onleesbaar" op iPhones een week lang gissen (21-10).
+  let eersteFout: string | undefined;
+  for (let n = 1; n <= doc.numPages; n++) {
+    controleerAfgebroken(signal);
+    try {
+      const pagina = await doc.getPage(n);
+      teksten.push(paginaTekst((await pagina.getTextContent()).items));
+    } catch (err) {
+      // Eén kapotte pagina mag de rest niet tegenhouden — tenzij de fout
+      // komt doordat het document intussen vernietigd is (viewer dicht).
+      controleerAfgebroken(signal);
+      fouten++;
+      eersteFout ??= beschrijfLeesfout(err);
+      teksten.push(null);
+    }
+  }
+  return { teksten, fouten, ...(eersteFout ? { eersteFout } : {}) };
+}
+
+/** Tweede helft: de bladen (1-gebaseerd) die één nummer noemen, in de kop of
+ *  elders op het blad. De enige plek met de regels van de herkenning. */
+export function zoekInTeksten(teksten: readonly (string | null)[], nummer: string): { inKop: number[]; elders: number[] } {
+  const re = dienstnummerRegex(nummer);
+  const inKop: number[] = [];
+  const elders: number[] = [];
+  teksten.forEach((tekst, i) => {
+    if (tekst === null || !re.test(tekst)) return;
+    if (telViercijferigeNummers(tekst) > MAX_NUMMERS_PER_BLAD) return;
+    (staatInKop(tekst, re) ? inKop : elders).push(i + 1);
+  });
+  return { inKop, elders };
+}
+
 /** Zelfde zoektocht, maar met het aantal pagina's dat niet gelezen kon
  *  worden erbij: een resultaat mét leesfouten is mogelijk onvolledig en
  *  hoort niet als waarheid in de cache (controle 05-09, nr. 36). */
@@ -115,32 +159,9 @@ export async function zoekPaginasMetStatus(
 ): Promise<{ paginas: number[]; fouten: number; eersteFout?: string }> {
   const nummer = dienstnummer.trim();
   if (!nummer) return { paginas: [], fouten: 0 };
-  const re = dienstnummerRegex(nummer);
-  const inKop: number[] = [];
-  const elders: number[] = [];
-  let fouten = 0;
-  // De eerste fouttekst gaat mee in het rapport: zonder die tekst bleef de
-  // oorzaak van "68 van 68 onleesbaar" op iPhones een week lang gissen (21-10).
-  let eersteFout: string | undefined;
-  for (let n = 1; n <= doc.numPages; n++) {
-    controleerAfgebroken(signal);
-    let tekst = '';
-    try {
-      const pagina = await doc.getPage(n);
-      tekst = paginaTekst((await pagina.getTextContent()).items);
-    } catch (err) {
-      // Eén kapotte pagina mag de rest niet tegenhouden — tenzij de fout
-      // komt doordat het document intussen vernietigd is (viewer dicht).
-      controleerAfgebroken(signal);
-      fouten++;
-      eersteFout ??= beschrijfLeesfout(err);
-      continue;
-    }
-    if (!re.test(tekst)) continue;
-    if (telViercijferigeNummers(tekst) > MAX_NUMMERS_PER_BLAD) continue;
-    (staatInKop(tekst, re) ? inKop : elders).push(n);
-  }
-  return { paginas: inKop.length ? inKop : elders, fouten, ...(eersteFout ? { eersteFout } : {}) };
+  const { teksten, ...status } = await leesPaginaTeksten(doc, signal);
+  const { inKop, elders } = zoekInTeksten(teksten, nummer);
+  return { paginas: inKop.length ? inKop : elders, ...status };
 }
 
 /** Korte, veilige omschrijving van een leesfout voor het foutrapport. */
