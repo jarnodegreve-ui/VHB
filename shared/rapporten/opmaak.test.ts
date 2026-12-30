@@ -104,6 +104,16 @@ describe('sorteren en zoeken', () => {
     expect(rijBevat(DEF, RIJEN[0], 'anna')).toBe(false);
     expect(rijBevat(DEF, RIJEN[0], '  ')).toBe(true);
   });
+
+  it('rijBevat vindt een datum zoals ze op het scherm staat, ook een deel ervan, en nog altijd als jjjj-mm-dd', () => {
+    for (const zoek of ['17/09/2026', '17/09', '/09/2026', ' 17/09 ', '2026-09-17', '09-17']) expect(rijBevat(DEF, RIJEN[0], zoek), zoek).toBe(true);
+    for (const zoek of ['18/09', '17/10', '09/17', '2026-10']) expect(rijBevat(DEF, RIJEN[0], zoek), zoek).toBe(false);
+  });
+
+  it('rijBevat vindt ook de tekst die op het scherm staat als een waarde ontbreekt', () => {
+    const def: RapportDefinitie = { ...DEF, kolommen: DEF.kolommen.map((k) => (k.id === 'datum' ? { ...k, leeg: { tekst: 'Geen datum' } } : k)) };
+    expect(RIJEN.filter((rij) => rijBevat(def, rij, 'geen datum')).map((rij) => rij.id)).toEqual(['c']);
+  });
 });
 
 describe('csvRijen', () => {
