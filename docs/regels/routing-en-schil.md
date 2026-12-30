@@ -39,6 +39,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Zelf-ladende schermen
 
 - **Zelf-ladende schermen** (golf 3): laad/fout/versheid via `useZelfLadend` (src/lib/zelfLadend.ts: `opnieuw()` zichtbaar, `ververs()` stil, focus-refresh met minimuminterval, offline-bewust; sinds 01-10 wist elke geslaagde laad, ook een stille, de `fout` van een eerdere: anders bleef de kleine foutkaart boven een net ververste lijst staan zodra het bereik terug was), laadfout = `Foutkaart` (ui.tsx, met "Opnieuw proberen"), versheid = `VersheidRegel` rechts in de PageHeader-acties. Geen eigen "Ververs"-knoppen of `Card tone="danger"`-foutteksten meer; schrijffouten blijven toasts. Elke waarschuwing krijgt de bijbehorende actie (bel, open, vraag een admin), geen instructietekst zonder knop.
+- **Een venster met velden boven een lijst die stil ververst** (30-12, de fiche van een voertuig): houd alleen bij wat de gebruiker zelf wijzigde, per veld, en toon voor de rest wat de server nu heeft. Een kopie van alle waarden bij het openen telt na een wijziging van een collega als "gewijzigd", en *Opslaan* zet ze dan terug. Een `DateInput` volgt een nieuwe waarde niet zolang de focus erin staat (zie `VervalDatum` in src/components/voertuigen/DetailModal.tsx), en een lijst die vóór een opslag vertrok en erna aankomt mag die niet overschrijven.
 
 ## Terugkeren zonder skelet
 

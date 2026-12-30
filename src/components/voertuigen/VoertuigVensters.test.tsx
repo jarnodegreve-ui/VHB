@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AppDataProvider } from '../../app/AppDataContext';
+import { navigeer } from '../../app/router';
 import type { AppData } from '../../app/useAppData';
 import type { User } from '../../types';
 
@@ -209,6 +210,322 @@ describe('Voertuigen: de fiche', () => {
     const el = await fiche(1);
     expect(knop(el, 'Defect melden')).toBeTruthy();
     expect(within(el).queryByRole('button', { name: 'Fiche bewerken' })).toBeNull();
+  });
+});
+
+describe('Voertuigen: een open fiche als een collega intussen iets wijzigt', () => {
+  const KEURING = 'Keuring SBAT';
+  const datumveld = (el: HTMLElement, soort = KEURING) => within(el).getByLabelText<HTMLInputElement>(soort);
+  const stand = (el: HTMLElement, soort = KEURING) => [datumveld(el, soort).value, opmerking(el, soort).getAttribute('value')];
+  /** De collega bewaart een andere keuring voor bus één; de rest blijft zoals het was. */
+  const collega = (validUntil: string, opm: string | null) => {
+    antwoorden['GET /api/vehicle-expiries'] = [
+      { vehicleId: 'b1', soort: 'keuring', validUntil, opmerking: opm },
+      { vehicleId: 'b1', soort: 'tachograaf', validUntil: '2028-02-01', opmerking: null },
+      { vehicleId: 'b2', soort: 'brandblussers', validUntil: '2027-09-09', opmerking: 'Van bus twee' },
+    ];
+  };
+  /** Terug naar het venster na meer dan een minuut: het scherm haalt de lijst dan stil opnieuw op. */
+  const terugOpScherm = async () => {
+    const voor = verzoeken.filter((v) => v.pad === '/api/vehicle-expiries').length;
+    vi.setSystemTime(Date.now() + 61_000);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(verzoeken.filter((v) => v.pad === '/api/vehicle-expiries')).toHaveLength(voor + 1));
+    await act(async () => {});
+  };
+  const sluitZonderVraag = async (el: HTMLElement) => {
+    await klik(knop(el, 'Sluiten'));
+    expect(screen.queryByRole('dialog', { name: VRAAG })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it('wie niets wijzigde ziet de nieuwe waarden, en Opslaan zet niets terug', async () => {
+    await toon();
+    const el = await fiche(1);
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(rij(1)).toContain('15 jan 2028');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await sluitZonderVraag(el);
+  });
+
+  it('wie alleen de opmerking wijzigde, stuurt de datum van de collega mee en niet de oude', async () => {
+    await toon();
+    const el = await fiche(1);
+    await typ(opmerking(el, KEURING), 'Mijn opmerking');
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(stand(el)).toEqual(['15/01/2028', 'Mijn opmerking']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([{ soort: 'keuring', validUntil: '2028-01-15', opmerking: 'Mijn opmerking' }]);
+    await sluitZonderVraag(el);
+  });
+
+  it('wie de datum zelf wijzigde, houdt zijn datum, met de opmerking van de collega', async () => {
+    await toon();
+    const el = await fiche(1);
+    await datum(datumveld(el), '01/03/2029');
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(stand(el)).toEqual(['01/03/2029', 'Tweede proef']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([{ soort: 'keuring', validUntil: '2029-03-01', opmerking: 'Tweede proef' }]);
+  });
+
+  it('wat bewaard is telt niet meer als eigen wijziging als een collega het daarna verandert', async () => {
+    await toon();
+    const el = await fiche(1);
+    await datum(datumveld(el), '01/03/2029');
+    await typ(opmerking(el, KEURING), 'Mijn opmerking');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toHaveLength(1);
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toHaveLength(1);
+  });
+
+  it('wat je zelf terugzet telt ook niet als wijziging', async () => {
+    await toon();
+    const el = await fiche(1);
+    await datum(datumveld(el), '01/03/2029');
+    await datum(datumveld(el), '30/06/2027');
+    await typ(opmerking(el, KEURING), 'Iets anders');
+    await typ(opmerking(el, KEURING), 'Eerste proef');
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await sluitZonderVraag(el);
+  });
+
+  it('in het datumveld staan zonder te typen is geen wijziging', async () => {
+    await toon();
+    const el = await fiche(1);
+    await act(async () => { datumveld(el).focus(); });
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await act(async () => { knop(el, 'Vervaldata opslaan').focus(); });
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+    // Wie er wel iets typt, houdt dat.
+    await act(async () => { datumveld(el).focus(); });
+    collega('2028-02-20', 'Derde proef');
+    await terugOpScherm();
+    await typ(datumveld(el), '05/05/2029');
+    await act(async () => { knop(el, 'Vervaldata opslaan').focus(); });
+    expect(stand(el)).toEqual(['05/05/2029', 'Derde proef']);
+  });
+
+  /** De kalender van een soort, open. In een echte browser gaat de focus eerst naar de knop. */
+  const kalender = async (el: HTMLElement) => {
+    const knopje = within(datumveld(el).parentElement!).getByRole('button', { name: 'Kalender openen' });
+    await act(async () => { knopje.focus(); });
+    await klik(knopje);
+    return venster('Datum kiezen');
+  };
+  const dag = async (kiezer: HTMLElement, iso: string) => { const cel = kiezer.querySelector<HTMLElement>(`[data-iso="${iso}"]`)!; await act(async () => { cel.focus(); }); await klik(cel); };
+  const naar = (el: HTMLElement) => act(async () => { el.focus(); });
+
+  it('een dag uit de kalender gaat mee, en een teruggetypte datum ook', async () => {
+    await toon();
+    const el = await fiche(1);
+    await dag(await kalender(el), '2027-06-15');
+    expect(stand(el)).toEqual(['15/06/2027', 'Eerste proef']);
+    await typ(datumveld(el), '30/06/2027');
+    await naar(knop(el, 'Vervaldata opslaan'));
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+    await dag(await kalender(el), '2027-06-15');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([{ soort: 'keuring', validUntil: '2027-06-15', opmerking: 'Eerste proef' }]);
+  });
+
+  it('gewist in de kalender en dan toch teruggetypt: de datum wordt niet gewist', async () => {
+    await toon();
+    const el = await fiche(1);
+    await klik(knop(await kalender(el), 'Wissen'));
+    expect(stand(el)).toEqual(['', 'Eerste proef']);
+    await typ(datumveld(el), '30/06/2027');
+    await naar(knop(el, 'Vervaldata opslaan'));
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+    expect(stand(el)).toEqual(['30/06/2027', 'Eerste proef']);
+  });
+
+  it('langs de kalenderknop lopen zonder te kiezen is geen wijziging', async () => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await naar(within(datumveld(el).parentElement!).getByRole('button', { name: 'Kalender openen' }));
+    await naar(opmerking(el, KEURING));
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await naar(datumveld(el));
+    await naar(knop(el, 'Vervaldata opslaan'));
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+  });
+
+  it.each([['voor', false], ['na', true]])('de kalender openen en met Escape sluiten is geen wijziging (verversing %s het openen)', async (_, naOpenen) => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    collega('2028-01-15', 'Tweede proef');
+    if (!naOpenen) await terugOpScherm();
+    const kiezer = await kalender(el);
+    await naar(kiezer.querySelector<HTMLElement>('[data-iso="2027-06-30"]')!);
+    if (naOpenen) await terugOpScherm();
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    await naar(datumveld(el));
+    await naar(knop(el, 'Vervaldata opslaan'));
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+  });
+
+  it('wie na de verversing een dag uit de kalender kiest, bewaart die dag', async () => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await dag(await kalender(el), '2027-06-15');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([{ soort: 'keuring', validUntil: '2027-06-15', opmerking: 'Tweede proef' }]);
+  });
+
+  it('komt de lijst binnen terwijl je in een ander venster zit, dan is dat ook geen wijziging', async () => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    // Het venster verliest de focus: het veld krijgt een blur, maar blijft het actieve element.
+    await act(async () => { fireEvent.blur(datumveld(el)); });
+    expect(document.activeElement).toBe(datumveld(el));
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await act(async () => { fireEvent.focus(datumveld(el)); });
+    await naar(knop(el, 'Vervaldata opslaan'));
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
+  });
+
+  it('sluit de kalender zonder dat de focus terugkomt (de terugknop), dan volgt het veld toch', async () => {
+    await toon();
+    const el = await fiche(1);
+    const kiezer = await kalender(el);
+    await naar(kiezer.querySelector<HTMLElement>('[data-iso="2027-06-30"]')!);
+    await act(async () => { fireEvent.pointerDown(document.body); });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Datum kiezen' })).toBeNull());
+    expect(document.activeElement).toBe(document.body);
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    expect(stand(el)).toEqual(['15/01/2028', 'Tweede proef']);
+  });
+
+  it('een getypte datum blijft staan als je daarna even in de kalender kijkt', async () => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    await typ(datumveld(el), '05/05/2029');
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    const kiezer = await kalender(el);
+    await naar(kiezer.querySelector<HTMLElement>('[data-iso="2029-05-05"]')!);
+    await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    await naar(datumveld(el));
+    await naar(knop(el, 'Vervaldata opslaan'));
+    expect(stand(el)).toEqual(['05/05/2029', 'Tweede proef']);
+  });
+
+  it('Enter in het datumveld houdt de focus daar, ook na een verversing', async () => {
+    await toon();
+    const el = await fiche(1);
+    await naar(datumveld(el));
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    await act(async () => { fireEvent.keyDown(datumveld(el), { key: 'Enter' }); });
+    expect(document.activeElement).toBe(datumveld(el));
+    expect(geschreven()).toEqual([]);
+  });
+
+  it('een lijst die voor het bewaren vertrok en erna aankomt, zet de bewaarde datum niet terug', async () => {
+    await toon();
+    const el = await fiche(1);
+    const oud = antwoorden['GET /api/vehicle-expiries'];
+    let laatDoor = () => {};
+    antwoorden['GET /api/vehicle-expiries'] = () => new Promise((klaar) => { laatDoor = () => klaar(oud); });
+    await terugOpScherm();
+    await datum(datumveld(el), '01/03/2029');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toHaveLength(1);
+    // De oude lijst telt niet: het scherm vraagt ze meteen opnieuw. Wordt er intussen nog eens bewaard, dan weer.
+    await act(async () => { laatDoor(); });
+    await datum(datumveld(el), '01/03/2030');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(geschreven()).toHaveLength(2);
+    antwoorden['GET /api/vehicle-expiries'] = [
+      { vehicleId: 'b1', soort: 'keuring', validUntil: '2030-03-01', opmerking: 'Eerste proef' },
+      { vehicleId: 'b1', soort: 'brandblussers', validUntil: '2028-04-04', opmerking: 'Van de collega' },
+    ];
+    await act(async () => { laatDoor(); });
+    await waitFor(() => expect(stand(el, 'Brandblussers')).toEqual(['04/04/2028', 'Van de collega']));
+    expect(stand(el)).toEqual(['01/03/2030', 'Eerste proef']);
+    expect(rij(1)).toContain('1 mrt 2030');
+  });
+
+  it('een datum die je met Enter bewaart kan je meteen weer terugzetten', async () => {
+    await toon();
+    const el = await fiche(1);
+    await act(async () => { datumveld(el).focus(); });
+    for (const [invoer, bewaard] of [['01/03/2029', '2029-03-01'], ['30/06/2027', '2027-06-30']]) {
+      await typ(datumveld(el), invoer);
+      await act(async () => { fireEvent.keyDown(datumveld(el), { key: 'Enter' }); });
+      await klik(knop(el, 'Vervaldata opslaan'));
+      expect(geschreven().at(-1)?.body).toEqual({ soort: 'keuring', validUntil: bewaard, opmerking: 'Eerste proef' });
+    }
+    expect(geschreven()).toHaveLength(2);
+  });
+
+  it('Opnieuw proberen stuurt wat er dan staat, niet de datum van voor de wijziging van de collega', async () => {
+    antwoorden['PUT /api/vehicles/b1/vervaldata'] = weiger(500, { error: 'Even niet' });
+    await toon();
+    const el = await fiche(1);
+    await typ(opmerking(el, KEURING), 'Mijn opmerking');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    const opnieuw = notifyMock.mock.calls[0][2].action.run as () => void;
+    collega('2028-01-15', 'Tweede proef');
+    await terugOpScherm();
+    antwoorden['PUT /api/vehicles/b1/vervaldata'] = { success: true };
+    await act(async () => { opnieuw(); });
+    expect(geschreven().at(-1)?.body).toEqual({ soort: 'keuring', validUntil: '2028-01-15', opmerking: 'Mijn opmerking' });
+  });
+
+  it('een opmerking zonder datum kan de server niet bewaren: ze blijft staan en Sluiten vraagt het', async () => {
+    await toon();
+    const el = await fiche(1);
+    await typ(opmerking(el, 'Brandblussers'), 'Nog te plannen');
+    await klik(knop(el, 'Vervaldata opslaan'));
+    expect(stand(el, 'Brandblussers')).toEqual(['', 'Nog te plannen']);
+    await klik(knop(el, 'Sluiten'));
+    expect(await venster(VRAAG)).toBeTruthy();
+  });
+
+  it('gaat het adres naar een ander voertuig, dan gaat niets van het vorige mee', async () => {
+    await toon();
+    const el = await fiche(1);
+    await typ(opmerking(el, KEURING), 'Voor bus een');
+    await act(async () => { navigeer('voertuigen', { params: ['b2'] }); });
+    const twee = await venster('Voertuig Bus 2');
+    expect(stand(twee)).toEqual(['', '']);
+    expect(stand(twee, 'Brandblussers')).toEqual(['09/09/2027', 'Van bus twee']);
+    await klik(knop(twee, 'Vervaldata opslaan'));
+    expect(geschreven()).toEqual([]);
   });
 });
 
