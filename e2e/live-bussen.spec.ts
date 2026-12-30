@@ -397,6 +397,21 @@ test('wisselt het thema terwijl de kaart openstaat, dan tekent ze zich opnieuw',
   await expect.poll(() => grond(page)).toBeGreaterThan(200);
 });
 
+test('de rij toont dienst, loop en stand op één regel, en de rit pas na een tik', async ({ page, isMobile }) => {
+  await open(page);
+  for (const nummer of ['990001', '990004', '990009']) {
+    await expect(kop(page, nummer)).toHaveText(/^\d{6}Dienst \d+loop \d+(\+\d+\u202Fmin te laat|vertrekt 16:58)$/);
+    // Eén regel hoog, ook met de langste stand ernaast.
+    expect((await kop(page, nummer).boundingBox())!.height, nummer).toBeLessThan(isMobile ? 60 : 56);
+  }
+  await expect(kop(page, '880010')).toHaveText('880010Geen rit');
+  await expect(page.getByRole('list', { name: 'Bussen' })).not.toContainText(/Westhoek|daarna|laatste rit/);
+  await kop(page, '990003').click();
+  await expect(rij(page, '990003')).toContainText(/Lindedorp Sint-Pietersplein\s+naar\s+Molenwijkdaarna 17:25 naar Oosterdam Markt/);
+  await kop(page, '990001').click();
+  await expect(rij(page, '990001')).toContainText(/Oosterdam Markt\s+naar\s+Westhoek Stationlaatste rit van deze loop/);
+});
+
 test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').first()).toContainText(/990006.*jouw dienst/);
@@ -437,7 +452,9 @@ test('een tik op een rij brengt de kaart naar die bus, een tik op een bus licht 
   else await expect(rij(page, '990003')).toBeInViewport();
 });
 
-test('klapt er hogerop een rij dicht, dan blijft de aangetikte rij staan waar ze staat', async ({ page }) => {
+test('klapt er hogerop een rij dicht, dan blijft de aangetikte rij staan waar ze staat', async ({ page, isMobile }) => {
+  // Laag genoeg dat de pagina ver genoeg kan meeschuiven: op een hoog venster past bijna de hele lijst in beeld.
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 620 });
   await open(page);
   // De volgorde in de lijst is die van de vertraging: 990001 staat boven 990003.
   await kop(page, '990001').click();

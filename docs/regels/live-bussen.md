@@ -46,7 +46,7 @@ De ritcode van De Lijn bevat de loop en het ritnummer. Een loopnummer alleen zeg
 2. De dienst is de ene geplande dienst met een deel met deze loop waarin het geplande uur valt, op de tijden van dat dagtype (`tijdenOpDag`). Geen of twee: geen dienst. Staat een dienst open, dan komt er dus geen andere in de plaats. Ook op de minuut waarop een geplande en een niet-geplande dienst elkaar op een loop aflossen staat er geen: dan kan het de open dienst zijn.
 3. **De dienstopbouw haalt een dienst nooit weg.** Ze vult alleen van, naar en de volgende rit aan. Een bestand van een vorige dienstregeling mag geen enkele dienst doen verdwijnen, en zonder bestand staan alle diensten er ook.
 4. De ritten zoeken we op het dienstnummer en niet op het dagtype: op een examendag rijden er ook diensten van een andere dagsoort. Staat een dienst in de dienstopbouw onder meer dan één dagtype, dan telt dat van de dag zelf, en anders alleen wat overal gelijk is. Een rit telt alleen als ze volledig in de uren van haar dienst past.
-5. Kennen we de bestemming niet, dan is de dienst de titel van de rij ("Dienst 901").
+5. Kennen we de dienst niet, dan is de loop de titel van de rij ("Loop 9901", met "dienst onbekend" ernaast).
 6. **Een bus die stilstaat tussen twee ritten** (Jarno 28-12): De Lijn geeft dan wel de rit en de loop, maar geen uren. Dan telt het uur van nu, met dezelfde regel als hierboven (`dienstOpNu`), en alleen als er die dag juist één geplande dienst met deze loop is, in welk deel ook. Hetzelfde geldt als er om een andere reden geen bruikbaar uur is, bijvoorbeeld omdat haar rit geschrapt is. Ze krijgt alleen de dienst, nooit van, naar, een volgende of een laatste rit, ook niet met een dienstopbouw: we weten niet of ze voor of na een rit staat. Rijdt er een andere bus op haar loop, dan krijgt ze geen dienst, ook als die andere er zelf geen heeft. Hetzelfde geldt als De Lijn de uren van haar rit alleen op naam van een andere bus geeft (`vanAndere` in `feed.ts`): dan rijdt die haar rit, ook als ze zelf geen plaats doorgeeft. Dat kijken we alleen na voor haar eigen rit, niet voor een andere rit van die loop. Lukt het niet, dan zegt de telling "geen uur". Bekende grens, door Jarno aanvaard: een geparkeerde bus die nog aangemeld staat, toont de dienst van haar loop tot het einde van dat deel, zolang De Lijn de bus die hem echt rijdt niet doorgeeft. Volgt uit dezelfde regel: rijdt die loop later die dag nog een deel van dezelfde dienst, dan staat hij er dan opnieuw.
 
 Nagerekend op de echte planning van 28 september tot en met 31 januari: nooit twee geplande diensten op dezelfde loop en hetzelfde uur, en nooit een foute dienst, ook niet als er telkens één openstaat, en ook niet op het uur van nu bij een bus zonder uren. Dat is de planning tegenover het dienstoverzicht: rijdt er een andere dienst dan gepland, dan ziet deze code dat niet. In die planning gaat een loop op één dag nooit van de ene dienst naar de andere. Wat er bij zo'n wissel hoort te staan, bewijzen dus alleen de proeven.
@@ -107,7 +107,8 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 ## Het scherm
 
 - Verversen gaat via `startRustigePoll` om de 20 seconden, en nooit in een verborgen tabblad. Kijken naar dit scherm telt dus niet anders mee in *Tijd op portaal* dan kijken naar elk ander scherm.
-- De lijst draagt alle informatie. Wat we niet zeker weten staat er in woorden ("dienst onbekend", "Bestemming onbekend"), nooit als een gok.
+- De lijst draagt alle informatie, in twee stappen (keuze van Jarno, 30-12). **Dicht** staat er het busnummer, de dienst als titel met de loop ernaast, en de stand (op tijd, +6 min, vertrekt 16:58). Daaronder alleen wat opvalt: "jouw dienst" of "jouw loop", en hoe oud een oude plaats is. **De rit staat er pas na een tik**: van en naar, en wat erna komt. Zet die niet terug op de dichte rij.
+- Wat we niet zeker weten staat er in woorden, nooit als een gok: "Loop 9901" met "dienst onbekend", "Dienst onbekend" als ook de loop ontbreekt, en "Geen rit" voor een bus zonder rit.
 - Volgorde: jouw dienst, jouw loop, te laat, dan op loop. Een bus zonder loop staat achteraan.
 - **De woorden "te laat" en "te vroeg" staan nergens in beeld** (keuze van Jarno, 30-12: de tijd is genoeg). Bij een bus staat alleen "+6 min" of "−3 min", met haar kleur, en bovenaan alleen hoeveel er onderweg zijn. "op tijd" en "vertrekt 16:58" blijven. Wie het scherm laat voorlezen hoort de woorden wel (`sr-only` in `BusRij.tsx`, `busNaam`): die ziet de kleur niet.
 - Onder de lijst staan geen voertuigen zonder plaats (keuze van Jarno, 28-12). Is een plaats ouder dan een kwartier, dan verdwijnt de bus van de lijst en van de kaart, en komt ze nergens anders terug.
@@ -115,7 +116,9 @@ De grenzen staan op één plek, `shared/liveBussen.ts`: te laat vanaf 5 minuten,
 
 ### Een aangeklikte bus staat open
 
-De gekozen bus toont onder haar rij wat we nog over haar weten (Jarno 28-12). **Open is hetzelfde als gekozen**: er is geen tweede toestand, dus hoogstens één bus staat open. Wat we niet weten staat er niet, ook geen lege regel (`busGegevens` in `src/lib/liveBussen.ts`).
+De gekozen bus toont onder haar rij wat we nog over haar weten (Jarno 28-12). **Open is hetzelfde als gekozen**: er is geen tweede toestand, dus hoogstens één bus staat open. Wat we niet weten staat er niet, ook geen lege regel.
+
+Bovenaan staat de rit (van en naar) met daaronder "daarna 17:25 naar …" of "laatste rit van deze loop". Daaronder deze gegevens (`busGegevens` in `src/lib/liveBussen.ts`):
 
 | Regel | Waar het vandaan komt |
 |---|---|
