@@ -1006,8 +1006,12 @@ test.describe('uren bij elke dienst in Dienstruil (ronde 6, punt 12)', () => {
     page.on('pageerror', (err) => pageErrors.push(err.message));
     const M1 = dagInMaand(1, 5).slice(0, 7);
     const M2 = dagInMaand(2, 3).slice(0, 7);
+    // Een vast uur, niet `nu`: de kaart toont ook wanneer de ruil aangevraagd
+    // is. In de minuut 06:45 stond dat uur er dus zelf, en zakte de controle
+    // op v3 hieronder.
+    const aangevraagdOp = `${vandaagIso(-1)}T11:20:00Z`;
     const voorstel = (id: string, shiftDate: string, shiftLine: string, terug: { returnDate: string; returnCode: string }) => ({
-      id, shiftId: `sh-${id}`, requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '', createdAt: nu, shiftDate, shiftLine, ...terug,
+      id, shiftId: `sh-${id}`, requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '', createdAt: aangevraagdOp, shiftDate, shiftLine, ...terug,
     });
     const { extra, bordVerzoeken } = urenServer({
       ruilen: [
