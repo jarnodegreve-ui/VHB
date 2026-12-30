@@ -292,3 +292,142 @@ describe('de kaart', () => {
     expect(vak.querySelector('.live-bus')).toBeNull();
   });
 });
+
+describe('het paneel met de lijst op de kaart', () => {
+  /** Een kaart van 1000 op 600, met rechts een paneel van 380 breed, of dicht alleen zijn knop. */
+  const OPEN = new DOMRect(620, 12, 368, 576);
+  const DICHT = new DOMRect(870, 12, 118, 36);
+  let paneel: HTMLElement;
+  let ligt: DOMRect;
+  beforeEach(() => {
+    for (const [naam, maat] of [['clientWidth', 1000], ['clientHeight', 600]] as const) vi.spyOn(HTMLElement.prototype, naam, 'get').mockReturnValue(maat);
+    vi.spyOn(vak, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 600));
+    paneel = document.createElement('div');
+    ligt = OPEN;
+    vi.spyOn(paneel, 'getBoundingClientRect').mockImplementation(() => ligt);
+    toestel('computer');
+  });
+  type Punt = { x: number; y: number };
+  const maak = (begin?: { lat: number; lon: number; zoom: number }, bussen = TWEE) => {
+    const kaart = maakKaart(vak, { opKies: () => {}, knoppen: () => [], paneel: () => paneel, begin });
+    kaart.zet(bussen, null);
+    return kaart;
+  };
+  const waar = (bus: string): Punt => {
+    const pos = (el: Element) => (el as HTMLElement & { _leaflet_pos: Punt })._leaflet_pos;
+    const [a, b] = [pos([...vak.querySelectorAll('.live-bus')].find((el) => el.getAttribute('aria-label') === `Bus ${bus}`)!), pos(vak.querySelector('.leaflet-map-pane')!)];
+    return { x: a.x + b.x, y: a.y + b.y };
+  };
+  const naastPaneel = (p: Punt) => p.x > 9 && p.x < 620 - 9 && p.y > 9 && p.y < 591;
+
+  it('past de bussen in naast het paneel, en opnieuw als het dicht of open gaat', async () => {
+    const kaart = maak();
+    expect([waar('990001'), waar('990002')].every(naastPaneel)).toBe(true);
+    const midden = () => (waar('990001').x + waar('990002').x) / 2;
+    expect(midden()).toBeLessThan(340);
+    ligt = DICHT;
+    kaart.lijst(null);
+    await pauze(400);
+    expect(midden()).toBeGreaterThan(450);
+    expect(kaart.stand()).toBeNull();
+    ligt = OPEN;
+    kaart.lijst(null);
+    await pauze(400);
+    expect(midden()).toBeLessThan(340);
+    kaart.weg();
+  });
+  it('een verversing terwijl de kaart zich naast het paneel past, onderbreekt dat niet', async () => {
+    ligt = DICHT;
+    const kaart = maak();
+    ligt = OPEN;
+    kaart.lijst(null);
+    kaart.zet(TWEE, null);
+    const meteen = waar('990002');
+    await pauze(400);
+    expect(waar('990002')).not.toEqual(meteen);
+    expect(naastPaneel(waar('990002'))).toBe(true);
+    kaart.weg();
+  });
+  it('verzette iemand de kaart, dan blijft ze staan als het paneel dicht of open gaat', async () => {
+    const kaart = maak({ lat: 51.1, lon: 3.4, zoom: 12 });
+    const voor = kaart.stand();
+    for (const stand of [DICHT, OPEN]) {
+      ligt = stand;
+      kaart.lijst(null);
+      await pauze(300);
+      expect(kaart.stand()).toEqual(voor);
+    }
+    kaart.weg();
+  });
+  it('een bus kiezen zet haar in het midden naast het paneel, en in- en uitzoomen houdt haar daar', async () => {
+    const kaart = maak();
+    kaart.naar('990002');
+    await pauze(400);
+    const bijna = (p: Punt, x: number) => { expect(Math.abs(p.x - x)).toBeLessThan(3); expect(Math.abs(p.y - 300)).toBeLessThan(3); };
+    bijna(waar('990002'), 310);
+    for (const stap of [1, 1, -1] as const) {
+      kaart.zoom(stap);
+      await pauze(400);
+      bijna(waar('990002'), 310);
+    }
+    ligt = DICHT;
+    kaart.naar('990001');
+    await pauze(400);
+    bijna(waar('990001'), 500);
+    kaart.weg();
+  });
+  it('op de grens van in- of uitzoomen verschuift de knop niets', async () => {
+    for (const [zoom, stap] of [[18, 1], [7, -1]] as const) {
+      const kaart = maak({ lat: 51.1, lon: 3.4, zoom });
+      const voor = kaart.stand();
+      kaart.zoom(stap);
+      await pauze(400);
+      expect(kaart.stand()).toEqual(voor);
+      kaart.weg();
+    }
+  });
+  it('ligt de gekozen bus onder het paneel dat opengaat, dan schuift de kaart net genoeg op', async () => {
+    ligt = DICHT;
+    const kaart = maak({ lat: 51.15, lon: 3.5, zoom: 12 }, [B('990001', 51.15, 3.42), B('990002', 51.15, 3.6)]);
+    expect(waar('990002').x).toBeGreaterThan(700);
+    const links = waar('990001');
+    ligt = OPEN;
+    kaart.lijst('990001');
+    await pauze(400);
+    // Die staat al vrij: er beweegt niets.
+    expect(waar('990001')).toEqual(links);
+    kaart.lijst('990002');
+    await pauze(400);
+    expect(naastPaneel(waar('990002'))).toBe(true);
+    expect(waar('990002').x).toBeGreaterThan(500);
+    kaart.weg();
+  });
+  it('met Tab komt een bus die onder het paneel ligt ernaast', async () => {
+    const kaart = maak({ lat: 51.15, lon: 3.5, zoom: 12 }, [B('990002', 51.15, 3.6)]);
+    expect(waar('990002').x).toBeGreaterThan(620);
+    vak.querySelector('.live-bus')!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+    await pauze(400);
+    expect(naastPaneel(waar('990002'))).toBe(true);
+    kaart.weg();
+  });
+  it('dicht ligt alleen de knop op de kaart: daar komt geen bus onder', () => {
+    ligt = DICHT;
+    // Eén bus bovenaan, één onderaan, verder en verder uiteen: ergens past het maar net.
+    for (let hoog = 51.1; hoog < 51.6; hoog += 0.01) {
+      const kaart = maak(undefined, [B('990001', 51.0, 3.5), B('990002', hoog, 3.5)]);
+      expect(waar('990002').y, hoog.toFixed(2)).toBeGreaterThan(48 + 9);
+      kaart.weg();
+    }
+  });
+  it('op een telefoon ligt de lijst onder de kaart: dan telt ze niet mee', () => {
+    toestel('telefoon');
+    const zonder = maakKaart(vak, { opKies: () => {}, knoppen: () => [] });
+    zonder.zet(TWEE, null);
+    const soll = [waar('990001'), waar('990002')];
+    zonder.weg();
+    ligt = new DOMRect(0, 616, 1000, 2000);
+    const kaart = maak();
+    expect([waar('990001'), waar('990002')]).toEqual(soll);
+    kaart.weg();
+  });
+});

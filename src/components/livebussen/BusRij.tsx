@@ -53,7 +53,7 @@ export function BusRij({ bus, eigen, gekozen, kaartKnop, nuMs, onKies }: {
   const dienstInTitel = Boolean(bus.dienst) && !(bus.van && bus.naar);
   const paneel = `live-bus-${bus.bus}-gegevens`;
   return (
-    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
+    <li id={`live-bus-${bus.bus}`} className={cn('relative scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4 lg:scroll-my-0', gekozen && 'bg-slate-100/60')} aria-current={gekozen ? 'true' : undefined}>
       {eigen && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-oker-500" />}
       <Pressable onClick={() => onKies(bus.bus)} aria-expanded={gekozen} aria-controls={paneel} className="tikbaar flex w-full items-start gap-3 px-4 py-3 hover:bg-surface-soft-hover">
         <BusNummer nummer={bus.bus} oud={oud} />

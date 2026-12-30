@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveBus, LiveBussenAntwoord } from '../../shared/liveBussen';
 
 const { apiJson, online, breed, kaart, maakKaart } = vi.hoisted(() => {
-  const kaart = { zet: vi.fn(), toonAlles: vi.fn(), naar: vi.fn(), zoom: vi.fn(), stand: vi.fn(), weg: vi.fn() };
+  const kaart = { zet: vi.fn(), toonAlles: vi.fn(), naar: vi.fn(), zoom: vi.fn(), lijst: vi.fn(), stand: vi.fn(), weg: vi.fn() };
   return { apiJson: vi.fn(), online: vi.fn(() => true), breed: vi.fn(() => false), kaart, maakKaart: vi.fn() };
 });
 vi.mock('../lib/api', () => ({ apiJson }));
@@ -44,6 +44,7 @@ beforeEach(() => {
   maakKaart.mockReset().mockReturnValue(kaart);
   Element.prototype.scrollIntoView = schuif;
   schuif.mockReset();
+  localStorage.clear();
 });
 afterEach(() => { cleanup(); zichtbaar(true); vi.useRealTimers(); });
 
@@ -361,6 +362,107 @@ describe('Live voertuigen, de lijst en de kaart', () => {
     await wacht();
     unmount();
     expect(kaart.weg).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Live voertuigen, de lijst op de kaart van een computer', () => {
+  const drie = () => stand({ bussen: [bus('990001'), bus('990002', { loop: '9902' }), bus('990003', { loop: '9903' })] });
+  const tikOpKaart = async (nummer: string | null) => { act(() => maakKaart.mock.calls[0][1].opKies(nummer)); await wacht(); };
+  const lijst = () => screen.queryByRole('list', { name: 'Bussen' });
+  const knop = (naam: string) => screen.queryByRole('button', { name: naam });
+  const klik = async (naam: string) => { fireEvent.click(knop(naam)!); await wacht(); };
+  const openRij = () => rijen().find((r) => r.getAttribute('aria-current') === 'true')?.textContent?.slice(0, 6);
+  beforeEach(() => {
+    breed.mockReturnValue(true);
+    apiJson.mockImplementation(async () => drie());
+  });
+
+  it('de lijst gaat dicht en weer open, de kaart hoort het, en de focus blijft op de knop', async () => {
+    toon();
+    await wacht();
+    expect([lijst() !== null, knop('Toon lijst')]).toEqual([true, null]);
+    kaart.lijst.mockClear();
+    knop('Verberg lijst')!.focus();
+    await klik('Verberg lijst');
+    expect([lijst(), knop('Verberg lijst'), document.activeElement]).toEqual([null, null, knop('Toon lijst')]);
+    expect(kaart.lijst).toHaveBeenCalledTimes(1);
+    await klik('Toon lijst');
+    expect([lijst() !== null, document.activeElement]).toEqual([true, knop('Verberg lijst')]);
+    expect(kaart.lijst).toHaveBeenCalledTimes(2);
+    // Verversen is geen open of dicht.
+    await wacht(40_000);
+    expect(kaart.lijst).toHaveBeenCalledTimes(2);
+  });
+  it('de kaart kan meten waar de lijst ligt, open en dicht', async () => {
+    toon();
+    await wacht();
+    const paneel = () => maakKaart.mock.calls[0][1].paneel() as HTMLElement;
+    expect(paneel().contains(lijst())).toBe(true);
+    await klik('Verberg lijst');
+    expect(paneel().contains(knop('Toon lijst'))).toBe(true);
+  });
+  it('de keuze blijft op het toestel, en alleen de knoppen wijzigen ze', async () => {
+    const eerste = toon();
+    await wacht();
+    await klik('Verberg lijst');
+    eerste.unmount();
+    maakKaart.mockClear();
+    const tweede = toon();
+    await wacht();
+    expect(lijst()).toBeNull();
+    // Een bus op de kaart opent de lijst, maar zegt niet dat ze open moet blijven.
+    await tikOpKaart('990002');
+    expect(openRij()).toBe('990002');
+    tweede.unmount();
+    toon();
+    await wacht();
+    expect(lijst()).toBeNull();
+    await klik('Toon lijst');
+    cleanup();
+    toon();
+    await wacht();
+    expect(lijst()).not.toBeNull();
+  });
+  it('kan het toestel niets bewaren, dan werkt de knop gewoon', async () => {
+    for (const wat of ['getItem', 'setItem'] as const) vi.spyOn(Storage.prototype, wat).mockImplementation(() => { throw new Error('dicht'); });
+    toon();
+    await wacht();
+    await klik('Verberg lijst');
+    expect(lijst()).toBeNull();
+    vi.restoreAllMocks();
+  });
+  it('een bus kiezen op de kaart terwijl de lijst dicht is: ze gaat open op die bus', async () => {
+    toon();
+    await wacht();
+    await klik('Verberg lijst');
+    schuif.mockClear();
+    await tikOpKaart('990003');
+    expect([openRij(), schuif.mock.contexts.map((el) => (el as HTMLElement).id)]).toEqual(['990003', ['live-bus-990003']]);
+    expect(kaart.lijst.mock.lastCall).toEqual(['990003']);
+    // Ging de lijst dicht met een bus open, dan leest een tik op die bus ze weer, en laat ze niet los.
+    await klik('Verberg lijst');
+    await tikOpKaart('990003');
+    expect(openRij()).toBe('990003');
+    // Naast een bus tikken laat los en opent niets.
+    await klik('Verberg lijst');
+    await tikOpKaart(null);
+    expect(lijst()).toBeNull();
+    await klik('Toon lijst');
+    expect(openRij()).toBeUndefined();
+  });
+  it('op een telefoon is er geen knop, en telt een keuze van een breed venster niet', async () => {
+    toon();
+    await wacht();
+    await klik('Verberg lijst');
+    breed.mockReturnValue(false);
+    await wacht(20_000);
+    expect([knop('Toon lijst'), knop('Verberg lijst'), lijst() !== null]).toEqual([null, null, true]);
+  });
+  it('rijdt er niets, dan staat er geen knop die niets doet', async () => {
+    apiJson.mockImplementation(async () => stand({ bussen: [] }));
+    toon();
+    await wacht();
+    expect([screen.getByText('Er rijdt nu geen bus') !== null, knop('Verberg lijst'), knop('Toon lijst')]).toEqual([true, null, null]);
   });
 });
 
