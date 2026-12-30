@@ -18,7 +18,7 @@ export { beginNaLaatsteTaak } from '../../components/werkprestaties/prestatie';
  *   taak rechtzetten. Geen cijfers, geen periodelijst en geen rapport: die
  *   horen bij het opvolgen, niet bij het ingeven.
  * - staf: het volledige overzicht (periodes, filter per technieker, de drie
- *   Access-kruistabellen) over alle techniekers heen.
+ *   Access-kruistabellen, sinds 30-12 onder Statistiek) over alle techniekers heen.
  */
 export function WerkprestatiesView({ currentUser, users }: { currentUser: User; users: User[] }) {
   const staf = isStaf(currentUser.role);

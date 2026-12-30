@@ -663,7 +663,7 @@ describe('het jaarrapport van de werkprestaties', () => {
 
   it('zonder jaar, of met een jaar dat geen getal is, telt dit jaar', async () => {
     techniek.rijen.vehicle_work = [werk('a', { datum: '2026-05-01' }), werk('b', { datum: '2025-05-01', werkuren: 7 })];
-    for (const deel of ['', '?jaar=', '?jaar=0', '?jaar=vorig']) expect(await rapport(deel), deel).toMatchObject({ jaar: 2026, totaalUren: 1, aantal: 1 });
+    for (const deel of ['', '?jaar=', '?jaar=0', '?jaar=vorig', '?jaar=26', '?jaar=2025.5', '?jaar=-2025']) expect(await rapport(deel), deel).toMatchObject({ jaar: 2026, totaalUren: 1, aantal: 1 });
     expect(await rapport('?jaar=2025')).toMatchObject({ jaar: 2025, totaalUren: 7, aantal: 1 });
     expect(await rapport('?jaar=2024')).toEqual({ jaar: 2024, totaalUren: 0, aantal: 0, perBus: [], perMecanicien: [], perWerkcode: [] });
   });

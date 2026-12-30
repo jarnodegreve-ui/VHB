@@ -300,16 +300,35 @@ describe('het overzicht van de staf', () => {
     expect(await screen.findByText('Meer dan 5000 prestaties in deze periode')).toBeTruthy();
   });
 
-  it('het rapport zet de uren per bus, per technieker en per soort werk elk in hun eigen tabel', async () => {
+  it('de statistiek zet onder *Cijfers als tabel* de uren per bus, per technieker en per soort werk elk in hun eigen tabel', async () => {
     const gewoon = apiFetchMock.getMockImplementation()!;
     const rij = (label: string) => ({ label, uren: 3.25, aantal: 2, perKwartaal: [1, 2.25, 0, 0] });
     apiFetchMock.mockImplementation(async (adres: string, init?: RequestInit) => (adres.startsWith('/api/werkprestaties/rapport')
-      ? new Response(JSON.stringify({ jaar: 2026, totaalUren: 3.25, aantal: 2, perBus: [rij('Bus 61')], perMecanicien: [rij('Tom Technieker')], perWerkcode: [{ werkcode: 'Kb', uren: 3.25, aantal: 2 }] }), { status: 200 })
+      ? new Response(JSON.stringify({ jaar: 2026, totaalUren: 3.25, aantal: 2, perBus: [rij('Bus 61')], perMecanicien: [rij('Tom Technieker')], perWerkcode: [{ werkcode: 'Kb', uren: 3.25, aantal: 2 }], telling: { vandaag: '2026-06-15', totMet: '06-15', bussen: [], techniekers: [], dit: [], vorig: [] } }), { status: 200 })
       : gewoon(adres, init)));
     render(<WerkprestatiesView currentUser={PLANNER} users={[TECHNIEKER, VERTROKKEN, ANDERE, PLANNER]} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Rapport' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Statistiek' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Cijfers als tabel/ }));
     const regel = async (tabel: string) => within(await screen.findByRole('table', { name: tabel })).getAllByRole('row').at(-1)?.textContent;
     expect([await regel('Per bus'), await regel('Per technieker'), await regel('Per werkcode')]).toEqual(['Bus 6112,25\u2014\u20143,252', 'Tom Technieker12,25\u2014\u20143,252', 'KbKeuring, bezoek SBAT23,25']);
     expect(apiFetchMock.mock.calls.at(-1)?.[0]).toBe('/api/werkprestaties/rapport?jaar=2026');
+  });
+
+  it('wie op Statistiek een prestatie registreert, krijgt daarna verse cijfers', async () => {
+    const gewoon = apiFetchMock.getMockImplementation()!;
+    const vragen = () => apiFetchMock.mock.calls.filter(([adres]) => String(adres).includes('/rapport')).length;
+    apiFetchMock.mockImplementation(async (adres: string, init?: RequestInit) => (adres.startsWith('/api/werkprestaties/rapport')
+      ? new Response(JSON.stringify({ jaar: 2026, totaalUren: 0, aantal: 0, perBus: [], perMecanicien: [], perWerkcode: [], telling: { vandaag: '2026-06-15', totMet: '06-15', bussen: [], techniekers: [], dit: [], vorig: [] } }), { status: 200 })
+      : gewoon(adres, init)));
+    render(<WerkprestatiesView currentUser={PLANNER} users={[TECHNIEKER, VERTROKKEN, ANDERE, PLANNER]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Statistiek' }));
+    await waitFor(() => expect(vragen()).toBe(1));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prestatie registreren' })[0]);
+    const venster = within(await screen.findByRole('dialog', { name: 'Werkprestatie registreren' }));
+    fireEvent.change(venster.getByLabelText(/^Technieker/), { target: { value: '6' } });
+    vul(venster, /^Wat is er gedaan/, 'Remmen nagekeken');
+    vul(venster, /^Uren/, '1');
+    await bewaar(venster);
+    await waitFor(() => expect(vragen()).toBe(2));
   });
 });

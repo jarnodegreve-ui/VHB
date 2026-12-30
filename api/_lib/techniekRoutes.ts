@@ -350,7 +350,7 @@ export function mountTechniekRoutes(app: express.Express) {
   app.get("/api/werkprestaties/rapport", authenticate, requireRole(...TECHNIEK), async (req: AuthenticatedRequest, res) => {
     try {
       const vandaag = brusselsDay(new Date().toISOString());
-      const jaar = Number(req.query.jaar) || Number(vandaag.slice(0, 4));
+      const jaar = Number(/^[12]\d{3}$/.exec(String(req.query.jaar))?.[0] ?? vandaag.slice(0, 4));
       const mecanicienId = isStafRol(req.appUser!.role) ? undefined : String(req.appUser!.id);
       const leesJaar = (j: number) => getWerkprestaties({ van: `${j}-01-01`, tot: `${j}-12-31`, limit: MAX_WERKEN_PER_JAAR, mecanicienId });
       const [dit, vorig, users] = await Promise.all([leesJaar(jaar), leesJaar(jaar - 1), getUsersData()]);

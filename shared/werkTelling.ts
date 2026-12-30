@@ -10,8 +10,9 @@
  * - een lopend jaar vergelijkt met dezelfde periode van vorig jaar: tot en met
  *   dezelfde kalenderdag. Die grens zit in elke rij (`binnen`), zodat ze ook
  *   klopt na een filter. 29 februari telt mee zodra de grens 29/02 of later is;
- * - werk met een datum na vandaag telt mee in het totaal (zoals altijd), maar
- *   niet in de vergelijking.
+ * - werk met een datum na vandaag telt in een lopend jaar nergens in de
+ *   statistiek mee, anders staan er twee periodes naast elkaar. Het scherm noemt
+ *   die uren apart (`naVandaag`); in de tabellen van het hele jaar zitten ze wel.
  */
 import { voertuigNaam } from './techniek.js';
 
@@ -28,7 +29,7 @@ export type TelRij = [
   dag: number,
   uren: number,
   aantal: number,
-  /** 1 = telt mee in de vergelijking tussen de twee jaren. */
+  /** 1 = valt in de periode die de twee jaren vergelijkt. */
   binnen: 0 | 1,
 ];
 
@@ -143,9 +144,9 @@ export function maakWerkRapport({ jaar, vandaag, dit, vorig, naamVan }: {
 export type WerkKeuze = { maand?: number; bus?: string; wie?: string; soort?: string };
 export type Rang = { id: string; label: string; uren: number };
 export type BusRij = Rang & {
-  /** Vorig jaar, in dezelfde periode als dit jaar. */
+  /** Vorig jaar, in dezelfde periode als `uren`. */
   toen: number;
-  /** Per maand, los van de gekozen maand. */
+  /** Per maand, los van de gekozen maand; vorig jaar met hele maanden. */
   maanden: number[];
   maandenToen: number[];
 };
@@ -161,29 +162,29 @@ export function rekenWerk(t: WerkTelling, keuze: WerkKeuze) {
   const uitpakken = (rijen: TelRij[]): Vak[] => rijen.map(([maand, bus, wie, soort, dag, uren, aantal, binnen]) => ({
     maand, bus: t.bussen[bus]?.id ?? null, wie: t.techniekers[wie].id, soort, dag, uren, aantal, binnen: binnen === 1,
   }));
-  const dit = uitpakken(t.dit);
+  const heelDit = uitpakken(t.dit);
+  const dit = heelDit.filter((v) => v.binnen);
   const vorig = uitpakken(t.vorig);
   const past = (v: Vak, ...zonder: Array<keyof WerkKeuze>) =>
-    (['maand', 'bus', 'wie', 'soort'] as const).every((k) => zonder.includes(k) || keuze[k] === undefined || v[k] === keuze[k]);
+    (Object.keys(keuze) as Array<keyof WerkKeuze>).every((k) => zonder.includes(k) || keuze[k] === undefined || v[k] === keuze[k]);
   const som = (vakken: Vak[]) => rond(vakken.reduce((s, v) => s + v.uren, 0));
   const tel = (vakken: Vak[]) => vakken.reduce((s, v) => s + v.aantal, 0);
   const perMaand = (vakken: Vak[]) => Array.from({ length: 12 }, (_, m) => som(vakken.filter((v) => v.maand === m)));
   const opUren = (a: Rang, b: Rang) => b.uren - a.uren || a.label.localeCompare(b.label, 'nl', { numeric: true });
 
   const gekozen = dit.filter((v) => past(v));
-  const inPeriode = gekozen.filter((v) => v.binnen);
+  const later = heelDit.filter((v) => !v.binnen && past(v));
 
-  const bussen: BusRij[] = t.bussen.map(({ id, label }) => {
+  // Een bus zonder uren dit jaar blijft staan als er vorig jaar in dezelfde
+  // periode wel aan gewerkt is: anders zie je net de grootste daling niet.
+  const bussen = t.bussen.flatMap(({ id, label }): BusRij[] => {
     const nu = dit.filter((v) => v.bus === id && past(v, 'bus', 'maand'));
     const toen = vorig.filter((v) => v.bus === id && past(v, 'bus', 'maand'));
-    return {
-      id, label,
-      uren: som(nu.filter((v) => past(v, 'bus'))),
-      toen: som(toen.filter((v) => v.binnen && past(v, 'bus'))),
-      maanden: perMaand(nu),
-      maandenToen: perMaand(toen),
-    };
-  }).filter((b) => b.uren > 0 || b.id === keuze.bus).sort(opUren);
+    const nuGekozen = nu.filter((v) => past(v, 'bus'));
+    const toenGekozen = toen.filter((v) => v.binnen && past(v, 'bus'));
+    if (nuGekozen.length + toenGekozen.length === 0 && id !== keuze.bus) return [];
+    return [{ id, label, uren: som(nuGekozen), toen: som(toenGekozen), maanden: perMaand(nu), maandenToen: perMaand(toen) }];
+  }).sort(opUren);
 
   const rang = (veld: 'wie' | 'soort', labelVan: (id: string) => string): Rang[] => {
     const eigen = dit.filter((v) => past(v, veld));
@@ -192,22 +193,24 @@ export function rekenWerk(t: WerkTelling, keuze: WerkKeuze) {
   };
 
   // Het laatste werk en de vaakste soort: wat de tegels tonen bij één bus.
-  const laatste = inPeriode.reduce<Vak | null>((b, v) => (!b || v.maand > b.maand || (v.maand === b.maand && v.dag > b.dag) ? v : b), null);
+  const laatste = [...gekozen].sort((a, b) => b.maand - a.maand || b.dag - a.dag)[0];
   const vaakst = [...new Set(gekozen.map((v) => v.soort))]
-    .map((soort) => ({ soort, aantal: tel(gekozen.filter((v) => v.soort === soort)) })).sort((a, b) => b.aantal - a.aantal)[0] ?? null;
+    .map((soort) => gekozen.filter((v) => v.soort === soort)).map((vakken) => ({ soort: vakken[0].soort, aantal: tel(vakken), uren: som(vakken) }))
+    .sort((a, b) => b.aantal - a.aantal || b.uren - a.uren)[0] ?? null;
 
   return {
     uren: som(gekozen),
     aantal: tel(gekozen),
-    /** De vergelijking: beide jaren in dezelfde periode. */
-    vergelijk: { nu: som(inPeriode), toen: som(vorig.filter((v) => v.binnen && past(v))) },
+    /** Vorig jaar, in dezelfde periode als `uren`. */
+    toen: som(vorig.filter((v) => v.binnen && past(v))),
+    naVandaag: { uren: som(later), aantal: tel(later) },
     zonderBus: som(gekozen.filter((v) => v.bus === null)),
     maanden: perMaand(dit.filter((v) => past(v, 'maand'))),
     maandenToen: perMaand(vorig.filter((v) => past(v, 'maand'))),
     bussen,
     techniekers: rang('wie', (id) => t.techniekers.find((x) => x.id === id)?.label ?? id),
     soorten: rang('soort', (id) => id),
-    laatste: laatste && { maand: laatste.maand, dag: laatste.dag, soorten: [...new Set(inPeriode.filter((v) => v.maand === laatste.maand && v.dag === laatste.dag).map((v) => v.soort))] },
+    laatste: laatste ? { maand: laatste.maand, dag: laatste.dag, soorten: [...new Set(gekozen.filter((v) => v.maand === laatste.maand && v.dag === laatste.dag).map((v) => v.soort))] } : null,
     vaakst,
   };
 }

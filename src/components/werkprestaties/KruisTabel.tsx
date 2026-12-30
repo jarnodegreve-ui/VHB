@@ -1,10 +1,11 @@
+import type { KruisRij } from '../../../shared/werkTelling';
 import { urenMetEenheid, urenTekst } from '../../lib/techniek';
 import { EmptyState } from '../ui';
 import { StickyThead } from '../Table';
 import { Td, Th, Tabel, TableShell } from '../TabelBasis';
 
-/** Een rij van een Access-kruistabel: uren per kwartaal, totaal en aantal prestaties. */
-type KruisRij = { label: string; uren: number; aantal: number; perKwartaal: number[] };
+/** Een jaar zonder werk, in elk van de drie tabellen. */
+export const LEEG_JAAR = <div className="p-5"><EmptyState compact title="Geen prestaties" message="Niets geregistreerd in dit jaar." /></div>;
 
 /**
  * Een kruistabel (per bus, per technieker). Tabel of lijst volgt de breedte
@@ -18,7 +19,7 @@ type KruisRij = { label: string; uren: number; aantal: number; perKwartaal: numb
 export function KruisTabel({ titel, kolom, rijen }: { titel: string; kolom: string; rijen: KruisRij[] }) {
   return (
     <TableShell className="@container" label={titel} past kop={<h2 className="text-card-title">{titel}</h2>}>
-      {rijen.length === 0 ? <div className="p-5"><EmptyState compact title="Geen prestaties" message="Niets geregistreerd in dit jaar." /></div> : (
+      {rijen.length === 0 ? LEEG_JAAR : (
         <>
           <div className="hidden @[32rem]:block">
             <Tabel>

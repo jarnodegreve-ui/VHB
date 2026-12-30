@@ -26,31 +26,44 @@ const VORIG: Rij[] = [
 
 describe('de vergelijking met vorig jaar', () => {
   it('een lopend jaar vergelijkt tot en met dezelfde dag, een voorbij jaar met het hele jaar', () => {
-    expect(reken('2026-06-15', DIT, VORIG).vergelijk).toEqual({ nu: 14.25, toen: 9 });
-    expect(reken('2026-06-16', DIT, VORIG).vergelijk).toEqual({ nu: 14.25, toen: 19 });
-    expect(reken('2027-01-01', DIT, VORIG).vergelijk).toEqual({ nu: 14.25, toen: 39 });
+    expect(reken('2026-06-15', DIT, VORIG)).toMatchObject({ uren: 14.25, toen: 9 });
+    expect(reken('2026-06-16', DIT, VORIG)).toMatchObject({ uren: 14.25, toen: 19 });
+    expect(reken('2027-01-01', DIT, VORIG)).toMatchObject({ uren: 14.25, toen: 39 });
   });
 
   it('de grens geldt ook na een filter, en in het vorige jaar per bus', () => {
-    expect(reken('2026-06-15', DIT, VORIG, { bus: 'v21' }).vergelijk).toEqual({ nu: 9, toen: 3 });
-    expect(reken('2026-06-15', DIT, VORIG, { maand: 5 }).vergelijk).toEqual({ nu: 1, toen: 1 });
+    expect(reken('2026-06-15', DIT, VORIG, { bus: 'v21' })).toMatchObject({ uren: 9, toen: 3 });
+    expect(reken('2026-06-15', DIT, VORIG, { maand: 5 })).toMatchObject({ uren: 1, toen: 1 });
     expect(reken('2026-06-15', DIT, VORIG).bussen.map((b) => [b.label, b.uren, b.toen])).toEqual([['Bus 21', 9, 3], ['Bus 14', 3, 6]]);
     // De maanden van vorig jaar staan er wel volledig: juni telt daar ook de dag na de grens.
     expect(reken('2026-06-15', DIT, VORIG).maandenToen).toEqual([2, 0, 0, 0, 6, 11, 0, 0, 0, 0, 20, 0]);
   });
 
-  it('werk met een datum na vandaag telt in het totaal, niet in de vergelijking en niet als laatste werk', () => {
-    const uit = reken('2026-06-15', [...DIT, ['2026-06-20', 21, 'a', 'H', 5]], VORIG, { bus: 'v21' });
-    expect([uit.uren, uit.vergelijk.nu, uit.laatste]).toEqual([14, 9, { maand: 4, dag: 4, soorten: ['H', 'Kb'] }]);
+  it('werk met een datum na vandaag telt nergens mee, en staat apart: samen is het weer het hele jaar', () => {
+    const r = rapport('2026-06-15', [...DIT, ['2026-06-20', 21, 'a', 'H', 5]], VORIG);
+    const uit = rekenWerk(r.telling, { bus: 'v21' });
+    expect([uit.uren, uit.toen, uit.maanden[5], uit.bussen[0].uren, uit.naVandaag]).toEqual([9, 3, 0, 9, { uren: 5, aantal: 1 }]);
+    expect(uit.laatste).toEqual({ maand: 4, dag: 4, soorten: ['H', 'Kb'] });
+    const alles = rekenWerk(r.telling, {});
+    expect([alles.uren + alles.naVandaag.uren, alles.aantal + alles.naVandaag.aantal]).toEqual([r.totaalUren, r.aantal]);
+    // Is het jaar voorbij, dan telt alles gewoon mee.
+    expect(rekenWerk(rapport('2027-01-02', [...DIT, ['2026-06-20', 21, 'a', 'H', 5]], VORIG).telling, {})).toMatchObject({ uren: 19.25, naVandaag: { uren: 0, aantal: 0 } });
+  });
+
+  it('een bus waaraan alleen vorig jaar gewerkt is, staat onderaan; pas als die dag er dit jaar ook was', () => {
+    expect(reken('2026-10-31', DIT, VORIG).bussen.map((b) => b.id)).toEqual(['v21', 'v14']);
+    const uit = reken('2026-11-03', DIT, VORIG).bussen;
+    expect(uit.map((b) => [b.id, b.uren, b.toen])).toEqual([['v21', 9, 13], ['v14', 3, 6], ['v33', 0, 20]]);
+    expect(uit.reduce((n, b) => n + b.toen, 0)).toBe(reken('2026-11-03', DIT, VORIG).toen);
   });
 
   it('29 februari: een schrikkeljaar vergelijkt met heel februari, en omgekeerd telt 29 februari pas vanaf 1 maart', () => {
     const schrikkel: Rij[] = [['2028-02-28', 21, 'a', 'H', 1], ['2028-02-29', 21, 'a', 'H', 2]];
     const gewoon: Rij[] = [['2027-02-28', 21, 'a', 'H', 4], ['2027-03-01', 21, 'a', 'H', 8]];
-    expect(reken('2028-02-29', schrikkel, gewoon, {}, 2028).vergelijk).toEqual({ nu: 3, toen: 4 });
+    expect(reken('2028-02-29', schrikkel, gewoon, {}, 2028)).toMatchObject({ uren: 3, toen: 4 });
     const erna: Rij[] = [['2029-02-28', 21, 'a', 'H', 16]];
-    expect(reken('2029-02-28', erna, schrikkel, {}, 2029).vergelijk).toEqual({ nu: 16, toen: 1 });
-    expect(reken('2029-03-01', erna, schrikkel, {}, 2029).vergelijk).toEqual({ nu: 16, toen: 3 });
+    expect(reken('2029-02-28', erna, schrikkel, {}, 2029)).toMatchObject({ uren: 16, toen: 1 });
+    expect(reken('2029-03-01', erna, schrikkel, {}, 2029)).toMatchObject({ uren: 16, toen: 3 });
   });
 });
 
@@ -72,7 +85,7 @@ describe('filteren', () => {
     expect(uit.techniekers.map((x) => [x.label, x.uren])).toEqual([['Technieker A', 7.5], ['Technieker B', 1.5]]);
     expect(uit.bussen.map((b) => b.id)).toEqual(['v21', 'v14']);
     expect(uit.laatste).toEqual({ maand: 4, dag: 4, soorten: ['H', 'Kb'] });
-    expect(uit.vaakst).toEqual({ soort: 'H', aantal: 2 });
+    expect(uit.vaakst).toEqual({ soort: 'H', aantal: 2, uren: 7 });
   });
 
   it('twee keuzes samen, en een gekozen maand laat de andere vakjes van de bus staan', () => {
@@ -94,9 +107,15 @@ describe('filteren', () => {
   it('een nieuw jaar zonder werk geeft nullen en lege lijsten, met vorig jaar ernaast', () => {
     const uit = reken('2026-01-01', [], VORIG);
     expect([uit.uren, uit.aantal, uit.bussen, uit.soorten, uit.techniekers, uit.laatste, uit.vaakst]).toEqual([0, 0, [], [], [], null, null]);
-    expect(uit.vergelijk).toEqual({ nu: 0, toen: 0 });
+    expect(uit).toMatchObject({ uren: 0, toen: 0 });
     expect(uit.maandenToen[10]).toBe(20);
   });
+});
+
+it('een werk van nul uren houdt zijn bus in de lijst, en bij gelijke stand is de soort met de meeste uren de vaakste', () => {
+  const uit = reken('2026-06-15', [['2026-06-01', 21, 'a', 'O', 0], ['2026-05-01', 21, 'a', 'H', 3]]);
+  expect(uit.vaakst).toEqual({ soort: 'H', aantal: 1, uren: 3 });
+  expect(reken('2026-06-15', [['2026-06-01', 21, 'a', 'O', 0]]).bussen.map((b) => [b.id, b.uren])).toEqual([['v21', 0]]);
 });
 
 it('twee techniekers met dezelfde naam blijven twee rijen', () => {

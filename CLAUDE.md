@@ -24,7 +24,7 @@ Dit bestand is kort: per onderwerp wat moet en wat niet mag. De volledige uitleg
 | een knop, formulier, tabel, lijst, datumveld, tekst, beweging, verwijderen | `docs/regels/design-systeem.md` |
 | routing, menu, record-links, lagen, App.tsx, Mijn dag, Vandaag, dashboard, iPhone Duo | `docs/regels/routing-en-schil.md` |
 | service worker, dark mode, ritblad, filmnummers, PDF-bijlagen, persoonlijke documenten | `docs/regels/offline-en-pwa.md` |
-| een rapport, een printblad, een CSV-export van een rapport | `docs/regels/rapporten.md` |
+| een rapport, een printblad, een CSV-export van een rapport, de statistiek van de garage-uren | `docs/regels/rapporten.md` |
 | een test schrijven, een rode of wankele proef, toegankelijkheid in CI | `docs/regels/proeven.md` |
 
 ## Git & sessies
@@ -243,6 +243,7 @@ Uitleg: `docs/regels/rapporten.md`.
 - **Nieuw rapport = definitie + laadfunctie + test, geen nieuw scherm** (`shared/rapporten/definities/<domein>.ts`, `api/_lib/rapporten/`). Afdrukken via `PrintBlad`/`PrintTabel`, geen PDF op de server, geen handtekeningstrook (Jarno 03-10).
 - **Gegevens van een rapport**: medewerkers uit `getRapportMedewerkers()`, nooit `select *`, dus nooit wachtwoord- of auth-velden. `bereik: null` alleen als de tabel zelf leeg is, een laadfout is altijd een `Foutkaart`. Het uitvoeringsmoment van een ruil komt uit de logregels, nooit uit `decidedat`. Ziekte, verlofsaldo en maandoverzicht rekenen met dezelfde kern als hun scherm. Geen kolom Bus en geen rapport per voertuig op de planning (Jarno 21-09).
 - **Kolommen**: wat in de totaalrij telt is nooit `verberg` of `onderEerste`, een kolom met `nadruk` nooit `verberg`. Een signaal is nooit kleur alleen en nooit goud.
+- **Statistiek van de garage-uren** (Werkprestaties, 30-12): alle sommen komen uit `shared/werkTelling.ts`. Groepeer op id, nooit op naam. Zet nooit twee periodes naast elkaar: een lopend jaar telt tot en met vandaag, en vorig jaar ook. Aan de leesgrens van 5000 werken per jaar hoort een fout, geen half cijfer. Een technieker krijgt alleen eigen uren en namen, in beide jaren.
 
 ## Memory
 Evoluerende staat & deploy-/OCPI-lessen: auto-memory van dit project (MEMORY.md-index).
