@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { uitgeklapt } from './helpers';
+import { uitgeklapt, volgPaginafouten } from './helpers';
 
 /**
  * E2E op de tweede schrijf-flow: dienstruil. De verlofflow heeft al een spec;
@@ -68,8 +68,7 @@ const seedSession = async (page: Page, user: { email: string }) => {
 };
 
 test('chauffeur stelt een ruil voor via de 3-staps wizard', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const eigenDienst = {
@@ -227,8 +226,7 @@ test('een dienst met een lopende ruil is niet opnieuw aanvraagbaar', async ({ pa
 });
 
 test('chauffeur geeft een dienst door zonder tegenprestatie', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const eigenDienst = {
@@ -295,8 +293,7 @@ test('chauffeur geeft een dienst door zonder tegenprestatie', async ({ page }) =
 });
 
 test('collega accepteert een aan hem gerichte ruil (PATCH met ifStatus-guard)', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const ruil = {
@@ -372,8 +369,7 @@ test('de collega opent het ruilscherm, de aanvrager ziet daarna "Bekeken" in het
   // Eén gedeelde "server": COLLEGA vroeg de ruil aan, CHAUFFEUR is de
   // aangezochte collega. `wie` bepaalt wie er ingelogd is; de bekeken-regel die
   // de ene schrijft, komt bij de andere terug in GET /api/swaps › verloop.
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   // Vast aanmaakmoment ná BEKEKEN_BIJGEHOUDEN_SINDS (shared/ruilVerloop.ts):
@@ -473,8 +469,7 @@ test('de wizard biedt geen dag aan waarop de collega twee diensten rijdt', async
   // verplaatsen — de 1-op-1 ruil werd dan feitelijk een eenzijdige overname.
   // De server weigert hem nu; hier controleren we dat de wizard hem niet eens
   // aanbiedt, zodat de aanvrager geen doodlopend pad in gaat.
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const eigenDienst = {
@@ -522,8 +517,7 @@ test('planner keurt een geaccepteerde ruil goed (PATCH met ifStatus accepted)', 
   // Blok 3 (#15/#18): de goedkeuring gaat via PATCH met een ifStatus-guard, en
   // de server voert de planning pas door ná die guard. Hier controleren we de
   // kant die de planner echt aanraakt: de knop stuurt status+ifStatus mee.
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, PLANNER);
 
   const dienst = {
@@ -583,8 +577,7 @@ test('planner keurt een geaccepteerde ruil goed (PATCH met ifStatus accepted)', 
 test('de collega ziet vóór het accepteren dat hij te weinig rust overhoudt', async ({ page }) => {
   // Rusttijd bij een dienstruil (22-09): de server rekent per ruil na hoeveel
   // rust er overblijft en stuurt de collega alleen de regel over hemzelf.
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const dag = dayOffset(5);
@@ -621,8 +614,7 @@ test('de collega ziet vóór het accepteren dat hij te weinig rust overhoudt', a
 });
 
 test('de planner ziet de rust van beide chauffeurs bij een te beoordelen ruil', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, PLANNER);
 
   const dag = dayOffset(4);
@@ -674,8 +666,7 @@ test('beheerlijst op de telefoon: wat op een beslissing wacht bovenaan, elke rui
   // Jarno 28-09: de lijst volgde de database (op id) en elke kaart stond
   // volledig open. Nu: collega akkoord, wacht op collega, goedgekeurd; per
   // groep de vroegste dienst eerst; dicht tot je erop tikt.
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, PLANNER);
 
   const basis = { requesterId: CHAUFFEUR.id, targetDriverId: COLLEGA.id, createdAt: new Date().toISOString(), returnDate: dayOffset(20), returnCode: 'vrij' };
@@ -730,8 +721,7 @@ test('beheerlijst op de telefoon: wat op een beslissing wacht bovenaan, elke rui
 });
 
 test('chauffeur: wat op zijn antwoord wacht bovenaan, lopende verzoeken boven afgeronde', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seedSession(page, CHAUFFEUR);
 
   const nu = new Date().toISOString();

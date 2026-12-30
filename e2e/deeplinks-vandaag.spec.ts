@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { logIn, zonderSessie } from './deeplinkHulp';
-import { ADMIN, CHAUFFEUR, gaIntern, seed } from './helpers';
+import { ADMIN, CHAUFFEUR, gaIntern, seed, volgPaginafouten } from './helpers';
 
 /**
  * Het scherm Vandaag is weg (30-12, keuze Jarno). Een oude link, uit een mail,
@@ -15,8 +15,7 @@ const rij = (page: Page) => page.getByText('Verlofaanvraag · Alex De Paepe', { 
 
 for (const oud of ['/vandaag', '/vandaag/2027-01-04']) {
   test(`${oud} opent het Overzicht, ook na herladen`, async ({ page }) => {
-    const fouten: string[] = [];
-    page.on('pageerror', (e) => fouten.push(e.message));
+    const fouten = volgPaginafouten(page);
     await seed(page, { user: ADMIN });
     await page.goto(oud);
     await expect(overzicht(page)).toBeVisible({ timeout: 15_000 });

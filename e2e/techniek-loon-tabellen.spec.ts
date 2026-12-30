@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, seed, wachtOpAnimaties } from './helpers';
+import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, seed, wachtOpAnimaties, volgPaginafouten } from './helpers';
 import { TECHNIEKER, dayOffset } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -258,8 +258,7 @@ for (const breedte of [null, 1024] as const) {
     test.skip(breedte !== null && !desktop, 'De extra breedte hoort bij het desktopproject.');
     if (breedte) await page.setViewportSize({ width: breedte, height: 768 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const gisteren = dayOffset(-1);
     const puts: Array<{ id: string; body: Record<string, unknown> }> = [];
     await seed(page, {
@@ -371,8 +370,7 @@ for (const breedte of [null, 1024] as const) {
  * bestaande taak aanpassen toont wat ze had.
  */
 test('Werkprestaties: de tweede taak begint waar de eerste eindigde', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const bewaard: Array<Record<string, unknown>> = [];
   await seed(page, {
     user: TECHNIEKER,

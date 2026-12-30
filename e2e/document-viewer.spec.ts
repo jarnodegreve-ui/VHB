@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { ADMIN, CHAUFFEUR, gaIntern, kanScrollen, seed, type Fixture } from './helpers';
+import { ADMIN, CHAUFFEUR, gaIntern, kanScrollen, seed, volgPaginafouten, type Fixture } from './helpers';
 
 /**
  * Persoonlijke documenten (loonbrieven, attesten) in de app, zonder iets op
@@ -93,8 +93,7 @@ const openKnop = (page: Page, naam: string) => page.getByRole('button', { name: 
 test.use({ contextOptions: { reducedMotion: 'reduce' } });
 
 test('documenten: een PDF opent in de app; bevestigd pas als hij in beeld staat; Terug sluit alleen de viewer', async ({ page, baseURL }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const staat = await opzet(page, baseURL!);
   let geleverd = false;
   let loslaten!: () => void;

@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties, type Fixture } from './helpers';
+import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties, volgPaginafouten, type Fixture } from './helpers';
 import { dayOffset } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -227,8 +227,7 @@ const toestelRij = (page: Page) => page.getByRole('button', { name: /^Toestel wa
 const verlofTekst = (page: Page) => page.getByText('Verlofaanvraag · Alex De Paepe').filter({ visible: true });
 
 test('Overzicht: filter en zoekterm staan in de URL en zijn terug na een rij openen en terugkeren', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await openOverzicht(page);
   // De standaard (alles, geen zoekterm) laat de URL schoon.
   await expect(page).toHaveURL(/\/overzicht$/);
@@ -602,8 +601,7 @@ test('Kijkt ook mee: mislukt het ophalen van de chip, dan blijft Dienstruil gewo
   const context = await browser.newContext({ baseURL, viewport: { width: 1600, height: 900 }, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
-    const paginafouten: string[] = [];
-    page.on('pageerror', (e) => paginafouten.push(e.message));
+    const paginafouten = volgPaginafouten(page);
     let ladingen = 0;
     page.on('load', () => { ladingen += 1; });
     // Elk verzoek naar de chunk van de chip breekt af: de import van het scherm zelf
@@ -635,8 +633,7 @@ test('Kijkt ook mee: komt de chip pas binnen na het verlaten van Dienstruil, dan
   const context = await browser.newContext({ baseURL, viewport: { width: 1600, height: 900 }, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
-    const fouten: string[] = [];
-    page.on('pageerror', (e) => fouten.push(e.message));
+    const fouten = volgPaginafouten(page);
     // Netwerkruis van de testomgeving (geen realtime-server) is geen fout van de app; al de rest wel.
     const ruis = /^(Failed to load resource|WebSocket connection to )/;
     page.on('console', (m) => { if (m.type() === 'error' && !ruis.test(m.text())) fouten.push(m.text()); });

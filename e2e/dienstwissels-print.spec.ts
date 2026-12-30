@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, seed, volgPaginafouten } from './helpers';
 import { PLANNING, SWAPS } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -8,8 +8,7 @@ import { PLANNING, SWAPS } from '../scripts/audit-fixtures.mjs';
  * sinds 16-10 compact: één tabelregel per wissel, zonder verloop of reden.
  */
 test('planning print het weekoverzicht van de uitgevoerde dienstwissels', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const wissel = SWAPS[0];
   const uitgevoerdOp = new Date().toISOString();
   await seed(page, {

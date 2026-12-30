@@ -100,6 +100,37 @@ export const uitgeklapt = (doel: Locator) => expect.poll(() => doel.evaluate((el
   return true;
 }), 'de uitklap is klaar met openen').toBe(true);
 
+/**
+ * Houdt de fouten bij die de pagina zelf meldt (`pageerror`), voor de controle
+ * "geen paginafouten" aan het einde van een proef. Gebruik in een proef die ook
+ * in WebKit draait deze functie, geen eigen `page.on('pageerror')`.
+ *
+ * Eén melding telt niet mee. De schil vraagt na drie seconden en daarna elke
+ * minuut `/api/onderhoud` op (src/app/useOnderhoud.ts). Valt dat precies op het
+ * moment dat de pagina verdwijnt (herladen, een ander adres), dan laat WebKit
+ * het verzoek niet meer vertrekken en zet het "Fetch API cannot load … due to
+ * access control checks." in de console. Playwright maakt daar een paginafout
+ * van. De app vangt de fout op en de pagina is al weg: een gebruiker merkt er
+ * niets van, maar de proef zakte (rapporten, drie keer).
+ *
+ * Alleen die ene melding, over dat ene adres van het portaal zelf. Ze noemt geen
+ * methode: ook een afgebroken GET of PUT van het beheerscherm op dat adres valt
+ * dus weg. Een echte weigering (CORS) noemt altijd het vreemde adres, ook na een
+ * doorverwijzing, en een geweigerd verzoek dat niemand opvangt blijft een gewone
+ * paginafout: e2e/paginafouten.spec.ts bewaakt dat elk van die gevallen meetelt.
+ */
+export function volgPaginafouten(page: Page): string[] {
+  const fouten: string[] = [];
+  page.on('pageerror', (fout) => {
+    // Playwright knipt de tekst op de eerste ":" in naam en bericht, en laat het
+    // teken erna weg (een spatie bij "TypeError: …", hier de eerste "/" van "http://").
+    const melding = `${fout.name}:/${fout.message}`;
+    const onderbroken = `Fetch API cannot load ${new URL(page.url()).origin}/api/onderhoud due to access control checks.`;
+    if (melding !== onderbroken) fouten.push(fout.message);
+  });
+  return fouten;
+}
+
 /** Navigeren binnen de app (pushState + popstate, zoals een tik in het menu),
  *  zodat er een interne vorige pagina is zonder de app te herladen. */
 export async function gaIntern(page: Page, pad: string) {

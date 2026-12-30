@@ -1,5 +1,5 @@
 import { test, expect, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { CHAUFFEUR, seed } from './helpers';
+import { CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 
 /**
  * Ronde 6, punt 5 (deel 3): slepen om te vernieuwen rekt zacht en toont
@@ -82,8 +82,7 @@ function telPlanning(page: Page) {
 }
 
 test('120 px slepen ververst niet; 180 px toont de drempelstaat en ververst na loslaten één keer', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const planning = telPlanning(page);
   await seed(page, { user: CHAUFFEUR });
   await page.goto('/');
@@ -145,8 +144,7 @@ test('120 px slepen ververst niet; 180 px toont de drempelstaat en ververst na l
 });
 
 test('een horizontale veeg op het maandraster van het Rooster wisselt de maand en ververst niet', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const planning = telPlanning(page);
   await seed(page, { user: CHAUFFEUR });
   await page.goto('/rooster');
