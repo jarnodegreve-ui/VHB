@@ -59,9 +59,10 @@ const NIET_VASTGELEGD = "Herstelpunt niet vastgelegd: de import-historiek kon ni
 const ACHTERAAN = 'Kolom "Emma Evens" staat ná de "aantal"-kolom en wordt niet geïmporteerd, staat daar een chauffeur, verplaats de kolom dan vóór "aantal" en importeer opnieuw.';
 const SEINTJE = (body: string) => ({ title: 'Planning bijgewerkt', soort: 'planning', body, url: '/?view=rooster' });
 const KLAAR = SEINTJE('Je planning van 02/11/2026 t/m 04/11/2026 staat klaar. Bekijk je rooster.');
+const GEEN_DIENST = SEINTJE('Je rooster is gewijzigd op di 03/11: je hebt die dag geen dienst meer in de planning. Bekijk je rooster.');
 /** Eerst wie al diensten had, in de volgorde van de oude planning. Wie nieuw is in de periode komt erna. */
 const SEINTJES: Array<[string[], unknown]> = [
-  [[DIRK], SEINTJE('Je rooster is gewijzigd op di 03/11: je hebt die dag geen dienst meer in de planning. Bekijk je rooster.')],
+  [[DIRK], SEINTJE('Je rooster is gewijzigd op di 03/11: dienst 16. Bekijk je rooster.')],
   [[CAS], SEINTJE('Je rooster is gewijzigd: di 03/11 dienst 15, wo 04/11 dienst 15. Bekijk je rooster.')],
   [[AN, BO], KLAAR],
 ];
@@ -234,7 +235,8 @@ describe('een import die doorgaat', () => {
     expect(mem.snapshots).toEqual({ 'snapshots/snap-1.json': { ...HERSTELPUNT, matrixRows: [], planning: [] } });
     expect(mem.importHistory).toEqual([HISTORIEK]);
     expect(logboek()).toEqual([['Pieter Planner', 'planning', LOG_KOP, LOGREGEL()]]);
-    expect(seintjes()).toEqual([[[AN, BO, CAS], KLAAR]]);
+    // Ook Dirk, met alleen een dienst zonder uren.
+    expect(seintjes()).toEqual([[[AN, BO, CAS, DIRK], KLAAR]]);
   });
 
   it('dagen waarop niemand rijdt: de oude diensten gaan weg, en de dagen staan wel in de matrix', async () => {
@@ -242,7 +244,8 @@ describe('een import die doorgaat', () => {
     expect(await lukt({ rijen })).toMatchObject({ importedDays: 3, generatedShifts: 0 });
     expect(mem.planningMatrix.map((rij: any) => rij.source_date)).toEqual([LATER, VROEGER, MA, DI, WO]);
     expect(mem.planning).toEqual([PLANNING[0], PLANNING[1], PLANNING[4]]);
-    expect(seintjes()).toEqual([[[DIRK, CAS], SEINTJE('Je rooster is gewijzigd op di 03/11: je hebt die dag geen dienst meer in de planning. Bekijk je rooster.')]]);
+    // Dirk staat dinsdag op ziek, en over ziekte gaat er nooit een seintje.
+    expect(seintjes()).toEqual([[[CAS], GEEN_DIENST]]);
   });
 
   it.each<[string, unknown, string[], string, string, number, number]>([
@@ -487,18 +490,18 @@ describe('wie een seintje krijgt', () => {
     expect(seintjes()).toEqual([
       [[AN], SEINTJE('Je rooster is gewijzigd op di 03/11: dienst 12, 08:00–16:00.')],
       [[CAS], SEINTJE('Je rooster is gewijzigd op di 03/11: dienst 15, 11:00–19:00.')],
-      [[BO], KLAAR],
+      [[BO, DIRK], KLAAR],
     ]);
   });
 
   it.each([['voor', MA], ['na', WO]])('een keuze uit het bestand: een dienst op de dag %s de gekozen dag blijft staan, en daar hoort niemand iets over', async (_plaats, dag) => {
-    // Dirk rijdt op die dag, die wel in het bestand staat maar niet gekozen is. Cas krijgt op de gekozen dag een andere dienst en An is nieuw.
+    // Dirk rijdt op die dag, die wel in het bestand staat maar niet gekozen is. Cas krijgt op de gekozen dag een andere dienst. An, Bo (een schoolrit) en Dirk (een dienst zonder uren) zijn die dag nieuw.
     mem.planning = [dienst(dag, DIRK, '15'), dienst(DI, CAS, '12')];
     await lukt({ periode: { van: DI, tot: DI } });
     expect(mem.planning).toEqual([dienst(dag, DIRK, '15'), dienst(DI, AN, '12'), dienst(DI, CAS, '15')]);
     expect(seintjes()).toEqual([
       [[CAS], SEINTJE('Je rooster is gewijzigd op di 03/11: dienst 15, 11:00–19:00.')],
-      [[AN], SEINTJE('Je planning van 03/11/2026 t/m 03/11/2026 staat klaar. Bekijk je rooster.')],
+      [[AN, BO, DIRK], SEINTJE('Je planning van 03/11/2026 t/m 03/11/2026 staat klaar. Bekijk je rooster.')],
     ]);
   });
 
@@ -506,14 +509,15 @@ describe('wie een seintje krijgt', () => {
     mem.planning = [dienst(DI, DIRK, '14')];
     await lukt({ rijen: [RIJEN[0], RIJEN[2]] });
     expect([mem.planningMatrix.map((rij: any) => rij.source_date), mem.planning]).toEqual([[LATER, VROEGER, MA, WO], DIENSTEN.filter((d) => d.date !== DI)]);
-    expect(seintjes()).toEqual([SEINTJES[0], [[AN, BO, CAS], KLAAR]]);
+    expect(seintjes()).toEqual([[[DIRK], GEEN_DIENST], [[AN, BO, CAS], KLAAR]]);
   });
 
   it('het seintje gaat naar wie de dienst na de ruilen heeft, met die dienst erin', async () => {
     mem.planning = [dienst(MA, DIRK, '15')];
     mem.swaps = [ruil({ targetDriverId: DIRK })];
+    // Dinsdag krijgt Dirk ook een dienst zonder uren.
     await lukt();
-    expect(seintjes()).toEqual([[[DIRK], SEINTJE('Je rooster is gewijzigd op ma 02/11: dienst 12, 08:00–16:00.')], [[BO, AN, CAS], KLAAR]]);
+    expect(seintjes()).toEqual([[[DIRK], SEINTJE('Je rooster is gewijzigd: ma 02/11 dienst 12, di 03/11 dienst 16. Bekijk je rooster.')], [[BO, AN, CAS], KLAAR]]);
   });
 
   it('dezelfde Excel nog eens verandert niets en niemand hoort iets, en met het herstelpunt van de eerste keer komt de planning van die dagen van ervoor terug', async () => {
@@ -534,6 +538,188 @@ describe('wie een seintje krijgt', () => {
     // Uren en loopnummer komen uit het dienstoverzicht van nu, zoals bij elke import.
     const opId = (rijen: any[]) => [...rijen].sort((a, b) => a.id.localeCompare(b.id));
     expect([opId(mem.planningMatrix), opId(mem.planning)]).toEqual([opId(MATRIX), opId(PLANNING.map((d) => (d.date === DI && d.line === '14' ? { ...d, loopnr: '3' } : d)))]);
+  });
+});
+
+describe('een seintje bij een codedienst of een dienst zonder uren', () => {
+  const DI_IS = (wat: string) => SEINTJE(`Je rooster is gewijzigd op di 03/11: ${wat}`);
+  const NIETS = null;
+  /** De matrix en de planning zoals de vorige import ze achterliet. Met de hand geschreven, niet met een import: zo staat ze er ook na een uitrol. */
+  const stond = (rijen: Rij[], namen = NAMEN) => {
+    mem.planningMatrix = rijen.map(([dag, ...codes]) => matrixrij(dag, Object.fromEntries(namen.map((naam, i) => [naam, codes[i] ?? '']).filter(([, code]) => code))));
+    mem.planning = rijen.flatMap(([dag, ...codes]) => codes.flatMap((code, i) => (UREN[code] ? [dienst(dag, [AN, BO, CAS, DIRK][i], code)] : [])));
+  };
+  /** An rijdt maandag dienst 12, voor en na. Dinsdag verandert. */
+  const dinsdag = async (was: string, wordt: string) => {
+    stond([[MA, '12'], [DI, was]]);
+    const { status, antwoord } = await leesIn({ rijen: [[MA, '12'], [DI, wordt]] });
+    expect([status, status === 200 ? '' : antwoord]).toEqual([200, '']);
+    return seintjes();
+  };
+  const naarAn = (bericht: unknown) => (bericht ? [[[AN], bericht]] : []);
+  beforeEach(() => {
+    mem.planningCodes = [...mem.planningCodes,
+      { code: 'bv', category: 'leave', description: 'Betaald verlof' }, { code: 'ta', category: 'absence', description: 'Toegestane afwezigheid' },
+      { code: 'opl', category: 'training', description: 'Opleiding' }, { code: 'gar', category: 'service', description: 'Garage', countsAsShift: true }];
+    mem.services = [...mem.services, { id: 'd-17', serviceNumber: '17', startTime: '', endTime: '' }];
+  });
+
+  it.each<[string, string, unknown]>([
+    // wat er dinsdag stond, wat er komt te staan, en wat An hoort
+    ['vrij', 'EEK6', DI_IS('dienst EEK6. Bekijk je rooster.')], ['', 'eek6', DI_IS('dienst EEK6. Bekijk je rooster.')],
+    ['EEK6', 'BUR', DI_IS('dienst BUR. Bekijk je rooster.')], ['GAR', '16', DI_IS('dienst 16. Bekijk je rooster.')],
+    ['EEK6', 'vrij', GEEN_DIENST], ['EEK6', '', GEEN_DIENST],
+    ['vrij', '16', DI_IS('dienst 16. Bekijk je rooster.')], ['16', '17', DI_IS('dienst 17. Bekijk je rooster.')], ['16', 'vrij', GEEN_DIENST],
+    // Een dienst met uren die een codedienst wordt: er stond dat er geen dienst meer was.
+    ['14', 'EEK6', DI_IS('dienst EEK6. Bekijk je rooster.')], ['14', '16', DI_IS('dienst 16. Bekijk je rooster.')],
+    // Zoals altijd: een dienst met uren.
+    ['EEK6', '14', DI_IS('dienst 14, 10:00–18:00.')], ['16', '14', DI_IS('dienst 14, 10:00–18:00.')], ['14', '15', DI_IS('dienst 15, 11:00–19:00.')], ['14', 'vrij', GEEN_DIENST],
+    // Niets veranderd, ook niet als het anders getypt is.
+    ['EEK6', 'EEK6', NIETS], ['EEK6', ' eek6 ', NIETS], ['16', '16', NIETS], ['vrij', '', NIETS],
+  ])('van "%s" naar "%s"', async (was, wordt, bericht) => {
+    expect(await dinsdag(was, wordt)).toEqual(naarAn(bericht));
+  });
+
+  it.each<[string, string]>([
+    ['EEK6', 'ziek'], ['ziek', 'EEK6'], ['BUR', 'Ziek '], [' ZIEK', '16'], ['16', 'ziek'], ['14', 'ziek'], ['15', 'ZIEK'], ['vrij', 'ziek'], ['ziek', 'vrij'], ['ziek', 'bv'],
+  ])('over ziekte hoort niemand iets: van "%s" naar "%s"', async (was, wordt) => {
+    expect(await dinsdag(was, wordt)).toEqual([]);
+  });
+
+  it.each<[string, string, unknown]>([
+    ['EEK6', 'vrij', NIETS], ['vrij', 'EEK6', NIETS], ['EEK6', 'BUR', NIETS], ['16', '', NIETS], ['14', 'vrij', NIETS], ['14', '', NIETS], ['14', 'EEK6', NIETS],
+    // Er staat een andere dienst met uren op zijn naam: dat zegt niets over ziekte, en het bleef zoals het was.
+    ['14', '15', DI_IS('dienst 15, 11:00–19:00.')],
+  ])('ook niet als de ziekte alleen in het portaal staat: van "%s" naar "%s"', async (was, wordt, bericht) => {
+    mem.leave = [verlof(AN, DI, DI, 'ziekte')];
+    expect(await dinsdag(was, wordt)).toEqual(naarAn(bericht));
+  });
+
+  it('wie na een zieke dag een dienst met uren krijgt, hoort die dienst zoals altijd', async () => {
+    expect(await dinsdag('ziek', '14')).toEqual(naarAn(DI_IS('dienst 14, 10:00–18:00.')));
+  });
+
+  it('van meer gewijzigde dagen valt alleen de zieke dag weg', async () => {
+    stond([[MA, '12'], [DI, '14'], [WO, '14']]);
+    await leesIn({ rijen: [[MA, '12'], [DI, 'ziek'], [WO, 'EEK6']] });
+    expect(seintjes()).toEqual([[[AN], SEINTJE('Je rooster is gewijzigd op wo 04/11: dienst EEK6. Bekijk je rooster.')]]);
+  });
+
+  it.each<[string, string, unknown]>([
+    ['EEK6', 'bv', NIETS], ['bv', 'EEK6', NIETS], ['16', 'ta', NIETS], ['ta', 'BUR', NIETS], ['EEK6', 'opl', NIETS], ['bv', 'vrij', NIETS],
+    // Een dienst met uren die een verlofcode wordt gaf altijd al een seintje.
+    ['14', 'bv', GEEN_DIENST],
+  ])('een verlofcode of een andere afwezigheid geeft geen nieuw seintje: van "%s" naar "%s"', async (was, wordt, bericht) => {
+    expect(await dinsdag(was, wordt)).toEqual(naarAn(bericht));
+  });
+
+  it.each<[string, string, unknown]>([['EEK6', 'vrij', NIETS], ['vrij', 'EEK6', NIETS], ['14', 'vrij', GEEN_DIENST], ['14', 'EEK6', GEEN_DIENST]])('ook niet bij goedgekeurd verlof op die dag: van "%s" naar "%s"', async (was, wordt, bericht) => {
+    mem.leave = [verlof(AN, DI, DI)];
+    expect(await dinsdag(was, wordt)).toEqual(naarAn(bericht));
+  });
+
+  it('wie alleen codediensten heeft, hoort bij een nieuwe periode dat de planning klaarstaat, en daarna welke dag er wijzigt', async () => {
+    Object.assign(mem, { planning: [], planningMatrix: [] });
+    await leesIn({ rijen: [[MA, 'EEK6'], [DI, '16']] });
+    expect(seintjes()).toEqual([[[AN], SEINTJE('Je planning van 02/11/2026 t/m 03/11/2026 staat klaar. Bekijk je rooster.')]]);
+    mem.pushesSent = [];
+    await leesIn({ rijen: [[MA, 'EEK6'], [DI, 'BUR']] });
+    expect(seintjes()).toEqual([[[AN], DI_IS('dienst BUR. Bekijk je rooster.')]]);
+  });
+
+  /** De oude naam van een kolom die in het portaal niet meer bestaat: dan is niet te zeggen van wie die codedienst was. */
+  it('weet het portaal niet wat er stond, dan komt er geen seintje bij', async () => {
+    const VAN: Rij[] = [[MA, '12', 'EEK6'], [DI, 'EEK6', '14']];
+    const NAAR: Rij[] = [[MA, '12', 'EEK6'], [DI, 'BUR', '15']];
+    stond(VAN, ['An Evens', 'Bo Oudenaam']);
+    await leesIn({ rijen: NAAR });
+    expect(seintjes()).toEqual([[[BO], DI_IS('dienst 15, 11:00–19:00.')]]);
+    // De oude matrix was niet te lezen.
+    mem.pushesSent = [];
+    stond([[MA, '12', 'EEK6', '14'], [DI, 'EEK6', '14', '14']]);
+    vang(await opslag(), 'getPlanningMatrixRows', async () => { throw new Error('verbinding weg'); });
+    await fetch(`${baseUrl}${IMPORT}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Token': 'dev-ok', Authorization: 'Bearer tok-planner' }, body: JSON.stringify({ xlsxBase64: await excel([[MA, '12', 'EEK6', '14'], [DI, 'BUR', '15', 'ziek']], NAMEN, [], {}), periode: { van: MA, tot: DI }, filename: 'november.xlsx' }) });
+    expect(seintjes()).toEqual([[[BO], DI_IS('dienst 15, 11:00–19:00.')]]);
+  });
+
+  it('ook niet als er onder die oude naam alleen ziek stond', async () => {
+    stond([[MA, 'vrij', 'ziek'], [DI, 'vrij', 'ziek']], ['An Evens', 'Bo Oudenaam']);
+    await leesIn({ rijen: [[MA, 'vrij', 'vrij'], [DI, 'vrij', 'EEK6']] });
+    expect(seintjes()).toEqual([]);
+  });
+
+  it.each(['vrij', 'ta', 'bv'])('wie een codedienst overnam en daarna een andere krijgt, hoort dat, ook met "%s" in de eigen kolom', async (eigen) => {
+    stond([[MA, 'vrij', '12'], [DI, 'EEK6', eigen]]);
+    mem.swaps = [ruil({ shiftDate: DI, shiftLine: 'EEK6' })];
+    await leesIn({ rijen: [[MA, 'vrij', '12'], [DI, 'vrij', 'BUR']] });
+    expect(seintjes()).toEqual([[[BO], DI_IS('dienst BUR. Bekijk je rooster.')]]);
+  });
+
+  it('een andere code die ziekte betekent, telt ook als ziek', async () => {
+    mem.planningCodes = [...mem.planningCodes, { code: 'hz', category: 'absence', description: 'Herval ziekte', isDayOff: true }, { code: 'zkh', category: 'service', description: 'Schoolrit ziekenhuis' }];
+    expect([await dinsdag('14', 'hz'), await dinsdag('EEK6', 'hz'), await dinsdag('hz', '16')]).toEqual([[], [], []]);
+    expect(await dinsdag('14', 'zkh')).toEqual(naarAn(DI_IS('dienst ZKH. Bekijk je rooster.')));
+  });
+
+  it('alleen vrij is vrij: een afwezigheid die als vrije dag aangevinkt staat, blijft een afwezigheid', async () => {
+    mem.planningCodes = [...mem.planningCodes.filter((c: any) => c.code !== 'ta'), ...['ta', 'tk', 'kv'].map((code) => ({ code, category: 'absence', description: code, isDayOff: true }))];
+    expect([await dinsdag('EEK6', 'tk'), await dinsdag('ta', 'EEK6'), await dinsdag('EEK6', 'kv')]).toEqual([[], [], []]);
+  });
+
+  it('een bureaudag of een dag in de garage van iemand die geen chauffeur is: geen seintje, en de chauffeurs horen het hunne', async () => {
+    const namen = ['An Evens', 'Toon Technieker'];
+    mem.planningMatrix = [matrixrij(DI, { 'An Evens': 'BUR', 'Toon Technieker': 'GAR' })];
+    mem.planning = [];
+    await leesIn({ rijen: [[DI, 'EEK6', 'BUR']], namen });
+    expect(seintjes()).toEqual([[[AN], DI_IS('dienst EEK6. Bekijk je rooster.')]]);
+  });
+});
+
+describe('na een uitrol krijgt niet iedereen in een keer een seintje', () => {
+  /** Codediensten, diensten zonder uren, ziekte en vrije dagen bij vier chauffeurs. De matrix en de planning staan er zoals de vorige versie ze schreef. */
+  const VOL: Rij[] = [[MA, 'EEK6', '16', 'vrij', 'ziek'], [DI, 'BUR', 'EEK6', '15', '16'], [WO, '16', '14', 'BUR', 'EEK6']];
+  const vorige = (rijen: Rij[]) => {
+    mem.planningMatrix = rijen.map(([dag, ...codes], i) => ({ id: `${dag}-${i + 1}`, source_date: dag, day_type: '', raw_row: '', assignments: Object.fromEntries(NAMEN.map((naam, k) => [naam, codes[k]]).filter(([, code]) => code)) }));
+    mem.planning = rijen.flatMap(([dag, ...codes]) => codes.flatMap((code, i) => (UREN[code] ? [dienst(dag, [AN, BO, CAS, DIRK][i], code)] : [])));
+  };
+  const stil = async (rijen: Rij[]) => {
+    const { status } = await leesIn({ rijen });
+    expect([status, seintjes()]).toEqual([200, []]);
+  };
+
+  it('dezelfde Excel: niemand hoort iets, en de matrix en de planning blijven gelijk', async () => {
+    vorige(VOL);
+    const planning = structuredClone(mem.planning);
+    await stil(VOL);
+    expect(mem.planning).toEqual(planning);
+  });
+
+  it('de kale stand van het eerste bestand, letterlijk: niemand hoort iets', async () => {
+    Object.assign(mem, { planningMatrix: structuredClone(GELEZEN), planning: structuredClone(DIENSTEN) });
+    await stil(RIJEN);
+  });
+
+  it('ook niet na een goedgekeurde ruil van een codedienst, of hij nu wel of nog niet in de Excel staat', async () => {
+    vorige(VOL);
+    mem.swaps = [ruil({ shiftDate: MA, shiftLine: 'EEK6', targetDriverId: CAS })];
+    await stil(VOL);
+    await stil([[MA, 'vrij', '16', 'EEK6', 'ziek'], VOL[1], VOL[2]]);
+  });
+
+  it('ook niet als er intussen een nieuwe dienstregeling geldt met dezelfde uren', async () => {
+    vorige(VOL);
+    mem.dienstregelingen = [...mem.dienstregelingen, { id: 'dr-nov', naam: 'november', geldigVanaf: DI, opmerking: null, createdAt: '2026-10-01T08:00:00Z', createdBy: null }];
+    mem.services = [...mem.services, ...mem.services.map((d: any) => ({ ...d, id: `${d.id}-nov`, dienstregelingId: 'dr-nov' }))];
+    await stil(VOL);
+  });
+
+  it('een bestand van negentig dagen: alleen wie iets ziet veranderen', async () => {
+    const dagen = Array.from({ length: 90 }, (_, i) => new Date(Date.parse(`${MA}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10));
+    const lang = dagen.map((dag, i): Rij => [dag, ['EEK6', 'BUR', 'vrij'][i % 3], ['16', '14', 'ziek'][i % 3], ['vrij', '15', 'EEK6'][i % 3], ['16', 'vrij', '12'][i % 3]]);
+    vorige(lang);
+    await stil(lang);
+    await leesIn({ rijen: lang.map(([dag, ...codes], i): Rij => (i === 45 ? [dag, 'BUR', ...codes.slice(1)] : [dag, ...codes])) });
+    expect(seintjes().map(([wie]: any) => wie)).toEqual([[AN]]);
   });
 });
 
