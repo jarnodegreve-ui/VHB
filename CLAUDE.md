@@ -22,9 +22,10 @@ Dit bestand is kort: per onderwerp wat moet en wat niet mag. De volledige uitleg
 | laden bij de start, laadfouten, verversen, bundelbudget, Lighthouse | `docs/regels/prestaties.md` |
 | logo, kleuren, randen, schaduw, z-ladder, focus | `docs/regels/huisstijl.md` |
 | een knop, formulier, tabel, lijst, datumveld, tekst, beweging, verwijderen | `docs/regels/design-systeem.md` |
-| routing, menu, record-links, lagen, App.tsx, Mijn dag, Vandaag, dashboard, iPhone Duo | `docs/regels/routing-en-schil.md` |
+| routing, menu, record-links, lagen, App.tsx, Mijn dag, Overzicht, dashboard, iPhone Duo | `docs/regels/routing-en-schil.md` |
 | service worker, dark mode, ritblad, filmnummers, PDF-bijlagen, persoonlijke documenten | `docs/regels/offline-en-pwa.md` |
-| een rapport, een printblad, een CSV-export van een rapport | `docs/regels/rapporten.md` |
+| een rapport, een printblad, een CSV-export van een rapport, de statistiek van de garage-uren | `docs/regels/rapporten.md` |
+| Live voertuigen: de kaart, de lijst, de verversing, defecten en keuring bij een bus | `docs/regels/live-bussen.md` |
 | een test schrijven, een rode of wankele proef, toegankelijkheid in CI | `docs/regels/proeven.md` |
 
 ## Git & sessies
@@ -187,7 +188,7 @@ Uitleg: `docs/regels/design-systeem.md`.
 - **Typografie-rollen**: tekst krijgt een rol (`text-page-title`, `text-section-title`, `text-body` …). Nieuwe rol in index.css = ook een regel in `TYPOGRAFIE_ROLLEN`. Geen losse `leading-relaxed` of `tracking-tight`, `tabular-nums` nooit op gewone tekst of `<body>`, `font-mono` nooit voor een datum, telling of lopende tekst, nooit CSS `capitalize`.
 - **Tekst in beeld**: `tijdvak`, `aantal`, `metEenheid` en `hoofdletter` uit src/lib/format.ts, `citaat()` en `formatTelefoon` uit shared/tekst.ts (nooit het ruwe telefoonnummer), weglating als `…`.
 - **Geen em dash als zinsscheiding in UI-tekst, ook niet in toasts, pushes of mails: een komma** (Jarno 06-09, de lint faalt erop). Een losse em dash als leegte-waarde in een cel mag.
-- **Datums**: nooit `<input type="date">` of `type="month"` maar `DateInput` en `MaandInput` in een `Field`. In beeld altijd dag/maand/jaar, nooit een rauwe ISO-datum; ISO blijft de opslag- en API-vorm. Vandaag = `vandaagBrussel()`, nooit `toISOString().slice(0, 10)`. Server en schema's toetsen een echte kalenderdag (`isoDatum`, `kalenderdag` of `isIsoDag`).
+- **Datums**: nooit `<input type="date">` of `type="month"` maar `DateInput` en `MaandInput` in een `Field`. In beeld altijd dag/maand/jaar, nooit een rauwe ISO-datum; ISO blijft de opslag- en API-vorm. Tekst, knop en kalender zijn samen één veld: wie eruit gaat of de kalender sluit zonder keuze, bevestigt wat er getypt staat (`useGetypt`). Vandaag = `vandaagBrussel()`, nooit `toISOString().slice(0, 10)`. Server en schema's toetsen een echte kalenderdag (`isoDatum`, `kalenderdag` of `isIsoDag`).
 - **Dagadministratie tot en met vandaag**: elke schrijfroute weigert de toekomst (`inToekomst`), gerekend op de Brusselse dag.
 - **Korte dag en tijdstip**: `formatShortDay` en `formatTijdstip`, geen `toLocale…String` of `Intl` in het Nederlands. Een waarde die geen weergave is krijgt `// opmaak: <reden>`. `DATUM_NOG_TE_DOEN` mag alleen krimpen.
 - **Verwijderen** van één item: meteen doen met een undo-toast (`metOngedaan`), bulk houdt de modal. **Uitzondering 23-09** (Jarno): wat geen veilige herstelweg heeft krijgt een expliciete, server-confirmed `ConfirmationModal` en géén undo.
@@ -215,7 +216,9 @@ Uitleg: `docs/regels/routing-en-schil.md`.
 - **Zelf-ladende schermen**: `useZelfLadend`, laadfout = `Foutkaart`, versheid = `VersheidRegel`. Geen eigen "Ververs"-knoppen; schrijffouten blijven toasts. Elke waarschuwing krijgt de bijbehorende actie.
 - **Terugkeren zonder skelet** (`src/lib/schermGeheugen.ts`): bewerken start nooit vanuit onthouden gegevens, anders zet een opslag de wijziging van een collega terug. Alleen in het geheugen van de pagina, nooit localStorage of Cache Storage, en geen antwoord uit de cache van de service worker.
 - **Elke rij opent het juiste record**: "te herverdelen" landt via `herverdeelDoel`. "Stel kandidaten voor" vult alleen lege keuzelijsten en zet nooit zelf iets over. De seconde rem na een ziekmelding (`geremd`) is bewust: "Melding verwijderen" ligt dan op de plek van de vorige knop.
-- **Vandaag** (`/vandaag`): er wordt hier niets geschreven, elke rij gaat naar het scherm waar je beslist. Onbekende dekking is `null`, nooit "alles gedekt".
+- **Overzicht** (`/overzicht`, een oude link `/vandaag` komt hier ook uit): onbekende dekking is `null`, nooit "alles gedekt".
+- **Live voertuigen**: defecten en keuring zijn alleen voor planner en admin (`BUS_TECHNIEK_ROLLEN`), ook als het scherm later voor meer rollen opengaat, en nooit met wie een defect meldde. Ze komen nooit in `/api/live-bussen`. Hoort er niet precies één voertuig bij een nummer, dan toont het scherm niets (`zekerVoertuig`). De woorden "te laat" en "te vroeg" staan nergens in beeld, wel voor wie het scherm laat voorlezen (Jarno 30-12). → `live-bussen.md`
+- **Een venster met velden boven een lijst die stil ververst**: houd alleen bij wat de gebruiker zelf wijzigde, per veld, en toon voor de rest wat de server nu heeft. Een kopie bij het openen zet de wijziging van een collega terug.
 - **Werkvoorraad** (`/werkvoorraad`, staf): de volledige werkvoorraad uit `werkvoorraadItems` (src/lib/werkvoorraad.ts), tegels/chips per soort, dringendste eerst; dashboardpaneel en topbar-menu blijven top-N en linken ernaar. Bulk alleen waar geen context nodig is (toestellen goedkeuren).
 - **Dag afsluiten en volgende dag**: pas na een GESLAAGDE afsluiting, nooit voorbij vandaag, en niet zolang een autosave loopt of mislukt is (`autosaveOnrustig`).
 - **Mijn dag en rooster**: ná de planningshorizon staat er een streepje, nooit "vrij". Een ritblad open je met `openRitblad(datum, dienstnummers)`.
@@ -230,7 +233,7 @@ Uitleg: `docs/regels/offline-en-pwa.md`.
 - **Service worker**: wat vanzelf in beeld komt op het startscherm, Mijn dag, Rooster, de bovenbalk of het dashboard, en elk lui scherm dat zonder bereik moet werken, hoort in `PRECACHE_EXTRA_MODULE` (vite.config.ts), bewaakt door `IN_PRECACHE`. De cache-naam krijgt haar stempel per build.
 - **Offline (Mijn dag + ritblad)**: cache `vhb-ritbladen`. Vraag `/api/ritblaadje?datum=` op precies het adres van de viewer (`ritbladMetaPad`), anders weet die zonder bereik niet welke PDF bij de dag hoort.
 - **Filmnummers**: een leesfout is een 500, nooit een lege lijst (die wist de kopie op elk toestel), en de `PUT` is nooit leeg. Het scherm moet zonder bereik altijd openen. Na een import gaat de lijst via `noteerFilmnummerImport`.
-- **Dienst en ritblad**: `DienstBalk` is dé weergave van een dag. Een pdfjs-document laat je los met `laatDocumentLos`, nooit met een losse `loadingTask.destroy()`, en elke nieuwe lading wacht eerst op `wachtOpOpruiming()`.
+- **Dienst en ritblad**: `DienstBalk` is dé weergave van een dag. Een pdfjs-document laat je los met `laatDocumentLos`, nooit met een losse `loadingTask.destroy()`, en elke nieuwe lading wacht eerst op `wachtOpOpruiming()`. Alleen de controle bij het opladen heeft een eigen worker; de herkenning (`zoekInTeksten`) deelt ze met de viewer.
 - **Persoonlijke documenten** (loonbrieven, attesten) blijven nooit op het toestel staan: altijd `bewaren: false`, nooit `bijlageCache`, nooit de URL naar pdfjs. De leesbevestiging vertrekt pas als de PDF in de viewer staat, nooit bij de tik of vanuit het beheer.
 - **Bijlagen in de app**: een PDF-weergave leent `PdfLaag` en `PdfBladen`, geen tweede viewer. Een bijlage gaat door `bronVanBijlage`, en `uploadedAt` zet alleen de server. Ander formaat = het versienummer ophogen in bijlageCache.ts én public/sw-bijlagen.js.
 - **Bijlagen bij updates en omleidingen** staan in een privé bucket op een vaste sleutel, met een URL die de server ondertekent. Een gewone save laat ze staan en neemt nooit iets van de client over. Elke schrijfactie op een bestand van een omleiding roept `vergeetDiversionBijlageUrls`.
@@ -243,6 +246,7 @@ Uitleg: `docs/regels/rapporten.md`.
 - **Nieuw rapport = definitie + laadfunctie + test, geen nieuw scherm** (`shared/rapporten/definities/<domein>.ts`, `api/_lib/rapporten/`). Afdrukken via `PrintBlad`/`PrintTabel`, geen PDF op de server, geen handtekeningstrook (Jarno 03-10).
 - **Gegevens van een rapport**: medewerkers uit `getRapportMedewerkers()`, nooit `select *`, dus nooit wachtwoord- of auth-velden. `bereik: null` alleen als de tabel zelf leeg is, een laadfout is altijd een `Foutkaart`. Het uitvoeringsmoment van een ruil komt uit de logregels, nooit uit `decidedat`. Ziekte, verlofsaldo en maandoverzicht rekenen met dezelfde kern als hun scherm. Geen kolom Bus en geen rapport per voertuig op de planning (Jarno 21-09).
 - **Kolommen**: wat in de totaalrij telt is nooit `verberg` of `onderEerste`, een kolom met `nadruk` nooit `verberg`. Een signaal is nooit kleur alleen en nooit goud.
+- **Statistiek van de garage-uren** (Werkprestaties, 30-12): alle sommen komen uit `shared/werkTelling.ts`. Groepeer op id, nooit op naam. Zet nooit twee periodes naast elkaar: een lopend jaar telt tot en met vandaag, en vorig jaar ook. Aan de leesgrens van 5000 werken per jaar hoort een fout, geen half cijfer. Een technieker krijgt alleen eigen uren en namen, in beide jaren.
 
 ## Memory
 Evoluerende staat & deploy-/OCPI-lessen: auto-memory van dit project (MEMORY.md-index).
