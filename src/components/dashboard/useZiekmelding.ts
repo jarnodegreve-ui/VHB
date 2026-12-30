@@ -68,7 +68,10 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
   // Geen kandidaten tot de matrix én het bord van die dag er zijn (of het
   // bord mislukte): anders stond iemand met een schoolrit even als vrij.
   const lijstKlaar = (datum: string) => planningMatrixGeladen && bordVan(datum) !== undefined;
-  const closeSickModal = () => { setShowSickModal(false); setZiekVervolg(null); setVervangerPerDienst({}); setAfgehandeld({}); setZiekAdvies({}); };
+  // Elke melding heeft haar eigen beurt, sluiten eindigt ze. Een antwoord dat daarna nog
+  // komt, hoort bij de vorige melding en raakt de volgende niet meer aan.
+  const beurt = useRef(0);
+  const closeSickModal = () => { beurt.current += 1; setShowSickModal(false); setZiekVervolg(null); setVervangerPerDienst({}); setAfgehandeld({}); setZiekAdvies({}); setAdviesLaden(false); };
   // Onbewaarde invoer (tranche 3A): alleen in stap 1 (het formulier); in stap
   // 2 is de melding al geregistreerd en valt er niets te verliezen.
   const { vuil: sickVuil } = useVuil(sickForm, showSickModal && !ziekVervolg);
@@ -77,6 +80,7 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
   const zetDienstOver = async (d: OpenstaandeDienst) => {
     const naarId = vervangerPerDienst[d.id];
     if (!naarId || wisselBezig) return;
+    const eigen = beurt.current;
     setWisselBezig(d.id);
     try {
       const res = await apiFetch('/api/admin/shift-swap', {
@@ -91,7 +95,7 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
       });
       const body = await res.json().catch(() => ({} as any));
       if (!res.ok) { meldSchrijffout('Overzetten', { status: res.status, message: body.error }); return; }
-      setAfgehandeld((cur) => ({ ...cur, [d.id]: userNameById(naarId) }));
+      if (beurt.current === eigen) setAfgehandeld((cur) => ({ ...cur, [d.id]: userNameById(naarId) }));
       await onShiftSwapped();
     } catch (err) {
       meldSchrijffout('Overzetten', err);
@@ -105,9 +109,11 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
   const stelKandidatenVoor = async () => {
     const open = (ziekVervolg?.diensten ?? []).filter((d) => !afgehandeld[d.id]);
     if (open.length === 0 || adviesLaden) return;
+    const eigen = beurt.current;
     setAdviesLaden(true);
     try {
       const per = await haalBatchAdvies(open.map((d) => ({ date: d.date, code: serviceNumberOf(d) })));
+      if (beurt.current !== eigen) return;
       setZiekAdvies(per);
       // Alleen waar nog geen keuze staat, en dag-bewust: twee diensten op
       // dezelfde dag krijgen nooit dezelfde chauffeur.
@@ -118,9 +124,9 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
         huidig: cur,
       }));
     } catch (e) {
-      meldSchrijffout('Kandidaten voorstellen', e, () => void stelKandidatenVoor());
+      if (beurt.current === eigen) meldSchrijffout('Kandidaten voorstellen', e, () => { if (beurt.current === eigen) void stelKandidatenVoor(); });
     } finally {
-      setAdviesLaden(false);
+      if (beurt.current === eigen) setAdviesLaden(false);
     }
   };
 
@@ -141,10 +147,12 @@ export function useZiekmelding(todayKey: string, userNameById: (id: string) => s
     if (endDate < startDate) fouten.endDate = 'De einddatum ligt vóór de startdatum.';
     if (fouten.userId || fouten.endDate) { sickFouten.zet(fouten as Record<string, string>); return; }
     sickFouten.wis();
+    const eigen = beurt.current;
     setIsSubmittingSick(true);
     const ok = await onSickReport({ userId: sickForm.userId, startDate, endDate, comment: sickForm.comment })
       .finally(() => setIsSubmittingSick(false));
-    if (!ok) return;
+    // Intussen gesloten: de melding zelf is bewaard, wat nu open staat is een andere.
+    if (!ok || beurt.current !== eigen) return;
     // Blijven de diensten van deze chauffeur in die periode open staan?
     // Dan meteen doorschakelen naar het herverdelen; zo niet, sluiten.
     const open = openstaandeDienstenVanAfwezigen(
