@@ -113,7 +113,7 @@ export const isUniqueError = (err: unknown): boolean => String((err as { code?: 
 
 // --- Defecten (gele boek) ---
 
-const DEFECT_SELECT = "*, vehicles!inner(busnr, kort_nr)";
+export const DEFECT_SELECT = "*, vehicles!inner(busnr, kort_nr)";
 
 export const toDefect = (r: any): Defect => ({
   id: str(r.id),
@@ -131,6 +131,9 @@ export const toDefect = (r: any): Defect => ({
   manuren: numOfNull(r.manuren),
   opmerking: strOfNull(r.opmerking),
   updatedAt: strOfNull(r.updated_at) ?? undefined,
+  // Alleen óf er een foto is. Zonder de kolom (supabase/2026-12-30_defect_fotos.sql
+  // nog niet gedraaid) blijft het veld weg en is het antwoord zoals vroeger.
+  ...(Array.isArray(r.fotos) ? { foto: r.fotos.length > 0 } : {}),
 });
 
 export const toDatabaseDefect = (d: DefectMeldingBody & { gemeldDoor: string }) => ({

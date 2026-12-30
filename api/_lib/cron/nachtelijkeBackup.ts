@@ -5,6 +5,7 @@ import { isCronAuthorized } from "../middleware.js";
 import { encryptOpensslCompatible } from "../backupCrypto.js";
 import { storeBackup, checkBackupIntegrity, pruneOldRecords, logCronHeartbeat, logSysteemRegel } from "../storage.js";
 import { opruimBudget, ruimWeesBijlagenOp } from "../bijlagenOpruim.js";
+import { FOTO_BEWAAR_DAGEN, ruimDefectFotosOp } from "../defectFotoOpruim.js";
 import { buildBackupPayload, mistCollectie } from "./backupInhoud.js";
 import { systemMailRecipients } from "./systeemmail.js";
 
@@ -128,7 +129,17 @@ export function mountNachtelijkeBackup(app: express.Express) {
         await logCronHeartbeat("bijlagen-opruim", `Verweesde bijlagen: ${uitkomst}.`);
       }
 
-      res.status(geslaagd ? 200 : 500).json({ success: geslaagd, filename, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, integrity });
+      // Foto's bij defecten: 90 dagen na de afhandeling weg (api/_lib/defectFotoOpruim.ts).
+      // Als laatste, met wat er dan nog aan tijd over is. Gooit nooit. De
+      // back-up van daarnet kent de lijst nog, de foto's zelf zitten er nooit in.
+      const defectFotos = await ruimDefectFotosOp(Date.now(), { budgetMs: opruimBudget(performance.now() - gestart) });
+      if (defectFotos.verlopen > 0 || defectFotos.resten > 0 || defectFotos.overgeslagen.length > 0) {
+        const uitkomst = `${defectFotos.verlopen} na ${FOTO_BEWAAR_DAGEN} dagen gewist, ${defectFotos.resten} losse bestanden opgeruimd${defectFotos.overgeslagen.length ? `, niet gelukt: ${defectFotos.overgeslagen.join("; ")}` : ""}`;
+        console.log(`[cron-backup] foto's bij defecten: ${uitkomst}.`);
+        await logCronHeartbeat("defectfotos-opruim", `Foto's bij defecten: ${uitkomst}.`);
+      }
+
+      res.status(geslaagd ? 200 : 500).json({ success: geslaagd, filename, removedOld: stored.removedOld, mailedOffsite, pruned, bijlagen, defectFotos, integrity });
     } catch (err: any) {
       console.error("[cron-backup] mislukt:", err?.message || err);
       console.error("Back-up mislukt", err);

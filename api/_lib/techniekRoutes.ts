@@ -4,8 +4,10 @@ import { isMissingTableError } from "./deviceGate.js";
 import { getUsersData, logActivity } from "./storage.js";
 import { sendPushToUsers } from "./push.js";
 import { defectMeldenRateLimit } from "./rateLimit.js";
-import { isStafRol, type AuthenticatedRequest, type Role } from "./types.js";
-import { heeftRol, isTechnieker, type Toegang } from "../../shared/toegang.js";
+import { isStafRol, type AuthenticatedRequest } from "./types.js";
+import { TECHNIEK, magTechniek } from "./techniekRechten.js";
+import { defectFotosKunnen } from "./defectFotoStorage.js";
+import { isTechnieker } from "../../shared/toegang.js";
 import { DAG_DMJ, brusselsDay } from "./helpers.js";
 import {
   defectMeldingBodySchema, defectPatchSchema, vehicleBodySchema, vehicleExpiryBodySchema, werkprestatieBodySchema,
@@ -32,10 +34,8 @@ import {
  * - staf: voertuigen aanmaken/bewerken/verwijderen, alle werkprestaties.
  *
  * Een chauffeur met "Ook technieker" (28-09) telt hier als technieker; de
- * regel staat in shared/toegang.ts, zodat app en API hetzelfde beslissen.
+ * regel staat in api/_lib/techniekRechten.ts, samen met die voor de foto's.
  */
-const TECHNIEK: Role[] = ["technieker", "planner", "admin"];
-const magTechniek = (wie: Toegang) => heeftRol(wie, TECHNIEK);
 
 /** De leesgrens van getWerkprestaties; een jaar telt nu ±1.500 werken. */
 const MAX_WERKEN_PER_JAAR = 5000;
@@ -188,8 +188,15 @@ export function mountTechniekRoutes(app: express.Express) {
       const vehicleId = String(req.query.vehicleId ?? "").trim() || undefined;
       // Chauffeur: altijd hard gescoped op de eigen meldingen (net als /api/planning).
       const gemeldDoor = mijn || !magTechniek(req.appUser!) ? String(req.appUser!.id) : undefined;
-      const [rijen, users] = await Promise.all([getDefecten({ status: status ?? (gemeldDoor ? "alles" : "open"), vehicleId, sinds, gemeldDoor, limit }), getUsersData()]);
+      const [rijen, users, fotos] = await Promise.all([
+        getDefecten({ status: status ?? (gemeldDoor ? "alles" : "open"), vehicleId, sinds, gemeldDoor, limit }),
+        getUsersData(),
+        // Het meldvenster haalt bij het openen de eigen meldingen (mijn=1) en
+        // toont het fotoveld alleen als deze server foto's kan bewaren.
+        mijn && defectFotosKunnen(),
+      ]);
       res.setHeader("Cache-Control", "no-store");
+      if (fotos) res.setHeader("X-Defect-Foto", "1");
       res.json(rijen.map(metNamen(users)));
     } catch (err) {
       fout(res, err, "Kon het gele boek niet lezen.");

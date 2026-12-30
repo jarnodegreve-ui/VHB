@@ -29,13 +29,14 @@ const adressen = [
       mededeling ritblaadje ritbladen documents diversions updates updates/read onderhoud
       user-expiries users swaps swaps/archief swaps/:id dagtypes
       verlof/limieten verlof/toegang verlof/feestdagen leave leave/bezetting
-      planning availability month-planning planning-notes filmnummers vehicles defecten
+      planning availability month-planning planning-notes filmnummers vehicles defecten defecten/:id/foto
       dienstopbouw/segmenten dienstopbouw/ritblad`,
     POST: `auth/session push/subscribe push/unsubscribe meldingen/gelezen
       me/toestellen/uitloggen-anderen me/toestellen/:id/uitloggen devices/register
-      documents/:id/opened updates/read swaps swaps/:id/gezien swaps/:id/bekeken leave defecten`,
+      documents/:id/opened updates/read swaps swaps/:id/gezien swaps/:id/bekeken leave defecten
+      defecten/:id/foto`,
     PATCH: 'me/voorkeuren swaps/:id defecten/:id',
-    DELETE: 'meldingen',
+    DELETE: 'meldingen defecten/:id/foto',
   }),
   ...lijst('chauffeur', { GET: 'planning/codediensten' }),
   ...lijst('techniek', {

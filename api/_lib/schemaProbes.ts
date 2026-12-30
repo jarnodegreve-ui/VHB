@@ -81,7 +81,7 @@ export const TABLE_PROBES: Array<{ table: string; columns: string }> = [
   // Techniek (2026-09-13_techniek_voertuigen.sql): voertuigen, gele boek,
   // werkprestaties en vervaldata per voertuig; snake_case, API-only.
   { table: "vehicles", columns: "id,busnr,kort_nr,nummerplaat,chassisnr,merk,type,categorie,aandrijving,status,in_dienst,uit_dienst,zitplaatsen,opmerking,chargeye_mix_id,created_at,updated_at" },
-  { table: "vehicle_defects", columns: "id,vehicle_id,gemeld_op,gemeld_door,werktype,omschrijving,status,uitgevoerd_op,uitgevoerd_door,uitgevoerd_werk,manuren,opmerking,updated_at" },
+  { table: "vehicle_defects", columns: "id,vehicle_id,gemeld_op,gemeld_door,werktype,omschrijving,status,uitgevoerd_op,uitgevoerd_door,uitgevoerd_werk,manuren,opmerking,updated_at,fotos" },
   { table: "vehicle_work", columns: "id,datum,mecanicien_id,vehicle_id,werkcode,omschrijving,begin_tijd,einde_tijd,werkuren,kmstand,defect_id,created_at,updated_at" },
   { table: "vehicle_expiries", columns: "vehicle_id,soort,valid_until,opmerking,updated_at,updated_by" },
   // Loon (2026-09-13_loon_dagafsluiting.sql): looncodes, matricules, dagafsluiting.

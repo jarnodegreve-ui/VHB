@@ -73,7 +73,8 @@ export const opruimBudget = (verstrekenMs: number, ingesteld: number = Number(pr
   return Math.max(0, Math.min(plafond, rest));
 };
 
-class TijdOp extends Error {}
+/** De tijd van deze nacht is op. Ook gebruikt door defectFotoOpruim.ts. */
+export class TijdOp extends Error {}
 
 /** Met minder dan dit over begint er geen nieuwe aanroep meer: een wekker
  *  loopt soms een fractie te vroeg af, en in zo weinig tijd komt toch geen
@@ -82,7 +83,7 @@ const MINSTENS_OVER_MS = 25;
 
 /** Voert `werk` uit, maar wacht hoogstens tot `eindtijd` (performance.now).
  *  Is de tijd (bijna) op, dan begint het werk niet eens. */
-const binnenDeTijd = async <T>(werk: () => Promise<T>, eindtijd: number): Promise<T> => {
+export const binnenDeTijd = async <T>(werk: () => Promise<T>, eindtijd: number): Promise<T> => {
   const rest = eindtijd - performance.now();
   if (rest < MINSTENS_OVER_MS) throw new TijdOp();
   let wekker: ReturnType<typeof setTimeout> | undefined;

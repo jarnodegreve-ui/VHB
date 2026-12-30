@@ -448,6 +448,11 @@ export const ruilAanvraagRateLimit = createActionRateLimit("ruil-aanvraag", num(
 // voert soms een hele ronde na elkaar in.
 export const defectMeldenRateLimit = createActionRateLimit("defect-melden", num(process.env.RATE_LIMIT_DEFECT_MELDEN_MAX, 15));
 
+// Een foto bij een defect bewaren (30-12): twee bestanden naar Storage per
+// keer. Voor iedereen, ook techniek en staf, en opnieuw proberen telt mee; de
+// route toetst pas nadat ze weet dat de melding van de vrager is.
+export const defectFotoRateLimit = createActionRateLimit("defect-foto", num(process.env.RATE_LIMIT_DEFECT_FOTO_MAX, 30));
+
 /** Voor tests: wis alle telstanden zodat testvolgorde geen 429 veroorzaakt. */
 export const resetAllRateLimiters = () => {
   authedLimiter.reset();

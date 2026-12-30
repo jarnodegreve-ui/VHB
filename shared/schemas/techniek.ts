@@ -96,6 +96,8 @@ export const defectSchema = z.object({
   manuren: optioneel(z.number().nullable()),
   opmerking: optioneel(z.string().nullable()),
   updatedAt: optioneel(z.string()),
+  /** Is er een foto bij? Het beeld zelf komt van GET /api/defecten/:id/foto. */
+  foto: optioneel(z.boolean()),
 });
 export type Defect = z.output<typeof defectSchema>;
 
