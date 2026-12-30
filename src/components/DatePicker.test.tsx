@@ -5,6 +5,7 @@ import { DatePicker } from './DatePicker';
 import { MaandInput } from './MaandInput';
 import { Field, DateInput } from './Field';
 import { Formulier } from './Formulier';
+import { isoNaarDmj, vandaagIso } from '../lib/kalender';
 
 /**
  * Het typbare datumveld (datumtranche PR 1, 23-09): de gebruiker ziet en typt
@@ -459,5 +460,249 @@ describe('open dag- en maandkiezers bij vouwen', () => {
       await act(async () => { root.unmount(); });
       wijzigBreedte(breedte);
     }
+  });
+});
+
+/**
+ * Punt 150 (30-12): wie een datum typte en daarna langs de kalenderknop of de
+ * kalender het veld verliet zonder te kiezen, zag de nieuwe datum staan
+ * terwijl het formulier de oude bewaarde. De focus gaat hier uitdrukkelijk mee
+ * zoals in een echte browser: een klik in jsdom verplaatst hem niet.
+ */
+describe('een getypte datum gaat nooit stil verloren', () => {
+  const OUD = '2026-09-08';
+  const naar = (el: HTMLElement) => act(async () => { el.focus(); });
+  const tik = async (el: HTMLElement) => {
+    await act(async () => { el.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    await naar(el);
+    await act(async () => { klik(el); });
+  };
+  /** Naast het veld en de kalender: de focus gaat nergens heen, zoals een klik op de pagina. */
+  const ernaast = async () => {
+    await act(async () => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    await act(async () => { (document.activeElement as HTMLElement | null)?.blur(); });
+  };
+  const terugknop = async () => {
+    await act(async () => { window.history.back(); });
+    await wachtTotDicht();
+  };
+  const knopMet = (tekst: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === tekst)!;
+
+  type Soort = { soort: 'dag' | 'maand'; oud: string; oudTekst: string; tekst: string; waarde: string; half: string; halfFout: string; keuze: string; keuzeTekst: string; knop: string };
+  const DAG: Soort = { soort: 'dag', oud: OUD, oudTekst: '08/09/2026', tekst: '23/09/2026', waarde: '2026-09-23', half: '23/0', halfFout: 'Gebruik dd/mm/jjjj, bijvoorbeeld 23/09/2026.', keuze: '[data-iso="2026-09-15"]', keuzeTekst: '15/09/2026', knop: 'Kalender openen' };
+  const MAAND: Soort = { soort: 'maand', oud: '2026-09', oudTekst: '09/2026', tekst: '11/2026', waarde: '2026-11', half: '11/20', halfFout: 'Gebruik mm/jjjj, bijvoorbeeld 09/2026.', keuze: '[data-maand="2026-10"]', keuzeTekst: '10/2026', knop: 'Maand kiezen' };
+
+  /** Een formulier met het veld, een tweede veld en Opslaan; `onVerstuur` krijgt wat er bewaard zou worden. */
+  async function formulier(s: Soort, extra: { wisbaar?: boolean; start?: string } = {}) {
+    const onChange = vi.fn();
+    const onVerstuur = vi.fn();
+    function Form() {
+      const [v, setV] = useState(extra.start ?? s.oud);
+      const props = { id: 'd', value: v, wisbaar: extra.wisbaar, onChange: (n: string) => { setV(n); onChange(n); }, 'aria-label': 'Datum' };
+      return (
+        <Formulier noValidate onVerstuur={() => onVerstuur(v)}>
+          {s.soort === 'dag' ? <DatePicker {...props} /> : <MaandInput {...props} />}
+          <input id="ander" />
+          <button type="submit">Opslaan</button>
+        </Formulier>
+      );
+    }
+    const { root, container } = await monteer(<Form />);
+    const el = veld(container);
+    const knop = container.querySelector<HTMLButtonElement>(`button[aria-label="${s.knop}"]`)!;
+    return {
+      root, container, el, knop, onChange, onVerstuur,
+      ander: container.querySelector<HTMLInputElement>('#ander')!,
+      typ: async (tekst: string) => { await naar(el); await act(async () => { typ(el, tekst); }); },
+      opslaan: () => tik(knopMet('Opslaan')),
+    };
+  }
+  type F = Awaited<ReturnType<typeof formulier>>;
+  const viaPijl = (f: F) => act(async () => { toets(f.el, 'ArrowDown'); });
+
+  const WEGEN: [string, (f: F) => Promise<void>][] = [
+    ['kalenderknop, dan Escape', async (f) => { await tik(f.knop); await act(async () => { toets(document.activeElement!, 'Escape'); }); }],
+    ['kalenderknop, dan nog eens de knop', async (f) => { await tik(f.knop); await tik(f.knop); }],
+    ['kalenderknop, dan een klik ernaast', async (f) => { await tik(f.knop); await ernaast(); }],
+    ['kalenderknop, dan de terugknop', async (f) => { await tik(f.knop); await terugknop(); }],
+    ['kalenderknop, en meteen Opslaan met de kalender nog open', async (f) => { await tik(f.knop); }],
+    ['Tab langs de kalenderknop naar het volgende veld', async (f) => { await naar(f.knop); await naar(f.ander); }],
+    ['pijl omlaag, dan een klik ernaast', async (f) => { await viaPijl(f); await ernaast(); }],
+    ['pijl omlaag, dan de terugknop', async (f) => { await viaPijl(f); await terugknop(); }],
+    ['pijl omlaag, dan Escape (terug in het veld)', async (f) => { await viaPijl(f); await act(async () => { toets(document.activeElement!, 'Escape'); }); }],
+  ];
+
+  describe.each([DAG, MAAND])('$soort', (s) => {
+    it.each(WEGEN)('%s: het formulier bewaart wat er staat, en het veld geeft één keer door', async (_, weg) => {
+      const f = await formulier(s);
+      await f.typ(s.tekst);
+      await weg(f);
+      await f.opslaan();
+      expect(f.el.value).toBe(s.tekst);
+      expect(f.onVerstuur.mock.calls).toEqual([[s.waarde]]);
+      expect(f.onChange.mock.calls).toEqual([[s.waarde]]);
+      await act(async () => { f.root.unmount(); });
+    });
+
+    // De laatste weg eindigt in het veld zelf: daar is het gewoon verder typen.
+    it.each(WEGEN.slice(0, -1))('%s, met een halve datum: de fout staat er en Opslaan gaat niet door', async (_, weg) => {
+      const f = await formulier(s);
+      await f.typ(s.half);
+      await weg(f);
+      await f.opslaan();
+      expect(f.el.value).toBe(s.half);
+      expect(fout(f.container)).toBe(s.halfFout);
+      expect(f.onChange).not.toHaveBeenCalled();
+      expect(f.onVerstuur).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(f.el);
+      await act(async () => { f.root.unmount(); });
+    });
+
+    it('zolang iemand in het veld, op de knop of in de kalender is, staat er geen fout en gaat er niets door', async () => {
+      const f = await formulier(s);
+      await f.typ(s.half);
+      await naar(f.knop);
+      expect(fout(f.container)).toBeNull();
+      await naar(f.el);
+      await naar(f.knop);
+      await act(async () => { klik(f.knop); });
+      expect(dialoog()!.contains(document.activeElement)).toBe(true);
+      await act(async () => { toets(document.activeElement!, 'ArrowRight'); });
+      await naar(f.el);
+      expect(fout(f.container)).toBeNull();
+      expect(f.onChange).not.toHaveBeenCalled();
+      // Pijl omlaag en Escape: terug in het veld, dus verder typen zonder fout.
+      await act(async () => { toets(f.el, 'Escape'); });
+      await wachtTotDicht();
+      await naar(f.el);
+      await viaPijl(f);
+      await act(async () => { toets(document.activeElement!, 'Escape'); });
+      expect(document.activeElement).toBe(f.el);
+      await act(async () => { f.root.unmount(); });
+    });
+
+    it('een keuze in de kalender wint van wat er getypt stond, met één keer onChange', async () => {
+      const f = await formulier(s);
+      await f.typ(s.tekst);
+      await tik(f.knop);
+      await tik(document.querySelector<HTMLElement>(s.keuze)!);
+      await wachtTotDicht();
+      expect(document.activeElement).toBe(f.el);
+      await f.opslaan();
+      expect(f.onChange.mock.calls).toHaveLength(1);
+      expect(f.el.value).toBe(s.keuzeTekst);
+      expect(f.onVerstuur.mock.calls).toEqual(f.onChange.mock.calls);
+      await act(async () => { f.root.unmount(); });
+    });
+
+    it('Wissen wint van wat er getypt stond, ook van een halve datum', async () => {
+      for (const tekst of [s.tekst, s.half]) {
+        const f = await formulier(s);
+        await f.typ(tekst);
+        await tik(f.knop);
+        await tik(knopMet('Wissen'));
+        await wachtTotDicht();
+        await f.opslaan();
+        expect(f.onChange.mock.calls).toEqual([['']]);
+        expect(f.onVerstuur.mock.calls).toEqual([['']]);
+        expect(f.el.value).toBe('');
+        await act(async () => { f.root.unmount(); });
+      }
+    });
+
+    it('niets getypt: de kalender openen en sluiten, of er met Tab langs lopen, geeft niets door', async () => {
+      for (const [, weg] of WEGEN) {
+        const f = await formulier(s);
+        await naar(f.el);
+        await weg(f);
+        await f.opslaan();
+        expect(f.onChange).not.toHaveBeenCalled();
+        expect(f.onVerstuur.mock.calls).toEqual([[s.oud]]);
+        await wachtTotDicht();
+        await act(async () => { f.root.unmount(); });
+      }
+    });
+
+    it('een veld dat altijd een datum heeft: geldig gaat één keer door, ongeldig zet de vorige terug met uitleg', async () => {
+      for (const [, weg] of WEGEN.slice(0, -1)) {
+        const f = await formulier(s, { wisbaar: false });
+        await f.typ(s.tekst);
+        await weg(f);
+        await f.opslaan();
+        expect(f.onChange.mock.calls).toEqual([[s.waarde]]);
+        await wachtTotDicht();
+        await act(async () => { f.root.unmount(); });
+
+        const g = await formulier(s, { wisbaar: false });
+        await g.typ(s.half);
+        await weg(g);
+        await g.opslaan();
+        expect(g.el.value).toBe(s.oudTekst);
+        expect(g.container.querySelector('[role="status"]')!.textContent).toContain('blijft staan.');
+        expect(g.onChange).not.toHaveBeenCalled();
+        await wachtTotDicht();
+        await act(async () => { g.root.unmount(); });
+      }
+    });
+  });
+
+  it('Vandaag wint van wat er getypt stond; staat vandaag er al, dan gaat er niets door', async () => {
+    const vandaag = vandaagIso();
+    for (const start of [OUD, vandaag]) {
+      const f = await formulier(DAG, { start });
+      await f.typ('23/09/2027');
+      await tik(f.knop);
+      await tik(knopMet('Vandaag'));
+      await wachtTotDicht();
+      await f.opslaan();
+      expect(f.onChange.mock.calls).toEqual(start === vandaag ? [] : [[vandaag]]);
+      expect(f.onVerstuur.mock.calls).toEqual([[vandaag]]);
+      expect(f.el.value).toBe(isoNaarDmj(vandaag));
+      await act(async () => { f.root.unmount(); });
+    }
+  });
+
+  it('getypt terwijl de kalender al open stond: het laatst getypte telt', async () => {
+    const f = await formulier(DAG);
+    await f.typ('20/09/2026');
+    await tik(f.knop);
+    await f.typ('23/09/2026');
+    await naar(f.knop);
+    await ernaast();
+    await f.opslaan();
+    expect(f.onVerstuur.mock.calls).toEqual([['2026-09-23']]);
+    expect(f.onChange.mock.calls).toEqual([['2026-09-23']]);
+    await act(async () => { f.root.unmount(); });
+  });
+
+  it('een aanroeper die de datum niet overneemt krijgt hem niet twee keer', async () => {
+    const onChange = vi.fn();
+    const { root, container } = await monteer(<><DatePicker id="d" value={OUD} onChange={onChange} aria-label="Datum" /><button type="button">Verder</button></>);
+    await naar(veld(container));
+    await act(async () => { typ(veld(container), '23/09/2026'); });
+    await tik(kalenderKnop(container));
+    await act(async () => { toets(document.activeElement!, 'Escape'); });
+    expect(document.activeElement).toBe(kalenderKnop(container));
+    await naar(knopMet('Verder'));
+    expect(onChange.mock.calls).toEqual([['2026-09-23']]);
+    await act(async () => { root.unmount(); });
+  });
+
+  it('een oude waarde buiten de grens geeft geen fout als je er alleen met Tab langs loopt', async () => {
+    const { root, container } = await monteer(<><DatePicker id="d" value={OUD} min="2026-12-01" onChange={() => {}} aria-label="Datum" /><button type="button">Verder</button></>);
+    await naar(veld(container));
+    await naar(kalenderKnop(container));
+    await naar(knopMet('Verder'));
+    expect(fout(container)).toBeNull();
+    await act(async () => { root.unmount(); });
+  });
+
+  it('klik op de kalenderknop terwijl je typt: de focus blijft in het veld tot de kalender er staat (Safari)', async () => {
+    const { root, container } = await monteer(<Harnas onChange={() => {}} />);
+    const druk = () => { const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); kalenderKnop(container).dispatchEvent(e); return e.defaultPrevented; };
+    expect(druk()).toBe(false);
+    await naar(veld(container));
+    expect(druk()).toBe(true);
+    await act(async () => { root.unmount(); });
   });
 });
