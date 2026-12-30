@@ -179,7 +179,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
         zl.fout ? <Foutkaart boodschap={zl.fout} offline={!online} onOpnieuw={zl.opnieuw} bezig={zl.laden} /> : (
           <div className={KADER} role="status" aria-label="De bussen laden">
             <Skeleton className={cn(KAART_HOOGTE, 'w-full rounded-2xl')} />
-            {(!breed || lijst) && <div className={cn('space-y-3', breed && PANEEL, breed && 'p-4')}>{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full shrink-0 rounded-2xl" />)}</div>}
+            {(!breed || lijst) && <div className={cn('space-y-3', breed && PANEEL, breed && 'p-4')}>{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12 w-full shrink-0 rounded-2xl" />)}</div>}
           </div>
         )
       ) : staat === 'niet_gekoppeld' ? (

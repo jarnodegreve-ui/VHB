@@ -52,11 +52,11 @@ beforeEach(() => {
 afterEach(() => { cleanup(); zichtbaar(true); vi.useRealTimers(); });
 
 describe('Live voertuigen, de lijst', () => {
-  it('toont per bus het volledige nummer, van en naar, dienst, loop, vertraging en de volgende rit', async () => {
+  it('toont per bus het volledige nummer, met dienst en loop als titel en de vertraging, zonder de rit', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [bus('990001', { vertraging: 6 })] }));
     toon();
     await wacht();
-    expect(rijen()[0].textContent).toBe('990001Oosterdam  naar  Westkapel+6\u202Fmin te laatdienst901loop 9901daarna 12:40 naar Oosterdam');
+    expect(rijen()[0].textContent).toBe('990001Dienst 901loop 9901+6\u202Fmin te laat');
     expect(screen.getByText('1 onderweg · bijgewerkt om 12:00')).toBeTruthy();
     expect(screen.getByText(/^Bron: De Lijn/)).toBeTruthy();
   });
@@ -78,17 +78,20 @@ describe('Live voertuigen, de lijst', () => {
       bus('990003', { loop: '9903', volgende: null, laatsteRit: true }),
       bus('990004', { loop: '9904', volgende: null }),
       bus('990005', { loop: '9905', van: null, naar: null, volgende: null, vertraging: null }),
+      bus('990006', { loop: null, vertraging: null }),
+      // Een rit zonder dienst en zonder loop: wat we niet weten is de dienst.
+      bus('990007', { loop: null, dienst: null }),
     ] }));
     toon();
     await wacht();
     expect(rijen().map((r) => r.textContent)).toEqual([
-      '990001Bestemming onbekenddienst onbekendloop 9901',
-      '990003Oosterdam  naar  Westkapelop tijddienst901loop 9903laatste rit van deze loop',
-      // Weten we niet wat er na deze rit komt, dan staat er niets.
-      '990004Oosterdam  naar  Westkapelop tijddienst901loop 9904',
-      // De bestemming kennen we niet, de dienst wel: die is dan de titel.
+      '990001Loop 9901dienst onbekend',
+      '990003Dienst 901loop 9903op tijd',
+      '990004Dienst 901loop 9904op tijd',
       '990005Dienst 901loop 9905',
       '990002Geen rit',
+      '990006Dienst 901',
+      '990007Dienst onbekendop tijd',
     ]);
   });
   it('de eigen dienst staat eerst, en alleen het eigen rooster telt', async () => {
@@ -133,6 +136,32 @@ describe('Live voertuigen, een aangeklikte bus', () => {
   };
   const open = () => rijen().map((_, i) => kop(i).getAttribute('aria-expanded'));
 
+  it('zet bovenaan de rit en wat erna komt, en zwijgt over wat we niet weten', async () => {
+    const zonder = { van: null, naar: null, volgende: null };
+    apiJson.mockResolvedValue(stand({ bussen: [
+      bus('990001'),
+      bus('990002', { loop: '9902', volgende: null, laatsteRit: true }),
+      bus('990003', { loop: '9903', volgende: { vertrek: '12:40', naar: null } }),
+      bus('990004', { loop: '9904', volgende: null }),
+      bus('990005', { loop: '9905', ...zonder }),
+    ] }));
+    toon();
+    await wacht();
+    const boven: (string | null | undefined)[] = [];
+    for (const i of rijen().keys()) {
+      expect(rijen()[i].textContent).not.toMatch(/Oosterdam|daarna|laatste rit/);
+      await tik(i);
+      const paneel = document.getElementById(kop(i).getAttribute('aria-controls')!)!;
+      boven.push(paneel.textContent?.split('Deze rit')[0]);
+    }
+    expect(boven).toEqual([
+      'Oosterdam  naar  Westkapeldaarna 12:40 naar Oosterdam',
+      'Oosterdam  naar  Westkapellaatste rit van deze loop',
+      'Oosterdam  naar  Westkapeldaarna 12:40',
+      'Oosterdam  naar  Westkapel',
+      '',
+    ]);
+  });
   it('klapt open met elke regel die we kennen', async () => {
     apiJson.mockResolvedValue(stand({ bussen: [bus('990001', { ...ALLES, gemeten: '2026-06-15T09:59:07.000Z' })] }));
     toon();

@@ -487,6 +487,21 @@ test('konden defecten en keuring niet laden, dan staat dat er, met Opnieuw', asy
   await expect(rij(page, '990001').getByText('Geen', { exact: true })).toBeVisible();
 });
 
+test('de rij toont dienst, loop en stand op één regel, en de rit pas na een tik', async ({ page, isMobile }) => {
+  await open(page);
+  for (const nummer of ['990001', '990004', '990009']) {
+    await expect(kop(page, nummer)).toHaveText(/^\d{6}Dienst \d+loop \d+(\+\d+\u202Fmin te laat|vertrekt 16:58)$/);
+    // Eén regel hoog, ook met de langste stand ernaast.
+    expect((await kop(page, nummer).boundingBox())!.height, nummer).toBeLessThan(isMobile ? 60 : 56);
+  }
+  await expect(kop(page, '880010')).toHaveText('880010Geen rit');
+  await expect(page.getByRole('list', { name: 'Bussen' })).not.toContainText(/Westhoek|daarna|laatste rit/);
+  await kop(page, '990003').click();
+  await expect(rij(page, '990003')).toContainText(/Lindedorp Sint-Pietersplein\s+naar\s+Molenwijkdaarna 17:25 naar Oosterdam Markt/);
+  await kop(page, '990001').click();
+  await expect(rij(page, '990001')).toContainText(/Oosterdam Markt\s+naar\s+Westhoek Stationlaatste rit van deze loop/);
+});
+
 test('jouw dienst staat bovenaan, met het streepje', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('list', { name: 'Bussen' }).getByRole('listitem').first()).toContainText(/990006.*jouw dienst/);
@@ -529,19 +544,19 @@ test('een tik op een rij brengt de kaart naar die bus, een tik op een bus licht 
 
 test('klapt er hogerop een rij dicht, dan blijft de aangetikte rij staan waar ze staat', async ({ page, isMobile }) => {
   await open(page);
-  // De volgorde in de lijst is die van de vertraging: 990001 staat boven 990003.
+  // De volgorde in de lijst is die van de vertraging: 990001 staat boven 990002.
   await kop(page, '990001').click();
   await staatStil(page, '990001');
-  // Zo hoog dat de open rij eronder past: anders schuift ze terecht nog op. Op een
-  // computer begint de lijst lager op het scherm.
-  await zetOp(page, '990003', isMobile ? 100 : 300);
-  const voor = await staatStil(page, '990003');
-  await kop(page, '990003').click();
-  await expect(kop(page, '990003')).toHaveAttribute('aria-expanded', 'true');
+  // Bovenaan, zodat de open rij eronder past: anders schuift ze terecht nog op. Een
+  // rij lager in de lijst komt niet zo hoog, want dan is de lijst al ten einde.
+  await zetOp(page, '990002', isMobile ? 80 : (await page.locator('[data-live-lijst]').boundingBox())!.y + 10);
+  const voor = await staatStil(page, '990002');
+  await kop(page, '990002').click();
+  await expect(kop(page, '990002')).toHaveAttribute('aria-expanded', 'true');
   await expect(kop(page, '990001')).toHaveAttribute('aria-expanded', 'false');
-  const na = await staatStil(page, '990003');
+  const na = await staatStil(page, '990002');
   expect(Math.abs(na.top - voor.top)).toBeLessThan(1.5);
-  expect(await heelInBeeld(page, '990003')).toBe(true);
+  expect(await heelInBeeld(page, '990002')).toBe(true);
 });
 
 test('een rij onderaan het scherm schuift net ver genoeg omhoog om helemaal te lezen', async ({ page, isMobile }) => {
@@ -669,7 +684,7 @@ test.describe('computer: de lijst ligt op de kaart', () => {
       await page.keyboard.press('Tab');
       gezien.push(await page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent!.slice(0, 13)));
     }
-    expect(gezien).toEqual(['Verder weg', 'Toon alle bussen', 'OpenFreeMap', '© OpenMapTile', '© OpenStreetM', 'Verberg lijst', '990006Westhoe']);
+    expect(gezien).toEqual(['Verder weg', 'Toon alle bussen', 'OpenFreeMap', '© OpenMapTile', '© OpenStreetM', 'Verberg lijst', '990006Dienst ']);
     // Een bus die onder de lijst ligt komt er met Tab naast.
     await schuif(page, 330, 0);
     await page.getByRole('button', { name: 'Dichterbij' }).focus();
@@ -706,11 +721,11 @@ test('op de kaart gekozen, dan op haar rij getikt: ze blijft bovenaan staan', as
   await expect(eerste).toContainText('990003');
   await expect(eerste.getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
   // Een andere rij, terwijl deze van boven naar haar gewone plaats gaat: die andere blijft staan.
-  await zetOp(page, '990002', 100);
-  const voor = await staatStil(page, '990002');
-  await kop(page, '990002').click();
+  await zetOp(page, '990001', 80);
+  const voor = await staatStil(page, '990001');
+  await kop(page, '990001').click();
   await expect(eerste).not.toContainText('990003');
-  expect(Math.abs((await staatStil(page, '990002')).top - voor.top)).toBeLessThan(1.5);
+  expect(Math.abs((await staatStil(page, '990001')).top - voor.top)).toBeLessThan(1.5);
 });
 
 test('verversen sluit de open rij niet en verschuift niets', async ({ page }) => {
