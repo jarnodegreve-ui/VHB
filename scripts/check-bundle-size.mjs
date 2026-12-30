@@ -297,7 +297,15 @@ import { ZOD_VRIJE_VIEWS, kaartSleutels, leesViewLoaders } from './chunk-kaart-k
 // eigen stijl). Met Node 24 gemeten: 837 zonder en 875 met. Alles zit in
 // hetzelfde aparte stuk van de kaart. Alleen het totaal gaat omhoog: index
 // (83), chauffeur (88) en staf (161) blijven gelijk. Zelfde regel als hierboven.
-const BUDGET_KB = 880;
+// 30-12 (keuze Jarno, "Ja, naar 900", op de vraag of de totaalgrens van 880 naar
+// 900 mag): 880 → 900. De statistiek van de garage-uren in Werkprestaties
+// (maandgrafiek, vakjes per bus, filters en de telling erachter) weegt ±4,4 kB,
+// en main had nog een halve kB over: 341f548a mat 879,4 zonder en 883,8 met, met
+// Node 24. In deze ronde komt er nog een ruimere kaart met defecten bij. Alleen
+// het totaal gaat omhoog: index (83), chauffeur (88) en staf (161), wat bij het
+// openen en vooraf laadt, blijven gelijk. Zelfde regel als hierboven: haalt een
+// bewaker het nieuwe plafond, dan kiest Jarno opnieuw.
+const BUDGET_KB = 900;
 
 // Deelbudgetten in kB gzip: stand van 14-09 + ±10 % marge.
 const DEELBUDGET_KB = {

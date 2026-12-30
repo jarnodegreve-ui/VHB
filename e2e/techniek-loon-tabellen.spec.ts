@@ -23,7 +23,13 @@ const gisteren = dayOffset(-1);
 const SCHERMEN: Scherm[] = [
   { naam: 'Voertuigen', view: 'voertuigen', pad: '/techniek/voertuigen', titel: 'Voertuigen' },
   { naam: 'Werkprestaties, lijst', view: 'werkprestaties', pad: '/techniek/prestaties', titel: 'Werkprestaties' },
-  { naam: 'Werkprestaties, rapport', view: 'werkprestaties', pad: '/techniek/prestaties', titel: 'Werkprestaties', tab: 'Rapport' },
+  {
+    naam: 'Werkprestaties, statistiek als tabel', view: 'werkprestaties', pad: '/techniek/prestaties', titel: 'Werkprestaties', tab: 'Statistiek',
+    na: async (page) => {
+      await page.getByRole('button', { name: /^Cijfers als tabel/ }).click();
+      await expect(page.getByRole('table', { name: 'Per bus' }).or(page.getByRole('heading', { name: 'Per werkcode' })).filter({ visible: true }).first()).toBeVisible();
+    },
+  },
   { naam: 'Looncontrole, maand', view: 'looncontrole', pad: '/beheer/looncontrole', titel: 'Looncontrole' },
   { naam: 'Looncontrole, looncodes', view: 'looncontrole', pad: '/beheer/looncontrole', titel: 'Looncontrole', tab: 'Looncodes' },
   { naam: 'Looncontrole, medewerkers', view: 'looncontrole', pad: '/beheer/looncontrole', titel: 'Looncontrole', tab: 'Medewerkers' },

@@ -11,6 +11,7 @@
 
 import { rapportFixture } from './fixtures-rapporten-wagenpark-personeel.mjs';
 import { rapportFixtureRuilenPlanning } from './fixtures-rapporten-ruilen-planning.mjs';
+import { werkStatistiek } from './fixtures-werk-statistiek.mjs';
 
 export const SESSION_KEY = 'sb-localhost-auth-token';
 
@@ -530,7 +531,7 @@ export function apiFixtures(user, extra) {
     if (p.endsWith('/api/vehicle-expiries')) return json(VEHICLE_EXPIRIES);
     if (p.endsWith('/api/defecten/aantal-open')) return json({ open: DEFECTEN.filter((d) => d.status === 'open').length });
     if (p.endsWith('/api/defecten')) return json(url.searchParams.get('mijn') === '1' ? DEFECTEN.filter((d) => d.gemeldDoor === user.id) : DEFECTEN);
-    if (p.endsWith('/api/werkprestaties/rapport')) return json({ jaar: 2026, totaalUren: 3, aantal: 2, perBus: [{ label: 'Bus 26', uren: 3, aantal: 2, perKwartaal: [0, 0, 3, 0] }], perMecanicien: [{ label: 'Jelle Technieker', uren: 3, aantal: 2, perKwartaal: [0, 0, 3, 0] }], perWerkcode: [{ werkcode: 'H', uren: 3, aantal: 2 }] });
+    if (p.endsWith('/api/werkprestaties/rapport')) return json(werkStatistiek(Number(url.searchParams.get('jaar')) || Number(dayOffset(0).slice(0, 4)), dayOffset(0)));
     if (p.endsWith('/api/werkprestaties')) {
       // Het dagboek van de technieker vraagt één dag op (van=tot); honoreer
       // dat hier, anders staat gisteren onder de kop van vandaag.
