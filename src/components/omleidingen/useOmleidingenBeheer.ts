@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Diversion } from '../../types';
-import { lijnenNaarTekst, lijnenVan } from '../../../shared/lijnen';
+import { ALLE_LIJNEN, lijnenNaarTekst, lijnenVan } from '../../../shared/lijnen';
 import { diversionSchema } from '../../../shared/schemas/diversion';
 import { useRecordParam } from '../../app/router';
 import { isExpiredDiversion as isExpired, sorteerOmleidingen } from '../../lib/diversions';
@@ -64,7 +64,9 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
   // na een geslaagde save op desktop, waar het paneel op hetzelfde record
   // blijft staan (zelfde editingId). Zo neemt useVuil een nieuwe momentopname.
   const [vulling, setVulling] = useState(0);
-  const { vuil, markeerSchoon } = useVuil({ formData, pdf: wachtrij.map((f) => f.name).join('|') }, paneelOpen, vulling);
+  // Wat in het lijnvak staat gaat mee bij het opslaan, dus het telt ook als onbewaard (30-12).
+  const [lijnDraft, setLijnDraft] = useState('');
+  const { vuil, markeerSchoon } = useVuil({ formData, lijnDraft: lijnDraft.trim(), pdf: wachtrij.map((f) => f.name).join('|') }, paneelOpen, vulling);
   // Desktop: rij kiezen, Nieuw, Annuleren en een recordwissel via de URL
   // vragen eerst bevestiging zolang het formulier vuil is.
   const poort = useDetailPoort(vuil);
@@ -97,6 +99,7 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
       startDate: isoDate(new Date()),
     });
     setWachtrij([]);
+    setLijnDraft('');
     veld.wis();
     setVulling((n) => n + 1);
     setPaneelOpen(true);
@@ -117,6 +120,7 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
       endDate: div.endDate,
     });
     setWachtrij([]);
+    setLijnDraft('');
     veld.wis();
     setVulling((n) => n + 1);
     setPaneelOpen(true);
@@ -133,7 +137,6 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
   // editingId) wordt niet gekaapt.
   // Chip-invoer voor de lijnen: `formData.line` blijft de canonieke tekst,
   // de chips zijn er de weergave van; `lijnDraft` is wat nog niet bevestigd is.
-  const [lijnDraft, setLijnDraft] = useState('');
   const lijnen = lijnenVan(formData.line);
   const voegLijnToe = (tekst: string) => {
     const nieuw = lijnenNaarTekst([...lijnen, ...lijnenVan(tekst)]);
@@ -202,12 +205,16 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
     // Gedeeld contract (shared/schemas/diversion.ts): fouten bij het veld,
     // en geen PDF naar Storage voor een omleiding die afketst.
     const huidige = editingId ? diversions.find((d) => d.id === editingId) : undefined;
-    if (!veld.controleer(diversionSchema, { ...huidige, ...formData, id: targetId })) return;
+    // Geen lijn is alle lijnen, zoals de uitleg bij het veld zegt: invullen voor de controle, want het contract
+    // wil een lijn. Wat nog in het vak staat gaat mee, anders werd een getypte 883 hier "alle lijnen" (30-12).
+    const line = (lijnDraft.trim() ? lijnenNaarTekst([...lijnen, ...lijnenVan(lijnDraft)]) : formData.line) || ALLE_LIJNEN;
+    const invoer = { ...formData, line };
+    if (!veld.controleer(diversionSchema, { ...huidige, ...invoer, id: targetId })) return;
 
     if (editingId) {
       const bestaande = diversions.find((d) => d.id === editingId);
       // Bijlagen gaan niet mee: de server houdt wat er in Storage hangt.
-      const bijgewerkt = { ...bestaande, ...formData, location: formData.location?.trim() || undefined, id: editingId } as Diversion;
+      const bijgewerkt = { ...bestaande, ...invoer, location: formData.location?.trim() || undefined, id: editingId } as Diversion;
       if (onSaveDiversion) {
         // Per record: het paneel blijft open als het misging (409 → de lijst
         // is ververst; de gebruiker ziet de nieuwe staat en kan opnieuw).
@@ -220,7 +227,7 @@ export function useOmleidingenBeheer({ diversions, onSave, onSaveDiversion, onCr
     } else {
       const diversionToAdd: Diversion = {
         id: targetId,
-        line: formData.line || 'Alle',
+        line,
         location: formData.location?.trim() || undefined,
         title: formData.title || '',
         description: formData.description || '',
