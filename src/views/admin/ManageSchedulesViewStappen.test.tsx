@@ -87,7 +87,7 @@ const bestandsveld = () => document.querySelector<HTMLInputElement>('input[type=
 const kaart = () => bestandsveld().closest('div')!.textContent;
 const laatste = () => vragen.at(-1)!;
 
-const scherm = (ververst: string) => <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={[]} canAdminOverride onMatrixImported={async () => { verloop.push(ververst); }} />;
+const scherm = (ververst: string) => <ManageSchedulesView shifts={[]} onSave={vi.fn()} users={[]} history={[]} canAdminOverride onNavigate={vi.fn()} onMatrixImported={async () => { verloop.push(ververst); }} />;
 const toon = async () => {
   await beurt(() => {
     const { rerender } = render(scherm(VERVERST));

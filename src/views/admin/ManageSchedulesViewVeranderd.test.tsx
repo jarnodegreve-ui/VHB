@@ -109,7 +109,7 @@ afterEach(async () => {
 /** Een telefoon: alles wat naar een smal scherm vraagt, krijgt ja. */
 const opTelefoon = () => vi.stubGlobal('matchMedia', (vraag: string) => ({ matches: /max-width/.test(vraag), media: vraag, addEventListener: () => undefined, removeEventListener: () => undefined }));
 const teken = async ({ beheerder = true } = {}) => {
-  render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride={beheerder} onMatrixImported={async () => undefined} />);
+  render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride={beheerder} onNavigate={vi.fn()} onMatrixImported={async () => undefined} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 };
 /** Kiest een Excel. De inhoud is de naam: zo is te zien welk bestand het scherm verstuurt. */

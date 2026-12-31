@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ONDERBALK_VRIJ, STANDAARD_ONDERBALK_STAF, eigenOnderbalk, kiesbaarInOnderbalk } from './onderbalk';
-import { routeVan, sidebarRoutes, type Sectie } from './routes';
+import { ROUTES, routeVan, sidebarRoutes, type Sectie } from './routes';
 
 const ADMIN = { role: 'admin' };
 const PLANNER = { role: 'planner' };
@@ -63,6 +63,20 @@ describe('eigen onderbalk (14-12): opgeslagen keuze → plekken in de balk', () 
     expect(kiesbaarInOnderbalk('designsysteem', ADMIN)).toBe(false);
     expect(eigenOnderbalk(['designsysteem', 'verlof'], ADMIN)).toEqual(['verlof']);
   });
+
+  it('een bewaarde plek van de vier schermen achter een knop valt weg; de balk blijft heel (30-12)', () => {
+    const vier = ['planning-matrix', 'planning-codes', 'dagtypekalender', 'dienstopbouw'] as const;
+    for (const view of vier) {
+      expect(kiesbaarInOnderbalk(view, ADMIN)).toBe(false);
+      // De enige keuze: geen lege balk, wel de standaardbalk.
+      expect(eigenOnderbalk([view], ADMIN)).toBeNull();
+      // Naast andere: die blijven staan, in dezelfde volgorde.
+      expect(eigenOnderbalk(['bezetting', view, 'verlof'], ADMIN)).toEqual(['bezetting', 'verlof']);
+    }
+    expect(eigenOnderbalk([...vier], ADMIN)).toBeNull();
+    // Ze nemen geen plek in van wat erna komt.
+    expect(eigenOnderbalk([...vier, 'verlof', 'dekking'], ADMIN)).toEqual(['verlof', 'dekking']);
+  });
 });
 
 describe('korte namen voor de balk (14-12)', () => {
@@ -86,8 +100,8 @@ describe('korte namen voor de balk (14-12)', () => {
 
   it('elk scherm uit de lijst heeft zijn korte naam, en niets anders kreeg er een', () => {
     for (const [view, kort] of Object.entries(KORT)) expect(routeVan(view as never).kort).toBe(kort);
-    const secties: Sectie[] = ['algemeen', 'planning', 'afwezigheid', 'communicatie', 'techniek', 'systeem'];
-    const metKort = secties.flatMap((s) => sidebarRoutes(ADMIN, s)).filter((r) => r.kort).map((r) => r.view);
+    // Alle schermen, ook wie niet in het menu staat.
+    const metKort = ROUTES.filter((r) => r.kort).map((r) => r.view);
     expect(metKort.sort()).toEqual(Object.keys(KORT).sort());
   });
 
