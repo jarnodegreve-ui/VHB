@@ -5,6 +5,7 @@ import type { DashboardVoorkeuren, User, View } from '../types';
 import { supabase } from '../lib/supabase';
 import { UITNODIGING_HASH } from '../../shared/uitnodigingHash';
 import { heeftOpgeslagenSessie } from './AppSkeleton';
+import { haalAanmeldscherm } from './AanmeldScherm';
 import { neemStartDoel } from './router';
 import { prefetchView } from './viewLoaders';
 import { antwoordUitCache } from './data/kern';
@@ -501,6 +502,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
    */
   const rondAfmeldingAf = (): Promise<void> => (afmeldingRef.current ??= (async () => {
     const herlaad = magHerladen();
+    haalAanmeldscherm(); // nodig als er niet herladen wordt; nooit op gewacht
     // Wat nog onderweg is, strandt: geen fout-toasts meer.
     sessieBeeindigdRef.current = true;
     setAuthReady(!herlaad);
@@ -541,6 +543,7 @@ export function useSessie(koppelingen: { readonly current: SessieKoppelingen | n
    *  sessie van het account (src/lib/afmelden.ts); de gedwongen uitlog blijft
    *  bij elke sessie. */
   const meldAf = async (bereik: AfmeldBereik = 'global') => {
+    haalAanmeldscherm();
     try {
       if (session?.access_token && isPushSupported()) {
         await unsubscribeFromPush({ Authorization: `Bearer ${session.access_token}`, ...deviceHeaders() });

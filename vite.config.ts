@@ -38,9 +38,11 @@ const PRECACHE_EXTRA_PATROON = /^assets\/pdf(\.worker)?[.-][^/]*\.js$/;
 // opnieuw opent, en tot de warmup liep stond er zonder bereik dan niets. Een
 // stuk van de bovenbalk dat ontbreekt, neemt zelfs het hele portaal mee. Het
 // paneel van de bel gaat om die reden ook mee.
+// Het aanmeldscherm (31-12): wie aangemeld is, haalt het nooit op, maar moet
+// zich ook zonder bereik kunnen afmelden.
 // scripts/check-bundle-size.mjs (bewaker 7) faalt als er een uit de precache
 // verdwijnt.
-const PRECACHE_EXTRA_MODULE = /\/src\/(components\/(BijlageViewer|AanwezigheidStack|DashboardAanpassen|GeleBoekTegel|MeldingenPaneel|WerkvoorraadMenu)|views\/(FilmnummersView|DashboardView|MijnDagView|PlannerDashboardWidgets|ScheduleView))\.tsx$/;
+const PRECACHE_EXTRA_MODULE = /\/src\/(components\/(BijlageViewer|AanwezigheidStack|DashboardAanpassen|GeleBoekTegel|MeldingenPaneel|WerkvoorraadMenu)|views\/(FilmnummersView|DashboardView|LoginView|MijnDagView|PlannerDashboardWidgets|ScheduleView))\.tsx$/;
 
 // Stempelt bij elke build twee placeholders in public/sw.js:
 //  - __VHB_BUILD_ID__ → commit-SHA (Vercel) of buildtijd (lokaal), als
@@ -102,6 +104,35 @@ const preconnectSupabase = (supabaseUrl: string) => ({
     try { origin = new URL(supabaseUrl).origin; } catch { return []; }
     if (!origin.startsWith('https://')) return [];
     return [{ tag: 'link', attrs: { rel: 'preconnect', href: origin, crossorigin: '' }, injectTo: 'head' as const }];
+  },
+});
+
+// Het aanmeldscherm is een eigen stuk (31-12-2026). Pas ontdekt in de bundel
+// kwam het op een trage verbinding een halve seconde later in beeld. Deze
+// plugin zet daarom de bestandsnamen in een meta-tag, en het bootscript in
+// index.html vraagt ze op voor wie geen sessie heeft. Niet als gewone preload:
+// dan haalt ook wie al aangemeld is het op. Niet in het script zelf: zijn hash
+// staat vast in de CSP (vercel.json, src/csp.test.ts). Bovenaan de head, want
+// het script leest de tag meteen.
+const aanmeldschermVooraf = () => ({
+  name: 'vhb-aanmeldscherm-vooraf',
+  transformIndexHtml: {
+    order: 'post' as const,
+    handler(_html: string, ctx: { bundle?: Record<string, unknown> }) {
+      const chunks = (ctx.bundle ?? {}) as Record<string, { isEntry?: boolean; moduleIds?: string[]; imports?: string[] }>;
+      const metImports = (naam: string | undefined, doel: Set<string>) => {
+        if (!naam || doel.has(naam)) return doel;
+        doel.add(naam);
+        for (const dep of chunks[naam]?.imports ?? []) metImports(dep, doel);
+        return doel;
+      };
+      const namen = Object.keys(chunks);
+      const schil = metImports(namen.find((n) => chunks[n].isEntry), new Set());
+      const login = metImports(namen.find((n) => chunks[n].moduleIds?.some((id) => /\/src\/views\/LoginView\.tsx$/.test(id.replace(/\\/g, '/')))), new Set());
+      const paden = [...login].filter((n) => !schil.has(n)).map((n) => `/${n}`);
+      if (paden.length === 0) return [];
+      return [{ tag: 'meta', attrs: { name: 'vhb-aanmeldscherm', content: paden.join(' ') }, injectTo: 'head-prepend' as const }];
+    },
   },
 });
 
@@ -180,7 +211,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   const supabaseUrl = process.env.VITE_SUPABASE_URL ?? env.VITE_SUPABASE_URL ?? '';
   return {
-    plugins: [react(), tailwindcss(), stampServiceWorker(), preconnectSupabase(supabaseUrl), viewChunkKaart()],
+    plugins: [react(), tailwindcss(), stampServiceWorker(), preconnectSupabase(supabaseUrl), aanmeldschermVooraf(), viewChunkKaart()],
     define: {
       __BUILD_INFO__: JSON.stringify(BUILD_INFO),
     },

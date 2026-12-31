@@ -31,7 +31,8 @@
  *
  *  6. modules die buiten de startbundel blijven (`BUITEN_STARTBUNDEL`, 29-09);
  *  7. wat zonder bereik moet openen staat in de precache van de service
- *     worker (`IN_PRECACHE`, 01-10).
+ *     worker (`IN_PRECACHE`, 01-10);
+ *  8. de pagina vraagt het aanmeldscherm zelf al op (31-12).
  *
  * Budget verhogen? Mag, maar doe het expliciet hier, met een reden erbij.
  */
@@ -481,8 +482,9 @@ const WARMUP_BUDGET_KB = { chauffeur: 75, staf: 141 };
 //  - documentLink: alleen het scherm Documenten;
 //  - dataUrl: alleen de uploadschermen;
 //  - kaart: Leaflet en de tekenaar van de ondergrond (±83 kB), alleen Live
-//    voertuigen, na het openen van dat scherm.
-const BUITEN_STARTBUNDEL = ['src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
+//    voertuigen, na het openen van dat scherm;
+//  - LoginView: alleen voor wie zich aanmeldt (src/app/AanmeldScherm.tsx).
+const BUITEN_STARTBUNDEL = ['src/views/LoginView.tsx', 'src/lib/herstel.ts', 'src/lib/herstelMelding.ts', 'src/lib/documentLink.ts', 'src/lib/dataUrl.ts', 'src/components/livebussen/kaart.ts'];
 
 const dir = 'dist/assets';
 if (!fs.existsSync(dir)) {
@@ -827,6 +829,8 @@ const IN_PRECACHE = [
   'src/components/AanwezigheidStack.tsx', 'src/components/WerkvoorraadMenu.tsx', 'src/components/GeleBoekTegel.tsx', 'src/components/MeldingenPaneel.tsx',
   // Het venster van beide dashboards, dat pas na een klik laadt (26-12).
   'src/components/DashboardAanpassen.tsx',
+  // Afmelden kan ook zonder bereik (31-12).
+  'src/views/LoginView.tsx',
 ];
 if (!fs.existsSync('dist/sw.js')) {
   fouten.push('dist/sw.js ontbreekt; de precache van de service worker is niet te controleren.');
@@ -839,6 +843,15 @@ if (!fs.existsSync('dist/sw.js')) {
     }
   }
   console.log(`  precache         ${IN_PRECACHE.map((m) => m.replace(/^.*\//, '').replace(/\.tsx?$/, '')).join(', ')} (${precache.length} bestanden)`);
+}
+
+// Bewaker 8 (31-12): de pagina zelf vraagt het aanmeldscherm op voor wie geen
+// sessie heeft. Valt de meta-tag weg, dan werkt alles nog, maar komt het
+// scherm op een trage verbinding een halve seconde later (vite.config.ts,
+// aanmeldschermVooraf).
+const vooraf = fs.readFileSync('dist/index.html', 'utf8').match(/<meta name="vhb-aanmeldscherm" content="([^"]*)"/)?.[1].split(' ') ?? [];
+if (!vooraf.some((p) => heeftBron(bronnen(p.replace(/^\/assets\//, '')) ?? [], 'src/views/LoginView.tsx'))) {
+  fouten.push('dist/index.html noemt het aanmeldscherm niet in de meta-tag vhb-aanmeldscherm: het komt dan later in beeld. Zie aanmeldschermVooraf in vite.config.ts.');
 }
 
 if (fouten.length > 0) {
