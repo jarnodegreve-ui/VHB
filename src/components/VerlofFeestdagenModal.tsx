@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, SluitKnop } from './Modal';
 import { Formulier } from './Formulier';
-import { ModalHeader } from './ui';
+import { Foutkaart, ModalHeader } from './ui';
 import { Button, IconButton, MicroLabel, Badge } from './primitives';
 import { Card } from './Card';
 import { DateInput, Field, Input } from './Field';
+import { useCollectieStaat } from '../app/collectieStaat';
 import { apiFetch } from '../lib/api';
 import { notify } from '../lib/ui';
 import { useVeldfouten, useVuil } from '../lib/formulier';
@@ -33,6 +34,8 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   const [nieuwNaam, setNieuwNaam] = useState('');
   const fouten = useVeldfouten();
   const [bezig, setBezig] = useState(false);
+  // Opslaan stuurt de hele lijst: zolang ze nooit geladen is, zou dat de echte dagen wissen.
+  const laadstaat = useCollectieStaat('feestdagen');
   // Onbewaarde invoer (tranche 3A). De waarden worden pas ná het openen
   // gezet; `geladen` telt dan op zodat de momentopname die waarden neemt.
   const [geladen, setGeladen] = useState(0);
@@ -99,7 +102,13 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
         description="Valt een feestdag in een verlofperiode, dan telt die dag niet als betaald verlof. De wettelijke feestdagen staan er al; voeg hieronder extra vrije dagen toe, zoals een brugdag."
         onClose={onClose}
       />
-      <Formulier onVerstuur={opslaan} noValidate className="flex-1 space-y-6 overflow-y-auto p-8">
+      {!laadstaat.geslaagd ? (
+        <div className="p-8">
+          {laadstaat.fout
+            ? <Foutkaart boodschap="De extra vrije dagen konden niet laden. Je kan ze pas aanpassen als ze er staan." onOpnieuw={laadstaat.opnieuw} bezig={laadstaat.bezig} />
+            : <p role="status" className="text-sm text-slate-500">De extra vrije dagen laden nog.</p>}
+        </div>
+      ) : <Formulier onVerstuur={opslaan} noValidate className="flex-1 space-y-6 overflow-y-auto p-8">
         <div className="flex items-center justify-between gap-3">
           <MicroLabel>Jaar</MicroLabel>
           <div className="flex items-center gap-1">
@@ -165,7 +174,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
           <SluitKnop onClose={onClose} variant="secondary" size="lg" disabled={bezig}>Annuleren</SluitKnop>
           <Button type="submit" variant="primary" size="lg" bezig={bezig}>Opslaan</Button>
         </div>
-      </Formulier>
+      </Formulier>}
     </Modal>
   );
 }

@@ -6,6 +6,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { LoginView } from '../views/LoginView';
 import type { Sessie } from './useSessie';
+import type { CollectieStaat } from './data/kern';
 
 // Print-modus (?print-…=) lui: zelden gebruikt, dus niet in de startbundel (P5).
 const LazyPrintModus = lazyWithRetry(() => import('./PrintModus'));
@@ -21,12 +22,14 @@ const LazyUitnodiging = lazyWithRetry(() => import('./UitnodigingScherm').then((
  * 07-10 stond deze keten in App.tsx (stap 5 van de splitsing); de code is
  * verplaatst, niet herschreven. Geen hooks: App roept dit ná al zijn hooks.
  */
-export function kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitialLoad, printGeweigerdVoor, geenPrintblad }: {
+export function kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitialLoad, feestdagen, printGeweigerdVoor, geenPrintblad }: {
   sessie: Sessie;
   users: User[];
   shifts: Shift[];
   leaveRequests: LeaveRequest[];
   isInitialLoad: boolean;
+  /** Laadstaat van de extra vrije dagen, voor het verlofjaar op papier. */
+  feestdagen?: CollectieStaat;
   /** Voor wie de luie printmodule het blad weigerde: dan het gewone portaal. */
   printGeweigerdVoor: string | null;
   geenPrintblad: () => void;
@@ -49,7 +52,7 @@ export function kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitial
   if (currentUser && printGeweigerdVoor !== currentUser.id && PRINT_PARAM.test(window.location.search)) {
     return (
       <Suspense fallback={<PrintLaden />}>
-        <LazyPrintModus currentUser={currentUser} users={users} shifts={shifts} leaveRequests={leaveRequests} isInitialLoad={isInitialLoad} onGeenBlad={geenPrintblad} />
+        <LazyPrintModus currentUser={currentUser} users={users} shifts={shifts} leaveRequests={leaveRequests} isInitialLoad={isInitialLoad} feestdagen={feestdagen} onGeenBlad={geenPrintblad} />
       </Suspense>
     );
   }

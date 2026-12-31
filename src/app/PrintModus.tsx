@@ -13,6 +13,8 @@ import { Suspense, useEffect, type ReactNode } from 'react';
 import type { LeaveRequest, Shift, User } from '../types';
 import { lazyWithRetry } from '../lib/lazyRetry';
 import { PrintLaden } from './PreAppScreens';
+import { Foutkaart } from '../components/ui';
+import type { CollectieStaat } from './data/kern';
 import { magView } from './routes';
 
 const LazyPrintMonthlyScheduleView = lazyWithRetry(() => import('../views/PrintMonthlyScheduleView').then((module) => ({ default: module.PrintMonthlyScheduleView })));
@@ -21,12 +23,14 @@ const LazyPrintDienstwisselsView = lazyWithRetry(() => import('../views/PrintDie
 const LazyPrintRapportView = lazyWithRetry(() => import('../views/PrintRapportView').then((module) => ({ default: module.PrintRapportView })));
 const LazyPrintGeleBoekView = lazyWithRetry(() => import('../views/PrintGeleBoekView').then((module) => ({ default: module.PrintGeleBoekView })));
 
-export function printScherm({ currentUser, users, shifts, leaveRequests, isInitialLoad }: {
+export function printScherm({ currentUser, users, shifts, leaveRequests, isInitialLoad, feestdagen }: {
   currentUser: User | null;
   users: User[];
   shifts: Shift[];
   leaveRequests: LeaveRequest[];
   isInitialLoad: boolean;
+  /** Laadstaat van de extra vrije dagen; ontbreekt zolang er geen antwoord is. */
+  feestdagen?: CollectieStaat;
 }): ReactNode | null {
   // Print-modus: kale weergave zonder sidebar/header. Vereist authenticated
   // planner/admin sessie zodat we de shifts kunnen lezen.
@@ -110,9 +114,17 @@ export function printScherm({ currentUser, users, shifts, leaveRequests, isIniti
     const isSelf = String(currentUser.id) === String(printVerlofDriverId);
     if (isPlannerRole || isSelf) {
       // Pas renderen als de collecties er zijn: de view print automatisch,
-      // en dat mag niet gebeuren met een nog lege verloflijst.
-      if (isInitialLoad) {
+      // en dat mag niet gebeuren met een nog lege verloflijst, of zonder te
+      // weten welke extra vrije dagen niet meetellen in het saldo.
+      if (isInitialLoad || !feestdagen) {
         return <PrintLaden />;
+      }
+      if (!feestdagen.geslaagd) {
+        return (
+          <div className="min-h-screen bg-surface-white flex items-center justify-center p-8">
+            <Foutkaart boodschap="De extra vrije dagen konden niet laden. Het saldo op dit blad zou niet kloppen." onOpnieuw={() => window.location.reload()} />
+          </div>
+        );
       }
       const driver = isSelf ? currentUser : users.find((u) => String(u.id) === String(printVerlofDriverId)) || null;
       return (
