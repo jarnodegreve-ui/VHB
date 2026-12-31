@@ -488,6 +488,56 @@ describe('Verlof en Ziekte: iemand anders was net met precies deze aanvraag bezi
   });
 });
 
+describe('Verlof annuleren: zoals goedkeuren en afwijzen', () => {
+  const vraagAnnuleren = async (id: string) => {
+    const rijVan = document.querySelector(`[data-record="${id}"]`)!.closest('li')!;
+    await klik(rijVan.querySelector<HTMLElement>('button[aria-expanded="false"]')!);
+    await klik(await knop('Verlof annuleren', rijVan));
+  };
+  /** In de vraag heten twee knoppen Annuleren. De eerste sluit, de tweede doet het. */
+  const bevestig = async () => {
+    const knoppen = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].filter((b) => b.textContent?.trim() === 'Annuleren');
+    expect(knoppen).toHaveLength(2);
+    await klik(knoppen[1]);
+  };
+  const GEANNULEERD = 'eigen: cancelled t/m 2026-12-22';
+  const beslissingen = () => server.verzoeken.filter((v) => v.wat.startsWith('PATCH'));
+
+  it('gelukt: het verlof is geannuleerd, en de melding zegt van wie en wanneer', async () => {
+    collegaKeurtGoed('eigen');
+    await open('verlof');
+    await vraagAnnuleren('eigen');
+    expect(beslissingen()).toEqual([]);
+    await bevestig();
+    await meldt('Verlof geannuleerd: Pieter Planner, 21/12/2026 t/m 22/12/2026.');
+    expect(stand()).toContain(GEANNULEERD);
+    expect(beslissingen()).toHaveLength(1);
+  });
+
+  it('annuleerde een collega het net terwijl de vraag openstond: dat hoor je, en het gebeurt geen tweede keer', async () => {
+    collegaKeurtGoed('eigen');
+    await open('verlof');
+    await vraagAnnuleren('eigen');
+    // De collega annuleert, en de lijst op dit scherm is al ververst voor er bevestigd wordt.
+    elders((l) => l.map((r) => (r.id === 'eigen' ? { ...r, status: 'cancelled', decidedAt: '2026-11-05T08:59:00.000Z' } : r)));
+    await ververs();
+    const vooraf = structuredClone(server.lijst);
+    await bevestig();
+    await meldt('Al behandeld door een collega.');
+    expect(server.lijst).toEqual(vooraf);
+  });
+
+  it('lukt het niet, dan is er alleen de foutmelding, en het verlof blijft staan', async () => {
+    collegaKeurtGoed('eigen');
+    await open('verlof');
+    await vraagAnnuleren('eigen');
+    netVoor('PATCH /api/leave/eigen', () => new Response('{}', { status: 500 }));
+    await bevestig();
+    await meldt('Beslissing opslaan is mislukt.');
+    expect(stand()).toContain('eigen: approved t/m 2026-12-22');
+  });
+});
+
 describe('Ziekte: een collega verwijderde de melding die openstaat', () => {
   it.each([
     ['Opslaan', verzetEinde],

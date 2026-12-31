@@ -17,22 +17,32 @@ import { ConfirmationModal } from '../ui';
 
 const LEEG_FORM: VehicleBody = { busnr: '', kortNr: null, nummerplaat: '', chassisnr: '', merk: '', type: 'lijnbus', categorie: 'bus', aandrijving: 'elektrisch', status: 'actief', inDienst: '', uitDienst: '', zitplaatsen: null, opmerking: '' };
 
+const GETALVELDEN = ['kortNr', 'zitplaatsen'] as const;
+type Getalveld = (typeof GETALVELDEN)[number];
+const getal = (s: string): number | null => (s.trim() === '' ? null : Number(s));
+
 /** Een voertuig toevoegen (`voertuig` is dan null), of de fiche bewerken en het
  *  voertuig verwijderen. */
 export function BewerkModal({ voertuig, onClose, onKlaar, onVerwijderd }: { voertuig: Vehicle | null; onClose: () => void; onKlaar: (v: Vehicle) => void; onVerwijderd: (id: string) => void }) {
   const [form, setForm] = useState<VehicleBody>(() => voertuig ? { busnr: voertuig.busnr, kortNr: voertuig.kortNr ?? null, nummerplaat: voertuig.nummerplaat ?? '', chassisnr: voertuig.chassisnr ?? '', merk: voertuig.merk ?? '', type: voertuig.type, categorie: voertuig.categorie ?? 'bus', aandrijving: voertuig.aandrijving ?? null, status: voertuig.status, inDienst: voertuig.inDienst ?? '', uitDienst: voertuig.uitDienst ?? '', zitplaatsen: voertuig.zitplaatsen ?? null, opmerking: voertuig.opmerking ?? '' } : LEEG_FORM);
+  // Deze twee staan als tekst in het formulier: zo blijft staan wat getypt is, en
+  // wordt iets dat geen getal is nooit stil als leeg bewaard.
+  const [getallen, setGetallen] = useState<Record<Getalveld, string>>(() => ({ kortNr: String(form.kortNr ?? ''), zitplaatsen: String(form.zitplaatsen ?? '') }));
   const fouten = useVeldfouten();
   const [bezig, setBezig] = useState(false);
-  const { vuil } = useVuil(form);
+  const { vuil } = useVuil({ ...form, ...getallen });
   const zet = <K extends keyof VehicleBody>(k: K, v: VehicleBody[K]) => { setForm((f) => ({ ...f, [k]: v })); fouten.wisVeld(k); };
-  const getal = (s: string): number | null => (s.trim() === '' ? null : Number(s));
+  const zetGetal = (k: Getalveld, v: string) => { setGetallen((g) => ({ ...g, [k]: v })); fouten.wisVeld(k); };
 
   const opslaan = async () => {
     if (bezig) return;
     fouten.wis();
+    const geenGetal = GETALVELDEN.filter((k) => !/^\d*$/.test(getallen[k].trim()));
+    if (geenGetal.length > 0) { fouten.zet(Object.fromEntries(geenGetal.map((k) => [k, 'Vul een geheel getal in']))); return; }
+    const body: VehicleBody = { ...form, kortNr: getal(getallen.kortNr), zitplaatsen: getal(getallen.zitplaatsen) };
     setBezig(true);
     try {
-      const v = voertuig ? await bewaarVoertuig(voertuig.id, form) : await maakVoertuig(form);
+      const v = voertuig ? await bewaarVoertuig(voertuig.id, body) : await maakVoertuig(body);
       notify(voertuig ? 'Voertuig bijgewerkt.' : 'Voertuig toegevoegd.', 'success');
       onKlaar(v);
     } catch (err) {
@@ -65,11 +75,11 @@ export function BewerkModal({ voertuig, onClose, onKlaar, onVerwijderd }: { voer
         <CardHeader title={voertuig ? `${voertuigNaam(voertuig)}: fiche` : 'Nieuw voertuig'} />
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <Field label="Busnummer" required hint="Zoals op de bus, bv. 613 026" error={fouten.fouten.busnr}><Input value={form.busnr} onChange={(e) => zet('busnr', e.target.value)} /></Field>
-          <Field label="Kort nummer" hint="Zoals chauffeurs het zeggen, bv. 26" error={fouten.fouten.kortNr}><Input inputMode="numeric" value={form.kortNr ?? ''} onChange={(e) => zet('kortNr', getal(e.target.value))} /></Field>
+          <Field label="Kort nummer" hint="Zoals chauffeurs het zeggen, bv. 26" error={fouten.fouten.kortNr}><Input inputMode="numeric" value={getallen.kortNr} onChange={(e) => zetGetal('kortNr', e.target.value)} /></Field>
           <Field label="Nummerplaat" error={fouten.fouten.nummerplaat}><Input value={form.nummerplaat ?? ''} onChange={(e) => zet('nummerplaat', e.target.value)} /></Field>
           <Field label="Chassisnummer" error={fouten.fouten.chassisnr}><Input value={form.chassisnr ?? ''} onChange={(e) => zet('chassisnr', e.target.value)} /></Field>
           <Field label="Merk en model" error={fouten.fouten.merk}><Input value={form.merk ?? ''} onChange={(e) => zet('merk', e.target.value)} /></Field>
-          <Field label="Zitplaatsen" error={fouten.fouten.zitplaatsen}><Input inputMode="numeric" value={form.zitplaatsen ?? ''} onChange={(e) => zet('zitplaatsen', getal(e.target.value))} /></Field>
+          <Field label="Zitplaatsen" error={fouten.fouten.zitplaatsen}><Input inputMode="numeric" value={getallen.zitplaatsen} onChange={(e) => zetGetal('zitplaatsen', e.target.value)} /></Field>
           <Field label="Categorie" error={fouten.fouten.categorie}><Select value={form.categorie} onChange={(e) => zet('categorie', e.target.value as VehicleBody['categorie'])}>{VOERTUIG_CATEGORIEEN.map((c) => <option key={c} value={c}>{VOERTUIG_CATEGORIE_LABEL[c]}</option>)}</Select></Field>
           <Field label="Type" error={fouten.fouten.type}><Select value={form.type} onChange={(e) => zet('type', e.target.value as VehicleBody['type'])}>{VOERTUIG_TYPES.map((t) => <option key={t} value={t}>{VOERTUIG_TYPE_LABEL[t]}</option>)}</Select></Field>
           <Field label="Aandrijving" error={fouten.fouten.aandrijving}><Select value={form.aandrijving ?? ''} onChange={(e) => zet('aandrijving', (e.target.value || null) as VehicleBody['aandrijving'])}><option value="">Onbekend</option>{AANDRIJVINGEN.map((a) => <option key={a} value={a}>{AANDRIJVING_LABEL[a]}</option>)}</Select></Field>

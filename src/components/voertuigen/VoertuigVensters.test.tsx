@@ -644,6 +644,55 @@ describe('Voertuigen: toevoegen en bewerken', () => {
     }
   });
 
+  /** Wat er onder het veld staat, voor wie kijkt en voor wie luistert. */
+  const foutBij = (el: HTMLElement, kop: string) => {
+    const id = veld(el, kop).getAttribute('aria-describedby')?.split(' ')[0];
+    return veld(el, kop).getAttribute('aria-invalid') === 'true' && id ? document.getElementById(id)?.textContent : undefined;
+  };
+  it.each<[string, string]>([
+    ['Kort nummer', 'negen'], ['Zitplaatsen', 'veertig'], ['Zitplaatsen', '41a'], ['Kort nummer', '1e3'], ['Zitplaatsen', '0x10'], ['Zitplaatsen', '41,5'],
+  ])('%s met "%s" is geen getal: de fout staat bij het veld, wat getypt is blijft staan en er wordt niets bewaard', async (kop, invoer) => {
+    antwoorden['PUT /api/vehicles/b1'] = (body: object) => ({ ...EEN, ...body });
+    await toon();
+    const el = await bewerken();
+    await typ(veld(el, kop), invoer);
+    expect(veld(el, kop).value).toBe(invoer);
+    await klik(knop(el, 'Opslaan'));
+    expect(geschreven()).toEqual([]);
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(foutBij(el, kop)).toBe('Vul een geheel getal in');
+    // De fout gaat weg zodra het veld wijzigt, en met een getal lukt het bewaren wel. Spaties eromheen tellen niet.
+    await typ(veld(el, kop), ' 7 ');
+    expect(foutBij(el, kop)).toBeUndefined();
+    await klik(knop(el, 'Opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([expect.objectContaining({ kortNr: 1, zitplaatsen: 41, [kop === 'Kort nummer' ? 'kortNr' : 'zitplaatsen']: 7 })]);
+  });
+
+  it('zijn beide geen getal, dan staat de fout bij allebei; ook bij een nieuw voertuig wordt er niets bewaard', async () => {
+    await toon();
+    const el = await toevoegen();
+    await typ(veld(el, /^Busnummer/), '900 008');
+    await typ(veld(el, 'Kort nummer'), 'acht');
+    await typ(veld(el, 'Zitplaatsen'), 'veel');
+    await klik(knop(el, 'Opslaan'));
+    expect(geschreven()).toEqual([]);
+    expect(['Kort nummer', 'Zitplaatsen'].map((kop) => foutBij(el, kop))).toEqual(['Vul een geheel getal in', 'Vul een geheel getal in']);
+  });
+
+  it('een getal leegmaken bewaart leeg, en letters in een leeg veld tellen als een wijziging bij het sluiten', async () => {
+    antwoorden['PUT /api/vehicles/b1'] = (body: object) => ({ ...EEN, ...body });
+    await toon();
+    const nieuw = await toevoegen();
+    await typ(veld(nieuw, 'Kort nummer'), 'negen');
+    await klik(knop(nieuw, 'Annuleren'));
+    await klik(knop(await venster(VRAAG), 'Niet bewaren'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const el = await bewerken();
+    await typ(veld(el, 'Zitplaatsen'), '');
+    await klik(knop(el, 'Opslaan'));
+    expect(geschreven().map((v) => v.body)).toEqual([expect.objectContaining({ kortNr: 1, zitplaatsen: null })]);
+  });
+
   it('een andere fout: Opnieuw proberen alleen bij bewerken, nooit bij toevoegen', async () => {
     antwoorden['PUT /api/vehicles/b1'] = weiger(500, { error: 'Even niet' });
     antwoorden['POST /api/vehicles'] = weiger(500, { error: 'Even niet' });

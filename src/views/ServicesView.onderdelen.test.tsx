@@ -79,7 +79,7 @@ type Props = React.ComponentProps<typeof ServicesView>;
 type Bewaard = [Service[], Parameters<Props['onSave']>[1]?];
 const toon = async (extra: Partial<Props> = {}) => {
   const onSave = vi.fn<Props['onSave']>(async () => true);
-  render(<ServicesView services={[D1, D2, D3]} onSave={onSave} canAdminOverride {...extra} />);
+  render(<ServicesView services={[D1, D2, D3]} onSave={onSave} canAdminOverride onNavigate={vi.fn()} {...extra} />);
   await act(async () => {});
   stappen = [];
   return { bewaard: (nr = 0) => (extra.onSave as typeof onSave ?? onSave).mock.calls[nr] as Bewaard, onSave };
@@ -305,7 +305,7 @@ describe('Dienstoverzicht: de Excel-import', () => {
 
   it('ververst de lijst terwijl de vraag openstaat, dan volgen de afwijkende uren de lijst van nu, en niet die van bij het kiezen', async () => {
     const onSave = vi.fn<Props['onSave']>(async () => true);
-    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride />;
+    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride onNavigate={vi.fn()} />;
     const { rerender } = render(scherm([D1, D2, D3]));
     await act(async () => {});
     await kiesBestand(RIJEN);
@@ -322,7 +322,7 @@ describe('Dienstoverzicht: de Excel-import', () => {
 
   it('begint er een nieuwe dienstregeling terwijl het scherm openstaat, dan zegt het nog altijd de versie die je ziet', async () => {
     const onSave = vi.fn<Props['onSave']>(async () => false);
-    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride />;
+    const scherm = (services: Service[]) => <ServicesView services={services} onSave={onSave} canAdminOverride onNavigate={vi.fn()} />;
     const { rerender } = render(scherm([D1, D2, D3]));
     await act(async () => {});
     vi.setSystemTime(new Date('2027-01-01T08:00:00Z'));
@@ -493,6 +493,37 @@ describe('Dienstoverzicht: de versies van de dienstregeling', () => {
     await klik('Importeren', within(v));
     expect(bewaard()[0].map((s) => [s.serviceNumber, s.startTime, s.varianten])).toEqual([['4100', '07:10', PER_VERSIE.v2[1].varianten]]);
     expect(bewaard()[1]).toEqual({ bulkReplace: true, versie: { id: 'v2', revisie: 'rev-v2' } });
+  });
+});
+
+describe('Dienstoverzicht: de knop Dienstopbouw', () => {
+  /** De knoppen van de kop, van links naar rechts. */
+  const kopKnoppen = () => [...knop('Meer acties').parentElement!.parentElement!.querySelectorAll('button')].map((k) => k.getAttribute('aria-label') ?? k.textContent);
+
+  it('staat voor planner en admin tussen het menu met de puntjes en Nieuwe dienst, en opent het scherm', async () => {
+    for (const canAdminOverride of [false, true]) {
+      const onNavigate = vi.fn();
+      await toon({ canAdminOverride, onNavigate });
+      expect(kopKnoppen()).toEqual(['Meer acties', 'Dienstopbouw', 'Nieuwe dienst']);
+      await klik('Dienstopbouw');
+      expect(onNavigate.mock.calls).toEqual([['dienstopbouw']]);
+      cleanup();
+    }
+  });
+
+  it('blijft staan in een verlopen versie en bij een laadfout, waar Nieuwe dienst wegvalt', async () => {
+    const onNavigate = vi.fn();
+    await toon({ onNavigate });
+    await klik('Zomer', within(screen.getByRole('group', { name: 'Versie van de dienstregeling' })));
+    await act(async () => {});
+    expect(kopKnoppen()).toEqual(['Meer acties', 'Dienstopbouw']);
+    await klik('Dienstopbouw');
+    cleanup();
+    laadstaat.nu = { ...laadstaat.nu, geslaagd: false, mislukt: true, fout: 'Het dienstoverzicht kon niet laden.', foutZonderData: true };
+    await toon({ services: [], onNavigate });
+    expect(kopKnoppen()).toEqual(['Meer acties', 'Dienstopbouw']);
+    await klik('Dienstopbouw');
+    expect(onNavigate.mock.calls).toEqual([['dienstopbouw'], ['dienstopbouw']]);
   });
 });
 

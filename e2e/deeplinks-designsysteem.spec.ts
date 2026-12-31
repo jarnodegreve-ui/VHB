@@ -3,8 +3,8 @@ import { ADMIN, seed } from './helpers';
 
 /**
  * Het Designsysteem staat niet in het menu (30-12, keuze Jarno): je komt er via
- * de rij onderaan Systeemstatus. Titel en adres kloppen, het menu licht niets
- * anders op, en terug in de browser is weer Systeemstatus.
+ * de rij onderaan Systeemstatus. Titel en adres kloppen, het menu toont geen
+ * andere regel als open scherm, en terug in de browser is weer Systeemstatus.
  */
 const kop = (page: Page, naam: string) => page.getByRole('heading', { level: 1, name: naam, exact: true });
 const pad = (page: Page) => new URL(page.url()).pathname;

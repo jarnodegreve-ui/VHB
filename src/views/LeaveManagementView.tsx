@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarOff, ClipboardCheck, Plus, Printer, SlidersHorizontal, Users } from 'lucide-react';
 import type { LeaveRequest, Shift, User } from '../types';
-import { useLaadfouten } from '../app/collectieStaat';
+import { useCollectieStaat, useLaadfouten } from '../app/collectieStaat';
 import { notify, openPdfInNewTab } from '../lib/ui';
 import { ConfirmationModal, PageHeader, PageShell } from '../components/ui';
 import { Button } from '../components/primitives';
@@ -35,15 +35,22 @@ import { useMinWidth } from '../lib/useMinWidth';
 import { BESLISREDEN_MAX } from '../components/VerlofBeoordeling';
 
 
+/** Eén vaste lege lijst: een nieuwe bij elke tekening zou het voorbeeld bij elke toets opnieuw laten rekenen. */
+const GEEN_EXTRA_DAGEN: ExtraFeestdag[] = [];
+
 type VerlofProps = { user: User; leaveRequests: LeaveRequest[]; users: User[]; onSave: (l: LeaveRequest[] | VerlofOpdracht) => void | boolean | Promise<void | boolean>; onDecide?: (id: string, status: LeaveRequest['status'], seenStatus?: string, reden?: string) => Promise<boolean>; lastSeenDecisionAt?: string | null; onMarkDecisionsSeen?: () => void; shifts?: Shift[]; feestdagenExtra?: ExtraFeestdag[]; onFeestdagenSaved?: (extra: ExtraFeestdag[]) => void };
 
 /**
  * Laadfout ≠ leeg (26-12): zolang de aanvragen nooit geladen zijn staat hier de Foutkaart, en bestaat het scherm
  * eronder niet: geen "Geen openstaande aanvragen", geen saldo en geen knop om iets aan te vragen. Laadt de lijst
  * daarna wel, dan start het scherm zoals bij een gewoon bezoek. Een technieker heeft geen diensten in de planning.
+ * Ontbreken alleen de extra vrije dagen, dan blijft alles bruikbaar: de kaart zegt dat de aantallen niet zeker zijn,
+ * en het openen van dit scherm vraagt ze meteen nog eens.
  */
 export function LeaveManagementView(props: VerlofProps) {
-  const { mist, kaart } = useLaadfouten(...(props.user.role === 'technieker' ? ['leave'] as const : ['leave', 'planning'] as const));
+  const { mist, kaart } = useLaadfouten(...(props.user.role === 'technieker' ? ['leave', 'feestdagen'] as const : ['leave', 'planning', 'feestdagen'] as const));
+  const { foutZonderData, opnieuw } = useCollectieStaat('feestdagen');
+  useEffect(() => { if (foutZonderData) void opnieuw(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return mist('leave')
     ? <PageShell className="pb-20"><PageHeader title="Verlof" />{kaart}</PageShell>
     : <VerlofScherm {...props} laadfout={kaart} />;
@@ -59,7 +66,7 @@ export function LeaveManagementView(props: VerlofProps) {
 // De hooks staan in een vaste volgorde (limieten, maand, aanvraag, bezetting, beslissen), want hun effecten lopen in
 // die volgorde. Ze worden hier aangeroepen en niet in een onderdeel: het venster en de kalender delen de maand en de
 // periode, en wat iemand invulde blijft staan als het venster sluit.
-function VerlofScherm({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = [], onFeestdagenSaved, laadfout }: VerlofProps & { laadfout: ReactNode }) {
+function VerlofScherm({ user, leaveRequests, users, onSave, onDecide, lastSeenDecisionAt, onMarkDecisionsSeen, shifts = [], feestdagenExtra = GEEN_EXTRA_DAGEN, onFeestdagenSaved, laadfout }: VerlofProps & { laadfout: ReactNode }) {
   const [showLimietenModal, setShowLimietenModal] = useState(false);
   const [showFeestdagenModal, setShowFeestdagenModal] = useState(false);
   const [showSaldoModal, setShowSaldoModal] = useState(false);
@@ -106,8 +113,9 @@ function VerlofScherm({ user, leaveRequests, users, onSave, onDecide, lastSeenDe
     });
     // bezettingServer erbij (ronde 6): de aantallen van een periode buiten de
     // getoonde maand komen pas ná de keuze binnen; zonder deze afhankelijkheid
-    // bleef de limietwaarschuwing dan weg tot er iets anders wijzigde.
-  }, [formData.startDate, formData.endDate, formData.type, leaveRequests, shifts, aanvraagVoorId, users, user, limieten, bezettingServer]);
+    // bleef de limietwaarschuwing dan weg tot er iets anders wijzigde. Zo ook
+    // feestdagenExtra: de telling leest die lijst zelf (leaveBalance).
+  }, [formData.startDate, formData.endDate, formData.type, leaveRequests, shifts, aanvraagVoorId, users, user, limieten, bezettingServer, feestdagenExtra]);
 
   const beslissen = useVerlofBeslissen({ user, users, leaveRequests, verlofRequests, shifts, onSave, onDecide, isPlanner });
   const {
@@ -309,7 +317,7 @@ function VerlofScherm({ user, leaveRequests, users, onSave, onDecide, lastSeenDe
       <VerlofAanvraagVenster {...maand} {...aanvraag} {...gegevens} requestPreview={requestPreview} />
 
       {isPlanner && (
-        <VerlofSaldoModal open={showSaldoModal} onClose={() => setShowSaldoModal(false)} users={users} leaveRequests={leaveRequests} />
+        <VerlofSaldoModal open={showSaldoModal} onClose={() => setShowSaldoModal(false)} users={users} leaveRequests={leaveRequests} extraVrijeDagen={feestdagenExtra} />
       )}
       {user.role === 'admin' && (
         <>

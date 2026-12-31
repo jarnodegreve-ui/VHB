@@ -81,7 +81,7 @@ const laatste = () => vragen.at(-1)!;
 const ROOSTER: Shift[] = [{ id: 'a', date: '2027-01-02', startTime: '05:00', endTime: '13:00', line: '2105', busNumber: '', loopnr: '', driverId: 'c1' }];
 const ACCOUNTS: User[] = [{ id: 'c1', name: 'Test Chauffeur', role: 'chauffeur', isActive: true, employeeId: 'c1' }];
 const toon = (onMatrixImported: () => Promise<void> = async () => { verloop.push('app ververst'); }) =>
-  beurt(() => { render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={onMatrixImported} />); });
+  beurt(() => { render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onNavigate={vi.fn()} onMatrixImported={onMatrixImported} />); });
 const kies = (name = 'planning.xlsx', bytes = [1, 2, 3]) => beurt(() => {
   fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [{ name, size: bytes.length, arrayBuffer: async () => new Uint8Array(bytes).buffer }] } });
 });
