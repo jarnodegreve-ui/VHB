@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -30,7 +31,7 @@ vi.mock('../api/_lib/db.js', async () => {
 });
 
 import { FOTO_MAX_PER_BEURT, ruimDefectFotosOp } from '../api/_lib/defectFotoOpruim';
-import { leegTechniek, melding, techniek, voertuig } from './apiIntegratie/techniekDatabase';
+import { leegTechniek, melding as rijVan, techniek, voertuig } from './apiIntegratie/techniekDatabase';
 
 const NU = Date.parse('2026-12-30T02:00:00Z');
 const DAG = 24 * 60 * 60 * 1000;
@@ -38,19 +39,31 @@ const geleden = (dagen: number) => new Date(NU - dagen * DAG).toISOString();
 const FOTO = [{ slot: 1, sizeBytes: 5, uploadedAt: geleden(200) }];
 const NIETS = { verlopen: 0, resten: 0, overgeslagen: [] };
 
+/** Elke leesbare naam krijgt een vast uuid, zoals in de echte databank, en `naamVan` leest het terug. */
+const namen = new Map<string, string>();
+const uuid = (naam: string) => {
+  const hex = createHash('sha256').update(naam).digest('hex');
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  namen.set(id, naam);
+  return id;
+};
+const naamVan = (id: string) => namen.get(id) ?? id;
+const melding = (naam: string, velden: Record<string, unknown> = {}) => rijVan(uuid(naam), { omschrijving: `Melding ${naam}`, ...velden });
+
 /** Een melding met haar twee bestanden. */
 const met = (id: string, status: string, dagen: number, velden: Record<string, unknown> = {}) => {
   techniek.rijen.vehicle_defects.push(melding(id, { status, updated_at: geleden(dagen), fotos: [...FOTO], ...velden }));
   bestand(id, 200);
 };
-const bestand = (id: string, dagen: number) => { for (const maat of ['groot', 'klein']) opslag.bestanden.set(`${id}-1-${maat}.jpg`, geleden(dagen)); };
-const metFoto = () => techniek.rijen.vehicle_defects.filter((r) => r.fotos.length > 0).map((r) => r.id);
-const staatEr = () => [...new Set([...opslag.bestanden.keys()].map((n) => n.replace(/-1-(groot|klein)\.jpg$/, '')))].sort();
+const bestand = (id: string, dagen: number) => { for (const maat of ['groot', 'klein']) opslag.bestanden.set(`${uuid(id)}-1-${maat}.jpg`, geleden(dagen)); };
+const metFoto = () => techniek.rijen.vehicle_defects.filter((r) => r.fotos.length > 0).map((r) => naamVan(r.id));
+const staatEr = () => [...new Set([...opslag.bestanden.keys()].map((n) => naamVan(n.replace(/-1-(groot|klein)\.jpg$/, ''))))].sort();
 
 let stil: any;
 beforeEach(() => {
   leegTechniek();
   techniek.fotoKolom = true;
+  techniek.uuidIds = true;
   techniek.rijen.vehicles = [voertuig('v1')];
   opslag.bestanden = new Map(); opslag.volgorde = []; opslag.faalt = null; opslag.hangt = null;
   stil = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -125,6 +138,16 @@ describe('resten: een bestand zonder foto in de melding', () => {
     expect(await ruimDefectFotosOp(NU)).toEqual({ ...NIETS, overgeslagen: ['bestanden van 1 onbekende melding blijven staan'] });
     expect(opslag.bestanden.size).toBe(4);
   });
+
+  it.each(['test-1-groot.jpg', 'TEST-2-klein.jpg', `${uuid('rest').toUpperCase()}-1-groot.jpg`, `${uuid('rest').slice(1)}-1-groot.jpg`, `x${uuid('rest')}-1-groot.jpg`, `${uuid('rest').replaceAll('-', '')}-1-groot.jpg`])(
+    'een vreemd bestand (%s) blijft staan en houdt de rest niet tegen', async (vreemd) => {
+      met('klaar', 'uitgevoerd', 91);
+      techniek.rijen.vehicle_defects.push(melding('rest', { fotos: [] }));
+      bestand('rest', 9);
+      opslag.bestanden.set(vreemd, geleden(300));
+      expect(await ruimDefectFotosOp(NU)).toEqual({ ...NIETS, verlopen: 1, resten: 2 });
+      expect([...opslag.bestanden.keys()]).toEqual([vreemd]);
+    });
 
   it('geeft de databank ten onrechte een lege lijst van meldingen met een foto, dan redt de gerichte lezing ze', async () => {
     met('open', 'open', 5); met('klaar', 'uitgevoerd', 5);
