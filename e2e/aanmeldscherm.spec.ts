@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { apiFixtures, CHAUFFEUR, SESSION_KEY, dayOffset, sessieInitScript } from '../scripts/audit-fixtures.mjs';
 import { logIn, zonderSessie } from './deeplinkHulp';
@@ -61,21 +63,35 @@ const echteLink = (page: Page) => page.route('**/auth/v1/user**', async (route) 
 });
 
 test.describe('het aanmeldscherm komt vlot', () => {
-  test('zonder sessie en bij een herstellink vraagt de pagina het stuk al op vóór de bundel er is', async ({ page }) => {
+  /** Houdt de bundel tegen tot `los`, en telt hoe vaak het stuk dan al gevraagd is. */
+  async function zonderBundel(page: Page, adres: string) {
+    const stand = { gevraagd: 0, los: () => {} };
+    page.on('request', (r) => { if (/\/assets\/LoginView-.*\.js$/.test(r.url())) stand.gevraagd += 1; });
+    const los = new Promise<void>((klaar) => { stand.los = klaar; });
+    const bundel = page.waitForRequest('**/assets/index-*.js');
+    await page.route('**/assets/index-*.js', async (route) => { await los; await route.continue(); });
+    await page.goto(adres, { waitUntil: 'commit' });
+    await bundel;
+    return stand;
+  }
+
+  test('zonder sessie vraagt de pagina het stuk al op vóór de bundel er is', async ({ page }) => {
+    await zonderSessie(page, CHAUFFEUR);
+    const stand = await zonderBundel(page, '/');
+    await expect.poll(() => stand.gevraagd).toBe(1);
+    stand.los();
+    await expect(loginKnop(page)).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('bij een herstellink vraagt pas de bundel het op, en het herstelscherm komt er gewoon', async ({ page }) => {
     await zonderSessie(page, CHAUFFEUR);
     await echteLink(page);
-    for (const adres of ['/', HERSTELLINK]) {
-      let gevraagd!: () => void;
-      const stukGevraagd = new Promise<void>((klaar) => { gevraagd = klaar; });
-      page.on('request', (r) => { if (/\/assets\/LoginView-.*\.js$/.test(r.url())) gevraagd(); });
-      // De bundel komt pas als het stuk gevraagd is: vraagt de bundel het zelf, dan komt hij nooit.
-      const houdVast = async (route: Route) => { await stukGevraagd; await route.continue(); };
-      await page.route('**/assets/index-*.js', houdVast);
-      await page.goto('about:blank');
-      await page.goto(adres, { waitUntil: 'commit' });
-      await expect(page.getByLabel(/wachtwoord/i).first()).toBeVisible({ timeout: 15_000 });
-      await page.unroute('**/assets/index-*.js', houdVast);
-    }
+    const stand = await zonderBundel(page, HERSTELLINK);
+    await page.waitForTimeout(1000);
+    expect(stand.gevraagd).toBe(0);
+    stand.los();
+    await expect(page.getByLabel('Nieuw wachtwoord')).toBeVisible({ timeout: 15_000 });
+    expect(stand.gevraagd).toBe(1);
   });
 
   test('wie aangemeld is, haalt het niet op', async ({ page }) => {
@@ -336,6 +352,38 @@ test.describe('herstellink', () => {
     await page.unroute('**/api/health', geenNet);
     await expect(herstelScherm(page)).toBeVisible({ timeout: 20_000 });
     expect(teller.geladen).toBe(1);
+  });
+
+  test('hangt het stuk, dan is het laadscherm echt getekend', async ({ page, baseURL }) => {
+    // WebKit tekent meestal niets zolang een vooraf gevraagd bestand hangt,
+    // terwijl de tekst wel in de pagina staat: dan komt er ook geen nieuw
+    // beeld. `first-contentful-paint` is hier niet bruikbaar, WebKit meldt het
+    // soms niet terwijl het scherm er staat. Het bestand hangt op een eigen
+    // server, want met page.route tekent WebKit wel. Zes keer openen, omdat
+    // het niet elke keer gebeurt.
+    const server = createServer((vraag, antwoord) => {
+      if (/\/assets\/LoginView-/.test(vraag.url!)) return;
+      void fetch(baseURL + vraag.url!).then(async (r) => {
+        antwoord.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? '' });
+        antwoord.end(Buffer.from(await r.arrayBuffer()));
+      }).catch(() => antwoord.destroy());
+    });
+    await new Promise<void>((klaar) => { server.listen(0, () => klaar()); });
+    const { port } = server.address() as AddressInfo;
+    try {
+      for (let keer = 1; keer <= 6; keer += 1) {
+        await page.goto(`http://localhost:${port}/?${keer}${HERSTELLINK.slice(1)}`, { waitUntil: 'commit' });
+        await expect(page.getByRole('status', { name: 'Portaal wordt geladen' }).first()).toBeVisible();
+        const getekend = await page.evaluate(() => new Promise<boolean>((klaar) => {
+          requestAnimationFrame(() => klaar(true));
+          setTimeout(() => klaar(false), 10_000);
+        }));
+        expect(getekend, `nieuw beeld, keer ${keer}`).toBe(true);
+      }
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
   });
 
   test('hangt het stuk, dan stelt het laadscherm geen vernieuwing voor die de link kost', async ({ page }) => {

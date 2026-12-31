@@ -47,7 +47,8 @@ export const haalAanmeldscherm = (): void => {
 };
 
 // Zonder bewaarde sessie of met een herstellink is het zeker nodig: meteen,
-// naast de rest van de start. index.html vroeg het bestand dan al op.
+// naast de rest van de start. Zonder sessie vroeg index.html het bestand al op;
+// bij een herstellink bewust niet (uitleg daar).
 if (!heeftOpgeslagenSessie() || window.location.hash.includes('type=recovery')) haalAanmeldscherm();
 
 const LuieLogin = lazyWithRetry(haal, () => geladen, { eigenVlag: vlag, magHerladen: () => !inHerstel });
@@ -98,7 +99,7 @@ function AanmeldenMislukt({ opnieuw, herstel }: { opnieuw: () => void; herstel: 
       <div role="alert" className="max-w-sm">
         <h1 className="text-section-title text-white">Het aanmeldscherm kon niet laden</h1>
         {/* Vaste hoogte: de knop verspringt niet als de uitleg komt. */}
-        <p className={cn('mt-2 text-sm font-medium leading-6 text-slate-300', herstel ? 'min-h-18' : 'min-h-6')}>{uitleg(bereik, herstel)}</p>
+        <p className={cn('mt-2 text-sm font-medium leading-6 text-slate-300', herstel ? 'min-h-18' : 'min-h-12')}>{uitleg(bereik, herstel)}</p>
       </div>
       {/* Na een klik mag de pagina wel nog eens herladen: de vlag remt alleen wat vanzelf gaat. */}
       <Button ref={knop} variant="primary" onClick={() => { vlag.wis(); klik.zet(); opnieuw(); }}>Opnieuw proberen</Button>

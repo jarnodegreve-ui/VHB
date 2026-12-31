@@ -62,9 +62,11 @@
           }
         } catch (e) { /* privacy-modus: val terug op licht en op het laadscherm */ }
         // Het aanmeldscherm is een eigen bestand (src/app/AanmeldScherm.tsx).
-        // Wie het zeker nodig heeft, haalt het hier al op, naast de bundel.
+        // Wie geen sessie heeft, haalt het hier al op, naast de bundel. Niet
+        // bij een herstellink: WebKit tekent niets zolang zo'n bestand hangt,
+        // en wie dan zelf vernieuwt, is de link kwijt.
         var stukken = document.querySelector('meta[name="vhb-aanmeldscherm"]');
-        if (stukken && (!document.documentElement.classList.contains('vhb-warm') || location.hash.indexOf('type=recovery') !== -1)) {
+        if (stukken && !document.documentElement.classList.contains('vhb-warm') && location.hash.indexOf('type=recovery') === -1) {
           stukken.content.split(' ').forEach(function (pad) {
             var link = document.createElement('link');
             link.rel = 'modulepreload';
