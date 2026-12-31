@@ -278,7 +278,8 @@ export function VoertuigenView({ currentUser }: { currentUser: User }) {
               return validUntil ? [...zonder, { vehicleId: detail.id, soort, validUntil, opmerking: opmerking || null }] : zonder;
             });
           }}
-          onDefectGemeld={(d) => setOpenDefecten((lijst) => [d, ...lijst])}
+          onDefectGemeld={(d) => setOpenDefecten((lijst) => [d, ...lijst.filter((x) => x.id !== d.id)])}
+          onDefectGewijzigd={(d) => setOpenDefecten((lijst) => lijst.map((x) => (x.id === d.id ? d : x)))}
         />
       )}
       {bewerk && (
