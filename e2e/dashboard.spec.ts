@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { volgPaginafouten } from './helpers';
 
 /**
  * Ingelogde rooktest op een iPhone-viewport, zónder testaccount of backend.
@@ -96,8 +97,7 @@ async function seedSessionAndApi(page: Page) {
 
 test.describe('smoke: ingelogde chauffeur', () => {
   test('dashboard rendert met dienst, omleiding en snelle acties', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     await seedSessionAndApi(page);
 
     await page.goto('/');
@@ -258,8 +258,7 @@ async function seedAdminSessionAndApi(page: Page) {
 
 test.describe('smoke: ingelogde admin', () => {
   test('ops-dashboard rendert zonder crash', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     await seedAdminSessionAndApi(page);
 
     await page.goto('/');

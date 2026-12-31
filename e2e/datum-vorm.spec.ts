@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { CHAUFFEUR, seed, type Extra } from './helpers';
+import { CHAUFFEUR, seed, volgPaginafouten, type Extra } from './helpers';
 
 /**
  * Eén korte dag en één tijdstip in elke motor (ronde 6, punt 8, deel 1). Draait
@@ -90,8 +90,7 @@ test.describe('één tijdstip', () => {
   }
 
   test('verloop van een ruil: het moment in de vorm van de server wordt "ma 5 okt, 09:40"', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const verloop = await openVerloop(page);
     const collega = verloop.getByRole('listitem').nth(1);
     await expect(collega).toContainText('Bekeken, nog geen antwoord');
@@ -128,8 +127,7 @@ test.describe('Verlof als chauffeur: lopende tekst en maand', () => {
   const maandlabel = (page: Page) => page.getByRole('button', { name: 'Volgende maand' }).locator('xpath=preceding-sibling::span[1]');
 
   test('het dagdetail noemt de dag met weekdag, zonder voorloopnul; het maandlabel volgt de maand', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     // Vaste klok op donderdag 12/11/2026: het jaartal staat er alleen buiten het lopende jaar bij.
     await page.clock.setFixedTime(new Date('2026-11-12T08:00:00Z'));
     await seed(page, { user: CHAUFFEUR, extra: bezetting });

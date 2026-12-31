@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CHAUFFEUR, seed } from './helpers';
+import { CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 
 /**
  * Offline-gedrag van Mijn dag (next-level 2, 06-09), zonder service worker
@@ -10,8 +10,7 @@ import { CHAUFFEUR, seed } from './helpers';
  */
 test.describe('offline: Mijn dag', () => {
   test('stil offline-label met versheid; de dienst blijft zichtbaar', async ({ page, context }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     await seed(page, { user: CHAUFFEUR, view: 'mijn-dag' });
     await page.goto('/');
 

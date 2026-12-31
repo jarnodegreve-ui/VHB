@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, opZijnPlaats, seed } from './helpers';
 import { MAIL_SOORTEN } from '../shared/schemas/mail';
 
 /**
@@ -57,6 +57,8 @@ const verzendlog = (page: Page, isMobile: boolean) => page.getByRole(isMobile ? 
  *  De body van een modal is p-6 = 1,5 rem: 24 px op de telefoon, ±19 px op
  *  desktop (kleinere wortelmaat). Modal zelf draagt geen padding. */
 async function heeftBinnenmarge(dialoog: Locator, inhoud: Locator) {
+  // Twee maten na elkaar: groeit het venster ertussen, dan klopt de marge niet.
+  await opZijnPlaats(dialoog);
   const d = (await dialoog.boundingBox())!;
   const i = (await inhoud.boundingBox())!;
   expect(i.x - d.x, 'marge links').toBeGreaterThanOrEqual(16);

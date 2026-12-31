@@ -72,10 +72,25 @@ export async function kanScrollen(page: Page) {
   expect(schuift, 'de scroll-root schuift weer').toBe(true);
 }
 
+/** Het id van de laag waarvan de stap bovenaan de browserhistoriek staat (null = een pagina). */
+export const bovensteLaag = (page: Page): Promise<string | null> => page.evaluate(() => window.history.state?.vhbOverlay ?? null);
+
 /** De bovenste history-entry is weer een pagina, geen (verweesde) overlay-entry. */
-export const historiekOpgeruimd = (page: Page) => expect.poll(
-  () => page.evaluate(() => window.history.state?.vhbOverlay ?? null),
-).toBeNull();
+export const historiekOpgeruimd = (page: Page) => expect.poll(() => bovensteLaag(page)).toBeNull();
+
+/**
+ * De stap van een gesloten vraag of viewer is weg: bovenaan staat weer wat er
+ * stond voor ze openging (`laag` komt van `bovensteLaag`).
+ *
+ * Nodig vóór een tweede `page.goBack()`. Het portaal ruimt die stap zelf op, even
+ * na het sluiten (src/lib/lagen.ts). Playwright leest in Chromium eerst waar het
+ * in de historiek staat en gaat dan naar het vaste nummer daaronder: ruimt het
+ * portaal daartussen op, dan is dat de plek waar het al staat en gebeurt er
+ * niets. Een echte terugknop zet één stap terug vanaf waar hij staat, en die
+ * vangt het portaal wel op, ook als hij tegelijk met het sluiten komt: zie
+ * "Terug op het moment zelf" in e2e/document-viewer.spec.ts.
+ */
+export const stapOpgeruimd = (page: Page, laag: string | null) => expect.poll(() => bovensteLaag(page), 'de stap van de gesloten laag is opgeruimd').toBe(laag);
 
 /**
  * Wacht tot niets tussen `doel` en de scroll-root nog afknipt: de uitklap
@@ -99,6 +114,52 @@ export const uitgeklapt = (doel: Locator) => expect.poll(() => doel.evaluate((el
   }
   return true;
 }), 'de uitklap is klaar met openen').toBe(true);
+
+/**
+ * Wacht tot een vlak op zijn plaats staat: niets eraan verschuift of schaalt
+ * nog. Een venster groeit uit 95 procent en komt 20 px omhoog (Modal), een
+ * zijpaneel schuift van rechts in (SlideOver).
+ *
+ * Nodig vóór een maat (`boundingBox`, `getBoundingClientRect`): `toBeVisible`
+ * is al waar bij het eerste beeld van die beweging. `wachtOpAnimaties` ziet ze
+ * niet, want motion zet de verschuiving beeld per beeld in de stijl en niet als
+ * animatie van de browser. Een vlak dat scheef blijft staan, laat de proef zakken.
+ */
+export const opZijnPlaats = (vlak: Locator) => expect.poll(() => vlak.evaluate((el) => {
+  const { transform } = getComputedStyle(el);
+  return transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity;
+}), 'het vlak staat op zijn plaats').toBe(true);
+
+/**
+ * Houdt de fouten bij die de pagina zelf meldt (`pageerror`), voor de controle
+ * "geen paginafouten" aan het einde van een proef. Gebruik in een proef die ook
+ * in WebKit draait deze functie, geen eigen `page.on('pageerror')`.
+ *
+ * Eén melding telt niet mee. De schil vraagt na drie seconden en daarna elke
+ * minuut `/api/onderhoud` op (src/app/useOnderhoud.ts). Valt dat precies op het
+ * moment dat de pagina verdwijnt (herladen, een ander adres), dan laat WebKit
+ * het verzoek niet meer vertrekken en zet het "Fetch API cannot load … due to
+ * access control checks." in de console. Playwright maakt daar een paginafout
+ * van. De app vangt de fout op en de pagina is al weg: een gebruiker merkt er
+ * niets van, maar de proef zakte (rapporten, drie keer).
+ *
+ * Alleen die ene melding, over dat ene adres van het portaal zelf. Ze noemt geen
+ * methode: ook een afgebroken GET of PUT van het beheerscherm op dat adres valt
+ * dus weg. Een echte weigering (CORS) noemt altijd het vreemde adres, ook na een
+ * doorverwijzing, en een geweigerd verzoek dat niemand opvangt blijft een gewone
+ * paginafout: e2e/paginafouten.spec.ts bewaakt dat elk van die gevallen meetelt.
+ */
+export function volgPaginafouten(page: Page): string[] {
+  const fouten: string[] = [];
+  page.on('pageerror', (fout) => {
+    // Playwright knipt de tekst op de eerste ":" in naam en bericht, en laat het
+    // teken erna weg (een spatie bij "TypeError: …", hier de eerste "/" van "http://").
+    const melding = `${fout.name}:/${fout.message}`;
+    const onderbroken = `Fetch API cannot load ${new URL(page.url()).origin}/api/onderhoud due to access control checks.`;
+    if (melding !== onderbroken) fouten.push(fout.message);
+  });
+  return fouten;
+}
 
 /** Navigeren binnen de app (pushState + popstate, zoals een tik in het menu),
  *  zodat er een interne vorige pagina is zonder de app te herladen. */

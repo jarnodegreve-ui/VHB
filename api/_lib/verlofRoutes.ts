@@ -123,12 +123,15 @@ export function mountVerlofRoutes(app: express.Express) {
   // feestdagen niet meetellen als betaald verlof. De wettelijke feestdagen
   // rekent de client zelf uit; dit is de aanvulling van de beheerder. Lezen
   // mag elke rol (de verloftelling gebruikt het), schrijven is admin-werk.
+  // Een storing is een fout en geen lege lijst: met een lege lijst telden die
+  // dagen stil als verlofdag. Een tabel die nog niet bestaat blijft wel leeg.
   app.get("/api/verlof/feestdagen", authenticate, async (_req: AuthenticatedRequest, res) => {
     try {
       res.json(parseVerlofFeestdagen(await getAppSetting(VERLOF_FEESTDAGEN_KEY)));
     } catch (err: any) {
-      if (!isMissingTableError(err)) console.error("Extra vrije dagen laden is mislukt.", err);
-      res.json(parseVerlofFeestdagen(null));
+      if (isMissingTableError(err)) return res.json(parseVerlofFeestdagen(null));
+      console.error("Extra vrije dagen laden is mislukt.", err);
+      res.status(500).json({ error: "De extra vrije dagen konden niet geladen worden." });
     }
   });
 

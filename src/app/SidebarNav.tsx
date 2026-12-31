@@ -1,7 +1,7 @@
 import type { Role, View } from '../types';
 import { MicroLabel } from '../components/primitives';
 import { NavItem, NavSection, NavSubLabel } from '../components/Navigation';
-import { sidebarRoutes, type RouteDef } from './routes';
+import { routeVan, sidebarRoutes, type RouteDef } from './routes';
 import { prefetchView } from './viewLoaders';
 
 /**
@@ -26,6 +26,9 @@ export function SidebarNav({
 }) {
   const wie = { role: rol, ookTechnieker };
   const isPlanner = rol === 'planner' || rol === 'admin';
+  // Staat een scherm open dat niet in het menu staat, dan licht de regel van
+  // zijn ouderscherm op, en klapt de groep van die regel open.
+  const plek = routeVan(currentView).ouder ?? currentView;
   const item = (r: RouteDef) => {
     const Icoon = r.icoon;
     return (
@@ -33,7 +36,7 @@ export function SidebarNav({
         key={r.view}
         icon={<Icoon size={16} />}
         label={r.label}
-        active={currentView === r.view}
+        active={plek === r.view && (plek === currentView ? 'page' : 'true')}
         badge={badges[r.view] || undefined}
         onClick={() => onNavigate(r.view)}
         onPrefetch={() => prefetchView(r.view)}
@@ -52,7 +55,7 @@ export function SidebarNav({
       {isPlanner && <MicroLabel className="mb-1 px-3 pt-0.5">Algemeen</MicroLabel>}
       {algemeen.map(item)}
       {isPlanner && beheer.length > 0 && (
-        <NavSection title="Beheer" count={beheer.length} active={beheer.some((r) => r.view === currentView)}>
+        <NavSection title="Beheer" count={beheer.length} active={beheer.some((r) => r.view === plek)}>
           <NavSubLabel>Planning</NavSubLabel>
           {planning.map(item)}
           <NavSubLabel>Afwezigheid</NavSubLabel>
@@ -64,14 +67,14 @@ export function SidebarNav({
       {/* Techniek: garagewerk voor de technieker (zijn enige beheerblok), een
           chauffeur met "Ook technieker" en staf (bussen inplannen, opvolgen). */}
       {techniek.length > 0 && (
-        <NavSection title="Techniek" count={techniek.length} active={techniek.some((r) => r.view === currentView)}>
+        <NavSection title="Techniek" count={techniek.length} active={techniek.some((r) => r.view === plek)}>
           {techniek.map(item)}
         </NavSection>
       )}
       {/* Systeem: de admin-schermen plus Rapporten (30-09, Jarno), dat ook de
           planner mag; die ziet hier dus alleen Rapporten. */}
       {systeem.length > 0 && (
-        <NavSection title="Systeem" count={systeem.length} active={systeem.some((r) => r.view === currentView)}>
+        <NavSection title="Systeem" count={systeem.length} active={systeem.some((r) => r.view === plek)}>
           {systeem.map(item)}
         </NavSection>
       )}

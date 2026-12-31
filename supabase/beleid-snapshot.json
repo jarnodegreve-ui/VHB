@@ -29,6 +29,14 @@
       "publiek": false
     },
     {
+      "bucket": "defect-fotos",
+      "max_bytes": 1572864,
+      "mime_types": [
+        "image/jpeg"
+      ],
+      "publiek": false
+    },
+    {
       "bucket": "diversions",
       "max_bytes": null,
       "mime_types": null,

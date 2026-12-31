@@ -80,7 +80,7 @@ afterEach(async () => {
 });
 
 const Scherm = (anders: Partial<ComponentProps<typeof ManageSchedulesView>>) => (
-  <ManageSchedulesView shifts={PLANNING} onSave={onSave} users={MENSEN} history={[IMPORT]} canAdminOverride onMatrixImported={onMatrixImported} {...anders} />
+  <ManageSchedulesView shifts={PLANNING} onSave={onSave} users={MENSEN} history={[IMPORT]} canAdminOverride onNavigate={vi.fn()} onMatrixImported={onMatrixImported} {...anders} />
 );
 const open = async (anders: Partial<ComponentProps<typeof ManageSchedulesView>> = {}) => {
   const scherm = render(<Scherm {...anders} />);
@@ -102,6 +102,28 @@ const klik = (deel: Element) => act(async () => { fireEvent.click(deel); await v
 const wacht = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe('Beheer planning, de kaarten', () => {
+  it('hebben onder de bovenste twee een kaart met drie schermen die niet in het menu staan', async () => {
+    const onNavigate = vi.fn();
+    for (const canAdminOverride of [true, false]) {
+      await open({ onNavigate, canAdminOverride });
+      const schermen = knop('Openen').closest('[class*="surface-card"]')!;
+      expect(teksten(schermen)).toEqual([
+        'Planningsoverzicht', 'Controleer de geïmporteerde matrix per dag en chauffeur.', 'Openen',
+        'Planningscodes', 'Betekenis van matrixcodes.', 'Openen',
+        'Dagtypekalender', 'Welk dagtype elke dag heeft (schooldag, vakantie, examen, feestdag) en hoeveel verlof er dan kan.', 'Openen',
+      ]);
+      const na = (eerst: Element, dan: Element) => !!(eerst.compareDocumentPosition(dan) & Node.DOCUMENT_POSITION_FOLLOWING);
+      // Actieve planning is er alleen voor de admin; de drie schermen zijn er voor allebei.
+      expect(Boolean(kop('Actieve planning'))).toBe(canAdminOverride);
+      const erboven = ['Excel-matrix importeren', ...(canAdminOverride ? ['Actieve planning'] : [])];
+      expect([...erboven.map((titel) => na(kaart(titel), schermen)), na(schermen, kaart('Recente matriximports'))]).not.toContain(false);
+      onNavigate.mockClear();
+      for (const een of schermen.querySelectorAll('button')) await klik(een);
+      expect(onNavigate.mock.calls).toEqual([['planning-matrix'], ['planning-codes'], ['dagtypekalender']]);
+      cleanup();
+    }
+  });
+
   it('staan in een vaste volgorde', async () => {
     await open();
     expect([...document.querySelectorAll('h1, h2, h3')].map((een) => een.textContent)).toEqual([

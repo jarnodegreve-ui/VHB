@@ -36,11 +36,25 @@ async function metSchrijfacties(page: Page, extra: (p: string) => unknown = () =
 /** Omleidingen met een revisie, zoals GET /api/diversions ze levert (per-record-API eist `_rev`). */
 const metRevisie = (p: string) => (p.endsWith('/api/diversions') ? DIVERSIONS.map((d) => ({ ...d, _rev: 'r1' })) : undefined);
 
-test('omleiding: onbestaande einddatum houdt Opslaan tegen, een geldige gaat als ISO mee', async ({ page }) => {
-  const schrijf = await metSchrijfacties(page, metRevisie);
+/**
+ * Opent het bewerkformulier van de eerste omleiding en geeft het einddatumveld.
+ *
+ * Op de telefoon is dat een zijpaneel, en dat neemt bij het openen de focus. Het
+ * veld staat er dan al 5 tot 35 ms (gemeten), nog buiten beeld. Wat een proef er
+ * op dat moment invult, verlaat het veld met de focus mee en maakt plaats voor de
+ * oude datum. Een mens is nooit zo snel; de proef wacht dus op die focus.
+ */
+async function openOmleiding(page: Page, isMobile: boolean) {
   await page.goto(`/beheer/omleidingen/${DIVERSIONS[0].id}`);
   const eind = page.getByLabel('Einddatum', { exact: true });
   await expect(eind).toBeVisible();
+  if (isMobile) await expect(page.getByRole('dialog', { name: 'Omleiding bewerken', exact: true })).toBeFocused();
+  return eind;
+}
+
+test('omleiding: onbestaande einddatum houdt Opslaan tegen, een geldige gaat als ISO mee', async ({ page, isMobile }) => {
+  const schrijf = await metSchrijfacties(page, metRevisie);
+  const eind = await openOmleiding(page, isMobile);
 
   await eind.fill('31/02/2027');
   await page.getByRole('button', { name: 'Opslaan', exact: true }).click();
@@ -56,10 +70,9 @@ test('omleiding: onbestaande einddatum houdt Opslaan tegen, een geldige gaat als
   expect(put.body.endDate).toBe(nieuw);
 });
 
-test('omleiding: einddatum vóór de start = de bestaande regel, nu ook bij typen', async ({ page }) => {
+test('omleiding: einddatum vóór de start = de bestaande regel, nu ook bij typen', async ({ page, isMobile }) => {
   const schrijf = await metSchrijfacties(page, metRevisie);
-  await page.goto(`/beheer/omleidingen/${DIVERSIONS[0].id}`);
-  const eind = page.getByLabel('Einddatum', { exact: true });
+  const eind = await openOmleiding(page, isMobile);
   await eind.fill(dmj(dag(-30)));
   await eind.press('Enter');
   await expect(page.getByText(`Vroegst ${dmj(DIVERSIONS[0].startDate)}.`)).toBeVisible();
@@ -102,11 +115,9 @@ const gezakt = (page: Page) => page.evaluate(() => (window as unknown as { __zak
 
 // Ronde 6, punt 5: een veldfout verschijnt niet meer in één beeld maar zakt in
 // (`zak-in`), opnieuw bij een andere tekst; de rol alert blijft.
-test('datumveld: de fout zakt in, en opnieuw bij een andere fouttekst', async ({ page }) => {
+test('datumveld: de fout zakt in, en opnieuw bij een andere fouttekst', async ({ page, isMobile }) => {
   await metSchrijfacties(page, metRevisie);
-  await page.goto(`/beheer/omleidingen/${DIVERSIONS[0].id}`);
-  const eind = page.getByLabel('Einddatum', { exact: true });
-  await expect(eind).toBeVisible();
+  const eind = await openOmleiding(page, isMobile);
   await zakLogboek(page);
 
   await eind.fill('31/02/2027');
@@ -195,8 +206,7 @@ for (const maat of ['telefoon', 'computer'] as const) {
     const nieuw = dag(40);
     async function typEinddatum(page: Page) {
       const schrijf = await metSchrijfacties(page, metRevisie);
-      await page.goto(`/beheer/omleidingen/${DIVERSIONS[0].id}`);
-      const eind = page.getByLabel(VELD, { exact: true });
+      const eind = await openOmleiding(page, maat === 'telefoon');
       await eind.fill(dmj(nieuw));
       return { eind, schrijf: () => schrijf.filter((s) => s.pad.includes('/api/diversions')) };
     }

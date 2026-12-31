@@ -32,6 +32,10 @@ test('planner kan het laatste menu-item bereiken na het dichtvouwen naar liggend
   await bel.tap();
   const menu = page.getByRole('menu', { name: 'Meldingen' });
   await expect(menu).toBeVisible();
+  // Het menu zet de focus op zijn eerste regel, 3 tot 9 ms nadat het er staat
+  // (gemeten). Komt Terug daartussen, dan gaat de focus eerst naar de bel en dan
+  // pas naar die regel, en verdwijnt ze samen met het menu. Zo snel is geen mens.
+  await expect(menu.getByRole('menuitem', { name: /Planning 1/ })).toBeFocused();
   await page.setViewportSize({ width: 594, height: 368 });
   await page.goBack();
   await expect(menu).toBeHidden();

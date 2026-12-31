@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, seed, volgPaginafouten } from './helpers';
 
 /**
  * Dienstopbouw (fase C Access-migratie): de import-lijst met bevindingen, en
@@ -8,8 +8,7 @@ import { ADMIN, seed } from './helpers';
  * golden tests in shared/dienst/dienst.test.ts.
  */
 test('staf ziet de actieve import, de bevindingen en het ritblad van een dienst', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'dienstopbouw' });
   await page.goto('/beheer/dienstopbouw');
 

@@ -184,8 +184,10 @@ export function useVerlofBeslissen({ user, users, leaveRequests, verlofRequests,
       confirmText: 'Annuleren',
       variant: 'danger',
       run: () => {
+        // Zelfde weg als goedkeuren en afwijzen: de status die hier in beeld stond gaat
+        // mee (een collega kan het net geannuleerd hebben) en wie annuleert hoort dat het lukte.
         if (onDecide) {
-          void onDecide(requestId, 'cancelled');
+          void handleStatusUpdate(requestId, 'cancelled', target.status);
           return;
         }
         const update: Partial<LeaveRequest> = { status: 'cancelled' };

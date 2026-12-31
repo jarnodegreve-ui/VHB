@@ -10,6 +10,7 @@ import { type VerlofLimieten } from '../../../shared/schemas/verlofLimieten';
 import { Avatar } from '../Avatar';
 import { Card } from '../Card';
 import { Badge, MicroLabel, StatusBadge } from '../primitives';
+import { DagenNietZeker } from '../verlof/DagenNietZeker';
 import { afwezigenInPeriode, aanvragerNaam, bevatVrijeDag, dagenBovenVerlofLimiet, dagenVan, zonderZiekte } from './verlofDagen';
 
 /** Zoveel namen toont "Dekking deze periode", daarna "+ n anderen". */
@@ -71,6 +72,7 @@ export function VerlofBeoordelingInhoud({ aanvraag, users, shifts, leaveRequests
         {bevatVrijeDag(reviewLeave.startDate, reviewLeave.endDate) && (
           <p className="mt-1 text-xs font-normal text-slate-500">Zondagen en feestdagen tellen niet mee als verlofdag.</p>
         )}
+        <DagenNietZeker className="mt-1" />
       </Card>
 
       {/* Saldo-context van de aanvrager: beslis met het budget in beeld. */}

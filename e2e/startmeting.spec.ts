@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route, type TestInfo } from '@playwright/test';
+import { volgPaginafouten } from './helpers';
 import { ADMIN, CHAUFFEUR, SESSION_KEY, apiFixtures, sessieInitScript } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -117,8 +118,7 @@ const OMGEVINGSRUIS = [
 
 /** Paginafouten en console-fouten van deze pagina, voor "een gewone start zonder fout". */
 function vangFouten(page: Page): string[] {
-  const fouten: string[] = [];
-  page.on('pageerror', (e) => fouten.push(e.message));
+  const fouten = volgPaginafouten(page);
   page.on('console', (m) => {
     const regel = `${m.text()} @ ${m.location().url}`;
     if (m.type() === 'error' && !OMGEVINGSRUIS.some((ruis) => ruis.test(regel))) fouten.push(regel);

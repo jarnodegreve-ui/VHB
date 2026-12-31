@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, opZijnPlaats, seed } from './helpers';
 
 /**
  * Mailknop op een omleiding (mailtranche PR 4): vanuit het actiemenu van
@@ -56,6 +56,7 @@ test('omleiding mailen: verzendlijst en vrij adres, voorbeeld, bevestigen', asyn
   await expect(bevestiging.getByText('Naar 3 ontvangers')).toBeVisible();
   // Kop als h2 en de inhoud met binnenmarge (nr. 3): Modal draagt zelf geen padding.
   await expect(bevestiging.getByRole('heading', { level: 2, name: 'Naar 3 ontvangers' })).toBeVisible();
+  await opZijnPlaats(bevestiging);
   const venster = (await bevestiging.boundingBox())!;
   const mail = (await bevestiging.locator('iframe').boundingBox())!;
   expect(mail.x - venster.x).toBeGreaterThanOrEqual(16);

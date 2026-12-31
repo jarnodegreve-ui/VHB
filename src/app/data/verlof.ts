@@ -55,6 +55,8 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
     const stand = k.nr;
     k.lopend.set(lezing, stand);
     let uitCache = false;
+    // Lukten de extra vrije dagen niet, dan gaan ze met deze verversing mee.
+    if (ctx.collectieStaat.feestdagen?.mislukt) void fetchFeestdagen();
     const isActueel = () => kruising.current === k && lezing > (uitCache ? k.laatsteToegepast : k.laatsteVers);
     try {
       const response = await apiFetch('/api/leave', { accessToken });
@@ -268,25 +270,28 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
   // Extra vrije dagen van de beheerder (naast de wettelijke feestdagen): één
   // keer laden per sessie en meteen als standaard in de verloftelling zetten
   // (leaveBalance.stelExtraFeestdagenIn), zodat elk saldo in de app ze
-  // meerekent zonder ze door te geven.
+  // meerekent zonder ze door te geven. Lukt het niet, dan staat dat in de
+  // laadstaat (het aantal dagen is dan niet zeker) en volgt een nieuwe poging
+  // bij de volgende verversing van het verlof of met de knop.
   const [feestdagenExtra, setFeestdagenExtra] = useState<ExtraFeestdag[]>([]);
   const zetFeestdagenExtra = (extra: ExtraFeestdag[]) => {
     setFeestdagenExtra(extra);
     stelExtraFeestdagenIn(extra.map((d) => d.datum));
   };
+  const fetchFeestdagen = async () => {
+    const k = kruising.current;
+    try {
+      const extra = parseExtraFeestdagenLos(await apiJson<unknown>('/api/verlof/feestdagen'));
+      if (kruising.current !== k) return;
+      zetFeestdagenExtra(extra);
+      ctx.noteerCollectie('feestdagen', true);
+    } catch (error) {
+      if (kruising.current === k) ctx.noteerLaadfout('feestdagen', error);
+    }
+  };
   useEffect(() => {
     // Pas zodra er met de API gepraat mag worden (DataBasis.dataKlaar).
-    if (!ctx.dataKlaar || !currentUser) return;
-    let weg = false;
-    void (async () => {
-      try {
-        const data = await apiJson<unknown>('/api/verlof/feestdagen');
-        if (!weg) zetFeestdagenExtra(parseExtraFeestdagenLos(data));
-      } catch {
-        // standaard (alleen wettelijke feestdagen) blijft staan
-      }
-    })();
-    return () => { weg = true; };
+    if (ctx.dataKlaar && currentUser) void fetchFeestdagen();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.dataKlaar, currentUser?.id]);
 
@@ -298,5 +303,5 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
     zetFeestdagenExtra([]);
   };
 
-  return { leaveRequests, lastSeenLeaveDecisionAt, fetchLeave, saveLeave, reportSick, decideLeave, markLeaveDecisionsSeen, resetVerlof, feestdagenExtra, zetFeestdagenExtra };
+  return { leaveRequests, lastSeenLeaveDecisionAt, fetchLeave, saveLeave, reportSick, decideLeave, markLeaveDecisionsSeen, resetVerlof, fetchFeestdagen, feestdagenExtra, zetFeestdagenExtra };
 }

@@ -7,6 +7,9 @@ import { SortTh, useSort } from './Table';
 import { TableShell, Td, Th } from './TabelBasis';
 import { SearchField } from './Field';
 import { Avatar } from './Avatar';
+import { DagenNietZeker } from './verlof/DagenNietZeker';
+import type { ExtraFeestdag } from '../../shared/feestdagen';
+import { useCollectieStaat } from '../app/collectieStaat';
 import { downloadBlob, cn } from '../lib/ui';
 import { csvTekst } from '../lib/csv';
 import type { LeaveBalance } from '../lib/leaveBalance';
@@ -21,19 +24,24 @@ type Kolom = 'naam' | 'budget' | 'gebruikt' | 'aangevraagd' | 'vrij' | 'kleinVer
  * klikken. Zelfde telling als overal (verlofBalans: zondag en feestdagen
  * tellen niet mee), dus dit klopt met wat de chauffeur zelf ziet.
  */
-export function VerlofSaldoModal({ open, onClose, users, leaveRequests }: {
+export function VerlofSaldoModal({ open, onClose, users, leaveRequests, extraVrijeDagen }: {
   open: boolean;
   onClose: () => void;
   users: User[];
   leaveRequests: LeaveRequest[];
+  /** Alleen om opnieuw te tellen als de lijst wijzigt: de telling leest ze zelf (leaveBalance). */
+  extraVrijeDagen?: readonly ExtraFeestdag[];
 }) {
   const [jaar, setJaar] = useState(new Date().getFullYear());
   const [zoek, setZoek] = useState('');
   const sort = useSort<Kolom>('naam');
+  // In een bestand staat er geen voorbehoud bij: geen CSV zonder die lijst.
+  const csvKan = useCollectieStaat('feestdagen').geslaagd;
 
   // Iedereen die verlof opneemt (zie verlofSaldoRijen); het rapport
   // Verlofsaldo telt op de server met dezelfde regel.
-  const rijen = useMemo(() => verlofSaldoRijen(users, leaveRequests, jaar), [users, leaveRequests, jaar]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const rijen = useMemo(() => verlofSaldoRijen(users, leaveRequests, jaar), [users, leaveRequests, jaar, extraVrijeDagen]);
   const zichtbaar = useMemo(() => {
     const q = zoek.trim().toLowerCase();
     const gefilterd = q ? rijen.filter((r) => r.user.name.toLowerCase().includes(q)) : rijen;
@@ -79,9 +87,10 @@ export function VerlofSaldoModal({ open, onClose, users, leaveRequests }: {
             <Button variant="secondary" size="sm" onClick={() => setJaar((j) => j + 1)} aria-label="Volgend jaar">›</Button>
           </div>
           <span className="ml-auto text-xs font-medium text-slate-500">{zichtbaar.length} {zichtbaar.length === 1 ? 'medewerker' : 'medewerkers'}</span>
-          <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={exporteer} disabled={zichtbaar.length === 0}>CSV</Button>
+          <Button variant="secondary" size="sm" icon={<Download size={14} />} onClick={exporteer} disabled={zichtbaar.length === 0 || !csvKan}>CSV</Button>
         </div>
 
+        <DagenNietZeker />
         <TableShell>
           {/* table-fixed: de cijferkolommen krijgen een vaste breedte en de naam de rest,
               anders duwt de tabel op iPhone de laatste kolom buiten beeld. */}

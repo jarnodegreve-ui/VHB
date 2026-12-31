@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, History, Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import type { Service } from '../types';
+import type { Service, View } from '../types';
 import { AanwezigOpScherm } from '../components/AanwezigOpScherm';
 import { dienstoverzichtCsv } from '../lib/dienstoverzichtExport';
 import { notify, downloadBlob } from '../lib/ui';
@@ -9,6 +9,7 @@ import { Button } from '../components/primitives';
 import { ActieMenu } from '../components/ActieMenu';
 import { EntityHistoryModal } from '../components/EntityHistoryModal';
 import { RecordOnbekend } from '../components/RecordOnbekend';
+import { routeVan } from '../app/routes';
 import { useRecordLink } from '../app/useRecordLink';
 import { useCollectieStaat } from '../app/collectieStaat';
 import { vandaagBrussel } from '../lib/brussel';
@@ -22,6 +23,9 @@ import { useDienstregelingen } from '../components/dienstoverzicht/useDienstrege
 import { useVersieBeheer } from '../components/dienstoverzicht/useVersieBeheer';
 import { VersieBalk } from '../components/dienstoverzicht/VersieBalk';
 import { VersieVensters } from '../components/dienstoverzicht/VersieVensters';
+
+/** Dienstopbouw staat niet in het menu (`ouder` in routes.tsx): de knop in de kop opent het. */
+const { icoon: OpbouwIcoon, label: OPBOUW } = routeVan('dienstopbouw');
 
 type Opslaan = (s: Service[], opts?: { bulkReplace?: boolean; actie?: string; voorVersie?: string; versie?: { id: string; revisie: string | null } }) => Promise<boolean> | boolean | void;
 
@@ -44,7 +48,7 @@ type Opslaan = (s: Service[], opts?: { bulkReplace?: boolean; actie?: string; vo
  * DienstDetailPaneel), de Excel-import (useDienstImport en DienstImportBevestiging) en het
  * beheer van de versies (useVersieBeheer en VersieVensters).
  */
-export function ServicesView({ services: huidigeServices, onSave, canAdminOverride }: { services: Service[]; onSave: Opslaan; canAdminOverride: boolean }) {
+export function ServicesView({ services: huidigeServices, onSave, canAdminOverride, onNavigate }: { services: Service[]; onSave: Opslaan; canAdminOverride: boolean; onNavigate: (view: View) => void }) {
   // Dienstregelingversies (fase 1, 08-10): de versie van vandaag is de
   // collectie van de app; een andere versie laadt de hook apart, mét haar
   // revisie. Alles hieronder werkt op `services` en `opslaan` van de
@@ -147,6 +151,8 @@ export function ServicesView({ services: huidigeServices, onSave, canAdminOverri
                 { label: 'CSV downloaden', icon: <Download size={16} />, disabled: services.length === 0, onClick: downloadCSV },
               ]}
             />
+            {/* Ook bij een laadfout en een verlopen versie: het is een ander scherm. */}
+            <Button variant="secondary" icon={<OpbouwIcoon size={16} />} onClick={() => onNavigate('dienstopbouw')}>{OPBOUW}</Button>
             {!laad.foutZonderData && !alleenLezen && <Button variant="primary" icon={<Plus size={16} />} onClick={openNieuw}>Nieuwe dienst</Button>}
           </>
         )}

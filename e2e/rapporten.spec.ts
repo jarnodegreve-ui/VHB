@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties } from './helpers';
+import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties, volgPaginafouten } from './helpers';
 
 /**
  * Rapporten: catalogus → rapport → filter → leeg → de print-URL klopt en het
@@ -43,8 +43,7 @@ const randVanDeTabel = (page: Page) => page.evaluate(() => {
 });
 
 test('catalogus, rapport, filter, leeg en de print-URL', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
 
@@ -167,8 +166,7 @@ const namen = (rijen: { naam: string }[]) => rijen.map((r) => r.naam);
 const oplopend = (w: number[]) => w.every((x, i) => i === 0 || w[i - 1] <= x);
 
 test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgorde', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   await page.goto('/rapporten/verlof/verlofsaldo?jaar=2026');
@@ -277,8 +275,7 @@ test('een bestaand printblad opent zijn eigen print-URL na het kiezen van de par
 // === Stap 2 (21-09): ziekte en verlof ===
 
 test('ziekte in kalenderdagen: standaard dit jaar, chauffeurfilter, totaalrij en het blad', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   const smal = (page.viewportSize()?.width ?? 0) < 768;
@@ -389,8 +386,7 @@ test('een chauffeur komt niet op Rapporten', async ({ page }) => {
 // === Stap 3: voertuigen en personeel (fixtures in scripts/fixtures-rapporten-wagenpark-personeel.mjs) ===
 
 test('voertuigrapport: wagenpark met keuzelijsten, peildatum, totaalrij en het blad', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   await page.goto('/rapporten');
@@ -480,8 +476,7 @@ test('personeelsrapport: medische schiftingen, dringendste eerst, termijn en wie
 });
 
 test('ruilrapport: ruilaanvragen met status, antwoord van de collega, peildatum en het blad', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   await page.goto('/rapporten');
@@ -553,8 +548,7 @@ test('ruilrapport: ruilaanvragen met status, antwoord van de collega, peildatum 
 });
 
 test('planningsrapport: diensten per dag met delen en uren, zonder bus, en hele maanden in het overzicht', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
   await page.goto('/rapporten/planning/diensten-per-dag?van=2026-09-21&tot=2026-09-27');

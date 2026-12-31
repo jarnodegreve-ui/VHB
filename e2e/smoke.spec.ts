@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { volgPaginafouten } from './helpers';
 
 /**
  * Boot-smoke op een iPhone-viewport. Vangt het ergste faalgeval af — een
@@ -7,8 +8,7 @@ import { test, expect } from '@playwright/test';
  */
 test.describe('smoke: portaal boot op mobiel', () => {
   test('loginscherm rendert zonder crash', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
 
     await page.goto('/');
 

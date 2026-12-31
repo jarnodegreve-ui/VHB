@@ -164,7 +164,9 @@ const nummers = (diensten: readonly DagDienst[]): string =>
  * Dat iemand vrij is staat er nooit. Een schoolrit of bureaudag staat op het
  * bord zonder rijen in de planning, dus een dag zonder rijen is alleen "geen
  * dienst meer in de planning". Die zin klopt altijd: een dag zonder rijen is
- * alleen gewijzigd als er vóór de wijziging wel rijen stonden.
+ * alleen gewijzigd als er vóór de wijziging wel rijen stonden. De import geeft
+ * ook de codediensten en de diensten zonder uren mee (importMelding.ts), zonder
+ * uren: dan staat er alleen het nummer of de code.
  */
 const zinMetStand = (uniek: readonly string[], rijen: ReadonlyArray<Rij>): string | null => {
   if (uniek.length === 0 || uniek.length > 3) return null;

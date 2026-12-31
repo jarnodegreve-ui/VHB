@@ -10,6 +10,7 @@ import { Card } from './Card';
 import { isoDate } from '../lib/availability';
 import { verlofBalans } from '../lib/leaveBalance';
 import { LeaveBalanceCard } from './LeaveBalanceCard';
+import { DagenNietZeker } from './verlof/DagenNietZeker';
 import { formatDatumDMJ, formatLeaveType, formatPeriodeDMJ, formatShortDay, serviceNumberOf, tijdvak } from '../lib/format';
 import { citaat } from '../../shared/tekst';
 import { ToonMeer } from './ToonMeer';
@@ -75,7 +76,10 @@ export function Persoonskaart({
 
       <div className="p-6 md:p-7 space-y-8 overflow-y-auto flex-1">
         {/* Verlofbalans */}
-        <LeaveBalanceCard balance={verlofBalans(leaveRequests, user.id, currentYear, user)} year={currentYear} />
+        <div className="space-y-2">
+          <LeaveBalanceCard balance={verlofBalans(leaveRequests, user.id, currentYear, user)} year={currentYear} />
+          <DagenNietZeker />
+        </div>
 
         {/* Stats overview */}
         <div className="grid grid-cols-3 gap-3">

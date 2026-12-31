@@ -18,6 +18,7 @@ import { bevatVrijeDag } from '../VerlofBeoordeling';
 import { VerlofBereikRaster } from '../VerlofBereikRaster';
 import type { VerlofAanvraag } from './useVerlofAanvraag';
 import type { VerlofMaand } from './useVerlofMaand';
+import { DagenNietZeker } from './DagenNietZeker';
 import { BEZETTING_STIP } from './VerlofKalenderKaart';
 
 const VERLEDEN_MELDING = 'Je kan geen verlof aanvragen in het verleden.';
@@ -266,6 +267,7 @@ export function VerlofAanvraagVenster({
                       </p>
                     </Card>
                   )}
+                  {formData.type === 'betaald_verlof' && <DagenNietZeker className="px-1" />}
 
                   {/* Verloflimiet: op welke dagen zijn er dan te veel chauffeurs tegelijk vrij? */}
                   {requestPreview.bovenLimiet.length > 0 && (
@@ -318,6 +320,7 @@ export function VerlofAanvraagVenster({
                         {balans.betaaldGebruikt} / {balans.betaaldBudget} betaald{balans.kleinVerletDagen > 0 ? ` · ${balans.kleinVerletDagen} klein verlet` : ''}
                       </span>
                     </div>
+                    <DagenNietZeker />
                     {vast.length === 0 ? (
                       <p className="text-xs text-slate-500">Nog niets voor {doel?.name ?? 'deze chauffeur'} in {jaar}.</p>
                     ) : (

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, seed, volgPaginafouten } from './helpers';
 import { dayOffset } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -10,8 +10,7 @@ import { dayOffset } from '../scripts/audit-fixtures.mjs';
  */
 
 test('planner past een rij aan en sluit de dag af', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const gisteren = dayOffset(-1);
   const puts: Array<{ pad: string; body: Record<string, unknown> }> = [];
   let afgesloten: string | null = null;
@@ -57,8 +56,7 @@ test('planner past een rij aan en sluit de dag af', async ({ page }) => {
 });
 
 test('looncontrole toont de maandstand en de exportcontrole', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'looncontrole' });
   await page.goto('/beheer/looncontrole');
   await expect(page.getByRole('heading', { name: 'Looncontrole', level: 1 })).toBeVisible({ timeout: 15_000 });
@@ -72,8 +70,7 @@ test('looncontrole toont de maandstand en de exportcontrole', async ({ page }) =
 });
 
 test('autosave: ongeldige minuten en een mislukte save blijven bij de cel', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const gisteren = dayOffset(-1);
   const puts: Array<Record<string, unknown>> = [];
   await seed(page, {

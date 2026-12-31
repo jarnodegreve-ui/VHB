@@ -7,6 +7,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Inhoud
 
 - [Verlofbudget per jaar](#verlofbudget-per-jaar)
+- [De extra vrije dagen](#de-extra-vrije-dagen)
 - [Een late verloflijst zet een eigen beslissing niet terug](#een-late-verloflijst-zet-een-eigen-beslissing-niet-terug)
 - [Planner en admin bewaren verlof met een opdracht](#planner-en-admin-bewaren-verlof-met-een-opdracht)
 - [Verlof beslissen met alles in beeld](#verlof-beslissen-met-alles-in-beeld)
@@ -16,6 +17,10 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Verlofbudget per jaar
 
 - **Verlofbudget per jaar** (09-10, verbeterronde punt 11, keuze Jarno): `users.verlofbudget` blijft het standaardbudget van de persoon, `users.verlofbudgetten` (jsonb, migratie `supabase/2026-10-09_users_verlofbudgetten.sql`) draagt de afwijking per jaar (`{ "2027": 22 }`). Eén leesregel, `verlofBudgetVoorJaar(persoon, jaar)` in `shared/verlofSaldo.ts`: het jaar zelf, anders het standaardbudget, anders 24; `verlofBalans` neemt sinds dan de persoon als vierde argument (een los getal blijft werken voor oude aanroepers en tests). Zo verandert een aanpassing in januari het saldo-overzicht en het rapport van het vorige jaar niet meer. Invoer en opslag via `verlofBudgettenSchoon` (alleen jaren van vier cijfers met een geheel aantal dagen van nul of meer; leeg = null), schema `verlofBudgetten` in shared/schemas/user.ts, formulier in Gebruikers (dit jaar, volgend jaar en elk jaar dat al afwijkt); zonder de kolom gaat een save zonder afwijkende jaren door en geeft een save mét een afwijkend jaar `MigratieOntbreektError`, zoals bij `ooktechnieker`.
+
+## De extra vrije dagen
+
+- **Konden de extra vrije dagen niet laden, dan zegt het portaal dat het aantal niet zeker is** (30-12): de beheerder houdt naast de wettelijke feestdagen extra vrije dagen bij (`app_settings['verlof_feestdagen']`), en die tellen niet als verlofdag. Bij een storing gaf de server een lege lijst zonder iets te zeggen, en dan telden ze wel mee, in het voorbeeld bij een aanvraag, het saldo en de rapporten. Nu geeft `GET /api/verlof/feestdagen` een 500, en `verlofsaldo`, `verlofaanvragen` en `verlof-per-type` geven geen rapport. Alleen een tabel die nog niet bestaat blijft een gewone lege lijst. In de app is het een collectie met een laadstaat (`feestdagen` in `src/app/data/poort.ts`), zonder melding bovenaan: de lijst laadt bij elke start en is alleen nodig waar dagen geteld worden. Verlof toont de Foutkaart, en `DagenNietZeker` zet dezelfde zin bij het aantal in het aanvraagvenster, de beoordeling, Saldo's en de persoonskaart; de tegel op het dashboard zegt "niet zeker". **Aanvragen, registreren en beslissen blijven gewoon werken.** Komt de lijst er later alsnog, dan telt het scherm opnieuw (`feestdagenExtra` staat daarom bij de afhankelijkheden van het voorbeeld en van Saldo's). Dicht gaat, ook zolang de lijst nog laadt, alleen wat het scherm verlaat of de lijst kan wissen: de CSV van Saldo's, het verlofjaar op papier, en het venster Feestdagen (dat stuurt de hele lijst, dus vanuit een lijst die nooit laadde zou het de echte dagen wissen). Na een fout vraagt de app de lijst opnieuw bij elke verversing van het verlof, bij het openen van Verlof en met de knop; na een geslaagde keer niet meer. Zonder bereik geldt hetzelfde, want deze lijst staat niet op het toestel.
 
 ## Een late verloflijst zet een eigen beslissing niet terug
 

@@ -268,6 +268,114 @@ describe('Dashboard van de staf, ziek melden', () => {
   });
 });
 
+describe('Dashboard van de staf, een laat antwoord hoort bij de melding waarvoor het gevraagd is', () => {
+  /** Houdt het antwoord op dit adres tegen tot de proef het geeft. De andere adressen antwoorden zoals anders. */
+  const houdTegen = (adres: string) => {
+    const gewoon = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    const wachtenden: ((antwoord: Response) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const antwoord = await gewoon(url, init);
+      return url === adres ? new Promise<Response>((klaar) => { wachtenden.push(klaar); }) : antwoord;
+    }));
+    return (body: unknown = {}, status = 200) => act(async () => { wachtenden.shift()!(new Response(JSON.stringify(body), { status })); });
+  };
+  const meldZiek = async (wie: User) => { await tik('Ziek melden'); await vul(/^Chauffeur/, wie.id); await tik('Ziekmelding registreren', venster()); };
+  const DIENSTEN = [dienst('s1', ANNA, '2101'), dienst('s2', BERT, '2102')];
+  const keuze = (nr: string) => `Vervanger voor dienst ${nr} op 21/12/2026`;
+  const wissels = () => verzoeken.filter(({ url }) => url === '/api/admin/shift-swap').map(({ body }) => (body as { line: string }).line);
+  let toasts: { message: string; tone: string }[] = [];
+  const opToast = (e: Event) => { toasts.push((e as CustomEvent<{ message: string; tone: string }>).detail); };
+  beforeEach(() => { toasts = []; window.addEventListener('vhb-toast', opToast); });
+  afterEach(() => window.removeEventListener('vhb-toast', opToast));
+
+  /** Zet de dienst van Anna over, sluit het venster zolang dat loopt en meldt dan Bert ziek. */
+  const sluitTijdensOverzetten = async () => {
+    await teken({ shifts: DIENSTEN });
+    const antwoord = houdTegen('/api/admin/shift-swap');
+    await meldZiek(ANNA);
+    await vul(keuze('2101'), CELIA.id);
+    await tik('Zet over', venster());
+    await tik('Later doen (1 blijven open)', venster());
+    expect(vensters()).toEqual([]);
+    await meldZiek(BERT);
+    expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+    return antwoord;
+  };
+
+  it('"Zet over" van de vorige melding telt niet mee: er staat nooit "alles rond" terwijl er nog een dienst open is', async () => {
+    const antwoord = await sluitTijdensOverzetten();
+    await antwoord();
+    expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+    expect(venster().textContent).not.toContain('alles rond');
+    expect(within(venster()).queryByRole('button', { name: 'Klaar' })).toBeNull();
+    // De dienst van Anna is wel overgezet: de planning en de ruilen worden ververst, zoals anders.
+    expect([fetchPlanning.mock.calls.length, fetchSwaps.mock.calls.length, refreshCoverageGaps.mock.calls.length]).toEqual([1, 1, 1]);
+    // En de dienst van Bert kan daarna gewoon overgezet worden.
+    await vul(keuze('2102'), DIRK.id);
+    await tik('Zet over', venster());
+    await antwoord();
+    expect(wissels()).toEqual(['2101', '2102']);
+    expect(venster().textContent).toContain('1 van 1 overgezet · alles rond');
+  });
+
+  it('mislukte het overzetten van de vorige melding, dan hoor je dat nog altijd, en de nieuwe melding blijft zoals ze was', async () => {
+    const antwoord = await sluitTijdensOverzetten();
+    await antwoord({ error: 'Deze dienst staat niet meer bij Anna.' }, 409);
+    expect(toasts).toEqual([expect.objectContaining({ tone: 'error', message: expect.stringContaining('Overzetten') })]);
+    expect(venster().textContent).toContain('0 van 1 overgezet · nog 1 te doen');
+  });
+
+  it('een voorstel van de vorige melding vult niets in bij de volgende, en die kan meteen zelf een voorstel vragen', async () => {
+    voorstel = [{ date: VANDAAG, code: '2101', samenvatting: 'Dirk past.', passend: [{ id: DIRK.id, name: DIRK.name }] }];
+    await teken({ shifts: DIENSTEN });
+    const antwoord = houdTegen('/api/coverage-advisor/batch');
+    await meldZiek(ANNA);
+    await tik('Stel kandidaten voor', venster());
+    await tik('Later doen (1 blijven open)', venster());
+    await meldZiek(ANNA);
+    // De knop wacht niet op het antwoord van de vorige melding.
+    expect(within(venster()).getByRole<HTMLButtonElement>('button', { name: 'Stel kandidaten voor' }).disabled).toBe(false);
+    await antwoord({ items: voorstel });
+    expect(veld(keuze('2101')).value).toBe('');
+    expect(venster().textContent).not.toContain('Dirk past.');
+    await tik('Stel kandidaten voor', venster());
+    await antwoord({ items: voorstel });
+    expect(veld(keuze('2101')).value).toBe(DIRK.id);
+  });
+
+  it('een voorstel dat mislukt: Opnieuw proberen geldt alleen zolang die melding openstaat', async () => {
+    await teken({ shifts: DIENSTEN });
+    const antwoord = houdTegen('/api/coverage-advisor/batch');
+    await meldZiek(ANNA);
+    await tik('Stel kandidaten voor', venster());
+    await antwoord({ error: 'Even niet' }, 500);
+    const [melding] = toasts as unknown as { action: { run: () => void } }[];
+    await tik('Later doen (1 blijven open)', venster());
+    await meldZiek(BERT);
+    const voor = verzoeken.length;
+    await act(async () => { melding.action.run(); });
+    expect(verzoeken.length).toBe(voor);
+  });
+
+  it('gesloten terwijl de melding zelf nog vertrok: het late antwoord opent geen stap 2 en laat het volgende formulier staan', async () => {
+    const klaar: ((gelukt: boolean) => void)[] = [];
+    reportSick.mockImplementationOnce(() => new Promise<boolean>((los) => { klaar.push(los); }));
+    await teken({ shifts: DIENSTEN });
+    await meldZiek(ANNA);
+    await tik('Sluiten', venster());
+    await tik('Niet bewaren');
+    await tik('Ziek melden');
+    await vul(/^Chauffeur/, BERT.id);
+    await act(async () => { klaar[0](true); });
+    expect(titel()).toBe('Ziekmelding registreren');
+    expect(veld(/^Chauffeur/).value).toBe(BERT.id);
+    // De tweede melding gaat daarna gewoon door, met haar eigen dienst.
+    await tik('Ziekmelding registreren', venster());
+    expect(reportSick).toHaveBeenCalledTimes(2);
+    expect(venster().textContent).toContain('Dienst 2102');
+  });
+});
+
 describe('Dashboard van de staf, de tegels', () => {
   const tegels = () => [...document.querySelectorAll('.kpi-tegel')].map((tegel) => tegel.textContent);
   const gegevens = {

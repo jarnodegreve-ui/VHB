@@ -24,6 +24,16 @@ const dagVolgendeMaand = (dag: number) => {
   return new Date(d.getFullYear(), d.getMonth() + 1, dag).toLocaleDateString('sv-SE');
 };
 
+/**
+ * De dag van de aanvraag; met een vast uur erachter, niet het uur van nu. De
+ * kaart toont dat uur ook, dus in de minuut 06:45 stond het uur van het oude
+ * bord er toch, en zakte de laatste controle.
+ */
+const gisteren = () => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).toLocaleDateString('sv-SE');
+};
+
 async function wachtOpControle(page: Page) {
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, { timeout: 15_000 });
@@ -39,7 +49,7 @@ test('zonder bereik: het bord uit de cache van de service worker geeft geen uren
   const maand = dag.slice(0, 7);
   const voorstel = {
     id: 'pwa-v1', shiftId: 'x1', requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '',
-    createdAt: new Date().toISOString(), shiftDate: dag, shiftLine: '2323', returnDate: dagVolgendeMaand(12), returnCode: 'vrij',
+    createdAt: `${gisteren()}T11:20:00Z`, shiftDate: dag, shiftLine: '2323', returnDate: dagVolgendeMaand(12), returnCode: 'vrij',
   };
   const bordMet = (segmenten: string[]) => ({
     month: maand, dates: [], drivers: [],

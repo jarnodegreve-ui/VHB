@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { liveBussen, TECHNIEKER } from '../scripts/audit-fixtures.mjs';
-import { AXE_TAGS, CHAUFFEUR, seed } from './helpers';
+import { AXE_TAGS, CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 
 /**
  * Live voertuigen (28-12): de kaart en de lijst in echte browsers. De regels zelf
@@ -25,10 +25,9 @@ const KAART_IN_KLEUR = 'https://tiles.openfreemap.org';
 /** Opent het scherm; `antwoord` maakt elk antwoord van de server (de eerste keer is 1). */
 async function open(page: Page, antwoord: (keer: number) => Antwoord = () => liveBussen(), thema?: 'light' | 'dark', stuk?: (page: Page) => Promise<unknown>) {
   const buiten: string[] = [];
-  const fouten: string[] = [];
+  const fouten = volgPaginafouten(page);
   let keer = 0;
   page.on('request', (r) => { const u = new URL(r.url()); if (/^https?:$/.test(u.protocol) && u.hostname !== 'localhost') buiten.push(r.url()); });
-  page.on('pageerror', (e) => fouten.push(e.message));
   await page.clock.install();
   // Telt een antwoord pas als het scherm het verwerkt heeft: het bericht komt na
   // alles wat op `json()` wachtte. Zolang dat loopt slaat het scherm een beurt over.

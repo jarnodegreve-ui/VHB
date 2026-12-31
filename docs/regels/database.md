@@ -15,7 +15,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 
 ## Elke migratie staat in volgorde.json
 
-- **Elke migratie staat in `supabase/volgorde.json`** (05-10), nieuwe onderaan in `volgorde`; `npm run db:controle` (CI-job `checks`) weigert een .sql-bestand dat er niet in staat. De CI-job `database` bouwt met die lijst een lege lokale Supabase op, twee keer (idempotentie), en draait dan de **databasetests** in `dbtests/` (`vitest.db.config.ts`): de echte `api/_lib/storage.ts` tegen een echte database, zonder mocks. Lokaal: Docker aan, dan `npm run db:start`, `npm run db:opbouwen`, `npm run db:test`, `npm run db:stop` (poorten 545xx, config in supabase/config.toml). De tests weigeren elke URL die niet lokaal is. Raakt een wijziging een kolom, een databasefunctie of een schrijfpad met meerdere stappen, dan hoort er een databasetest bij.
+- **Elke migratie staat in `supabase/volgorde.json`** (05-10), nieuwe onderaan in `volgorde`; `npm run db:controle` (CI-job `checks`) weigert een .sql-bestand dat er niet in staat. De CI-job `database` bouwt met die lijst een lege lokale Supabase op, twee keer (idempotentie), en draait dan de **databasetests** in `dbtests/` (`vitest.db.config.ts`): de echte `api/_lib/storage.ts` tegen een echte database, zonder mocks. Lokaal: Docker aan, dan `npm run db:start`, `npm run db:opbouwen`, `npm run db:test`, `npm run db:stop` (poorten 245xx, config in supabase/config.toml). De tests weigeren elke URL die niet lokaal is. Raakt een wijziging een kolom, een databasefunctie of een schrijfpad met meerdere stappen, dan hoort er een databasetest bij.
 
 ## Register van migraties
 
