@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { PDFDocument } from 'pdf-lib';
-import { CHAUFFEUR, seed } from './helpers';
+import { CHAUFFEUR, opZijnPlaats, seed } from './helpers';
 import type { Diversion } from '../src/types';
 
 const TITEL = 'Leestjeskermis (S26WRT0004), tijdelijke verplaatsing van de halte aan de Leestjesbrug en gewijzigde reisweg naar het station';
@@ -220,6 +220,8 @@ test('omleidingen: een bestandsnaam van 60 tekens kapt af binnen het paneel, met
   await page.getByRole('button', { name: /Leestjeskermis/ }).click();
   const detail = page.getByRole(isMobile ? 'dialog' : 'region', { name: TITEL, exact: true });
   await expect(detail).toBeVisible();
+  // Op de telefoon schuift het paneel van rechts in: pas meten als het er staat.
+  await opZijnPlaats(detail);
   const lijst = detail.getByRole('list', { name: 'Bijlagen' });
   const knop = lijst.getByRole('button', { name: PDF_NAAM_LANG, exact: true });
   await knop.scrollIntoViewIfNeeded();

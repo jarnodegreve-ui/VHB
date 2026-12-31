@@ -47,6 +47,36 @@ async function monteer(ui: React.ReactElement): Promise<Root> {
 
 const tikken = () => new Promise((r) => setTimeout(r, 20));
 
+/**
+ * Voor iets dat zeker een stap in de browserhistoriek zet: `history.back()`,
+ * of een laag of recordlink die bij het sluiten haar eigen stap opruimt. Wacht
+ * tot de browser die stap meldt (`popstate`) en dan nog één `tikken`, zodat
+ * een tweede, ongewenste stap even goed gezien wordt als vroeger.
+ *
+ * Alleen `tikken` was te kort op een trage machine: met 35 ms vertraging op
+ * de stap was die nog niet aangekomen toen de proef het adres las. Zet het
+ * portaal er zelf nog een stap achteraan, geef dan `stappen` mee. Blijft een
+ * stap uit, dan zegt de fout dat.
+ */
+const metStap = async (doe: () => void, stappen = 1) => {
+  let grens: ReturnType<typeof setTimeout> | undefined;
+  let gemeld = () => {};
+  let nog = stappen;
+  const stap = new Promise<void>((klaar, mislukt) => {
+    gemeld = () => { nog -= 1; if (nog === 0) klaar(); };
+    grens = setTimeout(() => mislukt(new Error(`Van de ${stappen} verwachte stappen in de historiek bleven er ${nog} uit (geen popstate).`)), 2000);
+  });
+  window.addEventListener('popstate', gemeld);
+  try {
+    doe();
+    await stap;
+  } finally {
+    clearTimeout(grens);
+    window.removeEventListener('popstate', gemeld);
+  }
+  await tikken();
+};
+
 /** Schil-attrap: een zijbalk-overlay met één menu-item, zoals App.tsx. */
 function Schil() {
   const { view, navigeer } = useRoute();
@@ -109,7 +139,7 @@ describe('navigeren vanuit de mobiele zijbalk', () => {
     await act(async () => { overgang.schilder(); await tikken(); });
     expect(zichtbareView()).toBe('rooster');
 
-    await act(async () => { window.history.back(); await tikken(); });
+    await act(async () => { await metStap(() => window.history.back()); });
     expect(window.location.pathname).toBe('/verlof');
     expect(zichtbareView()).toBe('verlof');
     await act(async () => { root.unmount(); });
@@ -167,7 +197,7 @@ describe('navigeren vanuit de mobiele zijbalk', () => {
     expect(window.location.pathname).toBe('/rooster');
     expect(zichtbareView()).toBe('rooster');
 
-    await act(async () => { window.history.back(); await tikken(); });
+    await act(async () => { await metStap(() => window.history.back()); });
     expect(zichtbareView()).toBe('verlof');
     await act(async () => { root.unmount(); });
   });
@@ -240,7 +270,7 @@ describe('useRecordParam: selectie in de URL', () => {
     const root = await monteer(<MobieleLijst />);
     try {
       await act(async () => { klik('kies-a'); await tikken(); });
-      await act(async () => { klik('wis'); await tikken(); });
+      await act(async () => { await metStap(() => klik('wis')); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(gekozenRecord()).toBe('');
       expect(window.history.state?.vhbOverlay).toBeUndefined();
@@ -260,11 +290,11 @@ describe('useRecordParam: selectie in de URL', () => {
     try {
       for (const keuze of keuzes) await act(async () => { klik(keuze); await tikken(); });
       expect(gekozenRecord()).not.toBe('');
-      await act(async () => { klik('wis'); await tikken(); });
+      await act(async () => { await metStap(() => klik('wis')); });
       expect(gekozenRecord()).toBe('');
       expect(window.location.pathname).toBe('/omleidingen');
 
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
       expect(gekozenRecord()).toBe('');
     } finally {
@@ -278,11 +308,11 @@ describe('useRecordParam: selectie in de URL', () => {
     try {
       await act(async () => { klik('kies-a'); await tikken(); });
       await act(async () => { klik('kies-b'); await tikken(); });
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(gekozenRecord()).toBe('');
 
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       await act(async () => { root.unmount(); await tikken(); });
@@ -297,10 +327,10 @@ describe('useRecordParam: selectie in de URL', () => {
       await act(async () => { klik('kies-b'); await tikken(); });
       await act(async () => { root.render(<MobieleLijst key="opnieuw" />); await tikken(); });
       expect(gekozenRecord()).toBe('b');
-      await act(async () => { klik('wis'); await tikken(); });
+      await act(async () => { await metStap(() => klik('wis')); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(gekozenRecord()).toBe('');
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       await act(async () => { root.unmount(); await tikken(); });
@@ -349,10 +379,10 @@ describe('recordlink van een koude start (polish P2b)', () => {
     const root = await monteer(<Lijst view="omleidingen" />);
     try {
       expect(gekozenRecord()).toBe('a');
-      await act(async () => { klik('wis'); await tikken(); });
+      await act(async () => { await metStap(() => klik('wis')); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(gekozenRecord()).toBe('');
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       await act(async () => { root.unmount(); await tikken(); });
@@ -363,11 +393,11 @@ describe('recordlink van een koude start (polish P2b)', () => {
     koudeStart('/omleidingen', '/omleidingen/a');
     const root = await monteer(<MobieleLijst />);
     try {
-      await act(async () => { klik('wis'); await tikken(); });
+      await act(async () => { await metStap(() => klik('wis')); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(window.history.state?.vhbOverlay).toBeUndefined();
       expect(window.history.state?.vhbOuderStap).toBeUndefined();
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       await act(async () => { root.unmount(); await tikken(); });
@@ -378,10 +408,11 @@ describe('recordlink van een koude start (polish P2b)', () => {
     koudeStart('/omleidingen', '/omleidingen/a');
     const root = await monteer(<MobieleLijst />);
     try {
-      await act(async () => { window.history.back(); await tikken(); await tikken(); });
+      // De terugstap sluit de overlay; het portaal neemt daarna zelf de recordstap weg.
+      await act(async () => { await metStap(() => window.history.back(), 2); });
       expect(window.location.pathname).toBe('/omleidingen');
       expect(gekozenRecord()).toBe('');
-      await act(async () => { window.history.back(); await tikken(); });
+      await act(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       await act(async () => { root.unmount(); await tikken(); });
@@ -422,10 +453,10 @@ describe('recordadres van Ziekte: /beheer/ziekte/<leaveId> (ronde 6, punt 17)', 
   it('terug vanaf een koude link is de lijst, nog eens terug de vorige pagina', async () => {
     const { hook, doe } = await opAdres('/beheer/ziekte/z1');
     try {
-      await doe(async () => { window.history.back(); await tikken(); });
+      await doe(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/beheer/ziekte');
       expect(hook.result.current.staat).toBe('geen');
-      await doe(async () => { window.history.back(); await tikken(); });
+      await doe(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       hook.unmount();
@@ -435,10 +466,10 @@ describe('recordadres van Ziekte: /beheer/ziekte/<leaveId> (ronde 6, punt 17)', 
   it('sluiten op een koude link gaat terug naar de lijst, zonder tweede lijst-entry', async () => {
     const { hook, doe } = await opAdres('/beheer/ziekte/z1');
     try {
-      await doe(async () => { hook.result.current.sluit(); await tikken(); });
+      await doe(async () => { await metStap(() => hook.result.current.sluit()); });
       expect(window.location.pathname).toBe('/beheer/ziekte');
       expect(hook.result.current.staat).toBe('geen');
-      await doe(async () => { window.history.back(); await tikken(); });
+      await doe(async () => { await metStap(() => window.history.back()); });
       expect(window.location.pathname).toBe('/verlof');
     } finally {
       hook.unmount();
@@ -449,7 +480,7 @@ describe('recordadres van Ziekte: /beheer/ziekte/<leaveId> (ronde 6, punt 17)', 
     const { hook, doe } = await opAdres('/beheer/ziekte/bestaat-niet');
     try {
       expect(hook.result.current).toMatchObject({ staat: 'onbekend', id: 'bestaat-niet' });
-      await doe(async () => { hook.result.current.sluit(); await tikken(); });
+      await doe(async () => { await metStap(() => hook.result.current.sluit()); });
       expect(window.location.pathname).toBe('/beheer/ziekte');
       expect(hook.result.current.staat).toBe('geen');
     } finally {

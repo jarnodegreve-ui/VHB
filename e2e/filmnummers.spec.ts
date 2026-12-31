@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { FILMNUMMERS } from '../scripts/audit-fixtures.mjs';
-import { ADMIN, CHAUFFEUR, seed } from './helpers';
+import { ADMIN, CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 
 /**
  * Filmnummers (01-10): de naslaglijst van de chauffeur en de import van de
@@ -9,8 +9,7 @@ import { ADMIN, CHAUFFEUR, seed } from './helpers';
  */
 
 test('een chauffeur vindt het nummer van zijn bestemming: zoeken, één lijn, algemeen', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, { user: CHAUFFEUR, view: 'filmnummers' });
   await page.goto('/filmnummers');
 
@@ -175,8 +174,7 @@ test('het dashboard van de chauffeur heeft de snelle actie Filmnummers (zonder z
 });
 
 test('een admin vervangt de lijst met een bestand: voorbeeld, verschillen, bevestigen', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   let verstuurd: { items: Array<{ code: string; lijn: string; tekst: string }> } | null = null;
   await seed(page, {
     user: ADMIN,

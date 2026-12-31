@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, seed } from './helpers';
+import { ADMIN, CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 import { vandaagIso } from './deeplinkHulp';
 
 /**
@@ -11,8 +11,7 @@ import { vandaagIso } from './deeplinkHulp';
 
 test.describe('desktop: master-detail Omleidingen', () => {
   test('klik op de tweede omleiding wisselt het detail rechts', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     await seed(page, {
       user: CHAUFFEUR,
       view: 'omleidingen',
@@ -148,8 +147,7 @@ test.describe('desktop: Beheer dienstruilen', () => {
   test('wat op een beslissing wacht staat bovenaan, per groep de vroegste dienst eerst', async ({ page }) => {
     // Jarno 28-09: de tabel volgde de database (op id). Nu: collega akkoord,
     // wacht op collega, goedgekeurd; binnen elke groep de vroegste dienst.
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const basis = { requesterId: '43', targetDriverId: '44', createdAt: new Date().toISOString(), returnDate: vandaagIso(20), returnCode: 'vrij' };
     const ruilen = [
       { ...basis, id: 'b-laat', shiftId: 'x1', status: 'approved', shiftDate: vandaagIso(8), shiftLine: '2303' },

@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { ADMIN, CHAUFFEUR, USERS, gaIntern, historiekOpgeruimd, seed, uitgeklapt, type Extra } from './helpers';
+import { ADMIN, CHAUFFEUR, USERS, gaIntern, historiekOpgeruimd, seed, uitgeklapt, volgPaginafouten, type Extra } from './helpers';
 import { SWAPS } from '../scripts/audit-fixtures.mjs';
 import { logIn, vandaagIso, zonderSessie } from './deeplinkHulp';
 
@@ -950,11 +950,15 @@ test.describe('beheerlijst op de telefoon bleef zoals ze was', () => {
     await expect(metRust).toContainText('Te weinig rust');
     await metRust.click();
     await expect(lijst.getByRole('region', { name: 'Rusttijd' })).toContainText('Te weinig rust');
-    await lijst.getByRole('button', { name: 'Goedkeuren', exact: true }).click();
+    const goedkeuren = lijst.getByRole('button', { name: 'Goedkeuren', exact: true });
+    await uitgeklapt(goedkeuren);
+    await goedkeuren.click();
     await expect.poll(() => patches).toEqual([{ id: 'rr1', body: { status: 'approved', ifStatus: 'accepted' } }]);
 
     await lijst.getByRole('button', { name: /Dienst 2606/ }).click();
-    await lijst.getByRole('button', { name: 'Afwijzen', exact: true }).click();
+    const afwijzen = lijst.getByRole('button', { name: 'Afwijzen', exact: true });
+    await uitgeklapt(afwijzen);
+    await afwijzen.click();
     await expect.poll(() => patches.at(-1)).toEqual({ id: 'rr2', body: { status: 'rejected', ifStatus: 'accepted' } });
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
@@ -1002,12 +1006,15 @@ function urenServer(opties: { ruilen?: unknown[]; planning?: unknown[]; availabi
 
 test.describe('uren bij elke dienst in Dienstruil (ronde 6, punt 12)', () => {
   test('de aangezochte collega ziet in het voorstel de uren van het bord; het bord wordt per maand één keer gevraagd', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const M1 = dagInMaand(1, 5).slice(0, 7);
     const M2 = dagInMaand(2, 3).slice(0, 7);
+    // Een vast uur, niet `nu`: de kaart toont ook wanneer de ruil aangevraagd
+    // is. In de minuut 06:45 stond dat uur er dus zelf, en zakte de controle
+    // op v3 hieronder.
+    const aangevraagdOp = `${vandaagIso(-1)}T11:20:00Z`;
     const voorstel = (id: string, shiftDate: string, shiftLine: string, terug: { returnDate: string; returnCode: string }) => ({
-      id, shiftId: `sh-${id}`, requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '', createdAt: nu, shiftDate, shiftLine, ...terug,
+      id, shiftId: `sh-${id}`, requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '', createdAt: aangevraagdOp, shiftDate, shiftLine, ...terug,
     });
     const { extra, bordVerzoeken } = urenServer({
       ruilen: [
@@ -1071,8 +1078,7 @@ test.describe('uren bij elke dienst in Dienstruil (ronde 6, punt 12)', () => {
 
   for (const geval of ['een fout van de server', 'een antwoord in een onverwachte vorm', 'geen antwoord'] as const) {
     test(`zonder bord (${geval}): geen uren, geen fout, de ruil blijft bruikbaar`, async ({ page }) => {
-      const pageErrors: string[] = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
+      const pageErrors = volgPaginafouten(page);
       const { extra } = urenServer({
         ruilen: [{
           id: 'w1', shiftId: 'r1', requesterId: ALEX_ID, targetDriverId: CHAUFFEUR.id, status: 'pending', reason: '', createdAt: nu,
@@ -1112,8 +1118,7 @@ test.describe('uren bij elke dienst in Dienstruil (ronde 6, punt 12)', () => {
   }
 
   test('stap 3 toont de uren bij elke dienst van de collega; twee maanden in beeld zijn twee verzoeken, elk één keer', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const M1 = dagInMaand(1, 20).slice(0, 7);
     const M2 = dagInMaand(2, 2).slice(0, 7);
     // Alex is vrij op de dag van mijn dienst, rijdt 2202 op het einde van die
@@ -1171,8 +1176,7 @@ test.describe('uren bij elke dienst in Dienstruil (ronde 6, punt 12)', () => {
   });
 
   test('stap 2: het zoekveld filtert op naam zonder de volgorde of de labels te wijzigen; Enter dient niets in', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const collega = (id: string, name: string) => ({ id, name, role: 'chauffeur', employeeId: `VHB-0000${id}`, email: `${id}@vhb.be`, isActive: true });
     const ZOE = collega('81', 'Zoë Verhaeghe');
     const ANNA = collega('82', 'Anna Baert');
@@ -1319,8 +1323,7 @@ test.describe('de uren van het bord komen later binnen: de kaarten verschuiven n
     for (const uitkomst of ['het bord geeft de uren', 'het bord geeft niets'] as const) {
       test(`${breedte} px, ${uitkomst}: Begrepen blijft staan en een tik op de kaart eronder bevestigt niets`, async ({ page }, testInfo) => {
         test.skip(testInfo.project.name.startsWith('Desktop'), 'een telefoonscenario: op desktop staan de blokken naast elkaar');
-        const pageErrors: string[] = [];
-        page.on('pageerror', (err) => pageErrors.push(err.message));
+        const pageErrors = volgPaginafouten(page);
         await page.setViewportSize({ width: breedte, height: 640 });
         const M1 = dagInMaand(1, 3).slice(0, 7);
         const voorstel = (id: string, dag: number, shiftLine: string) => ({
@@ -1750,8 +1753,7 @@ test.describe('Openstaande dienstruilen: de rij bij de staf', () => {
 //    toetsenbord, en wat er naar de server vertrekt. ──
 test.describe('Dienstruil aanvragen: de kaart van een collega in stap 2', () => {
   test('terug uit stap 3 is de gekozen kaart te herkennen; na een overname is een andere collega weer een gewone ruil, en pas stap 3 verstuurt', async ({ page }) => {
-    const pageErrors: string[] = [];
-    page.on('pageerror', (err) => pageErrors.push(err.message));
+    const pageErrors = volgPaginafouten(page);
     const collega = (id: string, name: string) => ({ id, name, role: 'chauffeur', employeeId: `VHB-0000${id}`, email: `${id}@vhb.be`, isActive: true });
     const [ANNA, BERT, CARL] = [collega('82', 'Anna Baert'), collega('83', 'Bert Claeys'), collega('84', 'Carl Dhondt')];
     const [dienstdag, later] = [dagInMaand(1, 10), dagInMaand(1, 17)];

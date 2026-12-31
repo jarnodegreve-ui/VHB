@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { ADMIN, CHAUFFEUR, gaIntern, kanScrollen, seed, type Fixture } from './helpers';
+import { ADMIN, bovensteLaag, CHAUFFEUR, gaIntern, kanScrollen, seed, stapOpgeruimd, volgPaginafouten, type Fixture } from './helpers';
 
 /**
  * PDF-bijlagen van omleidingen en updates openen in de app (controle-ronde
@@ -120,8 +120,7 @@ async function openOmleiding(page: Page, isMobile: boolean) {
 test.use({ contextOptions: { reducedMotion: 'reduce' } });
 
 test('omleiding: de bijlage opent in de app; Terug sluit de viewer, nog eens Terug het detail', async ({ page, baseURL, isMobile }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await opzet(page, baseURL!);
   const verzoeken = await serveer(page, PLAN_PAD, alsPdf(await maakPdf('Omleidingsplan', 2)));
   let popups = 0;
@@ -156,6 +155,9 @@ test('omleiding: de bijlage opent in de app; Terug sluit de viewer, nog eens Ter
   expect(pad(page)).toBe('/omleidingen/d1');
 
   // De terugknop in de viewer doet hetzelfde, zonder dode terugstap achter te laten.
+  // Onder de viewer ligt op de telefoon het zijpaneel, op desktop de pagina zelf.
+  const laagOnder = await bovensteLaag(page);
+  expect(laagOnder !== null, 'het detail is alleen op de telefoon een laag').toBe(isMobile);
   await detail.getByRole('button', { name: PLAN, exact: true }).click();
   await paginaGetekend(viewer(page, PLAN), PLAN);
   await expect(viewer(page, PLAN).getByText('100 %', { exact: true })).toBeVisible();
@@ -172,6 +174,8 @@ test('omleiding: de bijlage opent in de app; Terug sluit de viewer, nog eens Ter
     await expect(detail).toBeVisible();
     expect(pad(page)).toBe('/omleidingen/d1');
   }
+
+  await stapOpgeruimd(page, laagOnder);
 
   // Nog eens Terug: het detail gaat dicht. Op de telefoon blijft de lijst
   // staan; op desktop is het detail geen laag en gaat terug naar de herkomst.

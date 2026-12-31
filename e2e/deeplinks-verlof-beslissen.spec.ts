@@ -719,6 +719,10 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
     const zijbalk = page.getByRole('navigation', { name: 'Zijbalk' });
     await zijbalk.getByRole('button', { name: 'Dashboard', exact: true }).click();
     await expect.poll(() => pad(page)).toBe('/');
+    // Het adres wisselt meteen, het scherm pas bij het volgende beeld. Wie
+    // daartussen terugklikt, is nooit weggeweest: het dashboard moet er staan.
+    await expect(page.getByText('Wachtend op goedkeuring')).toHaveCount(0);
+    await expect(page.locator('[data-vasthoud-vak]')).toHaveCount(0);
     // De knop draagt ook zijn teller ("Verlof 3"); "Verlofkalender" is een andere.
     await zijbalk.getByRole('button', { name: /^Verlof( \d+)?$/ }).click();
     await expect(page.getByText('Wachtend op goedkeuring')).toBeVisible();

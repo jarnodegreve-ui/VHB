@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, historiekOpgeruimd, kanScrollen, seed } from './helpers';
+import { ADMIN, historiekOpgeruimd, kanScrollen, seed, volgPaginafouten } from './helpers';
 import { DAG_PRESTATIES } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -93,8 +93,7 @@ async function metAfsluiten(page: import('@playwright/test').Page, opties: { van
 const kop = (page: import('@playwright/test').Page) => page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name: 'Dagadministratie' }) });
 
 test('Afsluiten en volgende dag: één afsluit-aanroep, daarna staat de volgende dag er', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const afsluit = await metAfsluiten(page);
   const gisteren = brussel(-1);
   const vandaag = brussel(0);
@@ -185,8 +184,7 @@ test('mislukt het afsluiten, dan blijft de dag staan met de foutmelding en wisse
  * uitkomst.
  */
 test('Afsluiten en volgende dag terwijl een cel nog bewaart: je blijft op de dag en de weigering staat bij de cel', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   const afsluit = await metAfsluiten(page);
   const gisteren = brussel(-1);
   // De PUT van de cel blijft hangen tot de test hem loslaat (een trage
