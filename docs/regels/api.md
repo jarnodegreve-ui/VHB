@@ -15,6 +15,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 - [Koude start](#koude-start)
 - [Meten](#meten)
 - [Datalaag en opslaan per record](#datalaag-en-opslaan-per-record)
+- [Foto bij een defect](#foto-bij-een-defect)
 - [Foutopsporing](#foutopsporing)
 
 ## Bestanden in api/
@@ -52,6 +53,20 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Datalaag en opslaan per record
 
 - **Datalaag**: `src/app/data/*.ts` per domein (planning, verlof, ruil, mensen, communicatie, activiteit) met gedeelde vangrails in `kern.ts`; `useAppData` componeert ze; views lezen bij voorkeur via `useAppDataContext()` (AppDataContext.tsx) i.p.v. props. **Per-record API** voor gebruikers, omleidingen en updates (PUT/:id, POST /one, DELETE/:id met `_rev` + `X-Record-Revision`, 409 met actueel record); bijwerkingen in `api/_lib/recordWrites.ts`, ook gebruikt door de collectie-routes. Bulk/import blijft collectie-POST.
+
+## Foto bij een defect
+
+Keuze 30-12: één foto per melding, 90 dagen na de afhandeling weg, en nooit op *Live voertuigen*.
+
+- **Wie mag wat** is gelijk aan de lijst, met dezelfde functie (`magTechniek` in `techniekRechten.ts`): technieker, planner en admin bij elke melding; ieder ander alleen bij de eigen melding, en toevoegen of verwijderen alleen zolang ze open is.
+- **Een ander kan niet afleiden dat er een foto is.** De drie routes in `defectFotoRoutes.ts` zoeken eerst de melding op en kijken of de vrager ze mag zien; pas daarna komen de maat, de inhoud en de rem. Andermans melding en een melding die niet bestaat geven zo altijd hetzelfde antwoord (404, *Melding niet gevonden*). Zet er niets vóór.
+- **De server kiest de plaats**: `<id>-<slot>-groot.jpg` en `-klein.jpg` in de privé bucket `defect-fotos`. Die plaats volgt uit het id, nooit uit de kolom en nooit uit wat de client stuurt. Er is bewust geen policy op de opslag en geen ondertekende link: een foto komt alleen via `GET /api/defecten/:id/foto?maat=klein|groot`, met `no-store`.
+- **De kolom `vehicle_defects.fotos` kennen alleen de fotoroutes en de opruiming.** De lijst, de fiche, het rapport en de back-up vragen ze nooit bij naam, zodat ze blijven werken zolang de migratie niet gedraaid is. De lijst geeft alleen `foto: true` of `false` door, en helemaal niets als de kolom er niet is.
+- **De app vraagt niet apart of het kan**: `GET /api/defecten?mijn=1`, die het meldvenster toch al haalt, draagt dan de kop `X-Defect-Foto: 1`. Een ja wordt onthouden, een nee een minuut.
+- **Nakijken op inhoud, niet op naam** (`jpegSchoon.ts`): de server loopt de jpg blok voor blok af, laat alleen staan wat het beeld nodig heeft (met JFIF, kleurprofiel en het kleurblok van Adobe) en knipt af op het einde van het beeld. Exif, met de plaats en het toestel, Photoshop en opmerkingen gaan eruit; ze zijn geen reden om te weigeren. Wat hij niet kent, is geen jpg.
+- **Eerst de rij, dan het bestand**, bij bewaren en bij verwijderen, met de voorwaarde (open en van de melder) in dezelfde opdracht. Zo raakt een foto die een afhandeling kruist het bestand van een gesloten melding niet. Lukt het bewaren van het bestand niet, dan gaat de rij terug naar wat ze was, maar alleen als ze nog precies draagt wat dit verzoek schreef (`zetFotosTerug`, de voorwaarde in dezelfde opdracht), en alleen dan gaan ook de bestanden weg. Valt de verbinding weg en stuurt de melder opnieuw, dan kan de eerste poging de gelukte tweede dus niet meer wissen. Achter de milliseconden van `uploadedAt` staan daarom zes toevallige cijfers.
+- **Hoogstens 20 seconden per bestand** (`OPSLAG_WACHT_MS`): Vercel stopt de functie na 60, en dan zou de rij een foto beloven die maar half bestaat. Een bewaring is niet af te breken; komt ze na de limiet toch nog aan, dan staat dat in de logs.
+- **Opruimen** (`defectFotoOpruim.ts`, als laatste in de nachtelijke back-up, met de tijd die nog over is): eerst alle lezingen, bij één mislukte lezing die nacht niets; dan de rijen leeg en pas daarna de bestanden, hoogstens honderd meldingen per nacht. Losse bestanden van meer dan een dag oud gaan mee als hun melding bestaat en geen foto meer draagt. Een open melding verliest haar foto nooit vanzelf. Alleen een naam met een uuid in kleine letters is van ons: één andere tekst in de gerichte lezing en Postgres weigert de hele vraag.
 
 ## Foutopsporing
 

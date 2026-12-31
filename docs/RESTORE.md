@@ -69,7 +69,11 @@ het moment waarop je het onder stress nodig hebt.
   volgorde). **Voorlopig alleen om op te zoeken**: het herstel zet ze niet
   terug, dat doe je met de hand in de SQL Editor.
   - Techniek en personeel: `vehicles`, `vehicle_defects`, `vehicle_expiries`,
-    `vehicle_work`, `user_expiries`.
+    `vehicle_work`, `user_expiries`. De foto's bij de defecten zitten **niet**
+    in de back-up: in `vehicle_defects` staat alleen dát er een foto was
+    (kolom `fotos`), het bestand staat in de bucket `defect-fotos`. Zet je
+    zulke rijen met de hand terug zonder de bestanden, maak `fotos` dan leeg
+    (`'[]'`), anders belooft de melding een foto die er niet is.
   - Planning en dienstopbouw: `planning_notes`, `dagtype_codes`,
     `dagtype_kalender`, `service_segment_imports`, `service_segments`.
   - Loon en dagafsluiting: `loon_codes`, `loon_medewerkers`,

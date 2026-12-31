@@ -24,6 +24,11 @@ export const techniek = {
   geschreven: [] as Rij[],
   /** Geeft deze functie iets terug, dan antwoordt de database met die fout. */
   faalt: null as null | ((soort: Soort, tabel: string) => unknown),
+  /** Is supabase/2026-12-30_defect_fotos.sql gedraaid? Standaard niet: zo bewijzen de andere tests dat alles dan blijft werken. */
+  fotoKolom: false,
+  /** Het id van een melding is in de echte databank een uuid: een vraag met een andere tekst mislukt dan volledig, ook als er
+   *  goede ids bij staan. Standaard uit, want de meeste tests gebruiken leesbare ids. */
+  uuidIds: false,
   volgnummer: 0,
 };
 
@@ -32,17 +37,22 @@ export const leegTechniek = () => {
   techniek.vragen = [];
   techniek.geschreven = [];
   techniek.faalt = null;
+  techniek.fotoKolom = false;
+  techniek.uuidIds = false;
   techniek.volgnummer = 0;
 };
 
 const leeg = (v: unknown) => v === null || v === undefined;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Een lijst (jsonb) vergelijkt met haar tekst, zoals PostgREST: fotos=neq.[] */
+const alsWaarde = (v: unknown) => (typeof v === 'object' ? JSON.stringify(v) : String(v));
 const fout = (code: string, message: string) => ({ data: null, error: { code, message }, count: null });
 
 /** Wat de database zelf invult bij een nieuwe rij. */
 const nieuweRij = (tabel: Tabel, rij: Rij): Rij => {
   const nu = new Date().toISOString();
   const id = `${tabel}-${++techniek.volgnummer}`;
-  if (tabel === 'vehicle_defects') return { id, gemeld_op: nu, updated_at: nu, ...rij };
+  if (tabel === 'vehicle_defects') return { id, gemeld_op: nu, updated_at: nu, ...(techniek.fotoKolom ? { fotos: [] } : {}), ...rij };
   if (tabel === 'vehicle_expiries') return { ...rij };
   return { id, created_at: nu, updated_at: nu, ...rij };
 };
@@ -67,9 +77,11 @@ export function techniekTabel(tabel: Tabel) {
   let bereik: [number, number] | null = null;
   let een: '' | 'hoogstens één' | 'precies één' = '';
   const filters: Array<{ tekst: string; past: (r: Rij) => boolean }> = [];
+  let geenUuid: string | undefined;
   const volgorde: Array<{ kolom: string; omhoog: boolean; leegEerst: boolean }> = [];
 
   const filter = (teken: string, past: (gelezen: any, waarde: any) => boolean) => (kolom: string, waarde: unknown) => {
+    if (tabel === 'vehicle_defects' && kolom === 'id') geenUuid ??= [waarde].flat().map(String).find((id) => !UUID.test(id));
     filters.push({ tekst: `${kolom} ${teken} ${waarde}`, past: (r) => !leeg(r[kolom]) && past(r[kolom], waarde) });
     return vraag;
   };
@@ -90,6 +102,10 @@ export function techniekTabel(tabel: Tabel) {
     // tekst), dan maakt supabase-js daar geen fout van: geen fout en geen telling.
     if (stuk && alleenTellen && (stuk as { code?: string }).code === '42P01') return { data: null, error: null, count: null };
     if (stuk) return { data: null, error: stuk, count: null };
+    const noemtFotos = /\bfotos\b/.test(kolommen) || 'fotos' in teSchrijven || filters.some((f) => f.tekst.startsWith('fotos '));
+    if (tabel === 'vehicle_defects' && noemtFotos && !techniek.fotoKolom) return fout('42703', 'column vehicle_defects.fotos does not exist');
+
+    if (techniek.uuidIds && geenUuid !== undefined) return fout('22P02', `invalid input syntax for type uuid: "${geenUuid}"`);
 
     const alle = techniek.rijen[tabel];
     let raak = alle.filter((r) => filters.every((f) => f.past(r)));
@@ -145,7 +161,10 @@ export function techniekTabel(tabel: Tabel) {
     // De sleutel is die van de tabel. Een andere sleutel of keuze kent deze nabootsing niet: dan liever luid mislukken.
     upsert(rij: Rij, opties?: object) { if (opties) throw new Error('techniekDatabase kent geen keuzes bij upsert'); return schrijf('bewaar')(rij); },
     delete(opties: { count?: string } = {}) { soort = 'verwijder'; telling = Boolean(opties.count); return vraag; },
-    eq: filter('=', (a, b) => String(a) === String(b)),
+    eq: filter('=', (a, b) => alsWaarde(a) === String(b)),
+    neq: filter('<>', (a, b) => alsWaarde(a) !== String(b)),
+    lt: filter('<', (a, b) => a < b),
+    in: filter('in', (a, b) => b.map(String).includes(String(a))),
     gte: filter('>=', (a, b) => a >= b),
     lte: filter('<=', (a, b) => a <= b),
     // Zonder keuze staan lege waarden vooraan bij aflopend, en achteraan bij oplopend.

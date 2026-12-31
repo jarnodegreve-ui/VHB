@@ -18,6 +18,7 @@ import { mountOnderhoudRoutes } from "./_lib/onderhoudRoutes.js";
 import { mountMailRoutes } from "./_lib/mailRoutes.js";
 import { serverTiming } from "./_lib/serverTiming.js";
 import { mountTechniekRoutes } from "./_lib/techniekRoutes.js";
+import { mountDefectFotoRoutes } from "./_lib/defectFotoRoutes.js";
 import { mountLoonRoutes } from "./_lib/loonRoutes.js";
 import { mountDienstRoutes } from "./_lib/dienstRoutes.js";
 import { mountDienstregelingRoutes } from "./_lib/dienstregelingRoutes.js";
@@ -161,6 +162,8 @@ mountMailRoutes(app);
 // Techniek: voertuigen, gele boek, werkprestaties, vervaldata per voertuig.
 // Zie api/_lib/techniekRoutes.ts (fase A Access-migratie, 13-09).
 mountTechniekRoutes(app);
+// De foto bij een melding in het gele boek (30-12). Zie api/_lib/defectFotoRoutes.ts.
+mountDefectFotoRoutes(app);
 
 // Dekking & advies (expectations, gaten, advisor). Zie api/_lib/coverageRoutes.ts.
 mountCoverageRoutes(app);

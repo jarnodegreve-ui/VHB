@@ -278,6 +278,9 @@ function loonFrom(tabel: string) {
   // tests ze zetten), zodat de echte getClientErrorStatuses hier draait;
   // zonder de migratie gooit de tabel zoals PostgREST.
   if (tabel === 'client_error_status' && !mem.clientErrorStatusTabel) throw { code: '42P01', message: 'relation "client_error_status" does not exist' };
+  // Het gele boek zit niet in dit harnas (zie techniekDatabase.ts). De nachtcron
+  // kijkt er wel naar foto's: dan het antwoord van een databank zonder die tabel.
+  if (tabel === 'vehicle_defects' && !(tabel in mem.loonRijen)) throw { code: '42P01', message: 'relation "vehicle_defects" does not exist' };
   if (tabel !== 'client_error_status' && !(tabel in mem.loonRijen)) throw new Error(`mock-db: onbekende tabel ${tabel}`);
   const vergelijk = (a: any, b: any) => (a === b ? 0 : a === null || a === undefined ? -1 : b === null || b === undefined ? 1 : a < b ? -1 : 1);
   const q: any = {
