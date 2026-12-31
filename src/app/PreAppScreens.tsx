@@ -59,12 +59,20 @@ export function CarbonLink({ onClick, children }: { onClick: () => void; childre
   );
 }
 
+/** Wat vernieuwen kost tijdens een wachtwoordherstel, op het laadscherm en op het foutscherm. */
+export const HERSTEL_VERNIEUWEN = 'Vernieuw je de pagina, dan moet je een nieuwe link vragen.';
+
 /**
  * Het laadscherm (koude start, profiel laden): het logo zelf is de spinner
  * — geen tweede lus en geen systeemtaal. Tekst verschijnt pas na 1,5 s,
  * de uitweg na 8 s (verbeterronde laadscherm 03-09, nrs. 1 + 2).
  */
-export function LaadScherm({ tekst = 'Even je gegevens ophalen…' }: { tekst?: string }) {
+export function LaadScherm({ tekst = 'Even je gegevens ophalen…', herstel = false }: {
+  tekst?: string;
+  /** Tijdens een wachtwoordherstel is vernieuwen geen uitweg: de link is al
+   *  uit het adres, en dan opent het portaal zonder nieuw wachtwoord (31-12). */
+  herstel?: boolean;
+}) {
   const fase = useLaadFases();
   return (
     <div className="login-bg-dark min-h-screen flex flex-col items-center justify-center gap-6" role="status" aria-busy="true" aria-label="Portaal wordt geladen">
@@ -74,7 +82,9 @@ export function LaadScherm({ tekst = 'Even je gegevens ophalen…' }: { tekst?: 
         <p className={cn('text-sm font-medium text-white/60 transition-opacity duration-slow', fase >= 1 ? 'opacity-100' : 'opacity-0')} aria-hidden={fase < 1 || undefined}>
           {tekst}
         </p>
-        {fase >= 2 && <CarbonLink onClick={() => window.location.reload()}>Duurt het te lang? Vernieuw de pagina</CarbonLink>}
+        {fase >= 2 && (herstel
+          ? <p className="max-w-xs px-2 text-center text-sm font-medium text-white/60">Je mag gewoon wachten. {HERSTEL_VERNIEUWEN}</p>
+          : <CarbonLink onClick={() => window.location.reload()}>Duurt het te lang? Vernieuw de pagina</CarbonLink>)}
       </div>
     </div>
   );

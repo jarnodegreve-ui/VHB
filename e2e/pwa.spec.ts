@@ -923,6 +923,30 @@ test.describe('pwa: afmelden op een gedeeld toestel', () => {
     await context.setOffline(false);
   });
 
+  test('het portaal alleen aangemeld geopend: het aanmeldscherm staat toch in de schil, en opent zonder bereik', async ({ page, context }) => {
+    // Sinds 31-12 een eigen bestand. Wie aangemeld is, haalt het nooit op; alleen
+    // de precache zet het klaar voor een afmelding of een start zonder bereik.
+    const gevraagd: string[] = [];
+    page.on('request', (r) => { if (/\/assets\/LoginView-/.test(r.url())) gevraagd.push(r.url()); });
+    await startMetCache(context, page);
+    expect(gevraagd, 'de pagina zelf vroeg het niet').toEqual([]);
+    const nodig = (await page.locator('meta[name="vhb-aanmeldscherm"]').getAttribute('content'))!.split(' ');
+    expect(nodig.length).toBeGreaterThan(0);
+    const inSchil = () => page.evaluate(async () => {
+      const naam = (await caches.keys()).find((n) => n.startsWith('vhb-portaal-'));
+      return naam ? (await (await caches.open(naam)).keys()).map((r) => new URL(r.url).pathname) : [];
+    });
+    await expect.poll(inSchil, { timeout: 10_000 }).toEqual(expect.arrayContaining(nodig));
+
+    await context.route('**/api/**', geenNetwerk);
+    await context.setOffline(true);
+    await page.evaluate((sleutel) => window.localStorage.removeItem(sleutel), SESSION_KEY);
+    await page.reload();
+    await expect(loginKnop(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByPlaceholder('naam@bedrijf.be')).toBeFocused();
+    await context.setOffline(false);
+  });
+
   test('een antwoord dat na de afmelding binnenkomt, vult de privé-cache niet opnieuw', async ({ page, context }) => {
     await startMetCache(context, page);
     // Een traag verzoek van de vorige gebruiker: het antwoord wacht tot na de afmelding.

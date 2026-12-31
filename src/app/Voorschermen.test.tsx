@@ -3,14 +3,14 @@ import type { ReactElement } from 'react';
 
 vi.mock('../lib/supabase', () => ({ isSupabaseConfigured: true, supabase: {} }));
 vi.mock('../lib/lazyRetry', () => ({ lazyWithRetry: (laad: () => Promise<unknown>) => ({ laad }) }));
-vi.mock('../views/LoginView', () => ({ LoginView: () => null }));
+vi.mock('./AanmeldScherm', () => ({ AanmeldScherm: () => null }));
 vi.mock('./AppSkeleton', () => ({ AppSkeleton: () => null }));
 vi.mock('./PreAppScreens', () => ({ SessieLaden: () => null, ProfielLaden: () => null, ConfigOntbreekt: () => null, PrintLaden: () => null }));
 
 import type { User } from '../types';
 import { AppSkeleton } from './AppSkeleton';
 import { ProfielLaden, SessieLaden } from './PreAppScreens';
-import { LoginView } from '../views/LoginView';
+import { AanmeldScherm } from './AanmeldScherm';
 import { kiesVoorscherm } from './Voorschermen';
 import type { Sessie } from './useSessie';
 
@@ -52,7 +52,7 @@ describe('kiesVoorscherm', () => {
 
   it('zonder gebruiker: inlogscherm met de uitlogreden, of het profiel-laadscherm zolang er een sessie is', () => {
     const login = scherm({ currentUser: null, session: null, uitlogMelding: 'sessie' });
-    expect(login.type).toBe(LoginView);
+    expect(login.type).toBe(AanmeldScherm);
     expect(login.props.melding).toBe('sessie');
     expect(scherm({ currentUser: null }).type).toBe(ProfielLaden);
     expect(scherm({ currentUser: null, warmeStart: true }).type).toBe(AppSkeleton);
@@ -60,7 +60,7 @@ describe('kiesVoorscherm', () => {
 
   it('wachtwoordherstel gaat vóór de tweede stap en het toestel; uitnodiging gaat vóór het herstel', () => {
     const herstel = scherm({ isPasswordRecovery: true, tweeStaps: { stap: 'code', factorId: 'f' }, deviceBlocked: 'pending' });
-    expect(herstel.type).toBe(LoginView);
+    expect(herstel.type).toBe(AanmeldScherm);
     expect(herstel.props.recoveryMode).toBe(true);
     const uitnodiging = kies({ isPasswordRecovery: true, uitnodiging: 'abc.geheim' });
     expect(soort(uitnodiging)).toBe('Symbol(react.suspense)');
@@ -72,7 +72,7 @@ describe('kiesVoorscherm', () => {
     expect(lui(twee)).toContain('TweeStapsScherm');
     const toestel = kies({ deviceBlocked: 'revoked' });
     expect(lui(toestel)).toContain('ToestelGeblokkeerd');
-    expect(scherm({ tweeStaps: { stap: 'code', factorId: 'f' }, deviceBlocked: 'revoked', session: null, currentUser: null, uitlogMelding: '' }).type).toBe(LoginView);
+    expect(scherm({ tweeStaps: { stap: 'code', factorId: 'f' }, deviceBlocked: 'revoked', session: null, currentUser: null, uitlogMelding: '' }).type).toBe(AanmeldScherm);
   });
 
   it('een printblad in de URL gaat vóór alles behalve het laden, en niet voor wie het blad geweigerd kreeg', () => {

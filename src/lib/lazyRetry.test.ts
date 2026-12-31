@@ -171,4 +171,22 @@ describe('lazyWithRetry', () => {
     expect(toasts[0].detail.tone).toBe('error');
     expect(toasts[0].detail.action.label).toBe('Vernieuwen');
   });
+
+  it('met een eigen vlag: nog één herlaad als een ander scherm dat al deed, daarna alleen de fout (aanmeldscherm)', async () => {
+    const { herlaad } = opzet();
+    sessionStorage.setItem('vhb-chunk-reload', '1');
+    vi.resetModules();
+    const { metRetry, herlaadVlag } = await import('./lazyRetry');
+    const toasts: CustomEvent[] = [];
+    window.addEventListener('vhb-toast', (e) => toasts.push(e as CustomEvent));
+    const haal = metRetry(async () => { throw new Error('stuk'); }, { eigenVlag: herlaadVlag('proef-vlag') });
+    void draaiFactory(haal);
+    await vi.waitFor(() => expect(herlaad).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(sessionStorage.getItem('proef-vlag')).toBe('1');
+    // Na de herlaad opnieuw mis: geen tweede herlaad, en geen melding die niemand ziet.
+    await expect(draaiFactory(haal)).rejects.toThrow('stuk');
+    expect(herlaad).toHaveBeenCalledTimes(1);
+    expect(toasts).toHaveLength(0);
+    expect(sessionStorage.getItem('vhb-chunk-reload'), 'de vlag van de andere schermen blijft zoals ze was').toBe('1');
+  });
 });

@@ -4,7 +4,7 @@ import { AppSkeleton } from './AppSkeleton';
 import { SessieLaden, ProfielLaden, ConfigOntbreekt, PrintLaden } from './PreAppScreens';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyRetry';
-import { LoginView } from '../views/LoginView';
+import { AanmeldScherm } from './AanmeldScherm';
 import type { Sessie } from './useSessie';
 import type { CollectieStaat } from './data/kern';
 
@@ -71,7 +71,7 @@ export function kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitial
 
   if (isPasswordRecovery) {
     return (
-      <LoginView
+      <AanmeldScherm
         onLogin={handleLogin}
         recoveryMode
         onRecoveryComplete={async () => { setRecoveryMode(false); }}
@@ -114,7 +114,7 @@ export function kiesVoorscherm({ sessie, users, shifts, leaveRequests, isInitial
     // uitlogMelding als prop: sessionStorage alleen is niet genoeg, want bij
     // een gedwongen uitlog kan LoginView al gemonteerd zijn vóórdat de vlag
     // geschreven is — dan zou de uitleg nooit verschijnen (viel om in e2e).
-    return <LoginView onLogin={handleLogin} melding={uitlogMelding} />;
+    return <AanmeldScherm onLogin={handleLogin} melding={uitlogMelding} />;
   }
 
   return null;
