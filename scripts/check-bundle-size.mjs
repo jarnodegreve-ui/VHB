@@ -32,7 +32,8 @@
  *  6. modules die buiten de startbundel blijven (`BUITEN_STARTBUNDEL`, 29-09);
  *  7. wat zonder bereik moet openen staat in de precache van de service
  *     worker (`IN_PRECACHE`, 01-10);
- *  8. de pagina vraagt het aanmeldscherm zelf al op (31-12).
+ *  8. de pagina vraagt het aanmeldscherm zelf al op, en dat is één bestand
+ *     (31-12).
  *
  * Budget verhogen? Mag, maar doe het expliciet hier, met een reden erbij.
  */
@@ -852,6 +853,10 @@ if (!fs.existsSync('dist/sw.js')) {
 const vooraf = fs.readFileSync('dist/index.html', 'utf8').match(/<meta name="vhb-aanmeldscherm" content="([^"]*)"/)?.[1].split(' ') ?? [];
 if (!vooraf.some((p) => heeftBron(bronnen(p.replace(/^\/assets\//, '')) ?? [], 'src/views/LoginView.tsx'))) {
   fouten.push('dist/index.html noemt het aanmeldscherm niet in de meta-tag vhb-aanmeldscherm: het komt dan later in beeld. Zie aanmeldschermVooraf in vite.config.ts.');
+} else if (vooraf.length > 1) {
+  // Valt zo'n hulpbestand even weg, dan laadt Safari het scherm nooit meer
+  // zonder herlaad, en bij een herstellink mag er niet herladen worden.
+  fouten.push(`Het aanmeldscherm hangt van meer dan één eigen bestand af (${vooraf.join(', ')}). Zet wat het deelt met andere luie schermen in een module van de startbundel, zoals src/lib/wachtwoord.ts doet via format.ts.`);
 }
 
 if (fouten.length > 0) {

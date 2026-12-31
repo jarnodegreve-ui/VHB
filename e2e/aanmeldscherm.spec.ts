@@ -15,6 +15,21 @@ const foutTitel = (page: Page) => page.getByRole('heading', { name: 'Het aanmeld
 const opnieuw = (page: Page) => page.getByRole('button', { name: 'Opnieuw proberen' });
 const HERSTELLINK = '/#access_token=e2e&refresh_token=e2e&expires_in=3600&token_type=bearer&type=recovery';
 
+const NIEUWE_LINK = 'Vernieuw je de pagina, dan moet je een nieuwe link vragen.';
+const VANZELF = 'Zodra er weer verbinding is, komt het scherm vanzelf.';
+
+/** Hoe vaak het foutscherm (of een ander) de server vroeg of hij er is. */
+const telVragen = (page: Page) => {
+  const teller = { gevraagd: 0 };
+  page.on('request', (r) => { if (r.url().includes('/api/health')) teller.gevraagd += 1; });
+  return teller;
+};
+/** Het tabblad verbergen of weer tonen, zoals de browser het aan de pagina meldt. */
+const zetZichtbaar = (page: Page, stand: 'hidden' | 'visible') => page.evaluate((waarde) => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => waarde });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, stand);
+
 /** Hoe vaak het document geladen is. */
 const telLaden = (page: Page) => {
   const teller = { geladen: 0 };
@@ -171,15 +186,27 @@ test.describe('afgemeld op een oud tabblad na een uitrol', () => {
 
   test('blijft het stuk weg, dan staat er een uitleg met een knop en geen herlaadlus', async ({ page }) => {
     const teller = telLaden(page);
+    const vragen = telVragen(page);
     await verlopenSessie(page);
     await page.route(STUK, nietMeer);
     await page.goto('/');
     await expect(foutTitel(page)).toBeVisible({ timeout: 20_000 });
+    // Er is bereik: het scherm komt niet vanzelf, dus dat staat er ook niet.
+    await expect(page.getByText('Probeer het opnieuw met de knop hieronder.')).toBeVisible();
+    await expect(page.getByText(/vanzelf/)).toHaveCount(0);
+    await expect(opnieuw(page), 'de eerste keer neemt de knop de focus niet').not.toBeFocused();
     // Langer dan de tijd waarna het scherm opnieuw kijkt of er bereik is.
+    const tot = vragen.gevraagd;
     await page.waitForTimeout(7000);
+    expect(vragen.gevraagd, 'het antwoord verandert niets meer, dus vraagt het niets meer').toBe(tot);
     expect(teller.geladen).toBe(2);
     await expect(foutTitel(page)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Er ging iets mis' })).toHaveCount(0);
+
+    // Een klik mag nog eens herladen. Blijft het weg, dan staat de focus weer op de knop.
+    await opnieuw(page).click();
+    await expect.poll(() => teller.geladen, { timeout: 20_000 }).toBe(3);
+    await expect(opnieuw(page)).toBeFocused({ timeout: 20_000 });
 
     // Is het bestand er weer, dan brengt de knop het scherm terug, met de uitleg.
     await page.unroute(STUK, nietMeer);
@@ -190,18 +217,33 @@ test.describe('afgemeld op een oud tabblad na een uitrol', () => {
 });
 
 test.describe('zonder bereik en zonder bewaarde versie', () => {
+  test('komt het foutscherm in een verborgen tabblad, dan vraagt het pas iets als iemand kijkt', async ({ page }) => {
+    await zonderSessie(page, CHAUFFEUR);
+    await page.route('**/api/**', geenNet);
+    await page.route(STUK, geenNet);
+    await page.goto('/');
+    await expect(page.getByText(VANZELF)).toBeVisible({ timeout: 20_000 });
+    await opnieuw(page).click();
+    await zetZichtbaar(page, 'hidden');
+    await expect(foutTitel(page)).toBeVisible({ timeout: 20_000 });
+    // De tekst komt pas met een antwoord: geen tekst is geen vraag.
+    await page.waitForTimeout(6000);
+    await expect(page.getByText(VANZELF)).toHaveCount(0);
+    await zetZichtbaar(page, 'visible');
+    await expect(page.getByText(VANZELF)).toBeVisible({ timeout: 10_000 });
+  });
+
   test('afmelden op zijn plaats: een uitleg met een knop, niets van de vorige, en het scherm komt vanzelf zodra er bereik is', async ({ page }) => {
     const NOTITIE = 'Notitie alleen voor de vorige gebruiker';
     const teller = telLaden(page);
     await zonderSessie(page, CHAUFFEUR, (p) => (p.endsWith('/api/planning-notes') ? [{ date: dayOffset(0), note: NOTITIE }] : undefined));
+    // Meteen aangemeld openen: is het stuk één keer opgehaald, dan kan WebKit het
+    // zonder netwerk nog uit zijn eigen geheugen halen, en valt er niets te proeven.
+    await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user: CHAUFFEUR, view: '', thema: '', eenmalig: true });
     await page.goto('/');
-    await logIn(page);
-    await expect(page.getByRole('button', { name: 'Accountmenu' })).toBeVisible({ timeout: 15_000 });
-    // Terug naar een pagina die aangemeld opent: het aanmeldscherm zat nog niet in het geheugen.
-    await page.reload();
     await expect(page.getByRole('button', { name: 'Accountmenu' })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(NOTITIE).first()).toBeVisible({ timeout: 15_000 });
-    expect(teller.geladen).toBe(2);
+    expect(teller.geladen).toBe(1);
 
     // Het netwerk is weg, en de browser zegt het ook (zie uitloggen.spec.ts:
     // bewust niet met context.setOffline).
@@ -213,6 +255,8 @@ test.describe('zonder bereik en zonder bewaarde versie', () => {
 
     await expect(foutTitel(page)).toBeVisible({ timeout: 20_000 });
     await expect(opnieuw(page)).toBeVisible();
+    await expect(page.getByText(VANZELF)).toBeVisible();
+    await expect(page.getByText(/met de knop|nieuwe link/)).toHaveCount(0);
     await expect(opnieuw(page), 'de knop neemt de focus niet').not.toBeFocused();
     await expect(page.getByText(NOTITIE)).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(CHAUFFEUR.name.split(' ')[0]);
@@ -224,10 +268,20 @@ test.describe('zonder bereik en zonder bewaarde versie', () => {
     await opnieuw(page).click();
     await expect(foutTitel(page)).toBeHidden();
     await expect(foutTitel(page)).toBeVisible({ timeout: 20_000 });
-    expect(teller.geladen).toBe(2);
+    await expect(opnieuw(page), 'na een klik staat de focus weer op de knop').toBeFocused();
+    expect(teller.geladen).toBe(1);
+    await expect(page.getByText(VANZELF)).toBeVisible();
 
+    // In een verborgen tabblad vraagt het niets, ook niet als het bereik terug is.
+    await zetZichtbaar(page, 'hidden');
+    await page.waitForTimeout(500);
     await page.unroute('**/assets/**', geenNet);
     await page.unroute('**/api/**', geenNet);
+    const vragen = telVragen(page);
+    await page.waitForTimeout(7000);
+    expect(vragen.gevraagd).toBe(0);
+    await expect(foutTitel(page)).toBeVisible();
+    await zetZichtbaar(page, 'visible');
     await expect(loginKnop(page)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByPlaceholder('naam@bedrijf.be')).toBeFocused();
     await logIn(page);
@@ -236,18 +290,65 @@ test.describe('zonder bereik en zonder bewaarde versie', () => {
 });
 
 test.describe('herstellink', () => {
-  test('hapert het stuk, dan herlaadt de pagina niet en komt het herstelscherm na een klik', async ({ page }) => {
-    const teller = telLaden(page);
+  const herstelScherm = (page: Page) => page.getByRole('heading', { name: 'Nieuw wachtwoord' });
+  async function metLink(page: Page) {
     await zonderSessie(page, CHAUFFEUR);
     await page.route('**/api/**', apiFixtures(CHAUFFEUR));
     await echteLink(page);
+  }
+
+  test('valt een bestand van het aanmeldscherm even weg, dan brengt de knop het herstelscherm, zonder herlaad', async ({ page, context }) => {
+    // Elk bestand dat het scherm buiten de startbundel nodig heeft, apart:
+    // WebKit laadt een scherm nooit meer als net een hulpbestand ervan wegviel.
+    const pagina = await (await page.request.get('/')).text();
+    const bestanden = pagina.match(/<meta name="vhb-aanmeldscherm" content="([^"]+)"/)![1].split(' ');
+    for (const bestand of bestanden) {
+      const tab = await context.newPage();
+      const teller = telLaden(tab);
+      await metLink(tab);
+      await tab.route(`**${bestand}`, geenNet);
+      await tab.goto(HERSTELLINK);
+      await expect(foutTitel(tab), bestand).toBeVisible({ timeout: 20_000 });
+      await expect(tab.getByText(`Probeer het opnieuw met de knop hieronder. ${NIEUWE_LINK}`)).toBeVisible();
+      await expect(opnieuw(tab)).not.toBeFocused();
+      await opnieuw(tab).click();
+      await expect(foutTitel(tab)).toBeHidden();
+      await expect(opnieuw(tab), 'opnieuw mislukt: de focus staat weer op de knop').toBeFocused({ timeout: 20_000 });
+
+      await tab.unroute(`**${bestand}`, geenNet);
+      await opnieuw(tab).click();
+      await expect(herstelScherm(tab), bestand).toBeVisible({ timeout: 20_000 });
+      await expect(tab.getByLabel('Nieuw wachtwoord')).toBeFocused();
+      expect(teller.geladen, 'een herlaad opent de app in plaats van het herstelscherm').toBe(1);
+      await tab.evaluate(() => window.localStorage.clear());
+      await tab.close();
+    }
+  });
+
+  test('zonder bereik: het herstelscherm komt vanzelf, en de tekst zegt wat vernieuwen kost', async ({ page }) => {
+    const teller = telLaden(page);
+    await metLink(page);
     await page.route(STUK, geenNet);
+    await page.route('**/api/health', geenNet);
     await page.goto(HERSTELLINK);
-    await expect(foutTitel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(`${VANZELF} ${NIEUWE_LINK}`)).toBeVisible({ timeout: 20_000 });
     await page.unroute(STUK, geenNet);
-    await opnieuw(page).click();
-    await expect(page.getByRole('heading', { name: 'Nieuw wachtwoord' })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByLabel('Nieuw wachtwoord')).toBeFocused();
-    expect(teller.geladen, 'een herlaad opent de app in plaats van het herstelscherm').toBe(1);
+    await page.unroute('**/api/health', geenNet);
+    await expect(herstelScherm(page)).toBeVisible({ timeout: 20_000 });
+    expect(teller.geladen).toBe(1);
+  });
+
+  test('hangt het stuk, dan stelt het laadscherm geen vernieuwing voor die de link kost', async ({ page }) => {
+    const teller = telLaden(page);
+    await metLink(page);
+    let laatLos!: () => void;
+    const los = new Promise<void>((klaar) => { laatLos = klaar; });
+    await page.route(STUK, async (route) => { await los; await route.continue(); });
+    await page.goto(HERSTELLINK, { waitUntil: 'commit' });
+    await expect(page.getByText(`Je mag gewoon wachten. ${NIEUWE_LINK}`)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button')).toHaveCount(0);
+    laatLos();
+    await expect(herstelScherm(page)).toBeVisible({ timeout: 20_000 });
+    expect(teller.geladen).toBe(1);
   });
 });

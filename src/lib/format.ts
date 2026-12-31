@@ -5,6 +5,7 @@
  * ("2026-07-18") — dit is de enige plek die daarover beslist.
  */
 import { vandaagBrussel } from './brussel';
+import { WACHTWOORD_MIN } from '../../shared/schemas/constanten';
 
 /**
  * De kalenderdag ('YYYY-MM-DD') van een waarde die een dag óf een tijdstip
@@ -312,4 +313,22 @@ export function formatRelatief(iso: string | undefined | null, nu: number = Date
 export function metEenheid(waarde: number | string, eenheid: string): string {
   const tekst = typeof waarde === 'number' ? (Number.isFinite(waarde) ? String(waarde) : '—') : waarde;
   return tekst === '—' ? tekst : `${tekst}\u202F${eenheid}`;
+}
+
+// --- wachtwoord: importeer dit uit lib/wachtwoord.ts, daar staat waarom het hier woont ---
+export const WACHTWOORD_HINT = `Minstens ${WACHTWOORD_MIN} tekens`;
+
+/** De volledige regel, als zin onder het veld (07-10: genodigden zagen
+ *  alleen de placeholder, die verdwijnt zodra je typt, en gingen hoofdletters
+ *  en cijfers zoeken die niet gevraagd worden). De lengte is de enige eis. */
+export const WACHTWOORD_REGEL = `Minstens ${WACHTWOORD_MIN} tekens. Hoofdletters, cijfers of leestekens hoeven niet.`;
+
+/** Wat er onder het veld staat terwijl iemand typt: de regel zolang het veld
+ *  leeg is, daarna hoeveel tekens er nog bij moeten, tot het lang genoeg is. */
+export function wachtwoordVoortgang(waarde: string): { tekst: string; klaar: boolean } {
+  const lengte = waarde.length;
+  if (lengte === 0) return { tekst: WACHTWOORD_REGEL, klaar: false };
+  const tekort = WACHTWOORD_MIN - lengte;
+  if (tekort > 0) return { tekst: `Nog ${tekort} ${tekort === 1 ? 'teken' : 'tekens'}.`, klaar: false };
+  return { tekst: `Lang genoeg: ${lengte} tekens.`, klaar: true };
 }

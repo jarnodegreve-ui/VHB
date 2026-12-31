@@ -1,11 +1,13 @@
-import { Suspense, useEffect, useState, type ComponentProps } from 'react';
+import { Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
 import type { LoginView } from '../views/LoginView';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { Button } from '../components/primitives';
 import { herlaadVlag, lazyWithRetry } from '../lib/lazyRetry';
+import { startRustigePoll } from '../lib/rustigePoll';
+import { cn } from '../lib/ui';
 import { pingBereik } from '../lib/useOnline';
 import { heeftOpgeslagenSessie } from './AppSkeleton';
-import { CarbonScherm, SessieLaden } from './PreAppScreens';
+import { CarbonScherm, HERSTEL_VERNIEUWEN, LaadScherm } from './PreAppScreens';
 
 /**
  * Het aanmeldscherm (`LoginView`) als eigen stuk, buiten de startbundel
@@ -24,6 +26,9 @@ import { CarbonScherm, SessieLaden } from './PreAppScreens';
  *  - een eigen foutscherm in plaats van het algemene.
  */
 const vlag = herlaadVlag('vhb-aanmeld-reload');
+/** Kwam het foutscherm er na een klik op zijn knop, dan hoort de focus daar
+ *  weer te staan. Bewaard, want na die klik kan de pagina herladen. */
+const klik = herlaadVlag('vhb-aanmeld-klik');
 let inHerstel = false;
 
 let geladen: typeof LoginView | null = null;
@@ -31,6 +36,7 @@ const haal = async () => {
   const { LoginView } = await import('../views/LoginView');
   geladen = LoginView;
   vlag.wis();
+  klik.wis();
   return { default: LoginView };
 };
 
@@ -48,23 +54,42 @@ const LuieLogin = lazyWithRetry(haal, () => geladen, { eigenVlag: vlag, magHerla
 
 const KIJK_ELKE_MS = 5000;
 
-function AanmeldenMislukt({ opnieuw }: { opnieuw: () => void }) {
+/** Wat er te doen valt. `bereik` is null tot de server gevraagd is. */
+function uitleg(bereik: boolean | null, herstel: boolean): string {
+  if (bereik === null) return '';
+  const eerst = bereik ? 'Probeer het opnieuw met de knop hieronder.' : 'Zodra er weer verbinding is, komt het scherm vanzelf.';
+  return herstel ? `${eerst} ${HERSTEL_VERNIEUWEN}` : eerst;
+}
+
+function AanmeldenMislukt({ opnieuw, herstel }: { opnieuw: () => void; herstel: boolean }) {
+  const [bereik, setBereik] = useState<boolean | null>(null);
+  const knop = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!klik.staat()) return;
+    klik.wis();
+    // Zonder opslag telt een vlag altijd als gezet: dan geen focus.
+    if (!klik.staat()) knop.current?.focus();
+  }, []);
   useEffect(() => {
     // Vanzelf opnieuw zodra de server weer antwoordt. Antwoordt hij al en is
     // er al voor herladen, dan ontbreekt het stuk echt: dan alleen de knop,
     // anders blijft dit scherm zichzelf herhalen.
     let wacht = !geladen && !inHerstel && !vlag.staat();
     let weg = false;
-    const kijk = () => void pingBereik().then((bereik) => {
-      if (weg) return;
-      if (!bereik) wacht = true;
-      else if (wacht) opnieuw();
-    });
-    kijk();
-    const tik = window.setInterval(kijk, KIJK_ELKE_MS);
+    const stop = startRustigePoll(() => {
+      // De poll vraagt de eerste keer altijd, ook in een verborgen tabblad.
+      if (document.visibilityState !== 'visible') return;
+      void pingBereik().then((ok) => {
+        if (weg) return;
+        setBereik(ok);
+        if (!ok) wacht = true;
+        else if (wacht) opnieuw();
+        else stop(); // het antwoord verandert niets meer: nu telt alleen de knop
+      });
+    }, { intervalMs: KIJK_ELKE_MS, focusMinMs: KIJK_ELKE_MS });
     return () => {
       weg = true;
-      window.clearInterval(tik);
+      stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -72,12 +97,11 @@ function AanmeldenMislukt({ opnieuw }: { opnieuw: () => void }) {
     <CarbonScherm className="gap-6 p-6 text-center">
       <div role="alert" className="max-w-sm">
         <h1 className="text-section-title text-white">Het aanmeldscherm kon niet laden</h1>
-        <p className="mt-2 text-sm font-medium leading-6 text-slate-300">
-          Kijk je internetverbinding na. Is er weer verbinding, dan komt het scherm vanzelf.
-        </p>
+        {/* Vaste hoogte: de knop verspringt niet als de uitleg komt. */}
+        <p className={cn('mt-2 text-sm font-medium leading-6 text-slate-300', herstel ? 'min-h-18' : 'min-h-6')}>{uitleg(bereik, herstel)}</p>
       </div>
       {/* Na een klik mag de pagina wel nog eens herladen: de vlag remt alleen wat vanzelf gaat. */}
-      <Button variant="primary" onClick={() => { vlag.wis(); opnieuw(); }}>Opnieuw proberen</Button>
+      <Button ref={knop} variant="primary" onClick={() => { vlag.wis(); klik.zet(); opnieuw(); }}>Opnieuw proberen</Button>
     </CarbonScherm>
   );
 }
@@ -87,8 +111,8 @@ export function AanmeldScherm(props: ComponentProps<typeof LoginView>) {
   const [poging, setPoging] = useState(0);
   useEffect(() => { inHerstel = recoveryMode; }, [recoveryMode]);
   return (
-    <ErrorBoundary key={poging} fallback={<AanmeldenMislukt opnieuw={() => setPoging((p) => p + 1)} />}>
-      <Suspense fallback={<SessieLaden />}>
+    <ErrorBoundary key={poging} fallback={<AanmeldenMislukt herstel={recoveryMode} opnieuw={() => setPoging((p) => p + 1)} />}>
+      <Suspense fallback={<LaadScherm herstel={recoveryMode} />}>
         <LuieLogin {...props} />
       </Suspense>
     </ErrorBoundary>

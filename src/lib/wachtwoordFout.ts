@@ -1,6 +1,6 @@
 import { WACHTWOORD_MIN } from '../../shared/schemas/constanten';
 
-/** Eigen module, niet in wachtwoord.ts: dat zit via het loginscherm in de
+/** Eigen module, niet in wachtwoord.ts: dat zit via format.ts in de
  *  startbundel, en deze vertaling is alleen nodig in de luie schermen die een
  *  wachtwoord zetten (uitnodiging, wachtwoord wijzigen). */
 
