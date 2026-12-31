@@ -521,7 +521,7 @@ describe('Dashboard van de staf', () => {
 
 describe('Recente imports in Beheer planning', () => {
   const beheer = (role: Role, history: PlanningMatrixImportHistory[] = []) =>
-    <ManageSchedulesView shifts={[dienst]} onSave={() => true} users={[wie('chauffeur')]} history={history} canAdminOverride={role === 'admin'} onMatrixImported={async () => {}} />;
+    <ManageSchedulesView shifts={[dienst]} onSave={() => true} users={[wie('chauffeur')]} history={history} canAdminOverride={role === 'admin'} onNavigate={vi.fn()} onMatrixImported={async () => {}} />;
   const rij: PlanningMatrixImportHistory = { id: 'h1', createdAt: '2026-12-20T08:00:00.000Z', filename: 'rooster.xlsx', importedDays: 1, detectedDrivers: 1, generatedShifts: 1, matchedServices: 1, skippedAbsences: 0, unknownCodes: [], unmatchedDrivers: [] };
 
   it.each(['planner', 'admin'] as const)('%s, nooit geladen: Foutkaart met herkansing, geen "nog geen importhistoriek"', (role) => {
