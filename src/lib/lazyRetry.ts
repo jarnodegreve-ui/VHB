@@ -7,17 +7,17 @@ const RELOAD_FLAG = 'vhb-chunk-reload';
  *  opslag gooit al bij het aanraken van `sessionStorage`, dus elke stap in
  *  try/catch; zonder werkende opslag telt de vlag als gezet, want dan is er
  *  geen rem op de lus en mag er niet herladen worden (05-11). */
-const vlag = {
+export const herlaadVlag = (sleutel: string) => ({
   staat(): boolean {
-    try { return sessionStorage.getItem(RELOAD_FLAG) !== null; } catch { return true; }
+    try { return sessionStorage.getItem(sleutel) !== null; } catch { return true; }
   },
   zet(): boolean {
-    try { sessionStorage.setItem(RELOAD_FLAG, '1'); return true; } catch { return false; }
+    try { sessionStorage.setItem(sleutel, '1'); return true; } catch { return false; }
   },
   wis(): void {
-    try { sessionStorage.removeItem(RELOAD_FLAG); } catch { /* geen opslag: niets te wissen */ }
+    try { sessionStorage.removeItem(sleutel); } catch { /* geen opslag: niets te wissen */ }
   },
-};
+});
 
 /**
  * React.lazy met vangnet voor mislukte chunk-imports. Twee scenario's die in
@@ -84,6 +84,18 @@ function meldVastgelopenVersie(): void {
   }
 }
 
+type RetryOpties = {
+  /** Mag het vangnet de verse shell ophalen en herladen? Zonder bereik
+   *  neemt een herlaad de hele app weg (de shell-cache gaat eerst weg), en
+   *  een lui onderdeel zoals de pdf-lezer laat zich dan beter met een
+   *  gewone foutstaat afhandelen. Standaard altijd. */
+  magHerladen?: () => boolean;
+  /** Een eigen herlaadvlag, voor een onderdeel dat nog mag herladen als een
+   *  ander scherm dat in dit tabblad al deed (het aanmeldscherm). Zo'n
+   *  onderdeel toont zijn fout zelf: de melding met "Vernieuwen" blijft weg. */
+  eigenVlag?: ReturnType<typeof herlaadVlag>;
+};
+
 /**
  * De factory met het vangnet eromheen: één stille retry, dan de verse shell,
  * dan een melding. Los van React, zodat de tests hem rechtstreeks kunnen
@@ -91,14 +103,9 @@ function meldVastgelopenVersie(): void {
  */
 export function metRetry<M>(
   factory: () => Promise<M>,
-  opties: {
-    /** Mag het vangnet de verse shell ophalen en herladen? Zonder bereik
-     *  neemt een herlaad de hele app weg (de shell-cache gaat eerst weg), en
-     *  een lui onderdeel zoals de pdf-lezer laat zich dan beter met een
-     *  gewone foutstaat afhandelen. Standaard altijd. */
-    magHerladen?: () => boolean;
-  } = {},
+  opties: RetryOpties = {},
 ): () => Promise<M> {
+  const vlag = opties.eigenVlag ?? herlaadVlag(RELOAD_FLAG);
   return async () => {
     try {
       const mod = await factory();
@@ -127,7 +134,7 @@ export function metRetry<M>(
         // Tweede keer mis (of geen opslag voor de vlag): niet nog eens
         // herladen (lus), wel uitleggen wat er aan de hand is in plaats van
         // een leeg scherm achter te laten.
-        meldVastgelopenVersie();
+        if (!opties.eigenVlag) meldVastgelopenVersie();
         throw err;
       }
     }
@@ -149,8 +156,9 @@ export function lazyWithRetry<T extends ComponentType<any>>(
    *  houdt React ±300 ms vast, ook als de code er allang is (gemeten 21-09).
    *  De schermen geven hier hun geladen module door, zie src/app/lazyViews.tsx. */
   direct?: () => T | null,
+  opties?: RetryOpties,
 ): (props: ComponentProps<T>) => ReactElement {
-  const laad = metRetry(factory);
+  const laad = metRetry(factory, opties);
   // React.lazy onthoudt een mislukking voor altijd. Pas als een foutgrens ze
   // toonde, begint de volgende opening met een verse. Vroeger wisselen kan
   // niet: React bouwt het scherm na de mislukking zelf nog eens op en zou dan
