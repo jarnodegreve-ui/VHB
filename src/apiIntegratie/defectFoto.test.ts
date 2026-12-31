@@ -17,14 +17,18 @@ const NIET_GEVONDEN = { status: 404, json: { error: 'Melding niet gevonden.' } }
 const GEEN_FOTO = { status: 404, json: { error: 'Bij deze melding zit geen foto.' } };
 const behandeld = (currentStatus: string) => ({ status: 409, json: { error: 'Deze melding is al behandeld, de foto wijzigen kan niet meer.', currentStatus } });
 
-/** De bucket. `faalt` zegt bij welke aanroep Storage een fout geeft. */
-const bucket = { bestanden: new Map<string, Buffer>(), faalt: null as null | ((wat: string, pad: string) => boolean), aanroepen: [] as string[] };
+/** De bucket. `faalt` zegt bij welke aanroep Storage een fout geeft, `wacht` laat een bewaring hangen. */
+const bucket = {
+  bestanden: new Map<string, Buffer>(), faalt: null as null | ((wat: string, pad: string, inhoud?: Buffer) => boolean),
+  wacht: null as null | ((pad: string, inhoud: Buffer) => Promise<void> | undefined), aanroepen: [] as string[],
+};
 const STUK = { message: 'Storage doet het niet', status: 500 };
 const opslag = (naam: string) => ({
   upload: async (pad: string, inhoud: Buffer, keuzes: { contentType: string; upsert: boolean; cacheControl: string }) => {
     bucket.aanroepen.push(`bewaar ${naam}/${pad}`);
     expect(keuzes).toEqual({ contentType: 'image/jpeg', upsert: true, cacheControl: '0' });
-    if (bucket.faalt?.('bewaar', pad)) return { data: null, error: STUK };
+    await bucket.wacht?.(pad, inhoud);
+    if (bucket.faalt?.('bewaar', pad, inhoud)) return { data: null, error: STUK };
     bucket.bestanden.set(`${naam}/${pad}`, inhoud);
     mem.opslag.add(`${naam}/${pad}`);
     return { data: { path: pad }, error: null };
@@ -48,7 +52,7 @@ beforeEach(async () => {
   techniek.rijen.vehicle_defects = [
     melding('open', { fotos: [], omschrijving: 'Deur sluit slecht' }), melding('klaar', { fotos: [], status: 'uitgevoerd' }), melding('weg', { fotos: [], status: 'geannuleerd' }),
   ];
-  bucket.bestanden = new Map(); bucket.faalt = null; bucket.aanroepen = [];
+  bucket.bestanden = new Map(); bucket.faalt = null; bucket.wacht = null; bucket.aanroepen = [];
   mem.supabaseAdmin = { storage: { from: opslag } };
   vergeetFotoKolom();
   const { db } = await import('../../api/_lib/db.js') as any;
@@ -81,7 +85,7 @@ describe('een foto bewaren en tonen', () => {
   it('de melder stuurt een foto: twee bestanden op een vaste plaats, en de lijst zegt dat er een is', async () => {
     expect(await stuur()).toEqual({ status: 201, json: { foto: true } });
     expect(inBucket()).toEqual(['defect-fotos/open-1-groot.jpg', 'defect-fotos/open-1-klein.jpg']);
-    expect(rij().fotos).toEqual([{ slot: 1, sizeBytes: foto('eerste-groot').length, uploadedAt: '2026-06-15T10:00:00.000Z' }]);
+    expect(rij().fotos).toEqual([{ slot: 1, sizeBytes: foto('eerste-groot').length, uploadedAt: expect.stringMatching(/^2026-06-15T10:00:00\.\d{9}Z$/) }]);
     const { json } = await api('GET', '/api/defecten?mijn=1&status=open', { token: A });
     expect(json).toEqual([expect.objectContaining({ id: 'open', foto: true })]);
     // De plaats, de grootte en het uur blijven op de server.
@@ -309,6 +313,83 @@ describe('als Storage of de databank het niet doet', () => {
     expect(await stuur()).toEqual(MISLUKT);
     expect(rij().fotos).toHaveLength(1);
     expect((await beeld()).bytes.includes('er-al-groot')).toBe(true);
+  });
+
+  describe('twee pogingen tegelijk: de verbinding viel weg en de melder stuurde opnieuw', () => {
+    /** Poging 1 blijft hangen bij `maat`, poging 2 lukt, en pas dan mislukt poging 1. De klok staat stil: beide vallen in dezelfde milliseconde. */
+    const kruis = async (maat: string, tweede: string) => {
+      let laatLos = () => {};
+      let hangt = () => {};
+      const erIn = new Promise<void>((klaar) => { hangt = klaar; });
+      let eerste = true;
+      let mislukt: Buffer | undefined;
+      bucket.wacht = (pad, inhoud) => {
+        if (!eerste || !pad.includes(maat)) return undefined;
+        eerste = false;
+        mislukt = inhoud;
+        return new Promise<void>((klaar) => { laatLos = klaar; hangt(); });
+      };
+      bucket.faalt = (_wat, _pad, inhoud) => inhoud !== undefined && inhoud === mislukt;
+      const poging1 = stuur('open', A, 'eerste');
+      await erIn;
+      expect(await stuur('open', A, tweede)).toEqual({ status: 201, json: { foto: true } });
+      const naTwee = structuredClone(rij().fotos);
+      laatLos();
+      expect(await poging1).toEqual(MISLUKT);
+      return naTwee;
+    };
+
+    it.each([['klein', 'tweede'], ['groot', 'tweede'], ['klein', 'eerste'], ['groot', 'eerste']])('mislukt de eerste daarna bij %s, dan blijft de tweede (%s) heel', async (maat, tweede) => {
+      const naTwee = await kruis(maat, tweede);
+      expect(naTwee).toHaveLength(1);
+      expect(rij().fotos).toEqual(naTwee);
+      expect(inBucket()).toHaveLength(2);
+      expect((await beeld('open', A, 'groot')).bytes.includes(`${tweede}-groot`)).toBe(true);
+      expect((await beeld('open', A, 'klein')).bytes.includes(`${tweede}-klein`)).toBe(true);
+    });
+
+    it('ook als er al een foto was: de rij gaat niet terug naar de oude', async () => {
+      leg('open');
+      const naTwee = await kruis('klein', 'tweede');
+      expect(rij().fotos).toEqual(naTwee);
+      expect(rij().fotos[0].uploadedAt).not.toBe('2026-06-01T08:00:00.000Z');
+      expect((await beeld()).bytes.includes('tweede-groot')).toBe(true);
+    });
+
+    /** De wekker van twintig seconden loopt hier na enkele milliseconden af, alle andere niet. */
+    const snelleWekker = () => {
+      const gewoon = globalThis.setTimeout;
+      return vi.spyOn(globalThis, 'setTimeout').mockImplementation(((doe: () => void, ms?: number, ...rest: unknown[]) =>
+        gewoon(doe, ms !== undefined && ms > 19_000 && ms <= 20_000 ? 5 : ms, ...(rest as []))) as typeof setTimeout);
+    };
+
+    it.each(['klein', 'groot'])('Storage antwoordt niet bij %s: na de limiet belooft de rij niets meer, en wat later toch aankomt raakt de volgende poging niet', async (maat) => {
+      const waarschuwing = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const wekker = snelleWekker();
+      try {
+        let laatLos = () => {};
+        bucket.wacht = (pad) => { if (!pad.includes(maat)) return undefined; bucket.wacht = null; return new Promise<void>((klaar) => { laatLos = klaar; }); };
+        expect(await stuur('open', A, 'zelfde')).toEqual(MISLUKT);
+        expect([rij().fotos, inBucket()]).toEqual([[], []]);
+        expect(waarschuwing).not.toHaveBeenCalled();
+        // De app stuurt dezelfde foto opnieuw; pas daarna komt de eerste alsnog aan.
+        expect((await stuur('open', A, 'zelfde')).status).toBe(201);
+        const naTwee = structuredClone(rij().fotos);
+        laatLos();
+        await vi.waitFor(() => expect(waarschuwing).toHaveBeenCalledWith(`[defect-foto] open-1-${maat}.jpg kwam na de tijdslimiet toch nog aan`));
+        expect(rij().fotos).toEqual(naTwee);
+        expect(inBucket()).toHaveLength(2);
+        for (const m of ['groot', 'klein']) expect((await beeld('open', A, m)).bytes.includes(`zelfde-${m}`)).toBe(true);
+      } finally { wekker.mockRestore(); waarschuwing.mockRestore(); }
+    }, 5000);
+
+    it('lukt het terugzetten van de rij niet, dan blijven ook de bestanden: de opruiming beslist', async () => {
+      bucket.faalt = (wat, pad) => wat === 'bewaar' && pad.includes('groot');
+      let schrijf = 0;
+      techniek.faalt = (soort) => (soort === 'wijzig' && ++schrijf === 2 ? { code: '57014', message: 'statement timeout' } : null);
+      expect(await stuur()).toEqual(MISLUKT);
+      expect(inBucket()).toEqual(['defect-fotos/open-1-klein.jpg']);
+    });
   });
 
   it('een foto die weg is uit Storage: 404 met gewone uitleg; een storing: 500', async () => {

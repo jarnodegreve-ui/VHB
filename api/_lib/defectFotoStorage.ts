@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+import { binnenDeTijd } from "./bijlagenOpruim.js";
 import { db, supabaseAdmin } from "./db.js";
 import { isMissingColumnError } from "./deviceGate.js";
 import { paginatedFetch } from "./storage.js";
@@ -28,6 +30,15 @@ export const FOTO_GRENS: Record<FotoMaat, { bytes: number; zijde: number; tekst:
 };
 
 export type DefectFoto = { slot: number; sizeBytes: number; uploadedAt: string };
+
+/** Wat er in de rij komt voor dit ene verzoek. Achter de milliseconden staan zes
+ *  toevallige cijfers: twee verzoeken op hetzelfde moment zijn zo toch te
+ *  onderscheiden, en `zetFotosTerug` raakt alleen wat het zelf schreef. */
+export const nieuweFoto = (sizeBytes: number): DefectFoto => ({
+  slot: FOTO_SLOT,
+  sizeBytes,
+  uploadedAt: new Date().toISOString().replace("Z", `${String(randomInt(1_000_000)).padStart(6, "0")}Z`),
+});
 export type DefectMetFotos = {
   defect: Defect;
   /** null = de kolom bestaat nog niet (migratie niet gedraaid). */
@@ -46,8 +57,11 @@ const requireOpslag = () => {
 export const fotoPad = (defectId: string, maat: FotoMaat, slot: number = FOTO_SLOT) => `${defectId}-${slot}-${maat}.jpg`;
 export const fotoPaden = (defectId: string, slot: number = FOTO_SLOT) => FOTO_MATEN.map((maat) => fotoPad(defectId, maat, slot));
 
-const PAD = /^([a-zA-Z0-9_-]+)-([1-3])-(groot|klein)\.jpg$/;
-/** Van welke melding is dit bestand? null = geen naam van ons, dus afblijven. */
+const PAD = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-([1-3])-(groot|klein)\.jpg$/;
+/** Van welke melding is dit bestand? null = geen naam van ons, dus afblijven.
+ *  Het id is een uuid in kleine letters, zoals de databank het teruggeeft. Eén
+ *  andere tekst in de gerichte lezing en Postgres weigert de hele vraag
+ *  (22P02): dan ruimde één vreemd bestand elke nacht alles stil. */
 export const leesFotoPad = (naam: string): { id: string; slot: number } | null => {
   const m = PAD.exec(naam);
   return m ? { id: m[1], slot: Number(m[2]) } : null;
@@ -86,12 +100,38 @@ export const zetDefectFotos = async (
   return data ? toDefect(data) : null;
 };
 
+/**
+ * Een mislukte poging ongedaan maken: de lijst gaat van `van` (wat dit verzoek
+ * schreef) terug naar `naar`. Dat ze nog op `van` staat is de voorwaarde in
+ * dezelfde opdracht: schreef een latere poging er intussen haar eigen foto in,
+ * dan blijft die staan. Geeft terug of er een rij geraakt is; alleen dan mogen
+ * ook de bestanden weg.
+ */
+export const zetFotosTerug = async (id: string, van: DefectFoto[], naar: DefectFoto[]): Promise<boolean> => {
+  const { data, error } = await requireDb().from("vehicle_defects").update({ fotos: naar })
+    .eq("id", id).eq("fotos", JSON.stringify(van)).select("id");
+  if (error) throw error;
+  return (data ?? []).length > 0;
+};
+
+/** Zo lang wachten we op één bestand. Vercel stopt de functie na 60 seconden:
+ *  twee keer dit laat nog tijd om de rij terug te zetten. */
+export const OPSLAG_WACHT_MS = 20_000;
+
 export const bewaarFotoBestanden = async (defectId: string, beelden: Record<FotoMaat, Buffer>): Promise<void> => {
   const opslag = requireOpslag();
   for (const maat of FOTO_MATEN) {
     // cacheControl 0: een nieuwe foto komt op dezelfde plaats, en Storage geeft
     // anders tot een uur lang nog de vorige uit zijn cache.
-    const { error } = await opslag.upload(fotoPad(defectId, maat), beelden[maat], { contentType: "image/jpeg", upsert: true, cacheControl: "0" });
+    const pad = fotoPad(defectId, maat);
+    const bewaring = opslag.upload(pad, beelden[maat], { contentType: "image/jpeg", upsert: true, cacheControl: "0" });
+    const { error } = await binnenDeTijd(() => bewaring, performance.now() + OPSLAG_WACHT_MS).catch((err) => {
+      // Een bewaring is niet af te breken en kan dus later toch nog aankomen.
+      // De app stuurt bij *Opnieuw sturen* dezelfde foto, dus dat bederft niets;
+      // zonder nieuwe poging ruimt de opruiming het bestand op.
+      void bewaring.then((later) => { if (!later.error) console.warn(`[defect-foto] ${pad} kwam na de tijdslimiet toch nog aan`); }, () => {});
+      throw err;
+    });
     if (error) throw error;
   }
 };

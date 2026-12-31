@@ -9,7 +9,7 @@ import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db, supabaseAdmin } from '../api/_lib/db';
 import {
-  DEFECT_FOTO_BUCKET, bewaarFotoBestanden, defectFotosKunnen, fotoPaden, getDefectMetFotos, leesFotoBestand, zetDefectFotos,
+  DEFECT_FOTO_BUCKET, bewaarFotoBestanden, defectFotosKunnen, fotoPaden, getDefectMetFotos, leesFotoBestand, nieuweFoto, zetDefectFotos, zetFotosTerug,
 } from '../api/_lib/defectFotoStorage';
 import { ruimDefectFotosOp } from '../api/_lib/defectFotoOpruim';
 import { getDefect } from '../api/_lib/techniekStorage';
@@ -71,6 +71,17 @@ describe('de kolom', () => {
     expect(await zetDefectFotos(open, FOTO, { status: 'open', gemeldDoor: 'c1' })).toMatchObject({ id: open, foto: true });
   });
 
+  it('zet een mislukte poging alleen terug als de rij nog van die poging is', async () => {
+    const id = await maak();
+    const [eerste, tweede] = [[nieuweFoto(5)], [nieuweFoto(5)]];
+    await zetDefectFotos(id, eerste);
+    await zetDefectFotos(id, tweede);
+    expect(await zetFotosTerug(id, eerste, [])).toBe(false);
+    expect((await getDefectMetFotos(id))!.fotos).toEqual(tweede);
+    expect(await zetFotosTerug(id, tweede, [])).toBe(true);
+    expect((await getDefectMetFotos(id))!.fotos).toEqual([]);
+  });
+
   it('een id dat geen uuid is bestaat gewoon niet', async () => {
     expect(await getDefectMetFotos('geen-uuid')).toBeNull();
   });
@@ -122,8 +133,9 @@ describe('de nachtelijke opruiming', () => {
     expect(await over()).toEqual(new Set([open, vers, zonder]));
     expect([(await getDefect(klaar))!.foto, (await getDefect(open))!.foto, (await getDefect(vers))!.foto]).toEqual([false, true, true]);
 
-    // Twee dagen later is het losse bestand oud genoeg.
+    // Twee dagen later is het losse bestand oud genoeg. Een vreemd bestand blijft staan en houdt de rest niet tegen.
+    await bucket().upload('test-1-groot.jpg', Buffer.from('x'), { contentType: 'image/jpeg' });
     expect(await ruimDefectFotosOp(Date.now() + 2 * DAG)).toEqual({ verlopen: 0, resten: 2, overgeslagen: [] });
-    expect(await over()).toEqual(new Set([open, vers]));
+    expect(await over()).toEqual(new Set([open, vers, 'test-1-groot.jpg']));
   });
 });

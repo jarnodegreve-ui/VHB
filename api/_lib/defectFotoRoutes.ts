@@ -7,8 +7,8 @@ import type { AuthenticatedRequest } from "./types.js";
 import { magTechniek } from "./techniekRechten.js";
 import { voertuigNaam } from "../../shared/techniek.js";
 import {
-  DEFECT_FOTO_BUCKET, DEFECT_FOTO_MIGRATIE, FOTO_GRENS, FOTO_MATEN, FOTO_SLOT, bewaarFotoBestanden, fotoPaden,
-  getDefectMetFotos, leesFotoBestand, zetDefectFotos, type DefectMetFotos, type FotoMaat,
+  DEFECT_FOTO_BUCKET, DEFECT_FOTO_MIGRATIE, FOTO_GRENS, FOTO_MATEN, bewaarFotoBestanden, fotoPaden,
+  getDefectMetFotos, leesFotoBestand, nieuweFoto, zetDefectFotos, zetFotosTerug, type DefectMetFotos, type FotoMaat,
 } from "./defectFotoStorage.js";
 
 /**
@@ -110,7 +110,7 @@ export function mountDefectFotoRoutes(app: express.Express) {
       // Eerst de rij, met de voorwaarde in dezelfde opdracht, dan pas de
       // bestanden. Omgekeerd zou een foto die een afhandeling kruist het
       // bestand van een gesloten melding overschrijven.
-      const nieuw = [{ slot: FOTO_SLOT, sizeBytes: beelden.groot.length, uploadedAt: new Date().toISOString() }];
+      const nieuw = [nieuweFoto(beelden.groot.length)];
       const bewaard = await zetDefectFotos(defect.id, nieuw, als);
       if (!bewaard) {
         const nu = await getDefectMetFotos(defect.id);
@@ -123,8 +123,12 @@ export function mountDefectFotoRoutes(app: express.Express) {
         // een, dan blijft die staan (hoogstens is één van de twee maten al
         // vervangen, opnieuw sturen maakt ze weer gelijk); anders gaan ook de
         // halve bestanden weg. Lukt dat niet, dan vindt de opruiming ze.
-        await zetDefectFotos(defect.id, vorige).catch((terug) => console.error("[defect-foto] rij niet teruggezet:", terug));
-        if (vorige.length === 0) {
+        // Alles alleen als de rij nog van dit verzoek is: stuurde de melder
+        // intussen opnieuw en lukte dat, dan horen rij en bestanden bij die
+        // latere poging en blijft deze eraf.
+        const teruggezet = await zetFotosTerug(defect.id, nieuw, vorige)
+          .catch((terug) => { console.error("[defect-foto] rij niet teruggezet:", terug); return false; });
+        if (teruggezet && vorige.length === 0) {
           await verwijderBijlageBestanden(DEFECT_FOTO_BUCKET, fotoPaden(defect.id)).catch((weg) => console.warn("[defect-foto] halve foto blijft tot vannacht:", weg?.message ?? weg));
         }
         throw err;
