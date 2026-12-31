@@ -25,6 +25,10 @@ const { MijnDagView } = await import('./MijnDagView');
 const { DashboardView } = await import('./DashboardView');
 const { ScheduleView } = await import('./ScheduleView');
 const { LeaveManagementView } = await import('./LeaveManagementView');
+const { VerlofBeoordelingInhoud } = await import('../components/VerlofBeoordeling');
+const { VerlofSaldoModal } = await import('../components/VerlofSaldoModal');
+const { VerlofFeestdagenModal } = await import('../components/VerlofFeestdagenModal');
+const { stelExtraFeestdagenIn } = await import('../lib/leaveBalance');
 const { PlannerDashboardWidgets } = await import('./PlannerDashboardWidgets');
 const { ManageSchedulesView } = await import('./admin/ManageSchedulesView');
 const { ActivityLogView } = await import('./admin/ActivityLogView');
@@ -259,6 +263,124 @@ describe('Verlof', () => {
   });
 });
 
+describe('De extra vrije dagen konden niet laden', () => {
+  const NIET_ZEKER = 'De extra vrije dagen konden niet laden, het aantal dagen is niet zeker.';
+  const kies = async (naam: string, waarde: string) => {
+    const veld = screen.getByLabelText(naam);
+    await act(async () => { fireEvent.focus(veld); fireEvent.change(veld, { target: { value: waarde } }); fireEvent.blur(veld); });
+  };
+  const venster = () => screen.getByRole('dialog');
+
+  it.each(['chauffeur', 'technieker', 'planner', 'admin'] as const)('Verlof, %s: het scherm zegt het, blijft werken en probeert bij het openen opnieuw', async (role) => {
+    toon(verlofScherm(role, [verlof]), { feestdagen: NOOIT });
+    expect(kaart()?.textContent ?? '').toContain('De extra vrije dagen konden niet laden. Het aantal verlofdagen en het saldo zijn niet zeker.');
+    expect(tekst()).toContain('Mijn openstaande aanvragen');
+    expect(screen.getByRole('button', { name: /^Verlof (aanvragen|registreren)$/ })).toBeTruthy();
+    expect(herlaad.mock.calls).toEqual([['feestdagen']]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Opnieuw proberen' })); });
+    expect(herlaad.mock.calls).toEqual([['feestdagen'], ['feestdagen']]);
+  });
+
+  it('een chauffeur kan gewoon aanvragen en leest dat het aantal dagen niet zeker is', async () => {
+    const bewaar = vi.fn(() => true);
+    toon(<LeaveManagementView user={wie('chauffeur')} users={[wie('chauffeur')]} leaveRequests={[]} onSave={bewaar} />, { feestdagen: NOOIT });
+    fireEvent.click(screen.getByRole('button', { name: 'Verlof aanvragen' }));
+    await kies('Startdatum', '04/01/2027');
+    await kies('Einddatum', '05/01/2027');
+    expect(venster().textContent).toContain('2 verlofdagen aangevraagd');
+    expect(venster().textContent).toContain(NIET_ZEKER);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Aanvraag indienen' })); });
+    expect(bewaar).toHaveBeenCalledTimes(1);
+  });
+
+  it('de planner leest het bij het beslissen', () => {
+    toon(<VerlofBeoordelingInhoud aanvraag={verlof} users={[wie('chauffeur')]} shifts={[]} leaveRequests={[verlof]} limieten={{ standaard: 2, periodes: [] }} />, { feestdagen: NOOIT });
+    expect(tekst()).toContain(NIET_ZEKER);
+  });
+
+  it("Saldo's: het venster zegt het, en er vertrekt geen CSV met getallen die niet kloppen", () => {
+    toon(<VerlofSaldoModal open onClose={() => {}} users={[wie('chauffeur')]} leaveRequests={[verlof]} />, { feestdagen: NOOIT });
+    expect(tekst()).toContain(NIET_ZEKER);
+    expect((screen.getByRole('button', { name: 'CSV' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("Saldo's: ook zolang de lijst nog laadt vertrekt er geen CSV", () => {
+    toon(<VerlofSaldoModal open onClose={() => {}} users={[wie('chauffeur')]} leaveRequests={[verlof]} />, {});
+    expect((screen.getByRole('button', { name: 'CSV' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(tekst()).not.toContain('niet zeker');
+  });
+
+  describe('komt de lijst er alsnog, dan klopt ook het getal', () => {
+    const aanvragen: LeaveRequest[] = [{ ...verlof, startDate: '2026-12-22', endDate: '2026-12-23', status: 'approved' }];
+    const users = [wie('chauffeur')];
+    const EXTRA = [{ id: 'x1', datum: '2026-12-23', naam: 'Testdag' }];
+    const geenDiensten: Shift[] = [];
+    afterEach(() => stelExtraFeestdagenIn([]));
+
+    it('in het aanvraagvenster', async () => {
+      const bewaar = vi.fn(() => true);
+      const scherm = (extra: typeof EXTRA) => <LeaveManagementView user={users[0]} users={users} leaveRequests={aanvragen} onSave={bewaar} shifts={geenDiensten} feestdagenExtra={extra} />;
+      const { rerender } = toon(scherm([]), { feestdagen: NOOIT });
+      fireEvent.click(screen.getByRole('button', { name: 'Verlof aanvragen' }));
+      await kies('Startdatum', '04/01/2027');
+      await kies('Einddatum', '05/01/2027');
+      expect(venster().textContent).toContain('2 verlofdagen aangevraagd');
+      const later = [{ id: 'x1', datum: '2027-01-05', naam: 'Testdag' }];
+      stelExtraFeestdagenIn(later.map((d) => d.datum));
+      rerender(omhul(scherm(later), { feestdagen: GOED }));
+      expect(venster().textContent).not.toContain('niet zeker');
+      expect(venster().textContent).toContain('1 verlofdag aangevraagd');
+    });
+
+    it("in Saldo's", () => {
+      const sluit = () => {};
+      const scherm = (extra: typeof EXTRA) => <VerlofSaldoModal open onClose={sluit} users={users} leaveRequests={aanvragen} extraVrijeDagen={extra} />;
+      const rij = () => [...screen.getAllByText('Test Persoon')[0].closest('tr')!.querySelectorAll('td')].slice(1).map((cel) => Number.parseInt(cel.textContent ?? '', 10) || 0);
+      const { rerender } = toon(scherm([]), { feestdagen: NOOIT });
+      const voor = rij();
+      stelExtraFeestdagenIn(EXTRA.map((d) => d.datum));
+      rerender(omhul(scherm(EXTRA), { feestdagen: GOED }));
+      expect(voor).toEqual([24, 2, 0, 22, 0]);
+      expect(rij()).toEqual([24, 1, 0, 23, 0]);
+    });
+  });
+
+  // Opslaan stuurt de hele lijst: vanuit een lijst die nooit laadde, wist dat de echte dagen.
+  it.each([
+    { geval: 'na een storing', staat: { feestdagen: NOOIT } },
+    { geval: 'zolang ze nog laden', staat: {} },
+  ] as Array<{ geval: string; staat: Record<string, Staat> }>)('Feestdagen beheren kan niet $geval', ({ staat }) => {
+    toon(<VerlofFeestdagenModal open onClose={() => {}} extra={[]} onSaved={() => {}} />, staat);
+    const opslaan = screen.queryByRole('button', { name: 'Opslaan' }) as HTMLButtonElement | null;
+    expect(!opslaan || opslaan.disabled).toBe(true);
+    expect(tekst()).not.toContain('Nog geen extra vrije dagen');
+  });
+
+  it('dashboard van de chauffeur: het saldo staat er nog, maar niet als zeker', () => {
+    toon(dashboard('chauffeur'), { feestdagen: NOOIT });
+    expect(tekst()).toContain('Verlofsaldo');
+    expect(tekst()).toContain('niet zeker');
+    expect(kaart()).toBeNull();
+  });
+
+  it('geladen: nergens een voorbehoud, en de dagen zijn te beheren', async () => {
+    toon(verlofScherm('chauffeur', [verlof]), { feestdagen: GOED });
+    expect(tekst()).not.toContain('niet zeker');
+    expect(herlaad).not.toHaveBeenCalled();
+    cleanup();
+    toon(dashboard('chauffeur'), { feestdagen: GOED });
+    expect(tekst()).not.toContain('niet zeker');
+    cleanup();
+    toon(<VerlofSaldoModal open onClose={() => {}} users={[wie('chauffeur')]} leaveRequests={[verlof]} />, { feestdagen: GOED });
+    expect(tekst()).not.toContain('niet zeker');
+    expect((screen.getByRole('button', { name: 'CSV' }) as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    toon(<VerlofFeestdagenModal open onClose={() => {}} extra={[]} onSaved={() => {}} />, { feestdagen: GOED });
+    expect(tekst()).toContain('Nog geen extra vrije dagen');
+    expect((screen.getByRole('button', { name: 'Opslaan' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 describe('Dashboard van de staf', () => {
   it.each(['planner', 'admin'] as const)('%s, planning nooit geladen: geen "nog geen planning" met een importknop, geen nullen en geen "alles ok"', (role) => {
     toon(cockpit(role), { planning: NOOIT });
@@ -399,7 +521,7 @@ describe('Dashboard van de staf', () => {
 
 describe('Recente imports in Beheer planning', () => {
   const beheer = (role: Role, history: PlanningMatrixImportHistory[] = []) =>
-    <ManageSchedulesView shifts={[dienst]} onSave={() => true} users={[wie('chauffeur')]} history={history} canAdminOverride={role === 'admin'} onMatrixImported={async () => {}} />;
+    <ManageSchedulesView shifts={[dienst]} onSave={() => true} users={[wie('chauffeur')]} history={history} canAdminOverride={role === 'admin'} onNavigate={vi.fn()} onMatrixImported={async () => {}} />;
   const rij: PlanningMatrixImportHistory = { id: 'h1', createdAt: '2026-12-20T08:00:00.000Z', filename: 'rooster.xlsx', importedDays: 1, detectedDrivers: 1, generatedShifts: 1, matchedServices: 1, skippedAbsences: 0, unknownCodes: [], unmatchedDrivers: [] };
 
   it.each(['planner', 'admin'] as const)('%s, nooit geladen: Foutkaart met herkansing, geen "nog geen importhistoriek"', (role) => {

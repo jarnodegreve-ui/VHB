@@ -124,6 +124,7 @@ export function useAppData({
       // ronde: lukt ze, dan is "Bijgewerkt om" van nu.
       planning: (token) => boekSync(() => haalPlanning(token)),
       leave: verlof.fetchLeave,
+      feestdagen: verlof.fetchFeestdagen,
       importHistoriek: planning.fetchPlanningMatrixHistory,
       notities: planning.fetchMyNotes,
       logins: activiteit.fetchLoginActivity,

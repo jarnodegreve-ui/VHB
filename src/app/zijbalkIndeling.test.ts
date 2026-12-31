@@ -33,6 +33,33 @@ describe('Zijbalk: indeling per sectie', () => {
   });
 });
 
+describe('Planning: zeven regels, vier schermen achter een knop (30-12)', () => {
+  const ACHTER_EEN_KNOP = [
+    ['planning-matrix', '/beheer/planningsoverzicht', 'Planningsoverzicht'],
+    ['planning-codes', '/beheer/planningscodes', 'Planningscodes'],
+    ['dagtypekalender', '/beheer/dagtypekalender', 'Dagtypekalender'],
+    ['dienstopbouw', '/beheer/dienstopbouw', 'Dienstopbouw'],
+  ] as const;
+
+  it('planner en admin zien dezelfde zeven regels, chauffeur en technieker geen', () => {
+    for (const rol of ['planner', 'admin'] as const) {
+      expect(sidebarRoutes(rol, 'planning').map((r) => r.label)).toEqual([
+        'Overzicht', 'Beheer planning', 'Dienstoverzicht', 'Dagadministratie', 'Looncontrole', 'Openstaande diensten', 'Vervaldata',
+      ]);
+    }
+    expect(views('chauffeur', 'planning')).toEqual([]);
+    expect(views('technieker', 'planning')).toEqual([]);
+  });
+
+  it.each(ACHTER_EEN_KNOP)('%s: adres, naam, plaats en rollen blijven', (view, pad, label) => {
+    expect(routeUitPad(pad)).toEqual({ view, params: [] });
+    expect(padVan(view)).toBe(pad);
+    expect(routeVanPad(pad.slice(1))?.label).toBe(label);
+    expect(sectieLabel(view)).toBe('Beheer · Planning');
+    expect((['chauffeur', 'technieker', 'planner', 'admin'] as const).filter((rol) => magView(rol, view))).toEqual(['planner', 'admin']);
+  });
+});
+
 describe('Designsysteem: niet in het menu, wel te openen (30-12)', () => {
   it('staat voor niemand in het menu; adres, naam en rol blijven', () => {
     for (const rol of ['admin', 'planner', 'chauffeur', 'technieker'] as const) expect(views(rol, 'systeem')).not.toContain('designsysteem');

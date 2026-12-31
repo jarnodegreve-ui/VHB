@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { ADMIN, gaIntern, historiekOpgeruimd, kanScrollen, seed } from './helpers';
+import { ADMIN, bovensteLaag, gaIntern, historiekOpgeruimd, kanScrollen, seed, stapOpgeruimd } from './helpers';
 
 /**
  * Panelen en pagina's (polish P2b, regels Jarno 24-09):
@@ -17,8 +17,6 @@ import { ADMIN, gaIntern, historiekOpgeruimd, kanScrollen, seed } from './helper
 
 const ALEX = 'Alex De Paepe';
 const pad = (page: Page) => new URL(page.url()).pathname;
-/** Het id van de laag waarvan de entry bovenaan de browserhistoriek staat (null = een pagina). */
-const bovensteLaag = (page: Page) => page.evaluate(() => (window.history.state as { vhbOverlay?: string } | null)?.vhbOverlay ?? null);
 const desktop = (naam: string) => naam === 'Desktop (chromium)';
 /** Het beoordelingspaneel: inline kaart (desktop) of SlideOver (telefoon). */
 const verlofPaneel = (page: Page) => page.locator(`section[aria-label="${ALEX}"], [role="dialog"][aria-label="${ALEX}"]`);
@@ -28,6 +26,21 @@ async function schoon(page: Page) {
   await kanScrollen(page);
   await historiekOpgeruimd(page);
   await expect.poll(() => page.evaluate(() => (history.state as { vhbOuderStap?: unknown } | null)?.vhbOuderStap ?? null)).toBeNull();
+}
+
+/**
+ * "Verder bewerken" en in dezelfde taak de terugknop: de terugstap wordt gevraagd
+ * vóór het portaal de stap van de vraag kan opruimen (src/lib/lagen.ts). Hij geldt
+ * dan voor het paneel eronder, dus de vraag staat er opnieuw.
+ */
+async function verderEnTerug(page: Page, laagPaneel: string | null) {
+  await expect(vraag(page)).toBeVisible();
+  const eerste = await bovensteLaag(page);
+  expect([null, laagPaneel]).not.toContain(eerste);
+  await vraag(page).getByRole('button', { name: 'Verder bewerken' }).evaluate((knop: HTMLElement) => { knop.click(); history.back(); });
+  // Een nieuwe vraag met een eigen stap, niet de oude die nog dichtgaat.
+  await expect.poll(async () => [null, laagPaneel, eerste].includes(await bovensteLaag(page))).toBe(false);
+  await expect(vraag(page)).toBeVisible();
 }
 
 /** Eén keer terug verlaat het portaal (de pagina vóór de koude start). */
@@ -118,17 +131,34 @@ test.describe('recordlink van een koude start', () => {
     await page.goto('/beheer/dienstoverzicht/3');
     await expect(paneel).toBeVisible({ timeout: 15_000 });
     await paneel.getByLabel('Loopnummer (deel 3)', { exact: true }).fill('9');
+    // Meteen, zonder wachten: wie typt en teruggaat, mag zijn invoer niet verliezen.
+    const laagPaneel = await bovensteLaag(page);
+    expect(laagPaneel).not.toBeNull();
     await page.goBack();
     await expect(vraag(page)).toBeVisible();
     expect(pad(page)).toBe('/beheer/dienstoverzicht/3');
     await vraag(page).getByRole('button', { name: 'Verder bewerken' }).click();
     await expect(paneel.getByLabel('Loopnummer (deel 3)', { exact: true })).toHaveValue('9');
+    await stapOpgeruimd(page, laagPaneel);
     await page.goBack();
     await vraag(page).getByRole('button', { name: 'Niet bewaren' }).click();
     await expect(paneel).toHaveCount(0);
     await expect.poll(() => pad(page)).toBe('/beheer/dienstoverzicht');
     await schoon(page);
     await terugVerlaatHetPortaal(page);
+  });
+
+  test('zijpaneel met onbewaarde invoer: Terug op het moment zelf van "Verder bewerken" vraagt opnieuw', async ({ page }) => {
+    const paneel = page.getByRole('dialog', { name: 'Dienst 2515', exact: true });
+    await seed(page, { user: ADMIN, view: 'dienstoverzicht' });
+    await page.goto('/beheer/dienstoverzicht/3');
+    await expect(paneel).toBeVisible({ timeout: 15_000 });
+    await paneel.getByLabel('Loopnummer (deel 3)', { exact: true }).fill('9');
+    const laagPaneel = await bovensteLaag(page);
+    await page.goBack();
+    await verderEnTerug(page, laagPaneel);
+    await expect(paneel.getByLabel('Loopnummer (deel 3)', { exact: true })).toHaveValue('9');
+    expect(pad(page)).toBe('/beheer/dienstoverzicht/3');
   });
 });
 
@@ -152,15 +182,29 @@ test.describe('onbewaarde invoer in een inline paneel (desktop)', () => {
 
   test('terug vraagt eerst; Verder bewerken houdt alles, Niet bewaren gaat terug', async ({ page }) => {
     await openOmleiding(page);
+    // Met onbewaarde invoer houdt een onzichtbare laag de terugstap vast, meteen
+    // na het typen.
+    const laagPaneel = await bovensteLaag(page);
+    expect(laagPaneel).not.toBeNull();
     await page.goBack();
     await expect(vraag(page)).toBeVisible();
     await vraag(page).getByRole('button', { name: 'Verder bewerken' }).click();
     await expect(titel(page)).toHaveValue('Werken Markt Zottegem, fase 2');
     expect(pad(page)).toBe('/beheer/omleidingen/d1');
+    await stapOpgeruimd(page, laagPaneel);
     await page.goBack();
     await vraag(page).getByRole('button', { name: 'Niet bewaren' }).click();
     await expect.poll(() => pad(page)).toBe('/');
     await schoon(page);
+  });
+
+  test('Terug op het moment zelf van "Verder bewerken" vraagt opnieuw', async ({ page }) => {
+    await openOmleiding(page);
+    const laagPaneel = await bovensteLaag(page);
+    await page.goBack();
+    await verderEnTerug(page, laagPaneel);
+    await expect(titel(page)).toHaveValue('Werken Markt Zottegem, fase 2');
+    expect(pad(page)).toBe('/beheer/omleidingen/d1');
   });
 
   test('een ander scherm kiezen in de zijbalk vraagt eerst', async ({ page }) => {

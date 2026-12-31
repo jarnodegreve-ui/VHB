@@ -4,14 +4,15 @@ import { CHAUFFEUR, seed } from './helpers';
 import { dayOffset, PLANNING } from '../scripts/audit-fixtures.mjs';
 
 /**
- * J (24-09): een dienst is gereden na de eindtijd van haar laatste deel.
- * Tijdonafhankelijk (geen nagebootste klok: daaronder rendert het rooster
- * niet betrouwbaar): de test geeft zelf een dienst van vandaag mee die al
- * voorbij is (00:00–00:01) of die pas morgenvroeg eindigt (busvak "30:00").
- * De andere fixture-diensten van vandaag worden weggelaten.
+ * J (24-09): een dienst is gereden na de eindtijd van haar laatste deel. De
+ * test geeft zelf een dienst van vandaag mee die al voorbij is (00:00–00:01)
+ * of die pas morgenvroeg eindigt (busvak "30:00"). Van de fixture-diensten
+ * blijven alleen die van na vandaag over: loopt een reeks over middernacht, dan
+ * zijn die van "vandaag" intussen van gisteren en telden ze mee als verleden.
  */
-const andere = PLANNING.filter((s) => s.date !== dayOffset(0));
-const vandaag = (startTime: string, endTime: string) => [...andere, { id: 't-j', date: dayOffset(0), startTime, endTime, line: '2101', busNumber: '', loopnr: '4500', driverId: '42' }];
+const DAG = dayOffset(0);
+const andere = PLANNING.filter((s) => s.date > DAG);
+const vandaag = (startTime: string, endTime: string) => [...andere, { id: 't-j', date: DAG, startTime, endTime, line: '2101', busNumber: '', loopnr: '4500', driverId: '42' }];
 const planning = (rijen: unknown[]) => (pad: string) => (pad.endsWith('/api/planning') ? rijen : undefined);
 
 test('een dienst van vandaag die nog loopt telt als komend, met ruilknop', async ({ page }) => {
@@ -23,6 +24,10 @@ test('een dienst van vandaag die nog loopt telt als komend, met ruilknop', async
 });
 
 test('een dienst van vandaag die voorbij is, is gereden: verleden, geen ruilknop', async ({ page }) => {
+  // Altijd 's middags: in de eerste minuut na middernacht is er nog geen dienst
+  // van vandaag voorbij. Alleen het uur ligt vast, de timers lopen gewoon door: het
+  // laden van het scherm wacht dus nergens op een klok die stilstaat.
+  await page.clock.setFixedTime(new Date(`${DAG}T12:00:00Z`));
   await seed(page, { user: CHAUFFEUR, extra: planning(vandaag('00:00', '00:01')) });
   await page.goto('/rooster');
   await expect(page.getByRole('heading', { name: 'Rooster', level: 1 })).toBeVisible();

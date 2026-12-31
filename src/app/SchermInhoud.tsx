@@ -87,7 +87,7 @@ export function SchermInhoud(props: SchermInhoudProps) {
     {resolvedCurrentView === 'mijn-dag' && <LazyMijnDagView voorbeeld={previewingChauffeur} user={previewingChauffeur ? { ...currentUser!, role: 'chauffeur' } : currentUser!} notes={myNotes} shifts={shifts} diversions={diversions} isInitialLoad={isInitialLoad} onNavigate={setCurrentView} />}
     {resolvedCurrentView === 'omleidingen' && naLaden(wachtOp(diversionsGeladen, 'diversions'), <LazyDiversionsView diversions={diversions} lastSyncedAt={lastSyncedAt} />)}
     {resolvedCurrentView === 'rooster' && <LazyScheduleView user={currentUser!} notes={myNotes} shifts={shifts} users={users} leaveRequests={leaveRequests} swaps={swaps} isInitialLoad={isInitialLoad || !ruilDataKlaar} lastSyncedAt={lastSyncedAt} planningTot={planningTot} onRequestSwap={(shiftId) => { setSwapPreselectShiftId(shiftId); setCurrentView('ruil-verzoeken'); }} />}
-    {resolvedCurrentView === 'dienstoverzicht' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyServicesView services={services} onSave={saveServices} canAdminOverride={isAdmin} />))}
+    {resolvedCurrentView === 'dienstoverzicht' && naLaden(isInitialLoad || !servicesGeladen, lui(<LazyServicesView services={services} onSave={saveServices} canAdminOverride={isAdmin} onNavigate={setCurrentView} />))}
     {resolvedCurrentView === 'live-bussen' && <LazyLiveBussenView currentUser={currentUser!} shifts={shifts} />}
     {resolvedCurrentView === 'ritblaadjes' && <LazyRitblaadjesView currentUser={currentUser!} />}
     {resolvedCurrentView === 'filmnummers' && <LazyFilmnummersView magBeheren={isAdmin && !previewingChauffeur} />}
@@ -96,7 +96,7 @@ export function SchermInhoud(props: SchermInhoudProps) {
     {resolvedCurrentView === 'meldingen' && naLaden(wachtOp(meldingenGeladen, 'meldingen'), <LazyMeldingenView onNavigate={setCurrentView} />)}
     {resolvedCurrentView === 'contacten' && naLaden(isInitialLoad || !usersGeladen, <LazyContactsView users={users} currentUser={currentUser!} />)}
     {resolvedCurrentView === 'beheer-roosters' && naLaden(isInitialLoad, lui(
-      <LazyManageSchedulesView shifts={shifts} onSave={savePlanning} users={users} history={planningMatrixHistory} canAdminOverride={isAdmin} onMatrixImported={async () => {
+      <LazyManageSchedulesView shifts={shifts} onSave={savePlanning} users={users} history={planningMatrixHistory} canAdminOverride={isAdmin} onNavigate={setCurrentView} onMatrixImported={async () => {
         // Logboek stil op de achtergrond: de import wacht er niet op.
         if (currentUser?.role === 'admin') void fetchActivityLog();
         await Promise.all([

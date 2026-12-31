@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, seed, volgPaginafouten } from './helpers';
 
 /**
  * De pagina verlaten midden in de idle-warmup mag geen fouten geven (21-09).
@@ -17,8 +17,7 @@ import { ADMIN, seed } from './helpers';
  * niet.
  */
 test('wegnavigeren tijdens de warmup geeft geen onafgehandelde fouten', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   // Trage chunks, en bijhouden wanneer ze gevraagd worden: zo weet de test
   // zeker dat er een warmup-fetch onderweg is op het moment van verlaten.
   let telNaStart = false;

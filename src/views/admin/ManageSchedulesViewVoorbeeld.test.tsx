@@ -120,7 +120,7 @@ const staat = () => [...venster()!.querySelectorAll('[role="status"]')].map((een
 
 /** Opent het scherm, kiest een Excel en geeft het voorbeeld. */
 const open = async (antwoord: Antwoord, onMatrixImported = async () => undefined as void) => {
-  const scherm = render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={onMatrixImported} />);
+  const scherm = render(<ManageSchedulesView shifts={ROOSTER} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onNavigate={vi.fn()} onMatrixImported={onMatrixImported} />);
   await act(async () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [{ name: 'planning.xlsx', size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }] } });
     await vi.advanceTimersByTimeAsync(0);
@@ -245,7 +245,7 @@ describe('Voorbeeld van een import: de periode en wat ze vervangt', () => {
   it('komt er intussen een regel bij in de planning, dan telt die meteen mee', async () => {
     const scherm = await open(RUSTIG);
     expect(teksten(inhoud()).join('|')).toContain('|4| bestaande roosterregels geraakt|6 actieve regels in totaal;');
-    await act(async () => { scherm.rerender(<ManageSchedulesView shifts={[...ROOSTER, dienst('g', '2027-02-01')]} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onMatrixImported={async () => undefined} />); });
+    await act(async () => { scherm.rerender(<ManageSchedulesView shifts={[...ROOSTER, dienst('g', '2027-02-01')]} onSave={vi.fn()} users={ACCOUNTS} history={[]} canAdminOverride onNavigate={vi.fn()} onMatrixImported={async () => undefined} />); });
     expect(teksten(inhoud()).join('|')).toContain('|5| bestaande roosterregels geraakt|7 actieve regels in totaal;');
   });
 

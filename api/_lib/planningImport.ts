@@ -1,9 +1,10 @@
 import type { RequestHandler } from "express";
-import type { AuthenticatedRequest } from "./types.js";
+import type { AuthenticatedRequest, PlanningMatrixRow, ShiftRecord } from "./types.js";
 import { replayTekst } from "./planningHeropbouw.js";
 import { controleerImport } from "./importControle.js";
 import { binnenPeriode, invoerStatus, parseMatrixInputMetPeriode, volledigePeriode } from "./matrixPeriode.js";
-import { gewijzigdeDagenPerChauffeur, importPushTekst, roosterDagAfdrukken, verstuurRoosterPushes } from "./roosterMelding.js";
+import { importMelding } from "./importMelding.js";
+import { importPushTekst, verstuurRoosterPushes } from "./roosterMelding.js";
 import { DAG_DMJ, PERIODE_DMJ } from "./helpers.js";
 import { bouwPlanningUitMatrix, laadOpbouwBron, getPlanningData, getPlanningMatrixRows, logActivity, replacePlanningAndMatrix, savePlanningMatrixHistoryEntry, summarizeTokens, storeImportSnapshot } from "./storage.js";
 import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
@@ -37,7 +38,7 @@ export const planningImport: RequestHandler = async (req: AuthenticatedRequest, 
     const generatedPlanning = bouwPlanningUitMatrix({ rows, ...bron });
     const {
       reapplied, dienstConflicten, matrixConflicts, replayConflicts,
-      verlofConflicts, verlofBijCodediensten, gedeeldeCodediensten, ziekteDiensten,
+      verlofConflicts, verlofBijCodediensten, gedeeldeCodediensten, ziekteDiensten, bordBron, leave,
     } = await controleerImport(bron, rows, generatedPlanning);
 
     if (
@@ -87,11 +88,12 @@ export const planningImport: RequestHandler = async (req: AuthenticatedRequest, 
     // niet tegenhouden, maar zonder pad verschijnt er ook geen
     // terugzet-knop bij deze import in de historiek.
     // De stand van vóór de import: het herstelpunt hieronder en de push-diff
-    // na het vervangen lezen allebei dezelfde lijst.
+    // na het vervangen lezen allebei dezelfde lijsten.
     const planningVoor = await getPlanningData();
+    let matrixVoor: PlanningMatrixRow[] | null = null;
     let snapshotPath: string | null = null;
     try {
-      const matrixVoor = await getPlanningMatrixRows();
+      matrixVoor = await getPlanningMatrixRows();
       snapshotPath = await storeImportSnapshot({
         createdAt: new Date().toISOString(),
         matrixRows: matrixVoor,
@@ -146,12 +148,16 @@ export const planningImport: RequestHandler = async (req: AuthenticatedRequest, 
     // periode nog niets had, hoort dat zijn planning klaarstaat. De tekst
     // noemt wat er op een gewijzigde dag nu staat: de rijen die hierboven
     // voor de periode geschreven zijn (ronde 6, punt 11).
-    const inPeriode = (planningVoor as any[]).filter((p) => startDate && endDate && String(p.date) >= startDate && String(p.date) <= endDate);
-    const oudDagen = roosterDagAfdrukken(inPeriode);
-    await verstuurRoosterPushes(gewijzigdeDagenPerChauffeur(oudDagen, roosterDagAfdrukken(generatedPlanning.shifts)), {
+    // Een codedienst of een dienst zonder uren telt mee, ziekte nooit
+    // (importMelding.ts).
+    const melding = importMelding({
+      ...bordBron, leave, matrixVoor, planningVoor: planningVoor as ShiftRecord[],
+      matrixNa: rows, planningNa: generatedPlanning.shifts, van: startDate, tot: endDate,
+    });
+    await verstuurRoosterPushes(melding.dagen, {
       titel: "Planning bijgewerkt",
-      rijen: generatedPlanning.shifts,
-      tekst: (id, dagen, rijen) => importPushTekst({ hadDiensten: oudDagen.has(id), dagen, van: startDate, tot: endDate, rijen }),
+      rijen: melding.rijen,
+      tekst: (id, dagen, rijen) => importPushTekst({ hadDiensten: melding.hadDiensten(id), dagen, van: startDate, tot: endDate, rijen }),
     });
 
     res.json({

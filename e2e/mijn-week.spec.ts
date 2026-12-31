@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { CHAUFFEUR, seed } from './helpers';
+import { CHAUFFEUR, seed, volgPaginafouten } from './helpers';
 
 /**
  * Mijn week (verbeterronde 4, punt 3): de zeven dagen vanaf vandaag als strook
@@ -24,8 +24,7 @@ const VERLOF = [
 ];
 
 test('Mijn dag toont de komende zeven dagen: dienst, verlof, vrij en nog niet gepland', async ({ page }) => {
-  const pageErrors: string[] = [];
-  page.on('pageerror', (err) => pageErrors.push(err.message));
+  const pageErrors = volgPaginafouten(page);
   await seed(page, {
     user: CHAUFFEUR,
     view: 'mijn-dag',

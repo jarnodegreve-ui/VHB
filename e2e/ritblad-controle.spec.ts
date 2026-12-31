@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import { ADMIN, seed } from './helpers';
+import { ADMIN, seed, volgPaginafouten } from './helpers';
 
 /**
  * Controle van de ritbladen op de kaart van een dienstregeling (12-2026), met
@@ -37,8 +37,7 @@ async function openRitbladen(page: Page, baseURL: string, opties: { thema: 'ligh
   const bundel = (storagePath: string) => ({ filename: 'ritbladen.pdf', storagePath, uploadedAt: '2026-12-30T08:00:00Z', uploadedBy: 'Test', sizeBytes: 2048, dienstregelingId: null, url });
   let bewaard = opties.bewaard ? 'v-jan-oud.pdf' : null;
   const vragen: string[] = [];
-  const fouten: string[] = [];
-  page.on('pageerror', (err) => fouten.push(String(err)));
+  const fouten = volgPaginafouten(page);
   await page.route(`**${PDF_PAD}`, (route) => { vragen.push('pdf'); return route.fulfill({ contentType: 'application/pdf', body: opties.bewaard }); });
   await seed(page, {
     user: ADMIN, view: 'ritblaadjes', thema: opties.thema,

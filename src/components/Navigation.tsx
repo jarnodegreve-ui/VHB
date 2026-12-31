@@ -12,7 +12,8 @@ import { Uitklap, uitklapChevron } from './Uitklap';
 export function NavItem({ icon, label, active, onClick, onPrefetch, badge }: {
   icon: React.ReactNode;
   label: string;
-  active: boolean;
+  /** 'page': dit scherm staat open; 'true': een scherm eronder (`ouder` in routes.tsx). */
+  active: false | 'page' | 'true';
   onClick: () => void;
   /** Stil voorladen van de bijhorende view zodra de muis of vinger het item
    *  raakt (prefetchView) — de klik erna voelt instant. */
@@ -25,7 +26,7 @@ export function NavItem({ icon, label, active, onClick, onPrefetch, badge }: {
       onClick={onClick}
       onPointerEnter={onPrefetch}
       onTouchStart={onPrefetch}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active || undefined}
       className={cn(
         "tikbaar group relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm",
         active

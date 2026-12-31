@@ -16,7 +16,7 @@ export type Uitgesteld = 'services' | 'planningCodes' | 'planningMatrix' | 'acti
 /** Alles waarvan een scherm de laadstaat leest en opnieuw kan laden
  *  (useCollectieStaat): de uitgestelde collecties, en wat in de poort zit of
  *  door een scherm zelf gehaald wordt. */
-export type Collectie = Uitgesteld | 'planning' | 'leave' | 'importHistoriek' | 'notities' | 'logins' | 'aanwezigheid';
+export type Collectie = Uitgesteld | 'planning' | 'leave' | 'feestdagen' | 'importHistoriek' | 'notities' | 'logins' | 'aanwezigheid';
 
 /** Wat per rol uitgesteld laadt. Staf: de zware beheercollecties (het
  *  dashboard heeft ze niet nodig voor zijn eerste beeld). Chauffeur en

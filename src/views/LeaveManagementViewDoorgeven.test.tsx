@@ -290,7 +290,7 @@ describe('Verlof: de kalender en het venster delen de maand en de periode', () =
     await klik('Annuleren');
     expect(titels()).toEqual(['Verlof annuleren']);
     await klik('Annuleren', 2);
-    expect(beslist).toEqual([['v1', 'cancelled']]);
+    expect(beslist).toEqual([['v1', 'cancelled', 'approved', undefined]]);
     expect(titels()).toEqual([]);
     await wacht(500); // De vraag klapt eerst dicht, anders staat ze straks nog onder het paneel in de pagina.
     await act(async () => { fireEvent.click(dagkaart()!.querySelector('button.group')!); });
@@ -304,7 +304,7 @@ describe('Verlof: de kalender en het venster delen de maand en de periode', () =
     await klik('Verlof annuleren');
     expect(titels()).toEqual(['Anna Voorbeeld', 'Verlof annuleren']);
     await klik('Annuleren', 2);
-    expect(beslist).toEqual([['v1', 'cancelled'], ['v1', 'cancelled']]);
+    expect(beslist).toEqual([['v1', 'cancelled', 'approved', undefined], ['v1', 'cancelled', 'approved', undefined]]);
     await klik('Sluiten');
     expect([window.location.pathname, titels()]).toEqual(['/verlof', []]);
   });
