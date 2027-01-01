@@ -26,7 +26,8 @@ export function InstellenUitzonderingen({ staat, acties }: { staat: InstellenSta
         </div>
         <ChevronDown size={16} className={uitklapChevron(uitzonderingenOpen, 180, 'shrink-0 text-slate-400')} />
       </button>
-      <Uitklap open={uitzonderingenOpen}>
+      {/* id: zo vindt handleSave de sectie van een foute datum */}
+      <Uitklap id="instellen-uitzonderingen" open={uitzonderingenOpen}>
       <div className="space-y-3 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 text-xs font-medium text-slate-500">Bv. een schoolvakantie of feestdag (van = tot voor één dag). Chronologisch gesorteerd; verlopen uitzonderingen doen niets meer.</p>

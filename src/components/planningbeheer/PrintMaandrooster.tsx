@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { User } from '../../types';
 import { openPdfInNewTab } from '../../lib/ui';
 import { Card, CardHeader } from '../Card';
 import { Field, Select } from '../Field';
+import { focusDatumFout } from '../Formulier';
 import { InfoTip } from '../InfoTip';
 import { MaandInput } from '../MaandInput';
 import { Button } from '../primitives';
@@ -14,6 +15,7 @@ export function PrintMaandrooster({ users }: { users: User[] }) {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
+  const keuzesRef = useRef<HTMLDivElement | null>(null);
 
   return (
     <Card padding="lg">
@@ -26,7 +28,7 @@ export function PrintMaandrooster({ users }: { users: User[] }) {
           </InfoTip>
         )}
       />
-      <div className="mt-5 grid gap-4 md:grid-cols-[1fr_auto_auto] items-end">
+      <div ref={keuzesRef} className="mt-5 grid gap-4 md:grid-cols-[1fr_auto_auto] items-end">
         <Field label="Chauffeur" htmlFor="print-chauffeur">
           <Select
             id="print-chauffeur"
@@ -50,6 +52,7 @@ export function PrintMaandrooster({ users }: { users: User[] }) {
           variant="secondary"
           disabled={!printDriverId || !printMonth}
           onClick={() => {
+            if (focusDatumFout(keuzesRef.current)) return;
             const url = `${window.location.origin}${window.location.pathname}?print-driver=${encodeURIComponent(printDriverId)}&print-month=${encodeURIComponent(printMonth)}`;
             // openPdfInNewTab i.p.v. rauwe window.open: in iOS-standalone geeft
             // window.open geregeld null → dan navigeren we in hetzelfde venster.

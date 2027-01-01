@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, SluitKnop } from './Modal';
-import { Formulier } from './Formulier';
+import { Formulier, focusDatumFout } from './Formulier';
 import { Foutkaart, ModalHeader } from './ui';
 import { Button, IconButton, MicroLabel, Badge } from './primitives';
 import { Card } from './Card';
@@ -53,7 +53,9 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
 
   // Toevoegen is geen submit (Enter in Naam voegt toe, Opslaan bewaart de
   // lijst); de fouten staan wel bij het veld waar ze over gaan.
+  const toevoegRef = useRef<HTMLElement | null>(null);
   const voegToe = () => {
+    if (focusDatumFout(toevoegRef.current)) return;
     const f: Record<string, string> = {};
     if (!nieuwDatum) f.nieuwDatum = 'Kies een datum.';
     if (!nieuwNaam.trim()) f.nieuwNaam = 'Geef de dag een naam.';
@@ -152,7 +154,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
               ))}
             </Card>
           )}
-          <Card padding="sm" className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-end">
+          <Card ref={toevoegRef} padding="sm" className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-end">
             <Field label="Datum" error={fouten.fouten.nieuwDatum}>
               <DateInput value={nieuwDatum} onChange={(v) => { setNieuwDatum(v); fouten.wisVeld('nieuwDatum'); }} />
             </Field>

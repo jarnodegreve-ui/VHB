@@ -9,7 +9,7 @@ import { meldSchrijffout } from '../../lib/fouten';
 import { bouwKalenderUitzonderingen } from '../../lib/schoolkalender';
 import { notify } from '../../lib/ui';
 import type { VerwachtingVoorstel } from '../../../shared/coverageGaps';
-import { focusEersteFout } from '../Formulier';
+import { focusDatumFout, focusEersteFout } from '../Formulier';
 import type { InstellenActies, InstellenStaat } from './InstellenPaneel';
 import { sleutel, type useDekkingsInstellingen } from './useDekkingsInstellingen';
 
@@ -258,6 +258,22 @@ export function useInstellenActies(
 
   const handleSave = async () => {
     if (saving) return;
+    // Een onbestaande getypte datum gaf niets door: in de rij staat nog de vorige.
+    const datumFout = focusDatumFout(instellingenRef.current);
+    if (datumFout) {
+      // In een dichte sectie (`Uitklap`, dan inert) neemt het veld geen focus aan.
+      // Ze klapt open, en pas na die beweging staat het veld op zijn plaats.
+      const dicht = datumFout.closest<HTMLElement>('[inert]');
+      if (dicht?.id === 'instellen-weekdagen') setWeekdagenOpen(true);
+      if (dicht?.id === 'instellen-uitzonderingen') setUitzonderingenOpen(true);
+      window.setTimeout(async () => {
+        await Promise.allSettled((dicht?.getAnimations?.() ?? []).map((a) => a.finished));
+        // Midden in beeld: tegen de onderrand ligt de onderbalk erover, en op een
+        // pc valt de uitleg onder het veld weg. Dan lijkt Opslaan niets te doen.
+        focusDatumFout(instellingenRef.current)?.scrollIntoView?.({ block: 'center' });
+      }, 0);
+      return;
+    }
     // Een half ingevulde rij blokkeert (tranche 3A): vroeger viel ze stil
     // weg. Een volledig lege rij valt nog altijd weg, hieronder.
     const onvolledig = onvolledigeRijen({ dayTypes, weekdayPeriods, overrides });

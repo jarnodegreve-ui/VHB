@@ -38,6 +38,19 @@ export function focusEersteFout(root: ParentNode | null | undefined): boolean {
   return true;
 }
 
+/**
+ * Een datumveld met een ongeldige getypte datum (DatePicker en MaandInput zetten
+ * `data-datum-fout` synchroon bij blur/Enter) heeft zijn waarde niet doorgegeven:
+ * bewaren zou de oude waarde versturen. Focust dat veld en geeft het terug, of
+ * null als er geen is. `Formulier` doet dit zelf; een knop buiten een formulier
+ * roept het aan vóór hij iets doet.
+ */
+export function focusDatumFout(root: ParentNode | null | undefined): HTMLElement | null {
+  const el = root?.querySelector<HTMLElement>('[data-datum-fout]') ?? null;
+  el?.focus();
+  return el;
+}
+
 export type FormulierProps = Omit<FormHTMLAttributes<HTMLFormElement>, 'onSubmit'> & {
   /** Wordt aangeroepen bij submit (knop of Enter); preventDefault is al gedaan. */
   onVerstuur: (event: FormEvent<HTMLFormElement>) => void | Promise<unknown>;
@@ -52,15 +65,8 @@ export const Formulier = forwardRef<HTMLFormElement, FormulierProps>(function Fo
   };
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    // Een datumveld met een ongeldige getypte datum (DatePicker zet
-    // `data-datum-fout` synchroon bij blur/Enter) heeft zijn waarde niet
-    // doorgegeven: indienen zou de oude waarde versturen. Niet indienen,
-    // de fout staat al bij het veld (datumtranche PR 1).
-    const datumFout = eigen.current?.querySelector<HTMLElement>('[data-datum-fout]');
-    if (datumFout) {
-      datumFout.focus();
-      return;
-    }
+    // Niet indienen, de fout staat al bij het veld (datumtranche PR 1).
+    if (focusDatumFout(eigen.current)) return;
     try {
       await onVerstuur(event);
     } finally {
