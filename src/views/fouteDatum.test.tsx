@@ -156,10 +156,11 @@ describe('Openstaande diensten, Instellen: een foute datum houdt Opslaan tegen',
 });
 
 describe('extra vrije dagen, Toevoegen: een foute datum voegt niet de vorige toe', () => {
-  it('niets erbij, de focus op de datum en alleen haar eigen fout; verbeterd gaat de getypte dag mee', () => {
+  it('niets erbij, de focus op de datum en alleen haar eigen fout; verbeterd gaat de getypte dag mee', async () => {
     render(<VerlofFeestdagenModal open onClose={() => {}} extra={[]} onSaved={() => {}} />);
     const venster = within(screen.getByRole('dialog'));
-    const datum = venster.getByLabelText('Datum');
+    const datum = venster.getByLabelText('Datum') as HTMLInputElement;
+    await waitFor(() => expect(datum.disabled).toBe(false));
     typ(datum, '14/05/2027');
     typ(venster.getByLabelText('Naam'), 'Brugdag');
     typ(datum, '31/05/2027');

@@ -7,7 +7,7 @@ import { Button, IconButton, MicroLabel, Badge } from './primitives';
 import { Card } from './Card';
 import { DateInput, Field, Input } from './Field';
 import { useCollectieStaat } from '../app/collectieStaat';
-import { apiFetch } from '../lib/api';
+import { apiFetch, apiJson } from '../lib/api';
 import { notify } from '../lib/ui';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { meldSchrijffout } from '../lib/fouten';
@@ -21,6 +21,11 @@ import type { ExtraFeestdag } from '../../shared/feestdagen';
  * berekent de app zelf en tellen nooit als verlofdag; daaronder houdt de
  * beheerder extra vrije dagen bij (brugdag, bedrijfssluiting) die dezelfde
  * regel volgen. Alleen voor admins; de verloftelling rekent er meteen mee.
+ *
+ * Opslaan vervangt de hele lijst op de server. Het venster houdt daarom alleen
+ * de eigen wijzigingen bij, leest bij elk openen opnieuw, en zet die
+ * wijzigingen bij Opslaan op de lijst zoals ze dán is (01-01): met de lijst van
+ * het begin van de sessie wiste het wat een ander intussen toevoegde.
  */
 export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   open: boolean;
@@ -29,23 +34,38 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   onSaved: (extra: ExtraFeestdag[]) => void;
 }) {
   const [jaar, setJaar] = useState(new Date().getFullYear());
-  const [lijst, setLijst] = useState<ExtraFeestdag[]>(extra);
+  const [erbij, setErbij] = useState<ExtraFeestdag[]>([]);
+  const [eraf, setEraf] = useState<string[]>([]);
   const [nieuwDatum, setNieuwDatum] = useState('');
   const [nieuwNaam, setNieuwNaam] = useState('');
   const fouten = useVeldfouten();
   const [bezig, setBezig] = useState(false);
-  // Opslaan stuurt de hele lijst: zolang ze nooit geladen is, zou dat de echte dagen wissen.
   const laadstaat = useCollectieStaat('feestdagen');
+  // De lezing van dit openen. Lukte ze, dan blijft het formulier vrij tot het
+  // sluiten: een latere verversing die mislukt, haalt niet weg wat er al staat.
+  const [lezing, setLezing] = useState<'loopt' | 'klaar' | 'gelukt'>('loopt');
+  if (lezing === 'klaar' && laadstaat.geslaagd && !laadstaat.mislukt) setLezing('gelukt');
+  const opSlot = lezing !== 'gelukt' || bezig;
+
+  /** De lijst van de server met de eigen wijzigingen erop. Koos een ander dezelfde dag, dan blijft die staan. */
+  const metEigen = (server: ExtraFeestdag[]) => sorteerExtraFeestdagen([...server.filter((d) => !eraf.includes(d.id)), ...erbij]);
+  const lijst = metEigen(extra);
+
   // Onbewaarde invoer (tranche 3A). De waarden worden pas ná het openen
   // gezet; `geladen` telt dan op zodat de momentopname die waarden neemt.
   const [geladen, setGeladen] = useState(0);
-  const { vuil } = useVuil({ lijst, nieuwDatum, nieuwNaam }, open, geladen);
+  const { vuil } = useVuil({ erbij, eraf: extra.filter((d) => eraf.includes(d.id)).length, nieuwDatum, nieuwNaam }, open, geladen);
 
+  // Alleen bij het openen, nooit bij een nieuwe `extra`: dat wiste wat er getypt was.
   useEffect(() => {
     if (!open) return;
-    setLijst(extra); setNieuwDatum(''); setNieuwNaam(''); fouten.wis();
+    setErbij([]); setEraf([]); setNieuwDatum(''); setNieuwNaam(''); fouten.wis();
     setGeladen((n) => n + 1);
-  }, [open, extra]);
+    setLezing('loopt');
+    let ditOpenen = true;
+    void laadstaat.opnieuw().then(() => { if (ditOpenen) setLezing('klaar'); });
+    return () => { ditOpenen = false; };
+  }, [open]);
 
   const wettelijk = useMemo(() => Object.entries(feestdagenVanJaar(jaar)).sort(([a], [b]) => a.localeCompare(b)), [jaar]);
   const extraDitJaar = lijst.filter((d) => d.datum.startsWith(`${jaar}-`)).sort((a, b) => a.datum.localeCompare(b.datum));
@@ -62,40 +82,45 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
     if (nieuwDatum && feestdagenVanJaar(Number(nieuwDatum.slice(0, 4)))[nieuwDatum]) f.nieuwDatum = 'Die dag is al een wettelijke feestdag.';
     else if (nieuwDatum && lijst.some((d) => d.datum === nieuwDatum)) f.nieuwDatum = 'Die dag staat al in de lijst.';
     if (Object.keys(f).length > 0) { fouten.zet(f); return; }
-    setLijst((cur) => sorteerExtraFeestdagen([...cur, { id: nieuweId(), datum: nieuwDatum, naam: nieuwNaam.trim() }]));
+    setErbij((cur) => [...cur, { id: nieuweId(), datum: nieuwDatum, naam: nieuwNaam.trim() }]);
     setNieuwDatum(''); setNieuwNaam(''); fouten.wis();
   };
-  const verwijder = (id: string) => { setLijst((cur) => cur.filter((d) => d.id !== id)); fouten.wis(); };
+  const verwijder = (id: string) => { setErbij((cur) => cur.filter((d) => d.id !== id)); setEraf((cur) => [...cur, id]); fouten.wis(); };
   // De lijst zelf heeft geen invoervelden: fouten daarover (van zod of de
   // server, bv. "extra.2.naam") zijn één melding boven de knoppen.
   const overig = Object.entries(fouten.fouten).filter(([k]) => k !== 'nieuwDatum' && k !== 'nieuwNaam').map(([, t]) => t);
 
+  // "Opnieuw proberen" in de melding bewaart wat er dán in dit venster staat.
+  // Ging het intussen dicht en weer open, dan doet die knop niets meer: hij zou
+  // "opgeslagen" zeggen over een dag die er niet meer in staat.
+  const nuRef = useRef({ geladen, opslaan: async () => {} });
+  const opnieuw = () => { if (nuRef.current.geladen === geladen) void nuRef.current.opslaan(); };
   const opslaan = async () => {
-    if (bezig) return;
-    const data = fouten.controleer(verlofFeestdagenSchema, { extra: lijst });
-    if (!data) return;
+    if (opSlot) return;
     setBezig(true);
     try {
-      const res = await apiFetch('/api/verlof/feestdagen', {
-        method: 'PUT',
-        body: JSON.stringify({ extra: sorteerExtraFeestdagen(data.extra) }),
-      });
+      const nu = await apiJson<{ extra?: ExtraFeestdag[] } | null>('/api/verlof/feestdagen');
+      if (!Array.isArray(nu?.extra)) throw new Error('De extra vrije dagen konden niet geladen worden.');
+      const data = fouten.controleer(verlofFeestdagenSchema, { extra: metEigen(nu.extra) });
+      if (!data) return;
+      const res = await apiFetch('/api/verlof/feestdagen', { method: 'PUT', body: JSON.stringify(data) });
       const antwoord: unknown = await res.json().catch(() => null);
       if (!res.ok) {
         if (res.status === 400 && fouten.vanServer(antwoord)) return;
         // Hele instelling in één PUT = idempotent: opnieuw proberen mag.
-        meldSchrijffout('Opslaan', { status: res.status, message: (antwoord as { error?: string } | null)?.error }, () => void opslaan());
+        meldSchrijffout('Opslaan', { status: res.status, message: (antwoord as { error?: string } | null)?.error }, opnieuw);
         return;
       }
       onSaved((antwoord as { extra: ExtraFeestdag[] }).extra);
       notify('Extra vrije dagen opgeslagen, de verloftelling rekent er meteen mee.', 'success');
       onClose();
     } catch (err) {
-      meldSchrijffout('Opslaan', err, () => void opslaan());
+      meldSchrijffout('Opslaan', err, opnieuw);
     } finally {
       setBezig(false);
     }
   };
+  nuRef.current = { geladen, opslaan };
 
   return (
     <Modal open={open} onClose={onClose} vuil={vuil} maxWidth="lg" className="flex max-h-overlay flex-col !overflow-hidden !p-0">
@@ -104,7 +129,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
         description="Valt een feestdag in een verlofperiode, dan telt die dag niet als betaald verlof. De wettelijke feestdagen staan er al; voeg hieronder extra vrije dagen toe, zoals een brugdag."
         onClose={onClose}
       />
-      {!laadstaat.geslaagd ? (
+      {lezing === 'klaar' || (lezing === 'loopt' && !laadstaat.geslaagd) ? (
         <div className="p-8">
           {laadstaat.fout
             ? <Foutkaart boodschap="De extra vrije dagen konden niet laden. Je kan ze pas aanpassen als ze er staan." onOpnieuw={laadstaat.opnieuw} bezig={laadstaat.bezig} />
@@ -146,7 +171,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
                   </span>
                   <span className="flex items-center gap-2">
                     <span className="text-xs text-slate-500">{formatShortDay(d.datum)}</span>
-                    <IconButton label={`${d.naam} verwijderen`} size="sm" variant="danger" onClick={() => verwijder(d.id)}>
+                    <IconButton label={`${d.naam} verwijderen`} size="sm" variant="danger" disabled={opSlot} onClick={() => verwijder(d.id)}>
                       <Trash2 size={14} />
                     </IconButton>
                   </span>
@@ -156,12 +181,12 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
           )}
           <Card ref={toevoegRef} padding="sm" className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-end">
             <Field label="Datum" error={fouten.fouten.nieuwDatum}>
-              <DateInput value={nieuwDatum} onChange={(v) => { setNieuwDatum(v); fouten.wisVeld('nieuwDatum'); }} />
+              <DateInput value={nieuwDatum} disabled={opSlot} onChange={(v) => { setNieuwDatum(v); fouten.wisVeld('nieuwDatum'); }} />
             </Field>
             <Field label="Naam" error={fouten.fouten.nieuwNaam}>
-              <Input value={nieuwNaam} placeholder="Brugdag" onChange={(e) => { setNieuwNaam(e.target.value); fouten.wisVeld('nieuwNaam'); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe(); } }} />
+              <Input value={nieuwNaam} placeholder="Brugdag" disabled={opSlot} onChange={(e) => { setNieuwNaam(e.target.value); fouten.wisVeld('nieuwNaam'); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe(); } }} />
             </Field>
-            <Button variant="secondary" icon={<Plus size={14} />} onClick={voegToe}>Toevoegen</Button>
+            <Button variant="secondary" icon={<Plus size={14} />} disabled={opSlot} onClick={voegToe}>Toevoegen</Button>
           </Card>
         </div>
 
@@ -174,7 +199,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <SluitKnop onClose={onClose} variant="secondary" size="lg" disabled={bezig}>Annuleren</SluitKnop>
-          <Button type="submit" variant="primary" size="lg" bezig={bezig}>Opslaan</Button>
+          <Button type="submit" variant="primary" size="lg" bezig={bezig} disabled={opSlot}>Opslaan</Button>
         </div>
       </Formulier>}
     </Modal>

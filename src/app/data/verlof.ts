@@ -267,26 +267,33 @@ export function useVerlofData(ctx: DataCtx & { refreshCoverageGaps: () => Promis
     setLastSeenLeaveDecisionAt([lokaal, server].filter(Boolean).sort().pop() ?? null);
   }, [currentUser?.id]);
 
-  // Extra vrije dagen van de beheerder (naast de wettelijke feestdagen): één
-  // keer laden per sessie en meteen als standaard in de verloftelling zetten
+  // Extra vrije dagen van de beheerder (naast de wettelijke feestdagen): laden
+  // bij het begin van de sessie en bij elk openen van het venster Feestdagen,
+  // en meteen als standaard in de verloftelling zetten
   // (leaveBalance.stelExtraFeestdagenIn), zodat elk saldo in de app ze
   // meerekent zonder ze door te geven. Lukt het niet, dan staat dat in de
   // laadstaat (het aantal dagen is dan niet zeker) en volgt een nieuwe poging
   // bij de volgende verversing van het verlof of met de knop.
   const [feestdagenExtra, setFeestdagenExtra] = useState<ExtraFeestdag[]>([]);
-  const zetFeestdagenExtra = (extra: ExtraFeestdag[]) => {
+  // Die lezingen kunnen elkaar kruisen: eentje die vertrok vóór een jongere
+  // lijst of een opslag binnen was, telt niet meer.
+  const feestdagenNr = useRef({ lezing: 0, toegepast: 0 });
+  const zetFeestdagenExtra = (extra: ExtraFeestdag[], lezing = feestdagenNr.current.lezing) => {
+    feestdagenNr.current.toegepast = lezing;
     setFeestdagenExtra(extra);
     stelExtraFeestdagenIn(extra.map((d) => d.datum));
   };
   const fetchFeestdagen = async () => {
     const k = kruising.current;
+    const lezing = ++feestdagenNr.current.lezing;
+    const telt = () => kruising.current === k && lezing > feestdagenNr.current.toegepast;
     try {
       const extra = parseExtraFeestdagenLos(await apiJson<unknown>('/api/verlof/feestdagen'));
-      if (kruising.current !== k) return;
-      zetFeestdagenExtra(extra);
+      if (!telt()) return;
+      zetFeestdagenExtra(extra, lezing);
       ctx.noteerCollectie('feestdagen', true);
     } catch (error) {
-      if (kruising.current === k) ctx.noteerLaadfout('feestdagen', error);
+      if (telt()) ctx.noteerLaadfout('feestdagen', error);
     }
   };
   useEffect(() => {

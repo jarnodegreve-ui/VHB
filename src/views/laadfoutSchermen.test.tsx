@@ -377,7 +377,7 @@ describe('De extra vrije dagen konden niet laden', () => {
     cleanup();
     toon(<VerlofFeestdagenModal open onClose={() => {}} extra={[]} onSaved={() => {}} />, { feestdagen: GOED });
     expect(tekst()).toContain('Nog geen extra vrije dagen');
-    expect((screen.getByRole('button', { name: 'Opslaan' }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Opslaan' }) as HTMLButtonElement).disabled).toBe(false));
   });
 });
 
