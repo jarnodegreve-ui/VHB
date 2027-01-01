@@ -2,7 +2,8 @@ import type { Shift } from '../types';
 import {
   LAAT_VANAF_MIN, STAND_OUD_MS, STAND_WEG_MS, nummerSleutel, plaatsLeeftijd, stiptheid, type LiveBus, type LiveBussenAntwoord,
 } from '../../shared/liveBussen';
-import { aantal, formatUur, metEenheid, tijdvak } from './format';
+import { vandaagBrussel } from './brussel';
+import { aantal, formatTijdstip, formatUur, metEenheid, tijdvak } from './format';
 
 /**
  * Wat het scherm Live voertuigen uitrekent: zuiver, zonder React en zonder verzoek.
@@ -32,6 +33,19 @@ export function schermStaat(stand: LiveBussenAntwoord, nuMs: number): SchermStaa
 /** De bussen die nog op het scherm horen. Met een te oude plaats verdwijnt een bus helemaal. */
 export const bussenInBeeld = (stand: LiveBussenAntwoord, nuMs: number): LiveBus[] =>
   stand.bussen.filter((b) => plaatsLeeftijd(b.gemeten, nuMs) !== 'weg');
+
+/**
+ * Staat er geen bus in beeld: van wanneer de jongste plaats is die we van onze
+ * bussen hebben, "14:12" of met de dag erbij als dat niet vandaag was. Null als De
+ * Lijn er geen enkele doorgaf: dan rijdt er niets. Een bus die pas op dit scherm te
+ * oud werd telt ook, tot de server het zelf zegt.
+ */
+export function laatstePlaats(stand: LiveBussenAntwoord, nuMs: number): string | null {
+  const jongste = [stand.laatstGemeten ?? '', ...stand.bussen.map((b) => b.gemeten)].sort().at(-1);
+  if (!jongste) return null;
+  const nu = new Date(nuMs);
+  return vandaagBrussel(new Date(jongste)) === vandaagBrussel(nu) ? formatUur(jongste) : formatTijdstip(jongste, nu);
+}
 
 export type Eigen = 'dienst' | 'loop';
 

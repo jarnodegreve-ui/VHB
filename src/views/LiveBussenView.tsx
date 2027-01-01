@@ -14,7 +14,7 @@ import { EmptyState, Foutkaart, PageHeader, PageShell } from '../components/ui';
 import { apiJson } from '../lib/api';
 import { BUS_TECHNIEK_ROLLEN, type TechniekGeheugen } from '../lib/busTechniek';
 import { formatSyncedTime } from '../lib/format';
-import { bussenInBeeld, eigenRit, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst } from '../lib/liveBussen';
+import { bussenInBeeld, eigenRit, laatstePlaats, nieuwsteStand, schermStaat, sorteerBussen, tellingTekst } from '../lib/liveBussen';
 import { verminderdeBeweging } from '../lib/motion';
 import { startRustigePoll } from '../lib/rustigePoll';
 import { useMinWidth } from '../lib/useMinWidth';
@@ -127,6 +127,8 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
   const nuMs = binnen ? Date.parse(binnen.stand.nu) + Date.now() - binnen.op : 0;
   const staat = binnen ? schermStaat(binnen.stand, nuMs) : null;
   const bussen = binnen ? bussenInBeeld(binnen.stand, nuMs) : [];
+  // Alleen oude plaatsen: dan weten we niet wat er rijdt, en zeggen we dus ook geen aantal.
+  const laatste = binnen && bussen.length === 0 ? laatstePlaats(binnen.stand, nuMs) : null;
   const mijnDiensten = useMemo(() => shifts.filter((s) => String(s.driverId) === String(currentUser.id)), [shifts, currentUser.id]);
   const eigen = (b: LiveBus) => eigenRit(b, mijnDiensten);
 
@@ -178,8 +180,8 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
         title="Live voertuigen"
         description={metStand ? (
           <span className="inline-flex items-center gap-2">
-            <span aria-hidden="true" className={staat === 'vers' ? 'h-2 w-2 shrink-0 rounded-full bg-emerald-500' : 'h-2 w-2 shrink-0 rounded-full bg-slate-400'} />
-            <span>{tellingTekst(bussen)} · bijgewerkt om {om}</span>
+            <span aria-hidden="true" className={staat === 'vers' && !laatste ? 'h-2 w-2 shrink-0 rounded-full bg-emerald-500' : 'h-2 w-2 shrink-0 rounded-full bg-slate-400'} />
+            <span>{laatste ? 'Bijgewerkt' : `${tellingTekst(bussen)} · bijgewerkt`} om {om}</span>
           </span>
         ) : 'Waar onze bussen nu rijden.'}
       />
@@ -202,7 +204,9 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
               {online ? 'Er komt nu niets nieuws binnen van De Lijn.' : 'Je hebt geen bereik.'} Dit is de stand van {om}.
             </Callout>
           )}
-          {bussen.length === 0 ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." /> : (
+          {laatste ? (
+            <EmptyState title="Geen verse plaatsen" message={`De laatste plaats die we van onze bussen hebben, is van ${laatste}.${staat === 'vers' ? ' Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.' : ''}`} />
+          ) : bussen.length === 0 ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." /> : (
             <div className={KADER}>
               <KaartVak bussen={bussen} gekozen={gekozen} nuMs={nuMs} onKies={kiesOpKaart} geheugen={kaartGeheugen} lijst={lijstVak} lijstOpen={lijstOpen} className={KAART_HOOGTE} />
               <div ref={lijstVak} data-lijst-op-kaart={breed || undefined} className={!breed ? undefined : lijst ? PANEEL : PANEEL_DICHT}>
@@ -223,7 +227,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
               </div>
             </div>
           )}
-          <p className="text-body-sm text-slate-500">Bron: De Lijn. Een positie kan tot een minuut oud zijn.</p>
+          <p className="text-body-sm text-slate-500">Bron: De Lijn.{!laatste && ' Een positie kan tot een minuut oud zijn.'}</p>
         </div>
       )}
     </PageShell>

@@ -5,7 +5,7 @@ import { klokMinuutOpDag } from "../../../shared/uurwissel.js";
 import { brusselsDay } from "../helpers.js";
 import { leesDagen, leesVloot, type EigenVloot } from "./bronnen.js";
 import { dienstOpNu, koppel, RIT_OUD_MIN, type DagStand, type Reden } from "./dienst.js";
-import { EIGEN_CODE, eigenBussen, geschrapteRitten, ritVanDag, type FeedBus } from "./feed.js";
+import { EIGEN_CODE, eigenBussen, geschrapteRitten, jongstePlaats, ritVanDag, type FeedBus } from "./feed.js";
 
 /**
  * De stand van de eigen bussen, in het geheugen van de server. Er wordt niets
@@ -45,7 +45,7 @@ export type LiveAfhankelijk = {
   tel: (regel: string) => void;
 };
 
-type Stand = Pick<LiveBussenAntwoord, "bussen"> & { op: number; telling: string };
+type Stand = Pick<LiveBussenAntwoord, "bussen" | "laatstGemeten"> & { op: number; telling: string };
 
 /** Zo vaak hoogstens de regel met aantallen. */
 const TEL_MS = 15 * 60_000;
@@ -195,6 +195,8 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
     ]);
     const nuMs = deps.nu();
     const eigen = eigenBussen(feed, vloot.nummers, nuMs);
+    // Geen verse plaats is iets anders dan geen bus: het scherm zegt dan van wanneer de laatste is.
+    const jongste = eigen.length === 0 ? jongstePlaats(feed, vloot.nummers, nuMs) : null;
     // Alleen de dienstdagen die nu kunnen lopen: vandaag, en gisteren voor de
     // ritten na middernacht.
     const vandaag = brusselsDay(new Date(nuMs).toISOString());
@@ -211,7 +213,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
     const geschrapt = geschrapteRitten(feed);
     const gekoppeld = elkEenKeer(eigen.map((b) => naarLiveBus(b, b.dag ? stand.get(b.dag) : undefined, geschrapt, vloot.voertuigen, nuMs)));
     const bussen = gekoppeld.map((g) => g.bus);
-    return { op: nuMs, bussen, telling: telRegel(gekoppeld) };
+    return { op: nuMs, bussen, telling: telRegel(gekoppeld), ...(jongste === null ? {} : { laatstGemeten: new Date(jongste).toISOString() }) };
   };
 
   const ververs = (): Promise<void> => {
@@ -241,6 +243,7 @@ export function maakLiveBussen(deps: LiveAfhankelijk) {
       nu: new Date(deps.nu()).toISOString(),
       opgehaald: s ? new Date(s.op).toISOString() : null,
       bussen: s?.bussen ?? [],
+      ...(s?.laatstGemeten ? { laatstGemeten: s.laatstGemeten } : {}),
       zonderPlaats: [],
     });
     if (!deps.sleutel()) return antwoord("niet_gekoppeld", null);
