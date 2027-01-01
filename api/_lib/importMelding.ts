@@ -36,7 +36,7 @@ type Invoer = {
 };
 type BordDienst = { driverId: string; date: string; line: string };
 
-const sleutel = (id: string, dag: string) => `${id}|${dag}`;
+export const sleutel = (id: string, dag: string) => `${id}|${dag}`;
 
 /**
  * Een dienst met uren die wegvalt op een dag waarop de chauffeur ziek is, in de
@@ -44,12 +44,14 @@ const sleutel = (id: string, dag: string) => `${id}|${dag}`;
  * onrechtstreeks over ziekte. Staat er nog een dienst met uren op zijn naam,
  * dan is het gewoon een andere dienst.
  */
-const verdwijntDoorZiekte = (ziekInExcel: boolean, afwezig: { type: string } | null, heeftUren: boolean) =>
+export const verdwijntDoorZiekte = (ziekInExcel: boolean, afwezig: { type: string } | null, heeftUren: boolean) =>
   !heeftUren && (ziekInExcel || afwezig?.type === "ziekte");
 
-export const importMelding = (invoer: Invoer) => {
-  const { bron, leave, van, tot } = invoer;
-  const inPeriode = (dag: unknown) => !!van && !!tot && String(dag) >= van && String(dag) <= tot;
+/**
+ * Bij wie een kolom van de matrix hoort, en wie er op welke dag ziek in staat.
+ * Ook de wachtrij en de knop vragen het hier (planningHeropbouw.ts).
+ */
+export const ziekteInMatrix = (bron: Pick<Bron, "users" | "planningCodes">) => {
   const alle = nameIdIndex(bron.users);
   const opBord = nameIdIndex(chauffeursVoorBord(bron.users));
   const idVan = (naam: string) => {
@@ -69,6 +71,13 @@ export const importMelding = (invoer: Invoer) => {
   /** Wie op welke dag ziek staat in de Excel, wat een ruil er ook over legt. */
   const ziekIn = (rijen: PlanningMatrixRow[]) => new Set(rijen.flatMap((rij) => Object.entries(rij.assignments ?? {})
     .filter(([, code]) => isZiek(code)).map(([naam]) => sleutel(idVan(naam) ?? "", rij.source_date))));
+  return { idVan, ziekIn };
+};
+
+export const importMelding = (invoer: Invoer) => {
+  const { bron, leave, van, tot } = invoer;
+  const inPeriode = (dag: unknown) => !!van && !!tot && String(dag) >= van && String(dag) <= tot;
+  const { idVan, ziekIn } = ziekteInMatrix(bron);
 
   const oudDagen = roosterDagAfdrukken(invoer.planningVoor.filter((rij) => inPeriode(rij.date)));
   const nieuwDagen = roosterDagAfdrukken(invoer.planningNa);
