@@ -26,6 +26,8 @@ const ANTWOORDEN: Record<string, (vraag: URLSearchParams) => unknown> = {
 };
 
 beforeEach(() => {
+  // Vaste klok buiten de maanden hieronder: de lopende maand staat bewust niet in het adres.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T08:00:00Z') });
   vi.stubGlobal('fetch', vi.fn(async (adres: string) => {
     const [pad, vraag] = adres.split('?');
     return Response.json(ANTWOORDEN[pad]?.(new URLSearchParams(vraag)) ?? {});
@@ -38,6 +40,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => {});
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
