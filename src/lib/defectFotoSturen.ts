@@ -39,3 +39,8 @@ export const redenFotoBleef = (err: unknown): string => {
   if (status && status < 500 && message) return message;
   return status ? 'Er ging iets mis. Stuur ze over enkele ogenblikken opnieuw.' : 'Waarschijnlijk geen bereik. Stuur ze opnieuw zodra je weer net hebt.';
 };
+
+/** Kan dezelfde foto straks nog mee? Niet als de melding al behandeld (409) of
+ *  weg (404) is, en niet als de server de foto zelf weigert (400, 413): dan komt
+ *  er bij elke poging hetzelfde antwoord. */
+export const fotoKanNogMee = (err: unknown): boolean => ![400, 404, 409, 413].includes((err as { status?: number } | null)?.status ?? 0);

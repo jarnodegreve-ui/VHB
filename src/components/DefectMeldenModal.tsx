@@ -11,7 +11,7 @@ import { notify } from '../lib/ui';
 import { formatDateHuman } from '../lib/format';
 import { laadVoertuigenKort, meldDefect, TechniekFout, type Defect, type VehicleKort } from '../lib/techniek';
 import { bewaarConcept, leesConcept, wisConcept } from '../lib/defectConcept';
-import { laadMijnDefecten, redenFotoBleef, stuurDefectFoto } from '../lib/defectFotoSturen';
+import { fotoKanNogMee, laadMijnDefecten, redenFotoBleef, stuurDefectFoto } from '../lib/defectFotoSturen';
 import { verkleinFoto, type VerkleindeFoto } from '../lib/fotoVerkleinen';
 import { Callout } from './Callout';
 import { FotoVeld } from './FotoVeld';
@@ -32,7 +32,8 @@ import { Button, FilterChip, StatusBadge } from './primitives';
  * Sinds 30-12 mag er een foto bij, als de server ze kan bewaren. De melding
  * vertrekt altijd eerst, precies zoals zonder foto; de foto volgt apart. Lukt
  * die niet, dan zegt het venster dat de melding binnen is en kan alleen de foto
- * opnieuw: zo gaat er geen melding verloren en komt er geen dubbele.
+ * opnieuw, zolang dat nog iets kan veranderen: zo gaat er geen melding verloren
+ * en komt er geen dubbele.
  */
 export function DefectMeldenModal({
   open,
@@ -61,8 +62,9 @@ export function DefectMeldenModal({
   const [foto, setFoto] = useState<(VerkleindeFoto & { url: string }) | null>(null);
   const [fotoBezig, setFotoBezig] = useState(false);
   const [fotoFout, setFotoFout] = useState<string>();
-  /** De melding is binnen, met waarom de foto nog niet mee is (undefined = onderweg). */
-  const [gemeld, setGemeld] = useState<{ defect: Defect; reden?: string } | null>(null);
+  /** De melding is binnen, met waarom de foto nog niet mee is (undefined = onderweg)
+   *  en of opnieuw sturen nog kan helpen. */
+  const [gemeld, setGemeld] = useState<{ defect: Defect; reden?: string; kanNog?: boolean } | null>(null);
   const [teruggezet, setTeruggezet] = useState(false);
   const fouten = useVeldfouten();
   const { vuil } = useVuil({ vehicleId, werktype, omschrijving, foto: foto?.url ?? '' }, open && !gemeld);
@@ -109,8 +111,12 @@ export function DefectMeldenModal({
       onGemeld?.({ ...defect, foto: true });
       return true;
     } catch (err) {
-      if (dicht.current) meldSchrijffout('De foto sturen', err, () => void stuurFoto(defect, beelden).then((ok) => { if (ok) notify('De foto staat bij je melding.', 'success'); }));
-      else setGemeld({ defect, reden: redenFotoBleef(err) });
+      const reden = redenFotoBleef(err);
+      const kanNog = fotoKanNogMee(err);
+      if (!dicht.current) setGemeld({ defect, reden, kanNog });
+      else if (kanNog) meldSchrijffout('De foto sturen', err, () => void stuurFoto(defect, beelden).then((ok) => { if (ok) notify('De foto staat bij je melding.', 'success'); }));
+      // Niet via meldSchrijffout: die zet achter een 400 of 413 "probeer het opnieuw".
+      else notify(`Je melding is binnen, maar de foto kon niet mee. ${reden}`, 'error');
       return false;
     }
   };
@@ -210,8 +216,15 @@ export function DefectMeldenModal({
             </div>
           </div>
           <div className="flex gap-3 pt-1">
-            <Button variant="ghost" className="flex-1" onClick={onClose}>Sluiten</Button>
-            <Button variant="primary" className="flex-1" bezig={bezig} onClick={() => void fotoOpnieuw()}>Opnieuw sturen</Button>
+            {gemeld.kanNog ? (
+              <>
+                <Button variant="ghost" className="flex-1" onClick={onClose}>Sluiten</Button>
+                <Button variant="primary" className="flex-1" bezig={bezig} onClick={() => void fotoOpnieuw()}>Opnieuw sturen</Button>
+              </>
+            ) : (
+              // Een eigen key, dus een nieuwe knop: zo neemt ze de focus over van Opnieuw sturen, dat verdwijnt.
+              <Button key="alleen" autoFocus className="flex-1" onClick={onClose}>Sluiten</Button>
+            )}
           </div>
         </div>
       ) : (
