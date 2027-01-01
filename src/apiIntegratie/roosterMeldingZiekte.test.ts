@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { api, invalidateUsersCache, mem } from './harnas';
+import { api, invalidateUsersCache, mem, tik } from './harnas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 
@@ -107,7 +107,7 @@ beforeEach(async () => {
   await importeer({ [WO]: ['2102', 'vrij', '2103'] });
   mem.pushesSent = []; mem.meldingen = [];
 });
-afterEach(() => { herstel(); fouten.mockRestore(); });
+afterEach(() => { herstel(); fouten.mockRestore(); vi.unstubAllEnvs(); });
 
 describe('de cron: wie uit de wachtrij wegvalt door ziekte hoort niets', () => {
   it('ziek in de Excel, een collega met alleen andere uren krijgt nog een melding', async () => {
@@ -208,6 +208,26 @@ describe('de cron: wie uit de wachtrij wegvalt door ziekte hoort niets', () => {
     expect((await beurt()).json).toMatchObject({ status: 'verstuurd', ontvangers: 1 });
     expect([naar(ANNA), naar(CELIA)]).toEqual([[], [op('wo 15/07', 'dienst 2103, 08:20–14:00.')]]);
     expect(mem.clientErrors).toHaveLength(1);
+  });
+
+  it('een nieuwe storing in een latere versie gaat weer open, ook als de vorige op Opgelost staat', async () => {
+    await wijzigUren({ 2102: '07:20' });
+    await importeer({ [WO]: ['ziek', '2102', '2103'] });
+    await faalt('getLeaveData');
+    /** Een mislukte beurt in deze versie, en wat Systeemstatus er daarna van maakt. */
+    const storing = async (versie: string) => {
+      vi.stubEnv('VERCEL_GIT_COMMIT_SHA', versie.padEnd(40, '0'));
+      tik();
+      await cron();
+      const { groepen } = (await api('GET', '/api/client-errors?groepeer=1', { token: 'tok-admin' })).json;
+      expect(groepen).toHaveLength(1);
+      return groepen[0];
+    };
+    const eerste = await storing('aaa1111');
+    expect((await api('POST', '/api/client-errors/status', { token: 'tok-admin', body: { fingerprint: eerste.fingerprint, status: 'opgelost', release: 'aaa1111' } })).status).toBe(200);
+    const zelfdeVersie = await storing('aaa1111');
+    const latereVersie = await storing('bbb2222');
+    expect([eerste, zelfdeVersie, latereVersie].map((groep) => [groep.status, groep.regressie])).toEqual([['open', false], ['opgelost', false], ['open', true]]);
   });
 
   it('leest alleen als er iets vertrekt, en dan alleen de dagen waarop een dienst wegviel', async () => {

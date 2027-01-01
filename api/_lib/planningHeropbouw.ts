@@ -215,7 +215,7 @@ const zelfdeRijen = (a: ReadonlyArray<PlanningRij>, b: ReadonlyArray<PlanningRij
 // per reeks, over de EINDtoestand; wie na een vergissing weer bij zijn oude
 // rooster uitkomt, krijgt niets. De handmatige knop pusht meteen (zoals
 // altijd) en neemt de wachtrij mee, zodat niemand twee keer hetzelfde hoort.
-// Wie een dienst door ziekte kwijt is, hoort langs geen enkele weg iets
+// Wie een dienst door ziekte kwijt is, krijgt daarover geen roostermelding
 // (zonderZiekte). Geen migratie: de wachtrij is één rij in app_settings.
 
 export const ROOSTER_MELDING_WACHTRIJ_KEY = "rooster_melding_wachtrij";
@@ -320,7 +320,9 @@ const zonderZiekte = async (teMelden: Map<string, string[]>, stand: Stand, bijLe
   } catch (err) {
     if (bijLeesfout === "gooi") {
       const regel = { source: "rooster-meldingen", message: NIET_VERSTUURD };
-      await logClientError({ ...regel, fingerprint: fingerprintVan(regel) });
+      // Zonder versie gaat een fout die op Opgelost staat nooit meer open (foutgroepen.ts). Zelfde vorm als in vite.config.ts.
+      const release = (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 7) || undefined;
+      await logClientError({ ...regel, release, fingerprint: fingerprintVan(regel) });
       throw new Error(NIET_VERSTUURD, { cause: err });
     }
     console.error("Nakijken wie ziek is, is mislukt. Over de dagen waarop een dienst wegviel gaat geen roostermelding uit.", err);
