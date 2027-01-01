@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Gauge, DownloadCloud, FlaskConical, Mail, Palette, Plus, Trash2, UploadCloud } from 'lucide-react';
 import type { Service, Shift, User, View } from '../../types';
 import { routeVan } from '../../app/routes';
-import { cn, downloadBlob, notify } from '../../lib/ui';
+import { cn, notify } from '../../lib/ui';
 import { Foutkaart, PageHeader, PageShell, VersheidRegel } from '../../components/ui';
 import { useZelfLadend } from '../../lib/zelfLadend';
 import { apiFetch, apiJson } from '../../lib/api';
@@ -19,10 +19,10 @@ import { HerstelPlanModal } from '../../components/HerstelPlanModal';
 import type { HerstelPlan } from '../../../shared/herstelPlan';
 import { herstelVerzending, type HerstelBestand } from '../../lib/herstelBestand';
 import { meldSchrijffout, schrijffout } from '../../lib/fouten';
-import { vandaagBrussel } from '../../lib/brussel';
 import { FoutenSectie, type PlatteFout } from '../../components/systeemstatus/FoutenSectie';
 import { VersieKaart } from '../../components/systeemstatus/VersieKaart';
 import { SysteemKaarten } from '../../components/systeemstatus/SysteemKaarten';
+import { BackupKnop } from '../../components/systeemstatus/BackupKnop';
 import { Rij } from '../../components/instellingen/Rij';
 
 const COLLECTION_LABELS: Record<string, string> = {
@@ -131,7 +131,6 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts, onNavig
   const [schemaStatus, setSchemaStatus] = useState<SchemaStatus | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
   const [mailTest, setMailTest] = useState<{ ok: boolean; message: string } | null>(null);
   const [isMailTesting, setIsMailTesting] = useState(false);
   const [swVersion, setSwVersion] = useState<string | null>(null);
@@ -214,25 +213,6 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts, onNavig
       setPendingRestore(null);
       setHerstelPlan(null);
       setRestoreConfirmOpen(false);
-    }
-  };
-
-  const downloadBackup = async () => {
-    try {
-      setIsExporting(true);
-      const response = await apiFetch('/api/backup');
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({} as any));
-        meldSchrijffout('Back-up downloaden', { status: response.status, message: err.details || err.error }, () => void downloadBackup());
-        return;
-      }
-      // downloadBlob i.p.v. een handmatige <a download>: dezelfde iOS-share-
-      // route, revokeObjectURL en bevestigings-toast als de andere exports.
-      await downloadBlob(`vhb-backup-${vandaagBrussel()}.json`, await response.blob());
-    } catch (err) {
-      meldSchrijffout('Back-up downloaden', err, () => void downloadBackup());
-    } finally {
-      setIsExporting(false);
     }
   };
 
@@ -417,11 +397,7 @@ export function DebugView({ currentUser, shifts, services, onSaveShifts, onNavig
             </InfoTip>
           )}
         />
-        <div className="mt-4">
-          <Button variant="secondary" onClick={downloadBackup} disabled={isExporting} icon={<DownloadCloud size={16} />}>
-            {isExporting ? 'Exporteren…' : 'Download back-up'}
-          </Button>
-        </div>
+        <BackupKnop naarScherm={() => onNavigate('beheer-debug')} />
       </Card>
 
       {/* Gevarenzone: compact — één regel, uitleg in de popover, knop rechts. */}

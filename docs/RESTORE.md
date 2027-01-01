@@ -30,6 +30,8 @@ het moment waarop je het onder stress nodig hebt.
    gelogd).
 3. **Handmatig, altijd actueel**: Beheer › Systeemstatus → back-up downloaden
    (`GET /api/backup`, admin). Zelfde inhoud, zonder `ocpiRegistration`.
+   Staat er daarna *Back-up onvolledig* bij de knop, dan ontbreekt er een deel
+   in het bestand: download opnieuw en bewaar het nieuwe.
 
 ## Wat zit erin (version 2)
 
