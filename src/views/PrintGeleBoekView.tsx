@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { WERKTYPES, WERKTYPE_LABEL } from '../../shared/techniek';
 import { laadDefecten, type Defect } from '../lib/techniek';
+import { vandaagBrussel } from '../lib/brussel';
 import { formatDatumDMJ } from '../lib/format';
 import { PrintBlad } from '../components/PrintBlad';
 
@@ -27,12 +28,15 @@ const kortDatum = (iso: string | null | undefined): string => {
   return `${d}-${MAANDEN[Number(m) - 1] ?? m}-${j.slice(2)}`;
 };
 
+/** De Belgische dag van de melding, zoals op het scherm: de server geeft het moment in wereldtijd. */
+const meldDag = (d: Defect) => vandaagBrussel(new Date(d.gemeldOp));
+
 const dagNr = (iso: string) => Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000);
 
 /** Dagen van melding tot uitvoering (of vandaag), de meldingsdag meegeteld zoals in Access. */
 const duurDagen = (d: Defect, vandaag: string): number | null => {
   if (d.status === 'geannuleerd') return null;
-  return Math.max(1, dagNr(d.uitgevoerdOp ?? vandaag) - dagNr(d.gemeldOp) + 1);
+  return Math.max(1, dagNr(d.uitgevoerdOp ?? vandaag) - dagNr(meldDag(d)) + 1);
 };
 
 const busSleutel = (d: Defect) => d.kortNr ?? (Number.parseInt(d.busnr, 10) || Number.MAX_SAFE_INTEGER);
@@ -114,7 +118,7 @@ export function PrintGeleBoekView({ filter }: { filter: 'open' | 'alles' }) {
                 return (
                   <tr key={d.id} className={`printblad-bijeen align-top ${nieuweBus ? 'border-t border-slate-900' : ''}`}>
                     <td className="py-0.5 pr-2 text-right">{d.kortNr ?? d.busnr}</td>
-                    <td className="whitespace-nowrap py-0.5 pr-2 text-center">{kortDatum(d.gemeldOp)}</td>
+                    <td className="whitespace-nowrap py-0.5 pr-2 text-center">{kortDatum(meldDag(d))}</td>
                     <td className="py-0.5 pr-2">{d.gemeldDoorNaam ?? ''}</td>
                     <td className="py-0.5 pr-2">
                       {d.omschrijving}
