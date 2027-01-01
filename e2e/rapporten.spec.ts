@@ -12,6 +12,9 @@ import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, CHAUFFEUR, seed, wachtOpAnimaties, 
  * ruilen en planning uit scripts/fixtures-rapporten-ruilen-planning.mjs.
  */
 
+/** "Filters wissen" zet een rapport terug op het jaar van nu, en de cijfers van Verlofsaldo zijn van 2026. */
+const KLOK = new Date('2026-12-31T12:00:00+01:00');
+
 /** Vangt window.open af (openPdfInNewTab) zodat de test de URL kan lezen zonder een tweede tabblad. */
 const vangNieuwTabblad = (page: Page) => page.addInitScript(() => {
   (window as unknown as { __geopend: string[] }).__geopend = [];
@@ -43,6 +46,7 @@ const randVanDeTabel = (page: Page) => page.evaluate(() => {
 });
 
 test('catalogus, rapport, filter, leeg en de print-URL', async ({ page }) => {
+  await page.clock.setFixedTime(KLOK);
   const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);
@@ -166,6 +170,7 @@ const namen = (rijen: { naam: string }[]) => rijen.map((r) => r.naam);
 const oplopend = (w: number[]) => w.every((x, i) => i === 0 || w[i - 1] <= x);
 
 test('sortering in de URL: link, herladen, terug, blad en CSV in dezelfde volgorde', async ({ page }) => {
+  await page.clock.setFixedTime(KLOK);
   const pageErrors = volgPaginafouten(page);
   await seed(page, { user: ADMIN, view: 'rapporten' });
   await vangNieuwTabblad(page);

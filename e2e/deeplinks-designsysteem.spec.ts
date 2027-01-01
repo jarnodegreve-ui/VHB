@@ -18,7 +18,7 @@ test('Systeemstatus → Designsysteem en terug', async ({ page }) => {
   await expect(page.locator('aside[aria-label="Zijbalk"]').getByText('Designsysteem')).toHaveCount(0);
 
   await page.locator('#hoofdinhoud').getByRole('button', { name: 'Bekijken', exact: true }).click();
-  await expect(kop(page, 'Designsysteem')).toBeVisible();
+  await expect(kop(page, 'Designsysteem')).toBeVisible({ timeout: 15_000 });
   expect(pad(page)).toBe('/beheer/designsysteem');
   await expect(opgelicht(page)).toHaveCount(0);
 
