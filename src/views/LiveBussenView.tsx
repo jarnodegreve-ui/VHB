@@ -205,7 +205,7 @@ export function LiveBussenView({ currentUser, shifts }: { currentUser: User; shi
             </Callout>
           )}
           {laatste ? (
-            <EmptyState title="Geen verse plaatsen" message={`De laatste plaats die we van onze bussen hebben, is van ${laatste}.${staat === 'vers' ? ' Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.' : ''}`} />
+            <EmptyState title="Geen recente posities" message={`De laatste positie die we van onze bussen hebben, is van ${laatste}.${staat === 'vers' ? ' Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.' : ''}`} />
           ) : bussen.length === 0 ? <EmptyState title="Er rijdt nu geen bus" message="Zodra een van onze bussen vertrekt, zie je hem hier." /> : (
             <div className={KADER}>
               <KaartVak bussen={bussen} gekozen={gekozen} nuMs={nuMs} onKies={kiesOpKaart} geheugen={kaartGeheugen} lijst={lijstVak} lijstOpen={lijstOpen} className={KAART_HOOGTE} />

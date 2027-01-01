@@ -26,7 +26,7 @@ const wacht = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms
 const leeg = () => { const h3 = screen.getByRole('heading', { level: 3 }); return [h3.textContent, h3.nextElementSibling?.textContent]; };
 /** De regel onder de titel van het scherm, en of het puntje groen is. */
 const kop = () => { const h1 = screen.getByRole('heading', { level: 1 }); return [h1.nextElementSibling?.textContent, h1.parentElement!.querySelector('.bg-emerald-500') !== null]; };
-const ZIN = (wanneer: string) => `De laatste plaats die we van onze bussen hebben, is van ${wanneer}. Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.`;
+const ZIN = (wanneer: string) => `De laatste positie die we van onze bussen hebben, is van ${wanneer}. Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.`;
 const VOET = 'Bron: De Lijn. Een positie kan tot een minuut oud zijn.';
 
 beforeEach(() => {
@@ -42,7 +42,7 @@ describe('Live voertuigen, alleen oude plaatsen', () => {
     apiJson.mockResolvedValue(stand(MIDDAG, { laatstGemeten: iso(MIDDAG - 28 * MINUUT) }));
     render(scherm);
     await wacht();
-    expect(leeg()).toEqual(['Geen verse plaatsen', ZIN('11:32')]);
+    expect(leeg()).toEqual(['Geen recente posities', ZIN('11:32')]);
     // Hoeveel er rijden weten we niet, en vers is het niet.
     expect(kop()).toEqual(['Bijgewerkt om 12:00', false]);
     expect(document.body.textContent).not.toMatch(/Er rijdt nu geen bus|onderweg|een minuut oud/);
@@ -59,19 +59,19 @@ describe('Live voertuigen, alleen oude plaatsen', () => {
     apiJson.mockResolvedValue(stand(Date.parse(nu), { laatstGemeten: iso(Date.parse(gemeten)) }));
     render(scherm);
     await wacht();
-    expect(leeg()).toEqual(['Geen verse plaatsen', ZIN(soll)]);
+    expect(leeg()).toEqual(['Geen recente posities', ZIN(soll)]);
   });
   it.each([['een dag voor', 24 * 60 * MINUUT], ['een jaar achter', -365 * 24 * 60 * MINUUT]])('loopt het toestel %s, dan telt de dag van de server', async (_hoe, scheef) => {
     vi.setSystemTime(MIDDAG + scheef);
     apiJson.mockResolvedValue(stand(MIDDAG, { laatstGemeten: iso(MIDDAG - 28 * MINUUT) }));
     const { unmount } = render(scherm);
     await wacht();
-    expect(leeg()).toEqual(['Geen verse plaatsen', ZIN('11:32')]);
+    expect(leeg()).toEqual(['Geen recente posities', ZIN('11:32')]);
     unmount();
     apiJson.mockResolvedValue(stand(MIDDAG, { laatstGemeten: iso(MIDDAG - 24 * 60 * MINUUT) }));
     render(scherm);
     await wacht();
-    expect(leeg()).toEqual(['Geen verse plaatsen', ZIN('zo 14 jun, 12:00')]);
+    expect(leeg()).toEqual(['Geen recente posities', ZIN('zo 14 jun, 12:00')]);
   });
   it('wordt de laatste plaats op het scherm zelf te oud, dan staat het er meteen, zonder haar nummer', async () => {
     apiJson.mockResolvedValueOnce(stand(MIDDAG, { bussen: [bus(MIDDAG - 14.9 * MINUUT)] })).mockImplementation(() => new Promise(() => {}));
@@ -79,7 +79,7 @@ describe('Live voertuigen, alleen oude plaatsen', () => {
     await wacht();
     expect(kop()).toEqual(['1 onderweg · bijgewerkt om 12:00', true]);
     await wacht(20_000);
-    expect(leeg()).toEqual(['Geen verse plaatsen', ZIN('11:45')]);
+    expect(leeg()).toEqual(['Geen recente posities', ZIN('11:45')]);
     expect(kop()).toEqual(['Bijgewerkt om 12:00', false]);
     expect(document.body.textContent).not.toMatch(/9900\d\d/);
   });
@@ -92,18 +92,18 @@ describe('Live voertuigen, alleen oude plaatsen', () => {
     rerender(scherm);
     await wacht(2 * MINUUT);
     expect(screen.getByRole('status').textContent).toBe(`${reden} Dit is de stand van 12:00.`);
-    expect(leeg()).toEqual(['Geen verse plaatsen', 'De laatste plaats die we van onze bussen hebben, is van 11:46.']);
+    expect(leeg()).toEqual(['Geen recente posities', 'De laatste positie die we van onze bussen hebben, is van 11:46.']);
     expect(kop()).toEqual(['Bijgewerkt om 12:00', false]);
   });
   it('komt er weer een verse plaats, dan staat de bus er weer', async () => {
     apiJson.mockResolvedValueOnce(stand(MIDDAG, { laatstGemeten: iso(MIDDAG - 28 * MINUUT) })).mockImplementation(async () => stand(Date.now(), { bussen: [bus(Date.now())] }));
     render(scherm);
     await wacht();
-    expect(leeg()[0]).toBe('Geen verse plaatsen');
+    expect(leeg()[0]).toBe('Geen recente posities');
     await wacht(20_000);
     expect(screen.getByRole('list', { name: 'Bussen' }).textContent).toContain('990001');
     expect(kop()).toEqual(['1 onderweg · bijgewerkt om 12:00', true]);
-    expect(document.body.textContent).not.toContain('Geen verse plaatsen');
+    expect(document.body.textContent).not.toContain('Geen recente posities');
     expect(screen.getByText(VOET)).toBeTruthy();
   });
 });

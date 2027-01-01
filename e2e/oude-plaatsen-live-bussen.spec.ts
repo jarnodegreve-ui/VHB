@@ -25,8 +25,8 @@ for (const thema of ['light', 'dark'] as const) {
       },
     });
     await page.goto('/live-voertuigen');
-    await expect(page.getByRole('heading', { name: 'Geen verse plaatsen' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText('De laatste plaats die we van onze bussen hebben, is van 14:12. Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Geen recente posities' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('De laatste positie die we van onze bussen hebben, is van 14:12. Rijden er nu bussen, dan geeft De Lijn niet door waar ze zijn.')).toBeVisible();
     await expect(page.locator('main')).toContainText('Bijgewerkt om 14:39');
     await expect(page.locator('main')).not.toContainText(/onderweg|geen bus|een minuut oud|9900\d\d/);
     if (isMobile) {
@@ -37,7 +37,7 @@ for (const thema of ['light', 'dark'] as const) {
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
     await page.clock.fastForward(20_000);
     await expect(page.getByRole('list', { name: 'Bussen' }).getByRole('listitem')).toHaveCount(10);
-    await expect(page.getByRole('heading', { name: 'Geen verse plaatsen' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Geen recente posities' })).toHaveCount(0);
     expect(fouten).toEqual([]);
   });
 }
