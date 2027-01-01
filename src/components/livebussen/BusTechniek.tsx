@@ -62,7 +62,10 @@ export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObjec
   }
 
   const aantal = stand?.defecten.length ?? 0;
-  const keuring = stand ? keuringStand(stand.keuring, vandaagBrussel()) : undefined;
+  const vandaag = vandaagBrussel();
+  const keuring = stand ? keuringStand(stand.keuring, vandaag) : undefined;
+  // Het jaar van de Belgische dag: op nieuwjaar om half een is het in wereldtijd nog het vorige.
+  const anderJaar = (iso: string) => vandaagBrussel(new Date(iso)).slice(0, 4) !== vandaag.slice(0, 4);
   const wissel = () => {
     flushSync(() => setOpen(!open));
     if (!open) vak.current?.scrollIntoView({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
@@ -81,7 +84,7 @@ export function BusTechniek({ bus, geheugen }: { bus: string; geheugen: RefObjec
               {stand.defecten.map((d) => (
                 <li key={d.id} className="px-3 py-2.5">
                   <p className="text-body-sm font-semibold text-slate-800 [overflow-wrap:anywhere]">{d.omschrijving}</p>
-                  <p className="mt-1 flex items-center gap-2 text-xs text-slate-500"><Chip mono={false}>{WERKTYPE_LABEL[d.werktype]}</Chip>gemeld {formatShortDay(d.gemeldOp)}</p>
+                  <p className="mt-1 flex items-center gap-2 text-xs text-slate-500"><Chip mono={false}>{WERKTYPE_LABEL[d.werktype]}</Chip>gemeld {formatShortDay(d.gemeldOp, anderJaar(d.gemeldOp))}</p>
                 </li>
               ))}
             </ul>

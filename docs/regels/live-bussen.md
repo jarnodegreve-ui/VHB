@@ -150,7 +150,7 @@ Bovenaan staat de rit (van en naar) met daaronder "daarna 17:25 naar …" of "la
 
 ### Defecten en keuring
 
-Onder de gegevens van de open bus staan twee tegels: *Defecten* ("2 open" of "Geen") en *Keuring* ("vervalt za 9 jan", "vervallen sinds …", "In orde" of "geen datum"). De lijst met defecten komt pas na een tik op de tegel (Jarno 30-12): omschrijving, soort, de dag van de melding, en een weg naar de fiche van het voertuig.
+Onder de gegevens van de open bus staan twee tegels: *Defecten* ("2 open" of "Geen") en *Keuring* ("vervalt za 9 jan", "vervallen sinds …", "In orde" of "geen datum"). De lijst met defecten komt pas na een tik op de tegel (Jarno 30-12): omschrijving, soort, de dag van de melding (met het jaar erbij als dat niet dit jaar is), en een weg naar de fiche van het voertuig.
 
 - **Alleen admin en planner**, met een eigen lijst (`BUS_TECHNIEK_ROLLEN` in `src/lib/busTechniek.ts`), apart van wie het scherm ziet. Gaat het scherm later open voor de chauffeurs, dan staan de tegels er bij hen niet en vertrekt er geen enkele vraag. "Ook technieker" telt hier niet.
 - **Nooit wie het defect meldde**, en geen nummerplaat. De routes geven dat aan planner en admin wel mee; `busTechniek.ts` neemt veld per veld over wat het scherm nodig heeft en laat de rest vallen. Een nieuw veld komt er dus alleen met opzet bij.

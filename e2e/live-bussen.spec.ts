@@ -19,6 +19,11 @@ const KEURINGEN = [{ vehicleId: 'p3', soort: 'keuring', validUntil: over(10).sli
 const DEFECTEN = [['T', 'Achterdeur sluit traag bij koud weer', 2], ['I', 'Lader op rij 4 werkt niet', 8]].map(([werktype, omschrijving, geleden], i) => ({
   id: `d${i}`, vehicleId: 'p3', busnr: '990 003', werktype, omschrijving, status: 'open', gemeldOp: over(-Number(geleden)), gemeldDoor: '55', gemeldDoorNaam: 'Technieker A', opmerking: 'Technieker A kijkt ernaar',
 }));
+/** Begin januari zijn dit meldingen van vorig jaar: dan, en alleen dan, staat het jaar erbij. */
+const jaarErbij = ({ gemeldOp }: { gemeldOp: string }) => {
+  const [toen, nu] = [new Date(gemeldOp), new Date()].map((d) => d.toLocaleDateString('en-CA', { timeZone: 'Europe/Brussels' }).slice(0, 4));
+  return toen === nu ? '' : ` ${toen}`;
+};
 const techniek = (pad: string) => (pad.endsWith('/api/vehicles') ? VOERTUIGEN : pad.endsWith('/api/vehicle-expiries') ? KEURINGEN : pad.endsWith('/api/defecten') ? DEFECTEN : undefined);
 const KAART_IN_KLEUR = 'https://tiles.openfreemap.org';
 
@@ -443,7 +448,7 @@ for (const thema of ['light', 'dark'] as const) {
     await tegel.evaluate((el) => { const vak = el.closest('[data-live-lijst], [data-scroll-root]')!; const onder = el.closest('[data-live-lijst]')?.getBoundingClientRect().bottom ?? window.innerHeight; vak.scrollTop -= onder - 170 - el.getBoundingClientRect().bottom; });
     await staatStil(page, '990003');
     await tegel.click();
-    await expect(lijst.getByRole('listitem')).toHaveText([/^Achterdeur sluit traag bij koud weerTechniekgemeld \w\w \d+ \w+$/, /^Lader op rij 4 werkt nietInterieurgemeld \w\w \d+ \w+$/]);
+    await expect(lijst.getByRole('listitem')).toHaveText(['Achterdeur sluit traag bij koud weerTechniek', 'Lader op rij 4 werkt nietInterieur'].map((tekst, i) => new RegExp(`^${tekst}gemeld \\w\\w \\d+ \\w+${jaarErbij(DEFECTEN[i])}$`)));
     await staatStil(page, '990003');
     const fiche = page.getByRole('button', { name: 'Open de fiche van deze bus' });
     expect(await fiche.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.top + 3, r.bottom - 3].every((y) => el.contains(document.elementFromPoint(r.left + 30, y))); })).toBe(true);
