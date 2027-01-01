@@ -940,7 +940,10 @@ describe('CoverageView, de opmerking bij de lijst van een dag', () => {
 // hieronder kijkt naar allebei. De rij van een herkende lijst staat hierboven.
 describe('CoverageView, de uitleg bij het dag-type van een dag', () => {
   const gaten = vi.mocked(fetchCoverageGaps);
+  // Vaste klok buiten de maanden hieronder: de lopende maand staat bewust niet in het adres.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T08:00:00Z') }); });
   afterEach(() => {
+    vi.useRealTimers();
     gaten.mockReset();
     gaten.mockResolvedValue({ from: '', to: '', days: [] });
     vi.unstubAllGlobals();
