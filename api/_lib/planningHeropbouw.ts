@@ -1,18 +1,22 @@
 import { variantenAfdruk } from "../../shared/dagtype.js";
 import type { AuthenticatedRequest, SwapRecord } from "./types.js";
-import { DAG_DMJ, brusselsDay, isHandmatigeWissel, toLookupToken } from "./helpers.js";
+import { DAG_DMJ, afwezigOp, brusselsDay, isHandmatigeWissel, toLookupToken } from "./helpers.js";
 import { ROOSTER_MELDING_RUST_MINUTEN } from "../../shared/roosterMelding.js";
 import {
   type DagAfdrukken, gewijzigdeDagen, gewijzigdeDagenPerChauffeur, roosterAfdrukken, roosterDagAfdrukken, verstuurRoosterPushes,
 } from "./roosterMelding.js";
+import { sleutel as dagSleutel, verdwijntDoorZiekte, ziekteInMatrix } from "./importMelding.js";
+import { fingerprintVan } from "./foutgroepen.js";
 import {
-  applySwapsToPlanningRows, buildPlanningFromMatrix, getAppSetting, getPlanningData, getPlanningVersion,
-  getSwapsData, getUsersData, logActivity, replacePlanningData, setAppSetting, summarizeTokens, swapRaaktBereik,
+  applySwapsToPlanningRows, buildPlanningFromMatrix, getAppSetting, getLeaveData, getPlanningCodesData, getPlanningData,
+  getPlanningMatrixRows, getPlanningVersion, getSwapsData, getUsersData, logActivity, logClientError, replacePlanningData,
+  setAppSetting, summarizeTokens, swapRaaktBereik,
 } from "./storage.js";
 import { dienstconflictenNaRuilen } from "./eindplanning.js";
 import { dienstconflictTekst } from "../../shared/importDienstconflict.js";
 import { type HeropbouwPlan, bouwHeropbouwPlan } from "../../shared/heropbouwPlan.js";
 import { type RuilNietToepasbaar, beschrijfRuilNietToepasbaar } from "../../shared/ruilNietToepasbaar.js";
+import { isIsoDag } from "../../shared/rapporten/periode.js";
 
 /**
  * Planning heropbouwen uit de opgeslagen matrix: de ENE kern achter
@@ -211,7 +215,8 @@ const zelfdeRijen = (a: ReadonlyArray<PlanningRij>, b: ReadonlyArray<PlanningRij
 // per reeks, over de EINDtoestand; wie na een vergissing weer bij zijn oude
 // rooster uitkomt, krijgt niets. De handmatige knop pusht meteen (zoals
 // altijd) en neemt de wachtrij mee, zodat niemand twee keer hetzelfde hoort.
-// Geen migratie: de wachtrij is één rij in app_settings.
+// Wie een dienst door ziekte kwijt is, hoort langs geen enkele weg iets
+// (zonderZiekte). Geen migratie: de wachtrij is één rij in app_settings.
 
 export const ROOSTER_MELDING_WACHTRIJ_KEY = "rooster_melding_wachtrij";
 export const ROOSTER_MELDING_RUST_MS = ROOSTER_MELDING_RUST_MINUTEN * 60 * 1000;
@@ -277,6 +282,52 @@ const teMeldenUitWachtrij = (wachtrij: Wachtrij, stand: Stand): Map<string, stri
   return uit;
 };
 
+const NIET_VERSTUURD = "De roostermeldingen zijn niet verstuurd: nakijken wie ziek is, is mislukt. De wachtrij blijft staan, de volgende beurt probeert het opnieuw.";
+
+/**
+ * Over ziekte gaat nooit een bericht naar een chauffeur (regel van 06-10). De
+ * cron, de knop en het bewaren gaan alle drie langs hier, met de regel van de
+ * import: een dag waarop iemand ziek is en geen dienst met uren meer heeft, valt
+ * uit de melding. Wie geen dag overhoudt valt helemaal weg, want een lege lijst
+ * met dagen geeft de algemene tekst.
+ *
+ * Er wordt alleen gelezen als er ergens een dienst wegviel. Lukt dat lezen niet,
+ * dan gooit de cron en blijft de wachtrij staan. De knop en het bewaren zwijgen
+ * dan over elke dag waarop een dienst wegviel, en melden de rest.
+ */
+const zonderZiekte = async (teMelden: Map<string, string[]>, stand: Stand, bijLeesfout: "gooi" | "zwijg"): Promise<Map<string, string[]>> => {
+  const heeftUren = (id: string, dag: string) => !!stand.dagen.get(id)?.[dag];
+  const zonderUren = [...teMelden].flatMap(([id, dagen]) => dagen.filter((dag) => !heeftUren(id, dag)));
+  if (zonderUren.length === 0) return teMelden;
+  const laatVallen = (valtWeg: (id: string, dag: string) => boolean) => {
+    const uit = new Map<string, string[]>();
+    for (const [id, dagen] of teMelden) {
+      const over = dagen.filter((dag) => !valtWeg(id, dag));
+      // Een wachtrij in de oude vorm kent geen dagen en houdt haar algemene tekst.
+      if (over.length > 0 || dagen.length === 0) uit.set(id, over);
+    }
+    return uit;
+  };
+  try {
+    // Op een dag die niet bestaat geeft de database een fout, en dan bleef de wachtrij voor altijd staan.
+    const echt = zonderUren.filter(isIsoDag).sort();
+    const [van, tot] = [echt[0], echt[echt.length - 1]];
+    const [leave, matrix, users, planningCodes] = await Promise.all([
+      getLeaveData({ endOnOrAfter: van }), getPlanningMatrixRows({ van, tot }), getUsersData(), getPlanningCodesData(),
+    ]);
+    const ziek = ziekteInMatrix({ users, planningCodes }).ziekIn(matrix);
+    return laatVallen((id, dag) => verdwijntDoorZiekte(ziek.has(dagSleutel(id, dag)), afwezigOp(leave, id, dag), heeftUren(id, dag)));
+  } catch (err) {
+    if (bijLeesfout === "gooi") {
+      const regel = { source: "rooster-meldingen", message: NIET_VERSTUURD };
+      await logClientError({ ...regel, fingerprint: fingerprintVan(regel) });
+      throw new Error(NIET_VERSTUURD, { cause: err });
+    }
+    console.error("Nakijken wie ziek is, is mislukt. Over de dagen waarop een dienst wegviel gaat geen roostermelding uit.", err);
+    return laatVallen((id, dag) => !heeftUren(id, dag));
+  }
+};
+
 /**
  * Automatische weg, ná het vervangen: de geraakte chauffeurs in de wachtrij
  * zetten. Een wachtrij die al rijp was (de cron liep nog niet, of draait niet
@@ -290,7 +341,7 @@ const teMeldenUitWachtrij = (wachtrij: Wachtrij, stand: Stand): Map<string, stri
 const zetInWachtrij = async (gewijzigd: readonly string[], oud: Stand, nu: number) => {
   let wachtrij = await leesWachtrij();
   if (wachtrij && isRijp(wachtrij, nu)) {
-    await verstuurRoosterPushes(teMeldenUitWachtrij(wachtrij, oud));
+    await verstuurRoosterPushes(await zonderZiekte(teMeldenUitWachtrij(wachtrij, oud), oud, "zwijg"));
     wachtrij = null;
   }
   const basis: Record<string, Basis> = { ...(wachtrij?.basis ?? {}) };
@@ -300,9 +351,10 @@ const zetInWachtrij = async (gewijzigd: readonly string[], oud: Stand, nu: numbe
 
 /**
  * Cron: verstuur de wachtrij zodra het lang genoeg stil is. Faalt het
- * versturen, dan blijft de wachtrij staan en probeert de volgende beurt het
- * opnieuw. Kwam er tijdens het versturen een wijziging bij, dan blijft de
- * wachtrij bestaan met als nieuwe basis het rooster waarover net gemeld is.
+ * nakijken of het versturen, dan blijft de wachtrij staan en probeert de
+ * volgende beurt het opnieuw. Kwam er tijdens het versturen een wijziging bij,
+ * dan blijft de wachtrij bestaan met als nieuwe basis het rooster waarover net
+ * gemeld is.
  */
 export const verstuurRoosterMeldingen = async (nu = Date.now()): Promise<{ status: "leeg" | "wacht" | "verstuurd"; ontvangers: number }> => {
   const wachtrij = await leesWachtrij();
@@ -311,7 +363,8 @@ export const verstuurRoosterMeldingen = async (nu = Date.now()): Promise<{ statu
   const rijen = await getPlanningData() as PlanningRij[];
   const huidig: Stand = { dagen: roosterDagAfdrukken(rijen), rijen };
   // De tekst noemt de stand van dit moment: dezelfde lezing als de vergelijking.
-  const ontvangers = await verstuurRoosterPushes(teMeldenUitWachtrij(wachtrij, huidig), { rijen });
+  const teMelden = await zonderZiekte(teMeldenUitWachtrij(wachtrij, huidig), huidig, "gooi");
+  const ontvangers = await verstuurRoosterPushes(teMelden, { rijen });
   const later = await leesWachtrij();
   if (later && later.laatsteWijziging !== wachtrij.laatsteWijziging) {
     const basis: Record<string, Basis> = { ...later.basis };
@@ -479,7 +532,8 @@ export const heropbouwPlanning = async (
         console.error("Automatische heropbouw loggen mislukt.", err);
       }
       // De wachtrij is een gemak, geen voorwaarde: lukt ze niet (app_settings
-      // onbereikbaar), dan liever nu een melding dan geen melding.
+      // onbereikbaar), dan liever nu een melding dan geen melding. Op deze weg
+      // valt nooit een dienst weg, daarom gaat ze niet langs zonderZiekte.
       let uitgesteld = gewijzigd.length > 0;
       if (gewijzigd.length > 0) {
         try {
@@ -521,7 +575,7 @@ export const heropbouwPlanning = async (
     }
     // De tekst noemt wat er nu staat: de planning die hierboven geschreven is,
     // ook voor wie uit de wachtrij meekomt (die is tegen `nieuw` vergeleken).
-    const gemeld = await verstuurRoosterPushes(ontvangers, { rijen: shifts });
+    const gemeld = await verstuurRoosterPushes(await zonderZiekte(ontvangers, nieuw, "zwijg"), { rijen: shifts });
     return { status: "bijgewerkt", summary, reapplied, gewijzigdeChauffeurs: gewijzigd.length, gemeld, meldingUitgesteld: false };
   }
 
