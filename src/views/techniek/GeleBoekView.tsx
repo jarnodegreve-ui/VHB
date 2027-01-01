@@ -74,8 +74,10 @@ export function GeleBoekView({ currentUser }: { currentUser: User }) {
     setRijen(await laadDefecten({ status: filter === 'open' ? 'open' : 'alles', sinds, limit: filter === 'alles' ? 2000 : 1000 }));
   }, { deps: [filter], boodschap: 'Probeer het over enkele ogenblikken opnieuw.' });
 
-  const vandaag = vandaagIso();
-  const ouderdom = (d: Defect) => -dagenTot(d.gemeldOp.slice(0, 10), vandaag);
+  // Ook de dag van de melding is de Brusselse: de server geeft het moment in
+  // wereldtijd, en wie net na middernacht meldt stond zo op de dag ervoor.
+  const vandaag = vandaagBrussel();
+  const ouderdom = (d: Defect) => -dagenTot(vandaagBrussel(new Date(d.gemeldOp)), vandaag);
 
   const bussen = useMemo(() => {
     const m = new Map<string, string>();
@@ -271,7 +273,7 @@ export function GeleBoekView({ currentUser }: { currentUser: User }) {
                         <Td>
                           <span className="inline-flex items-center gap-2 text-sm text-slate-700"><Avatar naam={d.gemeldDoorNaam ?? '?'} size="sm" />{d.gemeldDoorNaam ?? 'onbekend'}</span>
                         </Td>
-                        <Td className="whitespace-nowrap text-xs text-slate-600" ><span title={formatDateHuman(d.gemeldOp.slice(0, 10))}>{formatRelatief(d.gemeldOp)}</span></Td>
+                        <Td className="whitespace-nowrap text-xs text-slate-600" ><span title={formatDateHuman(d.gemeldOp)}>{formatRelatief(d.gemeldOp)}</span></Td>
                         <Td>{statusBadge(d)}</Td>
                         <Td className="text-right"><ActieMenu size="sm" items={acties(d)} /></Td>
                       </tr>

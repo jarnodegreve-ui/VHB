@@ -110,7 +110,7 @@ function DefectFotoLaag({ defect, open, onClose, onGewist }: { defect: Defect; o
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-card-title">{defect.busnr} <span className="font-medium text-slate-500">· {WERKTYPE_LABEL[defect.werktype]}</span></h2>
           <p className={cn('mt-0.5 text-body-sm text-slate-700 [overflow-wrap:anywhere]', groot !== 'fout' && 'line-clamp-4')}>{defect.omschrijving}</p>
-          <p className="mt-0.5 text-xs text-slate-500">{defect.gemeldDoorNaam ? `${defect.gemeldDoorNaam} · ` : ''}{formatDateHuman(defect.gemeldOp.slice(0, 10))}</p>
+          <p className="mt-0.5 text-xs text-slate-500">{defect.gemeldDoorNaam ? `${defect.gemeldDoorNaam} · ` : ''}{formatDateHuman(defect.gemeldOp)}</p>
         </div>
         <IconButton label="Sluiten" onClick={onClose} className="-mr-2 -mt-1.5"><X size={18} /></IconButton>
       </header>
