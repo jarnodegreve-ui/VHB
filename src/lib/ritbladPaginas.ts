@@ -37,7 +37,12 @@ export type RitbladMeta = { url?: string; filename?: string; uploadedAt?: string
 
 export { ritbladMetaPad } from './ritblad';
 
-export const PAGINAS_CACHE_KEY = 'vhb-ritblad-paginas';
+/** Andere regels voor de herkenning = ook hier een andere naam, en de vorige
+ *  naam in `leesCache` opruimen: anders houdt een toestel zijn oude antwoord
+ *  tot de volgende bundel. `-b` na de verhoging van MAX_NUMMERS_PER_BLAD. Ook
+ *  een volgende naam krijgt een letter en geen cijfer: met een cijfer erin
+ *  leest gitleaks de waarde als een geheime sleutel en wordt CI rood. */
+export const PAGINAS_CACHE_KEY = 'vhb-ritblad-paginas-b';
 
 /** Boven dit aantal verschillende viercijferige nummers is een pagina
  *  geen ritblad maar een inhoudsopgave/overzicht (die bevat álle diensten)
@@ -180,6 +185,7 @@ type PaginaCache = { uploadedAt: string; paginas: Record<string, number[]> };
 
 const leesCache = (): PaginaCache | null => {
   try {
+    window.localStorage.removeItem('vhb-ritblad-paginas');
     const raw = window.localStorage.getItem(PAGINAS_CACHE_KEY);
     if (!raw) return null;
     const cache = JSON.parse(raw) as PaginaCache;
