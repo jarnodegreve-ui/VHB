@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { LeaveRequest } from '../../types';
 import { useRecordLink } from '../../app/useRecordLink';
-import { naOpruimen } from '../../lib/lagen';
+import { naOpruimen, useNetOpen } from '../../lib/lagen';
 import { metOngedaan } from '../../lib/ongedaan';
 import { notify } from '../../lib/ui';
 import { haalWeg, voegToe, zetEinde, type VerlofOpdracht } from '../../lib/verlofOpdracht';
@@ -90,13 +90,18 @@ export function useZiekteDetail(
   // registreerde. Daarom staan de twee knoppen die in één klik schrijven
   // (hersteld melden, verwijderen) kort uit zodra dat detail in beeld komt;
   // de klok start pas dan, want het adres volgt na het opruimen van de
-  // lagen. Een detail dat de planner zelf opent kent die rem niet.
+  // lagen. Een detail dat langs een andere weg opent kent die zichtbare rem
+  // niet, alleen `netOpen` hieronder.
   const geremd = !!detail && detail.id === rem;
   useEffect(() => {
     if (!geremd) return;
     const timer = window.setTimeout(() => setRem(null), DOORSCHAKEL_REM_MS);
     return () => window.clearTimeout(timer);
   }, [geremd]);
+  // De rij ligt onder het venster: de tweede klik van een dubbelklik meldde
+  // hersteld of verwijderde de melding. De knoppen die in één klik schrijven
+  // nemen daarom na elke opening even niets aan, zonder dat je het ziet.
+  const netOpen = useNetOpen(detail?.id ?? null);
   /** Verdween de geopende melding intussen uit de lijst, dan valt er niets meer te
    *  bewaren of te verwijderen: het paneel sluit en de nette melding staat er. */
   const isWeg = () => { if (!detailLive) setDetail(null); return !detailLive; };
@@ -124,5 +129,5 @@ export function useZiekteDetail(
     if (ok) sluitDetail();
   };
 
-  return { link, detail, nieuwEinde, setNieuwEinde, isOpslaan, geremd, openDetail, sluitDetail, bewaarEinde, verwijder };
+  return { link, detail, nieuwEinde, setNieuwEinde, isOpslaan, geremd, netOpen, openDetail, sluitDetail, bewaarEinde, verwijder };
 }

@@ -14,7 +14,7 @@ import type { useHerverdelen } from './useHerverdelen';
 /** De diensten die in een ziekteperiode nog op naam staan: een admin zet ze over, een planner vraagt het een admin. */
 export function DienstenOpNaam({
   vervangerPerDienst, setVervangerPerDienst, wisselBezig, zetOver, batchAdvies, batchLaden, verdeelBezig, setVerdeelConfirm, verdeelFouten, adviesSleutelVan, haalKandidatenVoorstel,
-  detail, users, shifts, planningMatrixRows, isAdmin, naamVan, openDienstenLijst, bordVan, lijstKlaar,
+  detail, users, shifts, planningMatrixRows, isAdmin, naamVan, openDienstenLijst, bordVan, lijstKlaar, netOpen,
 }: ReturnType<typeof useHerverdelen> & {
   detail: LeaveRequest;
   users: User[];
@@ -25,6 +25,7 @@ export function DienstenOpNaam({
   openDienstenLijst: (r: LeaveRequest) => Shift[];
   bordVan: ReturnType<typeof useBordCellen>;
   lijstKlaar: (datum: string) => boolean;
+  netOpen: boolean;
 }) {
   const werkdagen = werkdagenUitShifts(shifts);
   return (
@@ -116,7 +117,9 @@ export function DienstenOpNaam({
                       dienst.date,
                     ).map((k) => <option key={k.user.id} value={String(k.user.id)}>{kandidaatLabel(k)}</option>)}
                   </Select>
-                  <Button variant="secondary" size="md" disabled={!vervangerPerDienst[dienst.id] || wisselBezig === dienst.id || verdeelBezig} onClick={() => void zetOver(detail, dienst)}>
+                  {/* De gekozen vervanger blijft staan als het venster dichtgaat:
+                      na het heropenen kan deze knop dus meteen schrijven. */}
+                  <Button variant="secondary" size="md" disabled={!vervangerPerDienst[dienst.id] || wisselBezig === dienst.id || verdeelBezig} inert={netOpen} onClick={() => void zetOver(detail, dienst)}>
                     {wisselBezig === dienst.id ? 'Bezig…' : 'Zet over'}
                   </Button>
                 </div>

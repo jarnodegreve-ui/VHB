@@ -13,6 +13,7 @@ import { DetailPaneel } from '../../components/DetailPaneel';
 import { EntityHistoryModal } from '../../components/EntityHistoryModal';
 import { aanvragerNaam, useVerlofLimieten, VerlofBeoordelingInhoud, VerlofBeoordelingKnoppen } from '../../components/VerlofBeoordeling';
 import { formatDateHuman, formatDayLong, formatPeriodeDMJ, hoofdletter, MONTH_NAMES, LEAVE_TYPE_LABELS, WEEKDAY_SHORT_MON } from '../../lib/format';
+import { useNetOpen } from '../../lib/lagen';
 import { BEZETTING_LABEL, bezettingVanDag } from '../../lib/verlofBezetting';
 import { useRouteParam } from '../../app/router';
 import { limietVoorDag } from '../../../shared/schemas/verlofLimieten';
@@ -192,6 +193,10 @@ export function VerlofKalenderView({ users, leaveRequests, shifts = [], onDecide
   );
   // Verdwijnt de aanvraag (ingetrokken, andere maand geladen), dan terug naar de dag.
   useEffect(() => { if (beoordeelId && !beoordeel) setBeoordeelId(null); }, [beoordeelId, beoordeel]);
+  // Zoals in VerlofBeoordeling: net open, dan beslist er even niets. Ook niet bij een andere dag
+  // van dezelfde aanvraag: de pagina rolt dan terug, met Goedkeuren soms onder de muis. Een
+  // andere aanvraag op dezelfde dag heeft haar eigen slot (BESLIS_SLOT_MS).
+  const netOpen = useNetOpen(beoordeel && gekozenDag);
 
   const beslis = (id: string, status: 'approved' | 'rejected', seenStatus: LeaveRequest['status'], reden?: string) => {
     if (!onDecide) return;
@@ -277,6 +282,7 @@ export function VerlofKalenderView({ users, leaveRequests, shifts = [], onDecide
             onDecide={beslis}
             onHistoriek={setHistoryLeave}
             onClose={() => setBeoordeelId(null)}
+            netOpen={netOpen}
             links={(
               <IconButton label="Terug naar de dag" variant="ghost" onClick={() => setBeoordeelId(null)}>
                 <ArrowLeft size={16} />

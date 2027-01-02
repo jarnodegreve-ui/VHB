@@ -59,9 +59,13 @@ async function monteerUi(ui: ReactElement) {
 }
 
 const knoppen = (aanvraag: LeaveRequest, onDecide: VerlofBeoordelingActies['onDecide']) => (
-  <VerlofBeoordelingKnoppen aanvraag={aanvraag} onDecide={onDecide} onClose={() => undefined} today="2026-09-22" isPlanner />
+  <VerlofBeoordelingKnoppen aanvraag={aanvraag} onDecide={onDecide} onClose={() => undefined} today="2026-09-22" isPlanner netOpen={false} />
 );
 const monteer = (onDecide: VerlofBeoordelingActies['onDecide']) => monteerUi(knoppen(AANVRAAG, onDecide));
+/** Dezelfde knoppen in het echte paneel: dat telt zelf hoe lang het open is. */
+const inPaneelVan = (aanvraag: LeaveRequest, onDecide: VerlofBeoordelingActies['onDecide']) => (
+  <VerlofBeoordeling aanvraag={aanvraag} users={[]} shifts={[]} leaveRequests={[aanvraag]} limieten={STANDAARD_VERLOF_LIMIETEN} onDecide={onDecide} onClose={() => undefined} today="2026-09-22" isPlanner />
+);
 
 describe('VerlofBeoordelingKnoppen: afwijzen met reden', () => {
   it('opent bij Afwijzen eerst een tekstvak en beslist pas na de tweede klik, mét de getrimde reden', async () => {
@@ -130,6 +134,7 @@ describe('VerlofBeoordelingKnoppen: de rij van de stap met de reden', () => {
         onClose={() => undefined}
         today="2026-09-22"
         isPlanner
+        netOpen={false}
         // rauw: testattrap zonder design-primitieven
         links={<button type="button" aria-label="Terug naar de dag" />}
       />,
@@ -175,11 +180,17 @@ describe('VerlofBeoordelingKnoppen: slot na een wissel van aanvraag', () => {
     expect(BESLIS_SLOT_MS).toBeGreaterThanOrEqual(600);
   });
 
-  it('bij het openen zit er geen slot op: de eerste klik beslist gewoon', async () => {
+  it('bij het openen nemen de beslisknoppen 0,7 s niets aan; daarna beslist één klik', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const onDecide = vi.fn<VerlofBeoordelingActies['onDecide']>();
-    await monteer(onDecide);
+    await monteerUi(inPaneelVan(AANVRAAG, onDecide));
+    expect(slotOp()).toBe(true);
+    await tik(699);
+    expect(slotOp()).toBe(true);
+    await tik(1);
     expect(slotOp()).toBe(false);
     await klik('Goedkeuren');
+    expect(onDecide).toHaveBeenCalledTimes(1);
     expect(onDecide).toHaveBeenCalledWith('l-1', 'approved', 'pending', undefined);
   });
 
@@ -293,10 +304,16 @@ describe('VerlofBeoordelingKnoppen: slot na een wissel van aanvraag', () => {
     expect(slotOp()).toBe(false);
   });
 
-  it('dezelfde aanvraag opnieuw getekend (verse gegevens) zet er geen slot op', async () => {
+  it('dezelfde aanvraag opnieuw getekend (verse gegevens) begint niet opnieuw te tellen', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const onDecide = vi.fn<VerlofBeoordelingActies['onDecide']>();
-    const { teken } = await monteer(onDecide);
-    await teken(knoppen({ ...AANVRAAG, comment: 'intussen aangevuld' }, onDecide));
+    const { teken } = await monteerUi(inPaneelVan(AANVRAAG, onDecide));
+    await tik(600);
+    await teken(inPaneelVan({ ...AANVRAAG, comment: 'intussen aangevuld' }, onDecide));
+    expect(slotOp()).toBe(true);
+    await tik(100);
+    expect(slotOp()).toBe(false);
+    await teken(inPaneelVan({ ...AANVRAAG, comment: 'en nog eens' }, onDecide));
     expect(slotOp()).toBe(false);
     await klik('Goedkeuren');
     expect(onDecide).toHaveBeenCalledTimes(1);

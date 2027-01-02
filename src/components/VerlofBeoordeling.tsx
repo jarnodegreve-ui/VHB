@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react';
 import type { LeaveRequest } from '../types';
 import { formatDateHuman } from '../lib/format';
+import { useNetOpen } from '../lib/lagen';
 import { DetailPaneel } from './DetailPaneel';
 import { Avatar } from './Avatar';
 import { aanvragerNaam } from './verlofbeoordeling/verlofDagen';
@@ -22,10 +23,10 @@ import { VerlofBeoordelingKnoppen, type VerlofBeoordelingActies } from './verlof
  *
  * Beslissen met alles in beeld (ronde 6, punt 15): de knoppen houden het
  * desktoppaneel binnen het venster (de inhoud scrolt in het paneel) en
- * "Dekking deze periode" noemt wie er al vrij is. Wisselt het paneel van
- * aanvraag, dan zijn de beslisknoppen even inert. Het blok "Ook aangevraagd
- * voor deze periode" komt van het scherm zelf (`wachtrij`): alleen Verlof
- * heeft een wachtrij, en deze module zit in de opwarmset van staf.
+ * "Dekking deze periode" noemt wie er al vrij is. Gaat het paneel open of
+ * wisselt het van aanvraag, dan zijn de beslisknoppen even inert. Het blok
+ * "Ook aangevraagd voor deze periode" komt van het scherm zelf (`wachtrij`):
+ * alleen Verlof heeft een wachtrij, en deze module zit in de opwarmset van staf.
  */
 export { aanvragerNaam, anderenAfwezigOp, afwezigenInPeriode, bevatVrijeDag, dagenBovenVerlofLimiet, dagenVan, zonderZiekte } from './verlofbeoordeling/verlofDagen';
 export { useVerlofLimieten } from './verlofbeoordeling/useVerlofLimieten';
@@ -53,6 +54,8 @@ export function VerlofBeoordeling({ aanvraag, users, shifts, leaveRequests, limi
   plakkend?: boolean;
   verbergLeeg?: boolean;
 }) {
+  // Eén vaste sleutel: een wissel van aanvraag heeft een eigen slot in de knoppen.
+  const netOpen = useNetOpen(aanvraag && 'open');
   return (
     <DetailPaneel
       open={!!aanvraag}
@@ -64,7 +67,7 @@ export function VerlofBeoordeling({ aanvraag, users, shifts, leaveRequests, limi
       title={aanvraag ? aanvragerNaam(users, aanvraag) : 'Verlofaanvraag'}
       subtitle={aanvraag ? `Aangevraagd op ${formatDateHuman(aanvraag.createdAt)}` : undefined}
       icon={aanvraag ? <Avatar naam={aanvragerNaam(users, aanvraag)} size="lg" /> : undefined}
-      footer={aanvraag ? <VerlofBeoordelingKnoppen aanvraag={aanvraag} {...acties} /> : undefined}
+      footer={aanvraag ? <VerlofBeoordelingKnoppen aanvraag={aanvraag} netOpen={netOpen} {...acties} /> : undefined}
     >
       {aanvraag && <VerlofBeoordelingInhoud aanvraag={aanvraag} users={users} shifts={shifts} leaveRequests={leaveRequests} limieten={limieten} wachtrij={wachtrij} />}
     </DetailPaneel>

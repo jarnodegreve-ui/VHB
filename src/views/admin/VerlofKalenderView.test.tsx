@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { apiJson } from '../../lib/api';
 import { notify, openPdfInNewTab } from '../../lib/ui';
 import type { LeaveRequest, User } from '../../types';
@@ -85,6 +85,24 @@ it.each(['tabel', 'lijst'] as const)('geeft via de %s de juiste aanvraag en stat
   expect(data.beslis).toHaveBeenCalledExactlyOnceWith('wacht', 'approved', 'pending', undefined);
   expect(await screen.findByText(weergave === 'tabel' ? 'Woensdag 6 januari' : 'Dinsdag 5 januari')).toBeTruthy();
   expect(notify).toHaveBeenCalledWith('Verlof goedgekeurd.', 'success');
+});
+
+it('zet de beslisknoppen bij elke andere dag van dezelfde aanvraag opnieuw 0,7 s op slot', async () => {
+  const { tabel } = await kalender();
+  // Vanaf hier loopt de klok alleen nog waar de proef het zegt.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date('2027-02-07T10:00:00') });
+  const wachtMs = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const opSlot = () => screen.getByText('Goedkeuren').closest('[inert]') !== null;
+  const dagen = within(tabel).getAllByLabelText(/^Bravo, .*: beoordelen$/);
+  // De 5e opent het paneel, de 6e wisselt alleen van dag, en de 5e nog eens.
+  for (const [nr, dag] of [[5, dagen[0]], [6, dagen[1]], [5, dagen[0]]] as const) {
+    fireEvent.click(dag);
+    expect(opSlot(), `de ${nr}e, meteen na de klik`).toBe(true);
+    wachtMs(699);
+    expect(opSlot(), `de ${nr}e, na 699 ms`).toBe(true);
+    wachtMs(1);
+    expect(opSlot(), `de ${nr}e, na 700 ms`).toBe(false);
+  }
 });
 
 it('houdt in de lijst één regel per aanvraag, het begin van de maand en de juiste printknop', async () => {

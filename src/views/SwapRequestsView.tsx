@@ -32,6 +32,7 @@ import { dienstUrenOpBord, dienstUrenUitPlanning, type BordPerMaand } from '../l
 import type { MonthPlanning } from '../lib/monthPlanning';
 import { normalizePlanningToken } from '../lib/planning';
 import { useMinWidth } from '../lib/useMinWidth';
+import { useNetOpen } from '../lib/lagen';
 import { sorteerRuilen } from '../lib/ruilVolgorde';
 import { canRespondToSwap } from '../lib/authorization';
 import { cn, notify, openPdfInNewTab } from '../lib/ui';
@@ -430,25 +431,20 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   // Te weinig rust: Goedkeuren in de desktoprij opent eerst het paneel met de
   // rustregels. De rijknop ligt onder de voet van dat paneel, dus de tweede
   // klik van een dubbelklik viel op Afwijzen of Goedkeuren daar en besliste
-  // meteen (gemeten van 768 tot 1920 px breed). Opent het paneel langs deze
-  // weg, dan doen de knoppen in de voet daarom even niets. Een teller, geen
-  // vlag: elke opening langs deze weg start de grendel opnieuw.
-  const [voetOpSlot, setVoetOpSlot] = useState(0);
-  useEffect(() => {
-    if (!voetOpSlot) return;
-    const klaar = window.setTimeout(() => setVoetOpSlot(0), 700);
-    return () => window.clearTimeout(klaar);
-  }, [voetOpSlot]);
+  // meteen (gemeten van 768 tot 1920 px breed). Een rij van het Overzicht ligt
+  // er ook onder (1280 tot 1920 px). Langs welke weg het paneel ook opengaat, de
+  // knoppen in de voet doen daarom even niets.
+  const voetOpSlot = useNetOpen(reviewSwap?.id ?? null);
   // De grendel dekt alleen de eerste 0,7 s. Daarna ligt Afwijzen van de voet
   // nog altijd onder de rijknop (1920 px; op 1280 en 1440 px zodra er een
   // goedgekeurde rij in de tabel staat), en een tweede klik op dezelfde plek
   // wees af zonder bevestiging: het omgekeerde van wat de planner koos, en een
   // eindstatus. Zolang het paneel open staat dat langs de rijknop openging,
   // vraagt Afwijzen in de voet daarom dezelfde bevestiging als in de rij. Via
-  // de naam of een link blijft het paneel zoals het was: één klik. Het id van
+  // de naam of een link beslist daarna één klik, zonder bevestiging. Het id van
   // de ruil, geen losse vlag: het paneel volgt de URL en sluit ook met de
   // terugknop of een andere link, dus de opruiming hangt aan de ruil die open
-  // staat (en ze wist meteen ook de grendel).
+  // staat.
   const [rijknopId, setRijknopId] = useState<string | null>(null);
   // Plaatsgrendel (herstelronde 2). Ook ná de 0,7 s ligt Goedkeuren van de voet
   // onder de rijknop (768 tot 1440 px, met de rij onderaan het venster): wie
@@ -505,7 +501,7 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
   const paneelId = reviewSwap?.id ?? null;
   useEffect(() => {
     if (!paneelId) return;
-    return () => { setRijknopId(null); setVoetOpSlot(0); plaatsSlot.current = null; setPlaatsSlotAan(false); };
+    return () => { setRijknopId(null); plaatsSlot.current = null; setPlaatsSlotAan(false); };
   }, [paneelId]);
   // Afwijzen in de rij zet dezelfde plaatsgrendel (zie vraagAfwijzenInRij): sluit
   // de bevestiging, dan is hij weg, ook als de aanwijzer niet bewoog.
@@ -523,7 +519,6 @@ export function SwapRequestsView({ user, swaps, shifts, users, leaveRequests = [
     setPlaatsSlotAan(klik.detail > 0);
   };
   const bekijkEerstRust = (swap: SwapRequest, klik: ReactMouseEvent<HTMLElement>) => {
-    setVoetOpSlot((n) => n + 1);
     setRijknopId(swap.id);
     onthoudPlek(klik);
     setReviewSwap(swap);
