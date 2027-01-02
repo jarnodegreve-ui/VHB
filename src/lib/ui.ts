@@ -30,6 +30,9 @@ export function notify(
   window.dispatchEvent(new CustomEvent('vhb-toast', { detail }));
 }
 
+/** Haalt de melding met deze tekst weg, want haar knop is verouderd (useToasts luistert). */
+const trekMeldingIn = (message: string) => { window.dispatchEvent(new CustomEvent('vhb-toast-weg', { detail: message })); };
+
 /** Sessie- en toestel-headers als los object. Alleen nog voor plekken die
  *  bewust búiten apiFetch (src/lib/api.ts) blijven: de foutrapportage
  *  (monitoring.ts, mag nooit een uitlog triggeren) — alle gewone API-calls
@@ -179,28 +182,33 @@ function klassiekeDownload(filename: string, blob: Blob) {
  * NotAllowedError gooit; de oude code viel dan door naar a.download en meldde
  * tóch "gedownload", terwijl er in standalone niets gebeurde. Nu bieden we in
  * dat geval een toast met een Bewaren-knop aan: die tik levert een verse
- * gesture, dus het deelblad opent alsnog.
+ * gesture, dus het deelblad opent alsnog. `naTik` zegt dat het bestand na die
+ * tik ook echt bewaard is.
  */
-export async function downloadBlob(filename: string, blob: Blob): Promise<DownloadUitkomst> {
+export async function downloadBlob(filename: string, blob: Blob, naTik?: () => void): Promise<DownloadUitkomst> {
   const standalone = standaloneModus();
   const shareNav = navigator as ShareNav;
   if (standalone && typeof File !== 'undefined' && shareNav.share && shareNav.canShare) {
     const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
     if (shareNav.canShare({ files: [file] })) {
+      const klaar = `"${filename}" is klaar.`;
       try {
+        // Staat er nog een Bewaren van een vorig bestand met deze naam, dan zou een tik het oude bewaren.
+        trekMeldingIn(klaar);
         await shareNav.share({ files: [file], title: filename });
         return 'gedeeld';
       } catch (err) {
         const naam = (err as { name?: string })?.name;
         if (naam === 'AbortError') return 'geannuleerd'; // gebruiker annuleerde
         if (naam === 'NotAllowedError') {
-          notify(`"${filename}" is klaar.`, 'info', {
+          notify(klaar, 'info', {
             action: {
               label: 'Bewaren',
               run: () => {
-                void shareNav.share!({ files: [file], title: filename }).catch((e) => {
+                void shareNav.share!({ files: [file], title: filename }).then(naTik, (e) => {
                   if ((e as { name?: string })?.name === 'AbortError') return;
                   klassiekeDownload(filename, blob);
+                  naTik?.();
                 });
               },
             },

@@ -5,7 +5,7 @@
  * bestand, dat is te groot. Alleen verzonnen gegevens.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, mem } from './harnas';
+import { api, invalidateUsersCache, mem } from './harnas';
 import { buildBackupPayload } from '../../api/_lib/cron/backupInhoud';
 import { mountHandmatigeBackup } from '../../api/_lib/cron/handmatigeBackup';
 import { naslagDelen } from '../../api/_lib/cron/backupLijst';
@@ -146,11 +146,25 @@ describe('wat niet verandert', () => {
     expect(volgorde.slice(volgorde.indexOf('stuk'))).toEqual([...stukken.map(() => 'stuk'), 'einde']);
   });
 
-  it.each([['een planner', 'tok-planner', 403], ['een chauffeur', 'tok-a', 403], ['een technieker', 'tok-tech', 403], ['wie niet aangemeld is', undefined, 401]])('%s krijgt niets, ook geen kop', async (_wie, token, status) => {
+  it.each([['een planner', 'tok-planner', 403], ['een chauffeur', 'tok-a', 403], ['wie niet aangemeld is', undefined, 401]])('%s krijgt niets, ook geen kop', async (_wie, token, status) => {
     await maakStuk(['vehicle_work']);
     const res = await api('GET', '/api/backup', { token });
     expect([res.status, ontbreekt(res)]).toEqual([status, 'geen kop']);
     expect(res.json).not.toHaveProperty('delen');
+  });
+
+  it('een technieker met een goedgekeurd toestel krijgt niets, en dat komt door de rol', async () => {
+    const tom = { id: '5', name: 'Tom Technieker', email: 'tech@vhb.be', role: 'technieker', isActive: true };
+    mem.users.push(tom);
+    mem.devices.push({ userId: '5', deviceToken: 'dev-ok', name: 'Tablet garage', status: 'approved', createdAt: '', lastSeenAt: '', approvedAt: '', approvedBy: 'auto' });
+    invalidateUsersCache();
+    await maakStuk(['vehicle_work']);
+    const res = await api('GET', '/api/backup', { token: 'tok-tech' });
+    expect([res.status, res.json, ontbreekt(res)]).toEqual([403, { error: 'Onvoldoende rechten.' }, 'geen kop']);
+    // Dezelfde persoon op hetzelfde toestel, maar dan als beheerder.
+    tom.role = 'admin';
+    invalidateUsersCache();
+    expect((await api('GET', '/api/backup', { token: 'tok-tech' })).status).toBe(200);
   });
 
   it('ontbreekt er iets wat een herstel terugzet, dan komt er geen bestand en ook geen kop', async () => {

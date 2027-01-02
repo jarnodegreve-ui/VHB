@@ -26,7 +26,7 @@ export function BackupKnop({ naarScherm }: { naarScherm: () => void }) {
     if (nieuw) vak.current?.scrollIntoView?.({ block: 'nearest', behavior: verminderdeBeweging() ? 'auto' : 'smooth' });
   }, [melding, nieuw]);
   return (
-    <div ref={vak} className="mt-4 space-y-4 scroll-mb-[calc(var(--dock-h)+1.5rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4">
+    <div ref={vak} className="mt-4 space-y-4 scroll-mb-[calc(var(--dock-h)+9rem+env(safe-area-inset-bottom))] scroll-mt-[calc(var(--sticky-top)+0.5rem)] md:scroll-mb-4">
       {melding && (
         <Callout tone={melding.ontbreekt ? 'warning' : 'info'} role={nieuw ? 'status' : undefined} title={backupTitel(melding)}>{uitleg(melding)}</Callout>
       )}

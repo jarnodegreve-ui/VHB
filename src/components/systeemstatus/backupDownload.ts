@@ -10,7 +10,7 @@ import { downloadBlob, notify } from '../../lib/ui';
  * De back-up die de beheerder zelf downloadt. Duurt het lezen lang, dan staat
  * intussen misschien een ander scherm open, en net dan ontbreekt er vaker een
  * deel. Daarom leeft dit buiten het scherm: wat er over het bestand te zeggen
- * valt, blijft staan tot er een volgend bestand binnen is.
+ * valt, blijft staan tot er een volledig bestand bewaard is.
  */
 export type BackupMelding = {
   /** Wanneer het bestand binnenkwam, zodat duidelijk is over welk het gaat. */
@@ -61,13 +61,17 @@ export async function downloadBackup(naarScherm: () => void): Promise<void> {
     const bestand = await response.blob();
     if (afgemeld()) return;
     const op = new Date().toISOString();
+    const melding = ontbreekt?.length === 0 ? null : { op, ontbreekt };
+    const vorige = stand.melding;
+    // Een gat meldt zich altijd. Een volledig bestand haalt alleen weg wat er al stond toen het binnenkwam.
+    const bewaard = () => { if (!afgemeld() && (melding || stand.melding === vorige)) zet({ melding }); };
     // downloadBlob i.p.v. een handmatige <a download>: dezelfde iOS-share-
     // route, revokeObjectURL en bevestigings-toast als de andere exports.
-    const uitkomst = await downloadBlob(`vhb-backup-${vandaagBrussel()}.json`, bestand);
+    const uitkomst = await downloadBlob(`vhb-backup-${vandaagBrussel()}.json`, bestand, bewaard);
     // Zonder nieuw bestand blijft gelden wat er over het vorige stond.
     if (afgemeld() || uitkomst === 'geannuleerd') return;
-    const melding = ontbreekt?.length === 0 ? null : { op, ontbreekt };
-    zet({ melding });
+    // Wacht een volledig bestand nog op een tik op Bewaren, dan is het niet bewaard en blijft de waarschuwing staan.
+    if (melding || uitkomst !== 'wacht-op-tik') bewaard();
     if (melding && luisteraars.size === 0) {
       notify(`${backupTitel(melding)}. Kijk bij Systeemstatus, onder Back-up.`, 'info', { action: { label: 'Bekijken', run: naarScherm }, opties: { duurMs: 20_000 } });
     }

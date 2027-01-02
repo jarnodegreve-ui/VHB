@@ -62,3 +62,25 @@ test('wie intussen op een ander scherm zit, leest het daar en staat er met één
   await expect(page).toHaveURL(/\/beheer\/systeemstatus$/);
   await expect(page.getByText('ontbreekt een deel dat niet gelezen kon worden: werkprestaties.')).toBeVisible();
 });
+
+test('op een laag scherm bedekt de melding met Bewaren de knop om opnieuw te downloaden niet', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  // De app op het beginscherm: na lang lezen opent het deelblad niet meer vanzelf.
+  await page.addInitScript(() => Object.defineProperties(navigator, {
+    standalone: { value: true },
+    canShare: { value: () => true },
+    share: { value: () => Promise.reject(new DOMException('', 'NotAllowedError')) },
+  }));
+  await opSysteemstatus(page, [['defecten', 'werkprestaties', 'e-mailadressen van de accounts']]);
+  await page.getByRole('button', { name: 'Download back-up' }).click();
+
+  const bewaren = page.getByRole('status').filter({ has: page.getByRole('button', { name: 'Bewaren' }) });
+  const opnieuw = page.getByRole('button', { name: 'Opnieuw downloaden' });
+  await expect(bewaren).toBeVisible();
+  await wachtOpAnimaties(page);
+  await expect(bewaren).toBeInViewport({ ratio: 1 });
+  await expect(opnieuw).toBeInViewport({ ratio: 1 });
+  const [knop, kaart] = [(await opnieuw.boundingBox())!, (await bewaren.boundingBox())!];
+  expect(knop.y + knop.height).toBeLessThanOrEqual(kaart.y);
+});
