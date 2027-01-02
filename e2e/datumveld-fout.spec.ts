@@ -93,19 +93,3 @@ test('Instellen, de sectie open en de foute datum onderaan het scherm: Opslaan b
   await inBeeld('de uitleg onder dat veld', page.getByText('Die dag bestaat niet.'));
   expect(opgeslagen).toHaveLength(0);
 });
-
-test('Instellen, een periode naar later die met Van begint: één keer Opslaan volstaat', async ({ page }) => {
-  const opgeslagen = await open(page);
-  await page.getByRole('button', { name: /^Uitzonderingen/ }).click();
-  const van = page.getByLabel('Van', { exact: true }).last();
-  const tot = page.getByLabel('Tot en met', { exact: true }).last();
-  await uitgeklapt(tot);
-  await van.fill('15/04/2027');
-  await tot.click();
-  await expect(page.getByText('Uiterlijk 20/03/2027.')).toBeVisible();
-  await tot.fill('19/04/2027');
-  // Rechtstreeks van het veld naar de knop: de eerste klik bewaart al.
-  await page.getByRole('button', { name: 'Opslaan', exact: true }).click();
-  await expect.poll(() => opgeslagen.length).toBe(1);
-  expect(opgeslagen[0].overrides.at(-1)).toMatchObject({ from: '2027-04-15', to: '2027-04-19' });
-});

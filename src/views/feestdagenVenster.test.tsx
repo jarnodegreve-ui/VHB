@@ -416,6 +416,139 @@ describe('een ingetikte dag waarvoor niemand op Toevoegen drukte', () => {
   });
 });
 
+describe('een opslag die mislukt, en wat er daarna nog gebeurt', () => {
+  /** Brugdag verwijderd en Kerstavond ingetikt, en die opslag mislukt. Daarna werkt de server weer. */
+  const mislukt = async () => {
+    await start();
+    await openKlaar();
+    fireEvent.click(knop('Brugdag verwijderen')!);
+    typ(veld('Datum'), '24/12/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    schrijf = storing;
+    await klikOpslaan();
+    await waitFor(() => expect(meldingen).toHaveLength(1), { timeout: 3000 });
+    schrijf = null;
+  };
+  const nietBewaren = async () => {
+    await act(async () => { fireEvent.click(knop('Annuleren')!); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Niet bewaren' })); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  const opnieuw = () => act(async () => { meldingen[0].opnieuw!(); });
+
+  it.each(['Opslaan', '"Opnieuw proberen"'])('na Enter in Datum staat de dag alleen nog in de lijst, de focus blijft in Datum, en %s bewaart ze', async (hoe) => {
+    await start();
+    await openKlaar();
+    typ(veld('Naam'), 'Kerstavond');
+    const datum = veld('Datum');
+    act(() => datum.focus());
+    fireEvent.change(datum, { target: { value: '24/12/2027' } });
+    fireEvent.keyDown(datum, { key: 'Enter' });
+    schrijf = storing;
+    await act(async () => { fireEvent.submit(datum.form!); });
+    await waitFor(() => expect(meldingen).toHaveLength(1), { timeout: 3000 });
+    schrijf = null;
+    expect(rijen()).toEqual(['Brugdag', 'Sluiting', 'Kerstavond']);
+    expect([veld('Datum').value, veld('Naam').value]).toEqual(['', '']);
+    await waitFor(() => expect(document.activeElement).toBe(veld('Datum')));
+
+    act(() => veld('Datum').blur());
+    if (hoe === 'Opslaan') await klikOpslaan(); else await opnieuw();
+    await waitFor(() => expect(bewaard).toHaveLength(1));
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-07-12 Sluiting', '2027-12-24 Kerstavond']);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('wie tijdens het bewaren al ergens anders staat, blijft daar staan', async () => {
+    await start();
+    await openKlaar();
+    typ(veld('Datum'), '24/12/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    const t = traag();
+    schrijf = () => t.antwoord(() => json({ error: 'Te veel verzoeken.' }, 429));
+    act(() => knop('Opslaan')!.focus());
+    await klikOpslaan();
+    act(() => knop('Volgend jaar')!.focus());
+    await t.los();
+    await waitFor(() => expect(meldingen).toHaveLength(1));
+    await waitFor(() => expect(teBewerken()).toBe(true));
+    expect(document.activeElement).toBe(knop('Volgend jaar'));
+  });
+
+  it.each([
+    { daarna: 'een hele dag getypt', doe: () => { typ(veld('Datum'), '31/12/2027'); typ(veld('Naam'), 'Oudejaar'); } },
+    { daarna: 'een halve dag getypt', doe: () => { typ(veld('Naam'), 'Oudejaar'); } },
+    { daarna: 'een dag toegevoegd', doe: () => { voegToe('31/12/2027', 'Oudejaar'); } },
+    { daarna: 'een dag verwijderd', doe: () => { fireEvent.click(knop('Sluiting verwijderen')!); } },
+  ])('$daarna en dan Niet bewaren: "Opnieuw proberen" neemt alleen mee wat toen niet bewaard raakte', async ({ doe }) => {
+    await mislukt();
+    doe();
+    await nietBewaren();
+    await opnieuw();
+    await waitFor(() => expect(meldingen).toHaveLength(2));
+    expect(opServer()).toEqual(['2027-07-12 Sluiting', '2027-12-24 Kerstavond']);
+    expect(bewaard).toHaveLength(1);
+  });
+
+  it('de dag zelf weer uit de lijst gehaald en dan Niet bewaren: "Opnieuw proberen" bewaart ze niet alsnog', async () => {
+    await mislukt();
+    fireEvent.click(knop('Kerstavond verwijderen')!);
+    await nietBewaren();
+    await opnieuw();
+    await waitFor(() => expect(meldingen).toHaveLength(2));
+    expect(opServer()).toEqual(['2027-07-12 Sluiting']);
+  });
+});
+
+describe('de uitleg bij Datum', () => {
+  const AL_IN_DE_LIJST = 'Die dag staat al in de lijst.';
+  const druk = (naam: string) => act(async () => { fireEvent.click(knop(naam)!); });
+
+  it.each(['Opslaan', 'Toevoegen'])('gaat weg zodra iemand daar typt, niet pas bij het verlaten; staat er weer dezelfde dag, dan komt ze terug bij %s', async (naam) => {
+    await start();
+    await openKlaar();
+    typ(veld('Datum'), '07/05/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    await druk(naam);
+    await tik();
+    const datum = veld('Datum');
+    expect(uitleg('Datum')).toBe(AL_IN_DE_LIJST);
+
+    fireEvent.focus(datum);
+    fireEvent.change(datum, { target: { value: '07/05/202' } });
+    expect(uitleg('Datum')).toBe('');
+    expect(venster().queryByRole('alert')).toBeNull();
+    expect(datum.getAttribute('aria-invalid')).toBeNull();
+    fireEvent.change(datum, { target: { value: '07/05/2027' } });
+    fireEvent.blur(datum);
+    expect(uitleg('Datum')).toBe('');
+
+    await druk(naam);
+    await tik();
+    expect(uitleg('Datum')).toBe(AL_IN_DE_LIJST);
+    expect(bewaard).toEqual([]);
+    expect(rijen()).toEqual(['Brugdag', 'Sluiting']);
+  });
+
+  it('blijft staan als iemand in Naam typt, en gaat weg bij een keuze in de kalender', async () => {
+    await start();
+    await openKlaar();
+    typ(veld('Datum'), '07/05/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    await druk('Toevoegen');
+    typ(veld('Naam'), 'Kerst');
+    expect(uitleg('Datum')).toBe(AL_IN_DE_LIJST);
+
+    await druk('Kalender openen');
+    await act(async () => { fireEvent.click(screen.getByRole('gridcell', { name: /\b14 mei 2027/ })); });
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    expect(uitleg('Datum')).toBe('');
+    expect(veld('Datum').value).toBe('14/05/2027');
+    await bewaar();
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-05-14 Kerst', '2027-07-12 Sluiting']);
+  });
+});
+
 describe('een opslag die pas later klaar is', () => {
   it('sluit het venster niet dat intussen opnieuw openging; wie erin staat, werkt gewoon verder', async () => {
     await start();

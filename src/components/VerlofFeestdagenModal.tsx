@@ -96,6 +96,24 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   // server, bv. "extra.2.naam") zijn één melding boven de knoppen.
   const overig = Object.entries(fouten.fouten).filter(([k]) => k !== 'nieuwDatum' && k !== 'nieuwNaam').map(([, t]) => t);
 
+  // Wat de laatste opslag meenam. Na Niet bewaren staat "Opnieuw proberen" nog in de melding, en
+  // dan blijft alleen dit over. Anders bewaarde (of wiste) die knop ook wat er na de fout nog
+  // gewijzigd werd en net weggegooid is (02-01).
+  const meegenomen = useRef({ erbij, eraf });
+  const nietBewaren = () => {
+    const toen = meegenomen.current;
+    setErbij((cur) => cur.filter((d) => toen.erbij.includes(d)));
+    setEraf(toen.eraf);
+    setNieuwDatum(''); setNieuwNaam('');
+  };
+
+  // Tijdens het bewaren staan de velden uit en valt de focus naar de pagina. Mislukt het, dan
+  // gaat ze terug naar waar ze stond.
+  const hadFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) hadFocus.current?.focus({ preventScroll: true });
+  }, [bezig]);
+
   // "Opnieuw proberen" in de melding bewaart wat er dán in dit venster staat.
   // Ging het intussen dicht en weer open, dan doet die knop niets meer: hij zou
   // "opgeslagen" zeggen over een dag die er niet meer in staat. En een opslag
@@ -110,6 +128,11 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
     const getypt = nieuwDatum || nieuwNaam.trim() ? voegToe() : undefined;
     if (getypt === null) return;
     const mijn = getypt ? [...erbij, getypt] : erbij;
+    meegenomen.current = { erbij: mijn, eraf };
+    // De focus gaat eerst weg, want zolang ze in Datum staat wordt dat veld niet leeg. Na Enter stond
+    // de dag dan in de lijst én in het veld, en elke volgende Opslaan weigerde ze (02-01).
+    hadFocus.current = document.activeElement as HTMLElement | null;
+    hadFocus.current?.blur();
     setBezig(true);
     try {
       const nu = await apiJson<{ extra?: ExtraFeestdag[] } | null>('/api/verlof/feestdagen');
@@ -136,7 +159,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   nuRef.current = { geladen, opslaan };
 
   return (
-    <Modal open={open} onClose={onClose} vuil={vuil} maxWidth="lg" className="flex max-h-overlay flex-col !overflow-hidden !p-0">
+    <Modal open={open} onClose={onClose} vuil={vuil} onNietBewaren={nietBewaren} maxWidth="lg" className="flex max-h-overlay flex-col !overflow-hidden !p-0">
       <ModalHeader
         title="Feestdagen"
         description="Valt een feestdag in een verlofperiode, dan telt die dag niet als betaald verlof. De wettelijke feestdagen staan er al; voeg hieronder extra vrije dagen toe, zoals een brugdag."
@@ -197,9 +220,14 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
             </Card>
           )}
           <Card ref={toevoegRef} padding="sm" className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_auto] sm:items-end">
-            <Field label="Datum" error={fouten.fouten.nieuwDatum}>
-              <DateInput value={nieuwDatum} disabled={opSlot} onChange={(v) => { setNieuwDatum(v); fouten.wisVeld('nieuwDatum'); }} />
-            </Field>
+            {/* De fout gaat al weg bij het typen. Het datumveld geeft pas iets door bij het verlaten, en dat
+                is het indrukken van de muis op een knop: de regel verdween dan, de knop schoof weg en de
+                klik ging verloren (02-01). */}
+            <div onChange={() => fouten.wisVeld('nieuwDatum')}>
+              <Field label="Datum" error={fouten.fouten.nieuwDatum}>
+                <DateInput value={nieuwDatum} disabled={opSlot} onChange={(v) => { setNieuwDatum(v); fouten.wisVeld('nieuwDatum'); }} />
+              </Field>
+            </div>
             <Field label="Naam" error={fouten.fouten.nieuwNaam}>
               <Input value={nieuwNaam} placeholder="Brugdag" disabled={opSlot} onChange={(e) => { setNieuwNaam(e.target.value); fouten.wisVeld('nieuwNaam'); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); voegToe(); } }} />
             </Field>

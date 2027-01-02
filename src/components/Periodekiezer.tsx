@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Field, Select, DateInput } from './Field';
 import { cn } from '../lib/ui';
 import { MAAND_KORT } from '../lib/format';
@@ -45,10 +44,7 @@ export function Periodekiezer({ waarde, onChange, vandaag, className, snelkeuze 
 }) {
   const keuze = herkenPeriode(waarde, vandaag, snelkeuze);
   const fout = periodeFout(waarde, { heleMaanden });
-  // Een snelkeuze bouwt de twee datums opnieuw op: wat er nog met een fout getypt stond, vervalt. Anders leest dat veld
-  // zijn tekst opnieuw zodra de andere datum wisselt, en wint het van de keuze.
-  const [gekozen, setGekozen] = useState(0);
-  const kies = (k: PeriodeKeuze) => { if (k !== 'vrij') { setGekozen((n) => n + 1); onChange(periodeVoor(k, vandaag)); } };
+  const kies = (k: PeriodeKeuze) => { if (k !== 'vrij') onChange(periodeVoor(k, vandaag)); };
   const maanden = heleMaanden ? maandOpties(vandaag, waarde) : [];
   return (
     // Op de telefoon: snelkeuze over de volle breedte, de datums eronder naast
@@ -83,12 +79,12 @@ export function Periodekiezer({ waarde, onChange, vandaag, className, snelkeuze 
         <>
       <Field label="Van" error={fout?.veld === 'van' ? fout.tekst : undefined}>
         {({ id, describedBy, invalid }) => (
-          <DateInput key={gekozen} id={id} aria-describedby={describedBy} invalid={invalid} value={waarde.van} max={waarde.tot || undefined} onChange={(van) => onChange({ ...waarde, van })} dialogLabel="Begindatum kiezen" />
+          <DateInput id={id} aria-describedby={describedBy} invalid={invalid} value={waarde.van} max={waarde.tot || undefined} onChange={(van) => onChange({ ...waarde, van })} dialogLabel="Begindatum kiezen" />
         )}
       </Field>
       <Field label="Tot en met" error={fout?.veld === 'tot' ? fout.tekst : undefined}>
         {({ id, describedBy, invalid }) => (
-          <DateInput key={gekozen} id={id} aria-describedby={describedBy} invalid={invalid} value={waarde.tot} min={waarde.van || undefined} onChange={(tot) => onChange({ ...waarde, tot })} dialogLabel="Einddatum kiezen" />
+          <DateInput id={id} aria-describedby={describedBy} invalid={invalid} value={waarde.tot} min={waarde.van || undefined} onChange={(tot) => onChange({ ...waarde, tot })} dialogLabel="Einddatum kiezen" />
         )}
       </Field>
         </>

@@ -1,5 +1,4 @@
 import { AlertTriangle, X } from 'lucide-react';
-import { useState } from 'react';
 import type { LeaveRequest, User } from '../../types';
 import { limietVoorDag, type VerlofLimieten } from '../../../shared/schemas/verlofLimieten';
 import { formatLeaveType, formatShortDay } from '../../lib/format';
@@ -48,9 +47,6 @@ export function VerlofAanvraagVenster({
   namensIemandAnders, uitersteDag, grensMelding,
   user, users, leaveRequests, verlofRequests, isPlanner, today, limieten, limietenGeladen, bezettingServer, requestPreview,
 }: Props) {
-  // De kalender en Periode wissen zetten de twee datums samen, en bouwen de velden dan opnieuw op: anders blijft staan wat
-  // er nog met een fout getypt stond, en telt het straks alsnog mee.
-  const [gekozen, setGekozen] = useState(0);
   // Validatiefout bij de periode (fase C15): staat bij het veld, niet in een
   // toast (fouten.fouten.periode). Verdwijnt zodra de periode opnieuw gekozen
   // of gewist wordt.
@@ -166,7 +162,7 @@ export function VerlofAanvraagVenster({
                   min={magVerleden ? undefined : today}
                   max={uitersteDag}
                   vandaag={today}
-                  onKies={(dag) => { setGekozen((n) => n + 1); handleCalendarDateClick(dag); }}
+                  onKies={handleCalendarDateClick}
                   onNaarMaand={naarMaand}
                   verledenTitel={VERLEDEN_MELDING}
                   laterTitel={grensMelding}
@@ -185,7 +181,7 @@ export function VerlofAanvraagVenster({
                       variant="ghost"
                       size="sm"
                       icon={<X size={14} />}
-                      onClick={() => { fouten.wisVeld('periode'); setGekozen((n) => n + 1); setFormData((current) => ({ ...current, startDate: '', endDate: '' })); }}
+                      onClick={() => { fouten.wisVeld('periode'); setFormData((current) => ({ ...current, startDate: '', endDate: '' })); }}
                     >
                       Periode wissen
                     </Button>
@@ -197,7 +193,7 @@ export function VerlofAanvraagVenster({
                     eigen aanvraag start niet in het verleden (ook de server
                     weigert dat, #623), het einde niet vóór de start en niet
                     na 31 december van volgend jaar (shared/verlofGrens.ts). */}
-                <div key={gekozen} role="group" aria-label="Gekozen periode" aria-describedby={periodeFout ? 'verlof-periode-fout' : undefined} className="grid grid-cols-2 gap-3">
+                <div role="group" aria-label="Gekozen periode" aria-describedby={periodeFout ? 'verlof-periode-fout' : undefined} className="grid grid-cols-2 gap-3">
                   <Field label="Van" htmlFor="verlof-van">
                     <DateInput
                       id="verlof-van"

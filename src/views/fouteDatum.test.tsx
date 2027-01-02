@@ -138,25 +138,20 @@ describe('Openstaande diensten, Instellen: een foute datum houdt Opslaan tegen',
     expect(bewaard()?.overrides).toEqual(CONFIG.overrides);
   });
 
-  it('een periode naar later, te beginnen met Van: schuift Tot en met mee op, dan volstaat één keer Opslaan', async () => {
+  it('een fout op de grens van de andere datum blijft staan als die mee opschuift: de eerste Opslaan gaat naar het veld, de tweede bewaart', async () => {
     await open(UITZONDERINGEN);
-    typ(screen.getByLabelText('Van'), '15/02/2027');
+    const van = screen.getByLabelText('Van');
+    typ(van, '15/02/2027');
     expect(screen.getByText('Uiterlijk 12/02/2027.')).toBeTruthy();
     typ(screen.getByLabelText('Tot en met'), '19/02/2027');
-    expect(screen.queryByText('Uiterlijk 12/02/2027.')).toBeNull();
-    await slaOp();
-    expect(saveCoverageConfig).toHaveBeenCalledTimes(1);
-    expect(bewaard()?.overrides).toEqual([{ from: '2027-02-15', to: '2027-02-19', dayType: 'vakantie' }]);
-  });
-
-  it('eindigt de periode nog altijd vóór ze begint, dan bewaart er niets', async () => {
-    await open(UITZONDERINGEN);
-    typ(screen.getByLabelText('Van'), '15/02/2027');
-    typ(screen.getByLabelText('Tot en met'), '14/02/2027');
     await slaOp();
     expect(saveCoverageConfig).not.toHaveBeenCalled();
-    expect(screen.getByText('Uiterlijk 14/02/2027.')).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByLabelText('Van'));
+    expect(document.activeElement).toBe(van);
+
+    // Het veld verlaten leest de tekst opnieuw, en nu mag ze.
+    act(() => van.blur());
+    await slaOp();
+    expect(bewaard()?.overrides).toEqual([{ from: '2027-02-15', to: '2027-02-19', dayType: 'vakantie' }]);
   });
 });
 
