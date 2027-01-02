@@ -59,7 +59,7 @@ async function monteerUi(ui: ReactElement) {
 }
 
 const knoppen = (aanvraag: LeaveRequest, onDecide: VerlofBeoordelingActies['onDecide']) => (
-  <VerlofBeoordelingKnoppen aanvraag={aanvraag} onDecide={onDecide} onClose={() => undefined} today="2026-09-22" isPlanner />
+  <VerlofBeoordelingKnoppen aanvraag={aanvraag} onDecide={onDecide} onClose={() => undefined} today="2026-09-22" isPlanner netOpen={false} />
 );
 const monteer = (onDecide: VerlofBeoordelingActies['onDecide']) => monteerUi(knoppen(AANVRAAG, onDecide));
 /** Dezelfde knoppen in het echte paneel: dat telt zelf hoe lang het open is. */
@@ -134,6 +134,7 @@ describe('VerlofBeoordelingKnoppen: de rij van de stap met de reden', () => {
         onClose={() => undefined}
         today="2026-09-22"
         isPlanner
+        netOpen={false}
         // rauw: testattrap zonder design-primitieven
         links={<button type="button" aria-label="Terug naar de dag" />}
       />,

@@ -193,8 +193,10 @@ export function VerlofKalenderView({ users, leaveRequests, shifts = [], onDecide
   );
   // Verdwijnt de aanvraag (ingetrokken, andere maand geladen), dan terug naar de dag.
   useEffect(() => { if (beoordeelId && !beoordeel) setBeoordeelId(null); }, [beoordeelId, beoordeel]);
-  // Zoals in VerlofBeoordeling: net open, dan beslist er even niets.
-  const netOpen = useNetOpen(beoordeel && 'open');
+  // Zoals in VerlofBeoordeling: net open, dan beslist er even niets. Ook niet bij een andere dag
+  // van dezelfde aanvraag: de pagina rolt dan terug, met Goedkeuren soms onder de muis. Een
+  // andere aanvraag op dezelfde dag heeft haar eigen slot (BESLIS_SLOT_MS).
+  const netOpen = useNetOpen(beoordeel && gekozenDag);
 
   const beslis = (id: string, status: 'approved' | 'rejected', seenStatus: LeaveRequest['status'], reden?: string) => {
     if (!onDecide) return;

@@ -64,14 +64,15 @@ function pasPaneelIn(voet: HTMLElement | null): HTMLElement | null {
  *  (lopend goedgekeurd, planner) of Sluiten. Afwijzen gaat in twee stappen:
  *  eerst een vrij tekstvak voor de reden (optioneel, wens Jarno 22-09),
  *  dan pas de beslissing. */
-export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHistoriek, onClose, today, isPlanner, links, netOpen = false }: VerlofBeoordelingActies & {
+export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHistoriek, onClose, today, isPlanner, links, netOpen }: VerlofBeoordelingActies & {
   aanvraag: LeaveRequest;
   /** Extra knop links (bv. "Terug"). */
   links?: ReactNode;
   /** Het paneel ging net open (`useNetOpen`): wat beslist, neemt even niets aan.
    *  Het scherm telt, niet deze knoppen: wie op de telefoon sluit en heropent
-   *  terwijl het paneel nog wegschuift, krijgt dezelfde knoppen terug. */
-  netOpen?: boolean;
+   *  terwijl het paneel nog wegschuift, krijgt dezelfde knoppen terug. Verplicht,
+   *  zodat een nieuw scherm de rem niet stil vergeet. */
+  netOpen: boolean;
 }) {
   const pending = aanvraag.status === 'pending';
   const [weigeren, setWeigeren] = useState(false);

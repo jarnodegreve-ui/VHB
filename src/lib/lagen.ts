@@ -330,9 +330,11 @@ export function useHistoryDismiss(open: boolean, onClose: () => void | boolean) 
 /**
  * Ging het paneel van dit record net open? De rij die het opende ligt er vaak
  * onder, en de tweede klik op die plek viel op een knop die in één klik beslist
- * of wist. Zo'n knop neemt daarom 0,7 s niets aan: `inert`, dus onzichtbaar. Dat
- * geldt al in de eerste tekening, de klok loopt vanaf het paneel en begint alleen
- * opnieuw bij een ander id of na het sluiten (`id` null), niet bij verse gegevens.
+ * of wist. Zo'n knop neemt daarom 0,7 s niets aan: `inert`, dus onzichtbaar. De
+ * voet van Dienstruil houdt alleen muis en vinger tegen (`pointer-events-none`),
+ * niet het toetsenbord. De rem geldt al in de eerste tekening, de klok loopt vanaf
+ * het paneel en begint alleen opnieuw bij een ander id of na het sluiten (`id`
+ * null), niet bij verse gegevens.
  * Hier en niet in een eigen bestand: dat kost de bundel van de chauffeur 0,1 kB.
  */
 export function useNetOpen(id: string | null): boolean {

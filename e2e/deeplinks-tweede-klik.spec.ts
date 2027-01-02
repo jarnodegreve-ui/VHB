@@ -9,7 +9,8 @@ import { vandaagIso as dag } from './deeplinkHulp';
  * langs welke weg het paneel ook openging (`useNetOpen` in src/lib/lagen.ts).
  *
  * De tijd telt altijd vanaf het paneel: op de klok van de proef (`tweedeKlik`) of
- * met wat de pagina zelf bijhield (`volgKnoppen`). Nooit vanaf de eerste klik.
+ * met wat de pagina zelf bijhield (`volgKnoppen`). Nooit vanaf de eerste klik, tenzij
+ * het paneel al openstond (`alOpen`): dan verschijnt er niets om vanaf te tellen.
  * Alle klikken zijn kaal: Playwright wacht nergens tot een knop ze aanneemt.
  */
 
@@ -123,6 +124,9 @@ async function vakVan(doel: Locator) {
 }
 type Vak = Awaited<ReturnType<typeof vakVan>>;
 const midden = (v: Vak): Punt => ({ x: v.x + v.width / 2, y: v.y + v.height / 2 });
+/** Ligt dit punt in het vak, met zoveel px speling aan elke kant? */
+const ligtIn = (v: Vak, { x, y }: Punt, speling = 0) =>
+  x > v.x + speling && x < v.x + v.width - speling && y > v.y + speling && y < v.y + v.height - speling;
 /**
  * Ligt op dit punt het venster of paneel van de knop? Ernaast ligt de achtergrond,
  * en een tik daarop sluit het. Kijk niet naar de knop zelf: op slot slaat
@@ -166,17 +170,29 @@ async function eersteBeeld(page: Page, knop: string) {
   await page.waitForTimeout(50);
   return klokVanaf(page, (await sindsOpen(page, knop))[0].t);
 }
+/**
+ * Het paneel stond al open: geeft de klok vanaf de klik van zonet. De pagina rolt ernaartoe
+ * in echte tijd, terwijl de klok op 100 ms stilstaat: wacht tot de knop onder de muis ligt.
+ */
+async function teruggerold(page: Page, knop: string, plek: Punt) {
+  const klokOp = klokVanaf(page, await page.evaluate(() => performance.now()));
+  await page.waitForTimeout(50);
+  await klokOp(100);
+  await expect.poll(async () => ligtIn(await vakVan(knopIn(page, knop)), plek), { message: `de pagina rolt terug tot "${knop}" onder de muis ligt`, timeout: 15_000 }).toBe(true);
+  return klokOp;
+}
 
 /**
  * De kern. Opent met een klik op `openen`, klikt daarna nog vier keer (op dezelfde
  * plek, of met `opKnop` op de knop zelf) terwijl ze er net is, tot en met 0,699 s:
  * er vertrekt niets. Op 0,75 s beslist één klik. Geeft het record terug.
+ * `alOpen`: de klik zet iets anders in een paneel dat al openstond.
  */
-async function tweedeKlik(page: Page, { openen, knop, schrijf, opKnop = false }: { openen: Punt; knop: string; schrijf: Schrijf[]; opKnop?: boolean }) {
+async function tweedeKlik(page: Page, { openen, knop, schrijf, opKnop = false, alOpen = false }: { openen: Punt; knop: string; schrijf: Schrijf[]; opKnop?: boolean; alOpen?: boolean }) {
   const vertrokken = () => schrijf.map((s) => `${s.methode} ${s.pad}`);
   await zetStil(page);
   await raak(page, openen);
-  const klokOp = await eersteBeeld(page, knop);
+  const klokOp = alOpen ? await teruggerold(page, knop, openen) : await eersteBeeld(page, knop);
   let plek = openen;
   for (const ms of [120, 250, 450, 699]) {
     await klokOp(ms);
@@ -186,7 +202,7 @@ async function tweedeKlik(page: Page, { openen, knop, schrijf, opKnop = false }:
     if (opKnop) await doel.evaluate((el) => el.closest('[role="dialog"]') && el.scrollIntoView({ block: 'nearest' }));
     const vak = await vakVan(doel);
     if (opKnop) plek = midden(vak);
-    expect(plek.x > vak.x && plek.x < vak.x + vak.width && plek.y > vak.y && plek.y < vak.y + vak.height, `${ms} ms na het openen ligt "${knop}" onder de klik`).toBe(true);
+    expect(ligtIn(vak, plek), `${ms} ms na het openen ligt "${knop}" onder de klik`).toBe(true);
     expect(await inPaneel(doel, plek), `${ms} ms na het openen valt de klik op "${knop}" in het paneel, niet ernaast`).toBe(true);
     await raak(page, plek);
     await page.waitForTimeout(ms === 699 ? 300 : 30);
@@ -372,6 +388,41 @@ test.describe('Verlofkalender', () => {
       expect(schrijf).toEqual([verzoek('Goedkeuren', AANVRAAG.id)]);
     });
   }
+
+  // De balk van een lange aanvraag loopt in de tabel onder Goedkeuren door. Wie daar een
+  // andere dag kiest, ziet de pagina terugrollen naar het paneel, met de knop onder de muis.
+  test('een andere dag van dezelfde aanvraag: ook dan neemt de voet eerst niets aan', async ({ page }) => {
+    test.skip(telefoon(page), 'op de telefoon ligt het paneel over de kalender: een andere dag kies je daar pas na het sluiten');
+    // Anna staat hoog in de tabel: zo blijft er onder haar balk genoeg pagina over om te rollen.
+    const lang: Rij = { ...AANVRAAG, id: 'a0', userId: MENSEN[0].id, startDate: `${MAAND}-08`, endDate: `${MAAND}-24` };
+    const { schrijf, extra } = server({ verlof: [lang] });
+    await opDeKlok(page, extra);
+    await page.goto(`/beheer/verlofkalender/${MAAND}`);
+    /** De cel van deze dag in de balk, die op de 8e begint. */
+    const cel = (d: number) => page.getByRole('button', { name: new RegExp(`^${MENSEN[0].name}, .*: beoordelen$`) }).nth(d - 8);
+    const knop = knopIn(page, 'Goedkeuren');
+    await cel(8).click({ timeout: 15_000 });
+    await wordtVrij(page, 'Goedkeuren');
+
+    // Waar ligt de knop na het terugrollen? Kies de 9e met het paneel uit beeld, meet.
+    await cel(9).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await cel(9).click();
+    await expect.poll(async () => (await vakVan(knop.locator('xpath=ancestor::section'))).y, 'de pagina rolt terug naar het paneel').toBeGreaterThan(-1);
+    const vak = await vakVan(knop);
+    await wordtVrij(page, 'Goedkeuren');
+
+    // Leg de 20e midden op die plek. Lukt dat niet, dan zakt de proef: dan zou ze niets bewijzen.
+    await cel(20).evaluate((el, y) => {
+      const { top, height } = el.getBoundingClientRect();
+      document.querySelector('[data-scroll-root]')!.scrollTop += top + height / 2 - y;
+    }, midden(vak).y);
+    const openen = midden(await vakVan(cel(20)));
+    expect(ligtIn(vak, openen, 8), 'er ligt een andere dag van de aanvraag op de plek van de knop').toBe(true);
+
+    await tweedeKlik(page, { openen, knop: 'Goedkeuren', schrijf, alOpen: true });
+    expect(schrijf).toEqual([verzoek('Goedkeuren', lang.id)]);
+    await expect(page.locator('table[aria-label="Verlofkalender"] button[aria-pressed="true"]'), 'de eerste klik koos de 20e').toHaveAttribute('aria-label', /^\S+ 20 /);
+  });
 });
 
 test.describe('wat blijft zoals het was', () => {
