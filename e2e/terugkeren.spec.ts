@@ -34,6 +34,9 @@ const TWEEDE: Rij[] = [
   { userId: '43', soort: 'code95', validUntil: '2030-01-15' },
   { userId: '44', soort: 'code95', validUntil: dayOffset(-3) },
 ];
+/** De klok van start(): overdag, op de dag waarmee TWEEDE rekent. Een sprong
+ *  van de klok gaat zo nooit over middernacht (CI, 01-01-2027 om 23.59 uur). */
+const BEGIN = new Date(`${dayOffset(0)}T10:00:02`);
 
 const telefoon = (info: TestInfo) => info.project.name.startsWith('iPhone');
 const alleenIn = (info: TestInfo, ...projecten: string[]) => test.skip(!projecten.includes(info.project.name), `alleen in ${projecten.join(', ')}`);
@@ -82,9 +85,7 @@ function volgSchrijfacties(page: Page): string[] {
  *  datalaag, zodat die niets van de proef raken. */
 async function start(page: Page, info: TestInfo, opties: { lijst?: Rij[]; extra?: Extra } = {}) {
   const user = telefoon(info) ? PLANNER : ADMIN;
-  const begin = new Date();
-  begin.setSeconds(2, 0);
-  await page.clock.install({ time: begin });
+  await page.clock.install({ time: BEGIN });
   await seed(page, { user, view: 'dashboard', extra: opties.extra });
   const poort = await vervaldataPoort(page, opties.lijst ?? EERSTE);
   const hervat = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/session' && r.request().method() === 'POST');
