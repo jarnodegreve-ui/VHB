@@ -35,7 +35,8 @@ export function InstellenWeekdagen({ staat, acties }: { staat: InstellenStaat; a
         </div>
         <ChevronDown size={16} className={uitklapChevron(weekdagenOpen, 180, 'shrink-0 text-slate-400')} />
       </button>
-      <Uitklap open={weekdagenOpen}>
+      {/* id: zo vindt handleSave de sectie van een foute datum */}
+      <Uitklap id="instellen-weekdagen" open={weekdagenOpen}>
       <div className="space-y-3 pt-3">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {WEEKDAY_ORDER.map(({ dow, label }) => (
