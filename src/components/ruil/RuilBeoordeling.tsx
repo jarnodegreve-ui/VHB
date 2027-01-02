@@ -11,8 +11,8 @@ type Props = {
   reviewSwap: SwapRequest | null;
   users: User[];
   isAdmin: boolean;
-  /** Boven nul laat de voet even geen klik of tik door: het paneel ging net open langs de rijknop. */
-  voetOpSlot: number;
+  /** Het paneel ging net open: de voet laat even geen klik of tik door. */
+  voetOpSlot: boolean;
   setReviewSwap: (swap: SwapRequest | null) => void;
   setHistorySwap: (swap: SwapRequest | null) => void;
   /** Sluit zelf het paneel. Na de vier hieronder doet de knop dat. */
@@ -41,7 +41,7 @@ export function RuilBeoordeling({
       subtitle={reviewSwap ? `Aangevraagd op ${formatDateHuman(reviewSwap.createdAt)}` : undefined}
       icon={reviewSwap ? <Avatar naam={users.find((u) => u.id === reviewSwap.requesterId)?.name ?? 'Onbekend'} size="lg" /> : undefined}
       footer={reviewSwap ? (
-        <div className={cn('flex items-center gap-2', voetOpSlot > 0 && 'pointer-events-none')}>
+        <div className={cn('flex items-center gap-2', voetOpSlot && 'pointer-events-none')}>
           <Button
             variant="ghost"
             size="md"

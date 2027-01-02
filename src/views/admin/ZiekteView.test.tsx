@@ -182,7 +182,7 @@ describe('Ziekte: ziek melden schakelt door naar het detail van de nieuwe meldin
       await historiekSchoon();
     });
 
-    it('een detail dat de planner zelf opent kent de rem niet, ook niet dat van de net gemelde persoon', async () => {
+    it('een detail dat de planner zelf opent gaat niet zichtbaar uit, ook niet dat van de net gemelde persoon: de knoppen nemen alleen 0,7 s niets aan', async () => {
       const onSickReport = vi.fn().mockResolvedValue(true);
       const onSave = vi.fn().mockResolvedValue(true);
       const { rerender } = render(metOnSave([ZIEK], onSickReport, onSave));
@@ -191,15 +191,24 @@ describe('Ziekte: ziek melden schakelt door naar het detail van de nieuwe meldin
       await detailOpen('Chauffeur B');
       expect(knop(/^Melding verwijderen/).disabled).toBe(true);
 
-      // Meteen weer dicht en zelf dezelfde melding openen in de lijst: geen rem.
+      // Meteen weer dicht en zelf dezelfde melding openen in de lijst: geen grijze knop.
       // De sluitknop van het detail zelf: het meldvenster kan nog in zijn uitgang staan.
       await act(async () => { fireEvent.click(within(detailVan('Chauffeur B')!).getAllByRole('button', { name: 'Sluiten' })[0]); });
       await vi.waitFor(() => expect(detailVan('Chauffeur B')).toBeUndefined(), { timeout: 2000 });
       await historiekSchoon();
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Bekijk ziekmelding van Chauffeur B/ })); });
       await detailOpen('Chauffeur B');
-      expect(knop(/^Melding verwijderen/).disabled).toBe(false);
-      expect(knop(/^Hersteld/).disabled).toBe(false);
+      for (const k of [/^Melding verwijderen/, /^Hersteld/]) {
+        expect(knop(k).disabled).toBe(false);
+        expect(knop(k).hasAttribute('inert')).toBe(true);
+      }
+      await vi.waitFor(() => expect(knop(/^Melding verwijderen/).hasAttribute('inert')).toBe(false), { timeout: 3000 });
+      expect(knop(/^Hersteld/).hasAttribute('inert')).toBe(false);
+      expect(onSave).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(knop(/^Melding verwijderen/)); });
+      await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(detailVan('Chauffeur B')).toBeUndefined(), { timeout: 2000 });
+      await historiekSchoon();
     });
   });
 

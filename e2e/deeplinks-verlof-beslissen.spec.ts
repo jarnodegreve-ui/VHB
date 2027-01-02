@@ -55,6 +55,16 @@ const paneel = (page: Page, naam: string) => page.locator(`section[aria-label="$
 const paneelKop = (page: Page, naam: string) => page.getByRole('heading', { name: naam, exact: true });
 /** Zonder rol: een inerte knop staat niet in de toegankelijkheidsboom. */
 const knopOpTekst = (page: Page, tekst: string) => page.locator('button').filter({ hasText: new RegExp(`^${tekst}$`) });
+/**
+ * Een net geopend paneel neemt 0,7 s geen beslissing aan (`useNetOpen`, zie
+ * deeplinks-tweede-klik.spec.ts). Wie daarna een kale klik, een tik of een
+ * toets geeft of een plek meet, wacht dat hier eerst uit. Ook `locator.click()`
+ * wacht daarop, maar Playwright verschuift intussen zelf de pagina.
+ */
+const remVoorbij = (page: Page) => expect.poll(
+  () => knopOpTekst(page, 'Goedkeuren').evaluateAll((knoppen) => knoppen.length > 0 && knoppen.every((knop) => !knop.closest('[inert]'))),
+  { message: 'de beslisknoppen van het net geopende paneel nemen weer een klik aan' },
+).toBe(true);
 
 /**
  * Sessie + fixtures, met een verloflijst die elke PATCH onthoudt en toepast
@@ -325,6 +335,7 @@ test.describe('verlof beslissen: door naar de volgende wachtende', () => {
     // De planner klikt uit gewoonte door tot het paneel sluit; het sluit niet
     // meer, het toont de volgende. Drie seconden lang om de 250 ms een echte
     // klik (tik) op de plek waar Goedkeuren van de volgende staat.
+    await remVoorbij(page);
     await volgWissel(page, DIMITRI);
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     let plek: { x: number; y: number } | undefined;
@@ -590,6 +601,7 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
       expect(await pagScroll(page)).toBe(0);
 
       // De stap met de reden: tekstvak, Terug en Afwijzen in beeld, de pagina verspringt niet.
+      await remVoorbij(page);
       await page.getByRole('button', { name: 'Afwijzen' }).click();
       await expect(page.getByLabel('Reden van afwijzing')).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole('button', { name: 'Terug' })).toBeInViewport({ ratio: 1 });
@@ -649,6 +661,7 @@ test.describe('verlof beslissen: de knoppen blijven in beeld (desktop)', () => {
       const afwijzen = page.getByRole('button', { name: 'Afwijzen' });
       const goedkeuren = page.getByRole('button', { name: 'Goedkeuren' });
       await expect(goedkeuren).toBeInViewport({ ratio: 1 });
+      await remVoorbij(page);
       await paginaRust(page);
       const vakAfwijzen = (await afwijzen.boundingBox())!;
       const vakGoedkeuren = (await goedkeuren.boundingBox())!;
@@ -951,6 +964,7 @@ test.describe('verlof beslissen: doorschakelen alleen waar de bevestiging de kop
       // De pagina staat echt gescrold; het paneel hangt dan vlak onder de topbar.
       expect(await page.locator('[data-scroll-root]').evaluate((el) => el.scrollTop), 'de pagina is gescrold').toBeGreaterThan(0);
 
+      await remVoorbij(page);
       await page.getByRole('button', { name: 'Goedkeuren' }).click();
       await expect(paneelKop(page, DIMITRI)).toBeVisible();
       await expect(toastVan(page, ALEX, start[0])).toBeVisible();
@@ -1160,6 +1174,7 @@ test.describe('verlof beslissen: de besliste rij blijft even staan (desktop, 144
     const antwoord = await houdPatchVast(page);
     await page.goto('/verlof/w2');
     await expect(paneelKop(page, DIMITRI)).toBeVisible({ timeout: 15_000 });
+    await remVoorbij(page);
     await volgRij(page, 'w2');
     await page.getByRole('button', { name: 'Goedkeuren' }).click();
     // Server-bevestigd: 2 s lang staat de rij ongewijzigd en is de knop bezig.
@@ -1489,6 +1504,7 @@ async function tweedeKlik(page: Page, opties: { breedte: number; soort: 'paneel'
     if (opties.soort === 'paneel') {
       await page.goto(`/verlof/${doel.id}`);
       await expect(paneelKop(page, NAAM[doel.userId])).toBeVisible({ timeout: 15_000 });
+      await remVoorbij(page);
       await paginaRust(page);
       plek = await stilMidden(page.getByRole('button', { name: 'Goedkeuren' }));
     } else {
@@ -1553,6 +1569,7 @@ test.describe('vasthoudstand: doorschakelen op een gescrolde pagina (desktop)', 
       await page.locator('[data-scroll-root]').evaluate((el) => { el.scrollTop = 400; });
       await page.locator('[data-vasthoud-vak="t5"] button').click();
       await expect(page.locator('section[aria-label] h2')).toBeVisible();
+      await remVoorbij(page);
       await paginaRust(page);
       const knop = page.getByRole('button', { name: 'Goedkeuren' });
       const box = (await knop.boundingBox())!;
@@ -1595,6 +1612,7 @@ test.describe('vasthoudstand: toetsenbord (desktop)', () => {
     const { patches } = await verlofServer(page, DRIE());
     await page.goto('/verlof/w2');
     await expect(paneelKop(page, DIMITRI)).toBeVisible({ timeout: 15_000 });
+    await remVoorbij(page);
     await page.getByRole('button', { name: 'Goedkeuren' }).focus();
     const t0 = Date.now();
     await page.keyboard.press('Enter');
@@ -1675,6 +1693,7 @@ test.describe('vasthoudstand: telefoon', () => {
     const { patches } = await verlofServer(page, DRIE());
     await page.goto('/verlof/w3');
     await expect(paneelKop(page, TEST)).toBeVisible({ timeout: 15_000 });
+    await remVoorbij(page);
     await paginaRust(page);
     const plek = await stilMidden(page.getByRole('button', { name: 'Goedkeuren' }));
     await page.touchscreen.tap(plek.x, plek.y);
@@ -1688,6 +1707,7 @@ test.describe('vasthoudstand: telefoon', () => {
     await page.goto('/verlof/w1');
     await expect(paneelKop(page, ALEX)).toBeVisible({ timeout: 15_000 });
     // Pas meten als het paneel stilstaat: tijdens het binnenschuiven viel de tik naast de knop.
+    await remVoorbij(page);
     await paginaRust(page);
     const plek = await stilMidden(page.getByRole('button', { name: 'Goedkeuren' }));
     const t0 = Date.now();

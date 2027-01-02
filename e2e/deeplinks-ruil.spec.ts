@@ -537,16 +537,46 @@ test.describe('beheertabel op desktop: rustwaarschuwing in de rij, afwijzen met 
     await expect.poll(() => patches).toEqual([{ id: 'rr1', body: { status: 'approved', ifStatus: 'accepted' } }]);
   });
 
-  test('via de naam opent het paneel zoals vroeger: de knoppen in de voet werken meteen', async ({ page }) => {
+  test('via de naam neemt de voet ook eerst 0,7 s niets aan; daarna beslist één klik, zonder bevestiging', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const { patches, extra } = ruilServer([teBeoordelen({ rust: TE_KORT })]);
+    await page.clock.install();
+    const { patches, schrijf, extra } = ruilServer([teBeoordelen({ rust: TE_KORT })]);
     await seed(page, { user: ADMIN, extra });
     await page.goto('/dienstruil');
-    await rijVan(page).getByRole('button', { name: new RegExp(TEST_CHAUFFEUR) }).click();
-    const knop = paneel(page, TEST_CHAUFFEUR).getByRole('button', { name: 'Goedkeuren', exact: true });
+    const naam = rijVan(page).getByRole('button', { name: new RegExp(TEST_CHAUFFEUR) });
+    const open = paneel(page, TEST_CHAUFFEUR);
+    const knop = open.getByRole('button', { name: 'Goedkeuren', exact: true });
+
+    // Waar ligt de knop? Open via de naam, meet, sluit.
+    await naam.click();
     await expect(knop).toBeVisible();
     const plek = await midden(knop);
-    // Een kale klik op de plek van de knop: Playwright wacht hier nergens op.
+    await page.keyboard.press('Escape');
+    await expect(open).toHaveCount(0);
+    await historiekOpgeruimd(page);
+
+    // De klok staat stil vanaf hier: de 0,7 s tellen vanaf het paneel, hoe traag de machine ook is.
+    const klik = await midden(naam);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    await page.mouse.click(klik.x, klik.y);
+    const aanwijzerDoor = () => knop.evaluate((el) => getComputedStyle(el).pointerEvents);
+    const ligtDaar = async () => {
+      const vak = await knop.boundingBox();
+      return !!vak && Math.abs(vak.x + vak.width / 2 - plek.x) <= 2 && Math.abs(vak.y + vak.height / 2 - plek.y) <= 2;
+    };
+    for (const ms of [150, 500]) {
+      await page.clock.runFor(ms);
+      await expect.poll(ligtDaar, { message: 'de knop ligt waar hij gemeten is' }).toBe(true);
+      expect(await aanwijzerDoor(), 'de voet neemt nog niets aan').toBe('none');
+      // Een kale klik op de plek van de knop: Playwright wacht hier nergens op.
+      await page.mouse.click(plek.x, plek.y);
+    }
+    await expect(open).toBeVisible();
+    expect(schrijf, 'een klik tijdens de eerste 0,7 s beslist niets').toEqual([]);
+
+    await page.clock.runFor(100);
+    await expect.poll(aanwijzerDoor, { message: 'de 0,7 s zijn voorbij' }).toBe('auto');
+    await page.clock.resume();
     await page.mouse.click(plek.x, plek.y);
     await expect.poll(() => patches).toEqual([{ id: 'rr1', body: { status: 'approved', ifStatus: 'accepted' } }]);
   });

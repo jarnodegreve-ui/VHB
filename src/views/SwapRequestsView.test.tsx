@@ -254,7 +254,7 @@ describe('Dienstruil: beheertabel op desktop', () => {
   // Afwijzen van de voet en wees af zonder bevestiging (gemeten op 1920 px, en
   // op 1280 en 1440 px met een goedgekeurde rij in de tabel). Opende het paneel
   // langs de rijknop, dan vraagt Afwijzen in de voet daarom dezelfde bevestiging
-  // als in de rij. Via de naam blijft het paneel zoals het was: één klik.
+  // als in de rij. Via de naam volstaat na die 0,7 s één klik.
   it('paneel geopend langs de rijknop: Afwijzen in de voet vraagt eerst de bevestiging en geeft de status mee die de planner zag', async () => {
     const { onDecide } = toonBeheer(PLANNER, [ruil({ rust: TE_KORT })]);
     await klik(tabel().getByRole('button', { name: 'Goedkeuren, bekijk eerst de rusttijd' }));
@@ -278,7 +278,7 @@ describe('Dienstruil: beheertabel op desktop', () => {
     expect(onDecide).toHaveBeenCalledWith('r1', 'rejected', 'pending');
   });
 
-  it('via de naam blijft het paneel zoals het was: Afwijzen beslist in één klik, ook nadat het eerst langs de rijknop open stond', async () => {
+  it('via de naam neemt de voet ook eerst 0,7 s niets aan; daarna wijst één klik af zonder bevestiging, ook nadat het paneel eerst langs de rijknop open stond', async () => {
     const { onDecide } = toonBeheer(PLANNER, [ruil({ rust: TE_KORT })]);
     await klik(tabel().getByRole('button', { name: 'Goedkeuren, bekijk eerst de rusttijd' }));
     await klik(within(await paneel()).getByRole('button', { name: 'Sluiten' }));
@@ -288,9 +288,11 @@ describe('Dienstruil: beheertabel op desktop', () => {
 
     await klik(tabel().getByTitle('Details bekijken'));
     const open = await paneel();
-    // Ook de grendel van de voet is met het paneel mee gesloten: wie het binnen
-    // 0,7 s via de naam heropent, krijgt geen dode knoppen.
-    expect(within(open).getByRole('button', { name: 'Afwijzen' }).parentElement?.className).not.toContain('pointer-events-none');
+    // jsdom kent `pointer-events` niet: hier alleen dat de voet op slot staat en weer vrijkomt.
+    const voet = within(open).getByRole('button', { name: 'Afwijzen' }).parentElement!;
+    expect(voet.className).toContain('pointer-events-none');
+    await waitFor(() => expect(voet.className).not.toContain('pointer-events-none'), { timeout: 3000 });
+    expect(onDecide).not.toHaveBeenCalled();
     await klik(within(open).getByRole('button', { name: 'Afwijzen' }));
     expect(onDecide).toHaveBeenCalledTimes(1);
     expect(onDecide).toHaveBeenCalledWith('r1', 'rejected', 'accepted');

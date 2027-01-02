@@ -163,7 +163,7 @@ export function ZiekteView({
             herverdelen (admin), zonder omweg via de Maandplanning. */}
         {detail && openDienstenLijst(detail).length > 0 && (
           <DienstenOpNaam {...herverdelen} detail={detail} users={users} shifts={shifts} planningMatrixRows={planningMatrixRows} isAdmin={isAdmin}
-            naamVan={naamVan} openDienstenLijst={openDienstenLijst} bordVan={bordVan} lijstKlaar={lijstKlaar} />
+            naamVan={naamVan} openDienstenLijst={openDienstenLijst} bordVan={bordVan} lijstKlaar={lijstKlaar} netOpen={ziekte.netOpen} />
         )}
       </ZiekteDetailVenster>
       <ConfirmationModal

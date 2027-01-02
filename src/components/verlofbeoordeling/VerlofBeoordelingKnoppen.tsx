@@ -64,7 +64,15 @@ function pasPaneelIn(voet: HTMLElement | null): HTMLElement | null {
  *  (lopend goedgekeurd, planner) of Sluiten. Afwijzen gaat in twee stappen:
  *  eerst een vrij tekstvak voor de reden (optioneel, wens Jarno 22-09),
  *  dan pas de beslissing. */
-export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHistoriek, onClose, today, isPlanner, links }: VerlofBeoordelingActies & { aanvraag: LeaveRequest; /** Extra knop links (bv. "Terug"). */ links?: ReactNode }) {
+export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHistoriek, onClose, today, isPlanner, links, netOpen = false }: VerlofBeoordelingActies & {
+  aanvraag: LeaveRequest;
+  /** Extra knop links (bv. "Terug"). */
+  links?: ReactNode;
+  /** Het paneel ging net open (`useNetOpen`): wat beslist, neemt even niets aan.
+   *  Het scherm telt, niet deze knoppen: wie op de telefoon sluit en heropent
+   *  terwijl het paneel nog wegschuift, krijgt dezelfde knoppen terug. */
+  netOpen?: boolean;
+}) {
   const pending = aanvraag.status === 'pending';
   const [weigeren, setWeigeren] = useState(false);
   const [reden, setReden] = useState('');
@@ -212,7 +220,7 @@ export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHisto
               vanzelf klopt. Alleen vanaf lg, waar het paneel die kaart is
               (zelfde grens als DetailPaneel); op de telefoon blijft de rij
               zoals ze was. */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" inert={netOpen}>
             {(links || onHistoriek) && <div className="invisible hidden items-center gap-2 lg:flex" inert>{vast}</div>}
             {/* De tweede klik van een dubbelklik op Afwijzen valt nu op Terug:
                 die telt niet (klikteller van de browser), anders ging de stap
@@ -242,7 +250,7 @@ export function VerlofBeoordelingKnoppen({ aanvraag, onDecide, onCancel, onHisto
       {pending ? (
         // Eén blok om de twee beslisknoppen, zodat het slot ze samen inert
         // zet; ze delen de rest van de rij zoals voorheen.
-        <div className="flex flex-1 items-center gap-2" inert={opSlot}>
+        <div className="flex flex-1 items-center gap-2" inert={opSlot || netOpen}>
           <Button
             variant="danger"
             size="lg"

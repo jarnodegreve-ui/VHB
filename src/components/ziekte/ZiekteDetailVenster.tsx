@@ -11,7 +11,7 @@ import { ModalHeader } from '../ui';
 import type { useZiekteDetail } from './useZiekteDetail';
 
 /** Het detail van één ziekmelding. `children` zijn de diensten die nog op naam staan, tussen hersteld melden en verwijderen. */
-export function ZiekteDetailVenster({ detail, nieuwEinde, setNieuwEinde, isOpslaan, geremd, sluitDetail, bewaarEinde, verwijder, naamVan, today, children }: ReturnType<typeof useZiekteDetail> & {
+export function ZiekteDetailVenster({ detail, nieuwEinde, setNieuwEinde, isOpslaan, geremd, netOpen, sluitDetail, bewaarEinde, verwijder, naamVan, today, children }: ReturnType<typeof useZiekteDetail> & {
   naamVan: (id: string) => string;
   today: string;
   children: ReactNode;
@@ -60,14 +60,16 @@ export function ZiekteDetailVenster({ detail, nieuwEinde, setNieuwEinde, isOpsla
                 </Field>
               </Formulier>
               {detail.endDate >= today && detail.startDate <= today && (
-                <Button variant="secondary" size="md" full icon={<Thermometer size={14} />} disabled={isOpslaan || geremd} onClick={() => void bewaarEinde(today)}>
+                <Button variant="secondary" size="md" full icon={<Thermometer size={14} />} disabled={isOpslaan || geremd} inert={netOpen && !geremd} onClick={() => void bewaarEinde(today)}>
                   Hersteld, vandaag was de laatste ziektedag
                 </Button>
               )}
               {children}
               {/* Kort uit na het doorschakelen (`geremd`): deze knop ligt dan
-                  op de plek van "Ziekmelding registreren". */}
-              <Button variant="danger" size="md" full disabled={isOpslaan || geremd} onClick={() => void verwijder()}>
+                  op de plek van "Ziekmelding registreren". Na elke andere
+                  opening neemt hij even niets aan (`netOpen`): dan ligt hij op
+                  de plek van een rij. */}
+              <Button variant="danger" size="md" full disabled={isOpslaan || geremd} inert={netOpen && !geremd} onClick={() => void verwijder()}>
                 Melding verwijderen (foutief geregistreerd)
               </Button>
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { vergrendelScroll } from './scrollSlot';
 
 /**
@@ -325,4 +325,22 @@ export function useLaag({ open, sluit, historie = true, escape = true, soort = '
  */
 export function useHistoryDismiss(open: boolean, onClose: () => void | boolean) {
   useLaag({ open, sluit: onClose, historie: true, escape: false });
+}
+
+/**
+ * Ging het paneel van dit record net open? De rij die het opende ligt er vaak
+ * onder, en de tweede klik op die plek viel op een knop die in één klik beslist
+ * of wist. Zo'n knop neemt daarom 0,7 s niets aan: `inert`, dus onzichtbaar. Dat
+ * geldt al in de eerste tekening, de klok loopt vanaf het paneel en begint alleen
+ * opnieuw bij een ander id of na het sluiten (`id` null), niet bij verse gegevens.
+ * Hier en niet in een eigen bestand: dat kost de bundel van de chauffeur 0,1 kB.
+ */
+export function useNetOpen(id: string | null): boolean {
+  const [vrij, setVrij] = useState<string | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    const klok = window.setTimeout(() => setVrij(id), 700);
+    return () => { window.clearTimeout(klok); setVrij(null); };
+  }, [id]);
+  return !!id && vrij !== id;
 }
