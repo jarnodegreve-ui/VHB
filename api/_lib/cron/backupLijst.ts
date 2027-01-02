@@ -107,3 +107,42 @@ export const BACKUP_TABELLEN: Record<string, BackupKeuze> = {
 /** De nieuwe delen, in de volgorde van de lijst. */
 export const naslagDelen = (): Array<NaslagDeel & { tabel: string }> =>
   Object.entries(BACKUP_TABELLEN).flatMap(([tabel, keuze]) => ("naslag" in keuze ? [{ tabel, ...keuze.naslag }] : []));
+
+/**
+ * Hoe een deel heet voor wie de back-up zelf downloadt, onder zijn sleutel in
+ * `delen`. Een collectie staat er niet bij: ontbreekt die, dan komt er geen
+ * bestand. De registratie van het laadplein ook niet: die blijft bewust uit de
+ * download, en haar naam hoort niet in de kop of op het scherm.
+ */
+const DEELNAMEN: Record<string, string> = {
+  authUsers: "e-mailadressen van de accounts",
+  userDocuments: "lijst van de documenten",
+  // De oude bundel en die per dienstregelingversie: voor wie dit leest hetzelfde.
+  ritblaadje: "lijst van de ritbladen",
+  ritbladen: "lijst van de ritbladen",
+  vehicles: "voertuigen",
+  vehicle_defects: "defecten",
+  vehicle_expiries: "vervaldata van voertuigen",
+  vehicle_work: "werkprestaties",
+  user_expiries: "vervaldata van medewerkers",
+  planning_notes: "dienstnotities",
+  dagtype_codes: "dagtypes",
+  dagtype_kalender: "dagtypekalender",
+  service_segment_imports: "imports van de dienstopbouw",
+  loon_codes: "looncodes",
+  loon_medewerkers: "matricules",
+  dag_afsluitingen: "dagafsluitingen",
+  dag_prestaties: "dagadministratie",
+  app_settings: "instellingen",
+  meldingen: "meldingen",
+  update_reads: "leesbevestigingen van updates",
+  user_devices: "toestellen",
+  ocpi_dagpieken: "dagpieken van het laden",
+  service_segments: "dienstopbouw",
+  ocpi_sessions: "laadsessies",
+};
+
+/** De delen die niet gelezen konden worden, in gewone woorden en elk één keer.
+ *  Wat bewust wegblijft (`weggelaten`) is geen gat. */
+export const ontbrekendeDelen = (delen: Record<string, object>): string[] =>
+  [...new Set(Object.entries(delen).filter(([, deel]) => "ontbreekt" in deel).map(([naam]) => DEELNAMEN[naam] ?? "een ander deel"))];

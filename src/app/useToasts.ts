@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Toast, ToastOpties } from '../components/ToastStack';
 import { reportHandledError } from '../lib/monitoring';
 import { laadfoutOnderdrukt } from './laadfout';
@@ -34,6 +34,17 @@ export function useToasts({ sessieBeeindigdRef, toestelGeblokkeerdRef, opnieuwLa
   const dismissToast = (id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   };
+
+  // Een export trekt zijn vorige melding met Bewaren in (downloadBlob). Een
+  // ongedaan-toast blijft altijd staan, dat is de enige weg terug.
+  useEffect(() => {
+    const trekIn = (event: Event) => {
+      const { detail } = event as CustomEvent<string>;
+      setToasts((current) => current.filter((toast) => toast.ongedaan || toast.message !== detail));
+    };
+    window.addEventListener('vhb-toast-weg', trekIn);
+    return () => window.removeEventListener('vhb-toast-weg', trekIn);
+  }, []);
 
   const showToast = (message: string, tone: Toast['tone'] = 'info', action?: Toast['action'], opties?: ToastOpties) => {
     // Sessie loopt af: de catch-blokken van alle lopende calls komen hier
