@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { ADMIN, AXE_TAGS, CHAUFFEUR, USERS, kanScrollen, seed } from './helpers';
+import { ADMIN, AXE_TAGS, CHAUFFEUR, USERS, kanScrollen, opZijnPlaats, seed, type Extra } from './helpers';
 import { MD_QUERY } from '../src/lib/useMinWidth';
 
 /**
@@ -69,8 +69,8 @@ const metBord = (pad: string, request: Request) => (
     : undefined
 );
 
-async function open(page: Page, user: Record<string, unknown>, breedte: number, hoogte = 900) {
-  await seed(page, { user, view: 'bezetting', thema: 'light', extra: metBord });
+async function open(page: Page, user: Record<string, unknown>, breedte: number, hoogte = 900, extra: Extra = metBord) {
+  await seed(page, { user, view: 'bezetting', thema: 'light', extra });
   await page.setViewportSize({ width: breedte, height: hoogte });
   await page.goto('/maandplanning');
   await expect(page.getByRole('heading', { name: 'Maandplanning', level: 1 })).toBeVisible({ timeout: 15_000 });
@@ -422,6 +422,85 @@ test.describe('toetssteen 4: klik en tik openen het celdetail zoals vandaag, en 
         const rij = page.getByRole('button', { name: new RegExp(wie) });
         await proef(page, await midden(rij), wie, true);
       }
+    });
+  }
+});
+
+/**
+ * Wie een cel opent, kan *Notitie opslaan* precies onder de muis of de vinger
+ * krijgen. Tot 2 januari 2027 stond die knop dan al aan, en een tweede klik op
+ * dezelfde plek bewaarde de notitie opnieuw, met een nieuwe melding voor de
+ * chauffeur. Welke cel het treft hangt af van het venster, van de week en van
+ * hoe ver er gescrold is: toetssteen 4 hierboven klikt op vaste cellen en zag
+ * het maar in sommige weken. Deze proef zoekt de cel zelf, en valt om als er
+ * nergens een achter de knop ligt.
+ */
+test.describe('een tweede klik waar Notitie opslaan komt te liggen bewaart niets', () => {
+  const NOTITIE = 'Neem de reservesleutel mee.';
+  /** Het gewone bord, met op elke cel dezelfde notitie. */
+  const metNotities: Extra = (pad, request) => {
+    if (request.method() !== 'GET' || !pad.endsWith('/api/planning-notes')) return metBord(pad, request);
+    const { searchParams } = new URL(request.url());
+    const lijst: Array<{ driverId: string; date: string; note: string }> = [];
+    for (const d = new Date(`${searchParams.get('from')}T12:00:00`); iso(d) <= searchParams.get('to')!; d.setDate(d.getDate() + 1)) {
+      for (const r of RIJDERS) lijst.push({ driverId: r.id, date: iso(d), note: NOTITIE });
+    }
+    return lijst;
+  };
+
+  for (const [waar, project, breedte, hoogte] of [
+    ['desktop 1440 × 900, muis', DESKTOP, 1440, 900],
+    ['desktop 1920 × 1080, muis', DESKTOP, 1920, 1080],
+    ['telefoon 390 × 664, tik', IPHONE_CHROMIUM, 390, 664],
+  ] as const) for (const notitie of ['', NOTITIE]) {
+    test(`${waar}, ${notitie ? 'met een notitie' : 'zonder notitie'}`, async ({ page }, info) => {
+      alleenIn(info, project);
+      const tik = project !== DESKTOP;
+      await open(page, ADMIN, breedte, hoogte, notitie ? metNotities : metBord);
+      await preciesEen(page, !tik);
+      const cellen = tik
+        ? page.getByRole('button', { name: new RegExp(RIJDERS.map((r) => r.name).join('|')) })
+        : page.locator(RASTER).locator('tbody').getByRole('button');
+
+      // Waar komt de knop te liggen? Het venster staat voor elke cel op dezelfde plaats.
+      await (tik ? cellen.first().tap() : cellen.first().click());
+      await opZijnPlaats(page.getByRole('dialog'));
+      await expect(page.getByLabel('Notitie voor de chauffeur')).toHaveValue(notitie);
+      const knop = await page.getByRole('button', { name: 'Notitie opslaan' }).boundingBox();
+      await sluitAlles(page);
+
+      // Welke cel ligt daar dan achter? Zo nodig een eind verder in de lijst.
+      const punt = await cellen.evaluateAll((lijst, k) => {
+        const rol = document.querySelector('[data-scroll-root]')!;
+        for (let top = 0; top <= rol.scrollHeight - rol.clientHeight; top += 50) {
+          rol.scrollTo({ top, behavior: 'instant' });
+          for (const cel of lijst) {
+            const c = cel.getBoundingClientRect();
+            const [links, rechts] = [Math.max(c.left, k.x), Math.min(c.right, k.x + k.width)];
+            const [boven, onder] = [Math.max(c.top, k.y), Math.min(c.bottom, k.y + k.height)];
+            const p = { x: (links + rechts) / 2, y: (boven + onder) / 2 };
+            if (rechts - links > 8 && onder - boven > 8 && cel.contains(document.elementFromPoint(p.x, p.y))) return p;
+          }
+        }
+        throw new Error('nergens ligt een cel achter Notitie opslaan');
+      }, knop!);
+
+      const cel = await onderPunt(page, punt);
+      const druk = () => (tik ? page.touchscreen.tap(punt.x, punt.y) : page.mouse.click(punt.x, punt.y));
+      const schrijf = schrijfacties(page);
+      const vertrokken: Record<string, string[]> = {};
+      for (const wacht of [120, 220, 350, 'tot de knop er ligt'] as const) {
+        await expect.poll(() => onderPunt(page, punt), 'onder het punt ligt de cel').toEqual(cel);
+        await druk();
+        // De laatste keer zonder vaste tijd: dan valt de tweede klik zeker op de knop.
+        if (typeof wacht === 'number') await page.waitForTimeout(wacht);
+        else await expect.poll(() => onderPunt(page, punt), 'de knop ligt onder het punt').toMatchObject({ knop: 'Notitie opslaan', inDialoog: true });
+        await druk();
+        await page.waitForTimeout(200);
+        vertrokken[wacht] = schrijf.splice(0);
+        await sluitAlles(page);
+      }
+      expect(vertrokken, 'wat er vertrok, per wachttijd').toEqual({ 120: [], 220: [], 350: [], 'tot de knop er ligt': [] });
     });
   }
 });
