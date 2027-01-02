@@ -65,6 +65,7 @@ De korte regels staan in `CLAUDE.md`. Dit is de volledige uitleg erbij, met de r
 ## Eén weergave per breedte in de Maandplanning
 
 - **Eén weergave per breedte in de Maandplanning** (ronde 6, punt 22): `CapacityView` rendert vanaf `md` alleen het raster (`DesktopRaster`) en daaronder alleen de dagweergave (`DagWeergave`), niet meer allebei met een CSS-verberging. De keuze valt op `useMedia(MD_QUERY)` (src/lib/useMinWidth.ts, `(min-width: 48rem)`, letterlijk de query van Tailwinds `md:`), niet op `useMinWidth(768)`: bij een grotere standaardletter verschilt 48rem van 768px, en dan konden een keuze in JS en een `md:`-klasse samen allebei verbergen (een leeg bord). Wie in JS de grens van een `md:`-klasse volgt, gebruikt `MD_QUERY`; e2e/maandplanning-weergave.spec.ts toetst die query tegen de gebouwde CSS en per breedte rond 767/768 px (de proef met een standaardletter van 20 px slaat zichzelf over waar de engine de rem in mediaquery's niet verschuift).
+- **De knop onder de notitie staat uit zolang er niets gewijzigd is** (02-01-2027): bij het openen van een cel kan hij precies onder de muis of de vinger liggen, en een tweede klik bewaarde dezelfde notitie dan opnieuw, met een nieuwe melding voor de chauffeur.
 
 ## Dienstregelingversies en ritbladen per versie
 

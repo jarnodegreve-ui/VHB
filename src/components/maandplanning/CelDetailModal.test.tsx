@@ -9,7 +9,7 @@ vi.mock('../../lib/ui', async (importOriginal) => ({ ...await importOriginal<typ
 vi.mock('../../lib/fouten', async (importOriginal) => ({ ...await importOriginal<typeof import('../../lib/fouten')>(), meldSchrijffout }));
 
 import type { MonthCell } from '../../lib/monthPlanning';
-import { noteKey, WISSEL_REDENEN, type Cellen } from '../../lib/maandplanning';
+import { WISSEL_REDENEN, type Cellen } from '../../lib/maandplanning';
 import { CelDetailModal } from './CelDetailModal';
 import { useCelDetail } from './useCelDetail';
 import { useDienstwissel } from './useDienstwissel';
@@ -33,7 +33,7 @@ function Harnas({ rol, cel: celVanRudy }: { rol: 'admin' | 'planner' | 'chauffeu
   const wissel = useDienstwissel({ selected, sluit: cel.sluit, drivers, cells, herlaad });
   const canEditNotes = rol !== 'chauffeur';
   const celVuil = !!selected && (
-    (canEditNotes && cel.noteDraft !== (cel.notes.get(noteKey(selected.driverId, selected.iso)) ?? ''))
+    (canEditNotes && cel.notitieGewijzigd)
     || wissel.wisselNaar !== '' || wissel.wisselToelichting !== '' || wissel.wisselReden !== WISSEL_REDENEN[0]
   );
   return (

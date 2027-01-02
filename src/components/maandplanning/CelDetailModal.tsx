@@ -40,7 +40,7 @@ type Props = {
 };
 
 export function CelDetailModal({ cel, wissel }: Props) {
-  const { selected, sluit: onClose, vuil, canEditNotes, dagtype, notes, notesFout, noteDraft, setNoteDraft, isSavingNote, saveNote } = cel;
+  const { selected, sluit: onClose, vuil, canEditNotes, dagtype, notes, notesFout, noteDraft, setNoteDraft, notitieGewijzigd, isSavingNote, saveNote } = cel;
   const {
     isAdmin, terugdraaien, setTerugdraaien, isTerugdraaien, uitvoerenTerugdraai,
     wisselDienst, wisselNaAfwezigheid, wisselNaar, setWisselNaar, wisselReden, setWisselReden,
@@ -121,8 +121,11 @@ export function CelDetailModal({ cel, wissel }: Props) {
                           className="h-20"
                         />
                         {/* Secundair: de ene gouden knop van dit venster is
-                            "Dienst overzetten…" (afwerking 04-09, nr. 5). */}
-                        <Button variant="secondary" size="sm" full className="mt-2" disabled={isSavingNote || notesFout} onClick={() => void saveNote()}>
+                            "Dienst overzetten…" (afwerking 04-09, nr. 5).
+                            Uit zolang er niets gewijzigd is: bij het openen kan
+                            hij onder de muis of de vinger liggen, en een tweede
+                            klik bewaarde de notitie dan opnieuw. */}
+                        <Button variant="secondary" size="sm" full className="mt-2" disabled={isSavingNote || notesFout || !notitieGewijzigd} onClick={() => void saveNote()}>
 
                           {isSavingNote ? 'Opslaan…' : noteDraft.trim() ? 'Notitie opslaan' : notes.has(noteKey(selected.driverId, selected.iso)) ? 'Notitie verwijderen' : 'Notitie opslaan'}
                         </Button>
