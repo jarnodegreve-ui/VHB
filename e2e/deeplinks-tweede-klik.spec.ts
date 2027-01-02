@@ -123,6 +123,13 @@ async function vakVan(doel: Locator) {
 }
 type Vak = Awaited<ReturnType<typeof vakVan>>;
 const midden = (v: Vak): Punt => ({ x: v.x + v.width / 2, y: v.y + v.height / 2 });
+/**
+ * Ligt op dit punt het venster of paneel van de knop? Ernaast ligt de achtergrond,
+ * en een tik daarop sluit het. Kijk niet naar de knop zelf: op slot slaat
+ * `elementFromPoint` hem over en geeft het wat eronder ligt.
+ */
+const inPaneel = (knop: Locator, punt: Punt) => knop.evaluate(
+  (el, { x, y }) => !!el.closest('[role="dialog"], section[aria-label]')?.contains(document.elementFromPoint(x, y)), punt);
 
 /** Schuift de lijst tot er een rij ligt op de plek van de knop. Ligt er nergens een, dan zakt de proef: dan zou ze niets bewijzen. */
 async function rijOnder(page: Page, rijen: string, vak: Vak): Promise<Punt> {
@@ -173,9 +180,14 @@ async function tweedeKlik(page: Page, { openen, knop, schrijf, opKnop = false }:
   let plek = openen;
   for (const ms of [120, 250, 450, 699]) {
     await klokOp(ms);
-    const vak = await vakVan(knopIn(page, knop));
+    const doel = knopIn(page, knop);
+    // Een venster dat schuift kan de knop half afsnijden: eerst helemaal in beeld, dan pas meten.
+    // Niet bij een paneel in de pagina: dat schuift zichzelf in beeld, en dat zou dit afbreken.
+    if (opKnop) await doel.evaluate((el) => el.closest('[role="dialog"]') && el.scrollIntoView({ block: 'nearest' }));
+    const vak = await vakVan(doel);
     if (opKnop) plek = midden(vak);
     expect(plek.x > vak.x && plek.x < vak.x + vak.width && plek.y > vak.y && plek.y < vak.y + vak.height, `${ms} ms na het openen ligt "${knop}" onder de klik`).toBe(true);
+    expect(await inPaneel(doel, plek), `${ms} ms na het openen valt de klik op "${knop}" in het paneel, niet ernaast`).toBe(true);
     await raak(page, plek);
     await page.waitForTimeout(ms === 699 ? 300 : 30);
     expect(vertrokken(), `een klik ${ms} ms na het openen stuurt niets`).toEqual([]);
