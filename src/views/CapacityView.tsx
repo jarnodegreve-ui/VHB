@@ -18,7 +18,7 @@ import { formatDatumDMJ, hoofdletter, MONTH_NAMES } from '../lib/format';
 import { useRecordParam, useRouteParam } from '../app/router';
 import { eersteZichtbareDag } from '../../shared/maandplanningTerugblik';
 import {
-  berekenCodeLegend, bouwDagRijen, dagtypeMarkering, groepeerPerSectie, kiesDagBinnenImport, maandNaarParam, maandUitParam, monthOf, noteKey, teltAlsDagkeuze,
+  berekenCodeLegend, bouwDagRijen, dagtypeMarkering, groepeerPerSectie, kiesDagBinnenImport, maandNaarParam, maandUitParam, monthOf, teltAlsDagkeuze,
   voegCellenSamen, voegChauffeursSamen, werkdagenUitCellen, WISSEL_REDENEN, wisselOverzichtSortering,
   type MaandOverzicht, type OverzichtRij, type OverzichtSortering,
 } from '../lib/maandplanning';
@@ -178,7 +178,7 @@ export function CapacityView({ currentUser, volgDagInRaster }: { currentUser: Us
   // Onbewaarde invoer in de celdetail: een gewijzigde notitie of een
   // begonnen dienstwissel. Sluiten vraagt dan eerst bevestiging.
   const celVuil = !!selected && (
-    (canEditNotes && cel.noteDraft !== (cel.notes.get(noteKey(selected.driverId, selected.iso)) ?? ''))
+    (canEditNotes && cel.notitieGewijzigd)
     || wissel.wisselNaar !== '' || wissel.wisselToelichting !== '' || wissel.wisselReden !== WISSEL_REDENEN[0]
   );
 

@@ -12,6 +12,7 @@
 import { rapportFixture } from './fixtures-rapporten-wagenpark-personeel.mjs';
 import { rapportFixtureRuilenPlanning } from './fixtures-rapporten-ruilen-planning.mjs';
 import { werkStatistiek } from './fixtures-werk-statistiek.mjs';
+import * as zelf from './audit-fixtures.mjs';
 
 export const SESSION_KEY = 'sb-localhost-auth-token';
 
@@ -459,8 +460,27 @@ export const RAPPORT_VERLOFBEZETTING = (van = '2026-08-01', tot = '2026-08-31', 
   return { rijen, totalen: {}, bereik: { van: '2026-01-05', tot: '2026-12-23' }, gegenereerdOp: '2026-09-15T08:30:00.000Z' };
 };
 
+/**
+ * De lijsten hierboven rekenen hun dagen uit bij het laden. Loopt een ronde over
+ * middernacht, dan gaf een werker die al draaide de gegevens van gisteren aan een
+ * browser die al op vandaag staat. Daarom maakt deze functie de lijsten één keer
+ * opnieuw zodra de dag verspringt, op hun plaats. Anders doet ze niets.
+ */
+let dagVanDeLijsten = dayOffset(0);
+let ververst;
+const verversDag = () => {
+  if (dagVanDeLijsten !== dayOffset(0)) {
+    dagVanDeLijsten = dayOffset(0);
+    ververst = import(`${import.meta.url}?dag=${dagVanDeLijsten}`).then((nieuw) => {
+      for (const [naam, lijst] of Object.entries(zelf)) if (Array.isArray(lijst)) lijst.splice(0, lijst.length, ...nieuw[naam]);
+    });
+  }
+  return ververst;
+};
+
 export function apiFixtures(user, extra) {
   return async (route) => {
+    await verversDag();
     const url = new URL(route.request().url());
     const p = url.pathname;
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -620,6 +640,7 @@ export async function vangKaartOp(page) {
 
 /** Sessie + api-mocks op één pagina zetten; `extra` zoals bij apiFixtures. */
 export async function seedPagina(page, { user, view, thema, extra } = {}) {
+  await verversDag();
   await page.addInitScript(sessieInitScript, { key: SESSION_KEY, user, view: view ?? '', thema: thema ?? '' });
   await page.route('**/api/**', apiFixtures(user, extra));
   await vangKaartOp(page);
