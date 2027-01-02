@@ -112,7 +112,7 @@ const PROFIELEN = [
 ] as const;
 
 for (const profiel of PROFIELEN) {
-  test(`activiteit · ${profiel.naam}: volledige tegeltekst, namen en tijdbalken`, async ({ browser, baseURL }) => {
+  test(`activiteit · ${profiel.naam}: volledige tegeltekst, namen en tijdbalken`, async ({ browser, baseURL, browserName }) => {
     // Eén lange doorloop (tegels, as, uitklappen, filter, dagwissel). Lokaal
     // ±4 s, maar WebKit op de CI-runner haalde de standaard 30 s niet meer:
     // sinds 20-09 viel het desktopprofiel daar bij elke run om op de
@@ -123,6 +123,9 @@ for (const profiel of PROFIELEN) {
       baseURL, viewport: { width: profiel.width, height: profiel.height },
       isMobile: profiel.width < 768, hasTouch: profiel.width < 768,
       timezoneId: 'Europe/Brussels', serviceWorkers: 'block',
+      // Safari op de CI-runner laat het dichtklappen op dit formaat soms halverwege
+      // stilstaan; met beweging toetsen de telefoonformaten en Chromium het.
+      reducedMotion: browserName === 'webkit' && profiel.naam === 'desktop' ? 'reduce' : 'no-preference',
     });
     try {
       const page = await context.newPage();

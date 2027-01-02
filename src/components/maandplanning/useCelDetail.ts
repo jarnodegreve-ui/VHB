@@ -48,6 +48,9 @@ export function useCelDetail({ monthFrom, monthTo }: { monthFrom: string; monthT
   useEffect(() => { void loadNotes(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [monthFrom]);
 
   const [noteDraft, setNoteDraft] = useState('');
+  // Staat er iets anders in het veld dan bewaard is? Voor de vraag bij het
+  // sluiten én voor de knop. De server knipt spaties vooraan en achteraan weg.
+  const notitieGewijzigd = !!selected && noteDraft.trim() !== (notes.get(noteKey(selected.driverId, selected.iso)) ?? '').trim();
   const [isSavingNote, setIsSavingNote] = useState(false);
   const saveNote = async () => {
     if (!selected || isSavingNote) return;
@@ -84,7 +87,7 @@ export function useCelDetail({ monthFrom, monthTo }: { monthFrom: string; monthT
   };
   const sluit = () => setSelected(null);
 
-  return { selected, open, sluit, notes, notesGeladen: notesVoor === monthFrom, notesFout, herlaadNotes: loadNotes, noteDraft, setNoteDraft, isSavingNote, saveNote };
+  return { selected, open, sluit, notes, notesGeladen: notesVoor === monthFrom, notesFout, herlaadNotes: loadNotes, noteDraft, setNoteDraft, notitieGewijzigd, isSavingNote, saveNote };
 }
 
 export type CelDetail = ReturnType<typeof useCelDetail>;

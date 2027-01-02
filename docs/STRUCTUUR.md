@@ -38,7 +38,7 @@ De kaart van de code na de structurele opsplitsing van december 2026. Lees de ri
 | Werkprestaties | `src/views/techniek/WerkprestatiesView.tsx` | `src/components/werkprestaties/` | Kiest tussen `Dagboek` en `StafOverzicht`. `StatistiekTab` toont en filtert de telling van `shared/werkTelling.ts`; jaar en keuze staan in `StafOverzicht`, zodat ze blijven bij een wissel van tabblad. |
 | Gebruikers | `src/views/admin/ManageUsersView.tsx` | `src/components/gebruikers/` | Roep de hooks altijd aan, ook als hun venster dicht is: de toestand blijft bestaan. |
 | Activiteit | `src/views/admin/ActivityLogView.tsx` | `src/components/activiteit/` | Hooks: `useAanwezigheid`, `useActiviteitenlogboek`. Aanwezigheid rekent met de lokale dag, het logboek met de Brusselse. |
-| Foutopvolging en systeemstatus | `src/views/admin/DebugView.tsx` | `src/components/systeemstatus/` | Het scherm haalt de systeemstatus op, `FoutenSectie` leest de foutgroepen zelf. |
+| Foutopvolging en systeemstatus | `src/views/admin/DebugView.tsx` | `src/components/systeemstatus/` | Het scherm haalt de systeemstatus op, `FoutenSectie` leest de foutgroepen zelf. `BackupKnop` toont wat er in de gedownloade back-up ontbreekt; dat staat in `backupDownload.ts`, zodat het blijft als het scherm dichtgaat. |
 | Instellingen | `src/views/InstellingenView.tsx` | `src/components/instellingen/`, `src/views/instellingen/` | |
 | Designsysteem | `src/views/admin/DesignsysteemView.tsx` | `src/components/designsysteem/` | Elk voorbeeld is een eigen sectie. |
 

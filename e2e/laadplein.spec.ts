@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, seed, wachtOpAnimaties } from './helpers';
+import { ADMIN, AXE_TAGS, AXE_TIJDELIJK_UIT, historiekOpgeruimd, seed, wachtOpAnimaties } from './helpers';
 import { OCPI_MAAND } from '../scripts/audit-fixtures.mjs';
 
 /**
@@ -231,6 +231,9 @@ test('staven en kwartieren dragen geen title meer, op elke grafiek van het scher
   await expect(dag.getByRole('img', { name: /^Vermogen op/ })).toBeVisible();
   await zonderTitle();
   await page.keyboard.press('Escape');
+  // Na het sluiten zet het portaal nog één stap terug in de historiek; die
+  // stap breekt een lading af die intussen al vertrokken is (ERR_ABORTED).
+  await historiekOpgeruimd(page);
   await ga(page, '/beheer/laadplein/maand');
   await zonderTitle();
   await ga(page, '/beheer/laadplein/historiek');
