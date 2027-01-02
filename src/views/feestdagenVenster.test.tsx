@@ -5,6 +5,7 @@ import { AppDataProvider } from '../app/AppDataContext';
 import { useAppData } from '../app/useAppData';
 import { VerlofFeestdagenModal } from '../components/VerlofFeestdagenModal';
 import { stelExtraFeestdagenIn, verlofDagen } from '../lib/leaveBalance';
+import { _resetOnlineStoreVoorTests } from '../lib/useOnline';
 import type { User } from '../types';
 
 /**
@@ -83,6 +84,10 @@ const typ = (el: HTMLElement, tekst: string) => { fireEvent.focus(el); fireEvent
 const voegToe = (datum: string, naam: string) => { typ(veld('Datum'), datum); typ(veld('Naam'), naam); fireEvent.click(knop('Toevoegen')!); };
 const klikOpslaan = () => act(async () => { fireEvent.click(knop('Opslaan')!); });
 const bewaar = async (keer = 1) => { await klikOpslaan(); await waitFor(() => expect(bewaard).toHaveLength(keer)); };
+/** Wat er bij het veld zelf staat, zoals een schermlezer het erbij leest. */
+const uitleg = (naam: string) => (veld(naam).getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' | ');
+/** De focus verspringt een tik na het versturen. */
+const tik = () => act(async () => { await new Promise((klaar) => { setTimeout(klaar, 5); }); });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-11T10:00:00Z') });
@@ -110,7 +115,7 @@ beforeEach(() => {
     return lees ? lees(gewoon) : gewoon();
   }));
 });
-afterEach(() => { cleanup(); stelExtraFeestdagenIn([]); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); _resetOnlineStoreVoorTests(); stelExtraFeestdagenIn([]); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('wat een collega intussen deed, blijft staan', () => {
   it('sinds het begin van de sessie: het venster toont de lijst van nu, en Opslaan houdt de dag van de collega', async () => {
@@ -164,6 +169,20 @@ describe('wijzigen kan pas als de lezing van dit openen binnen is', () => {
     expect(knop('Opslaan')!.disabled).toBe(false);
   });
 
+  it('duurt ze lang, dan staat dat er na een seconde bij; niet voor wie minder beweging vroeg, want daar wacht de tekst niet', async () => {
+    await start();
+    const t = traag();
+    lees = t.antwoord;
+    await open();
+    expect(venster().queryByText('Laden…')).toBeNull();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    fireEvent.click(knop('Volgend jaar')!);
+    expect(venster().getByText('Laden…').style.animationDelay).toBe('1s');
+    await t.los();
+    await waitFor(() => expect(teBewerken()).toBe(true));
+    expect(venster().queryByText('Laden…')).toBeNull();
+  });
+
   it('mislukt ze, dan de Foutkaart en geen Opslaan, ook met een lijst van eerder; opnieuw proberen maakt ze vrij', async () => {
     await start();
     lees = storing;
@@ -176,6 +195,18 @@ describe('wijzigen kan pas als de lezing van dit openen binnen is', () => {
     fireEvent.click(knop('Opnieuw proberen')!);
     await waitFor(() => expect(knop('Opslaan')?.disabled).toBe(false));
     expect(rijen()).toEqual(['Brugdag', 'Van een collega']);
+  });
+
+  it('zonder bereik zegt de kaart dat je offline bent, en weer online niet meer', async () => {
+    await start();
+    lees = async () => { throw new TypeError('Failed to fetch'); };
+    await open();
+    await waitFor(() => expect(venster().getByRole('alert').textContent).toContain('De extra vrije dagen konden niet laden.'), { timeout: 3000 });
+    expect(venster().getByRole('alert').textContent).not.toContain('offline');
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(venster().getByRole('alert').textContent).toContain('Je bent offline; probeer opnieuw zodra er bereik is.');
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(venster().getByRole('alert').textContent).not.toContain('offline'));
   });
 
   it('elk openen leest opnieuw, ook als het vorige goed ging', async () => {
@@ -295,6 +326,117 @@ describe('wat iemand al typte of koos, verdwijnt niet', () => {
     fireEvent.click(knop('Kerstavond verwijderen')!);
     await bewaar(2);
     expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-07-12 Sluiting']);
+  });
+});
+
+describe('een ingetikte dag waarvoor niemand op Toevoegen drukte', () => {
+  it.each(['Opslaan', 'Enter in Datum'])('volledig en juist: ze gaat mee met %s', async (hoe) => {
+    await start();
+    await openKlaar();
+    typ(veld('Naam'), ' Kerstavond ');
+    if (hoe === 'Opslaan') {
+      typ(veld('Datum'), '24/12/2027');
+      await klikOpslaan();
+    } else {
+      const datum = veld('Datum');
+      fireEvent.focus(datum);
+      fireEvent.change(datum, { target: { value: '24/12/2027' } });
+      fireEvent.keyDown(datum, { key: 'Enter' });
+      await act(async () => { fireEvent.submit(datum.form!); });
+    }
+    await waitFor(() => expect(bewaard).toHaveLength(1));
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-07-12 Sluiting', '2027-12-24 Kerstavond']);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it.each([
+    { geval: 'alleen een datum', datum: '24/12/2027', naam: '', bij: 'Naam', reden: 'Geef de dag een naam.' },
+    { geval: 'een naam van alleen spaties', datum: '24/12/2027', naam: '  ', bij: 'Naam', reden: 'Geef de dag een naam.' },
+    { geval: 'alleen een naam', datum: '', naam: 'Kerstavond', bij: 'Datum', reden: 'Kies een datum.' },
+    { geval: 'een dag die niet bestaat', datum: '31/06/2027', naam: 'Kerstavond', bij: 'Datum', reden: 'Die dag bestaat niet.' },
+    { geval: 'een wettelijke feestdag', datum: '21/07/2027', naam: 'Kerstavond', bij: 'Datum', reden: 'Die dag is al een wettelijke feestdag.' },
+    { geval: 'een dag uit de lijst', datum: '07/05/2027', naam: 'Kerstavond', bij: 'Datum', reden: 'Die dag staat al in de lijst.' },
+  ])('$geval: er bewaart niets, en bij het veld staat waarom; verbeterd gaat ze mee', async ({ datum, naam, bij, reden }) => {
+    await start();
+    await openKlaar();
+    fireEvent.click(knop('Sluiting verwijderen')!);
+    if (datum) typ(veld('Datum'), datum);
+    if (naam) typ(veld('Naam'), naam);
+    const voor = gelezen;
+    await klikOpslaan();
+    await tik();
+    expect(bewaard).toEqual([]);
+    expect(gelezen).toBe(voor);
+    expect(meldingen).toEqual([]);
+    expect(uitleg(bij)).toBe(reden);
+    expect(venster().getAllByRole('alert')).toHaveLength(1);
+    expect(document.activeElement).toBe(veld(bij));
+    expect([veld('Datum').value, veld('Naam').value]).toEqual([datum, naam]);
+    expect(knop('Opslaan')!.disabled).toBe(false);
+
+    typ(veld('Datum'), '24/12/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    await bewaar();
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-12-24 Kerstavond']);
+  });
+
+  it.each(['het lezen', 'het schrijven'])('mislukt daarna %s: de dag staat in de lijst en gaat mee bij "Opnieuw proberen"', async (wat) => {
+    await start();
+    await openKlaar();
+    typ(veld('Datum'), '24/12/2027');
+    typ(veld('Naam'), 'Kerstavond');
+    if (wat === 'het lezen') lees = storing; else schrijf = storing;
+    await klikOpslaan();
+    await waitFor(() => expect(meldingen).toHaveLength(1), { timeout: 3000 });
+    expect(bewaard).toEqual([]);
+    expect(rijen()).toEqual(['Brugdag', 'Sluiting', 'Kerstavond']);
+    expect([veld('Datum').value, veld('Naam').value]).toEqual(['', '']);
+    lees = null;
+    schrijf = null;
+    await act(async () => { meldingen[0].opnieuw!(); });
+    await waitFor(() => expect(bewaard).toHaveLength(1));
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-07-12 Sluiting', '2027-12-24 Kerstavond']);
+  });
+
+  it('"Opnieuw proberen" in de melding gaat langs dezelfde controle', async () => {
+    await start();
+    await openKlaar();
+    voegToe('24/12/2027', 'Kerstavond');
+    schrijf = storing;
+    await klikOpslaan();
+    await waitFor(() => expect(meldingen).toHaveLength(1), { timeout: 3000 });
+    schrijf = null;
+    typ(veld('Datum'), '31/06/2027');
+    await act(async () => { meldingen[0].opnieuw!(); });
+    await tik();
+    expect(bewaard).toEqual([]);
+    expect(uitleg('Datum')).toBe('Die dag bestaat niet.');
+    expect(document.activeElement).toBe(veld('Datum'));
+    expect(veld('Datum').value).toBe('31/06/2027');
+  });
+});
+
+describe('een opslag die pas later klaar is', () => {
+  it('sluit het venster niet dat intussen opnieuw openging; wie erin staat, werkt gewoon verder', async () => {
+    await start();
+    await openKlaar();
+    voegToe('24/12/2027', 'Kerstavond');
+    const t = traag();
+    schrijf = t.antwoord;
+    await bewaar();
+    await act(async () => { fireEvent.click(knop('Sluiten')!); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Niet bewaren' })); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await open();
+    await t.los();
+    await waitFor(() => expect(meldingen.map((m) => m.tekst)).toEqual(['Extra vrije dagen opgeslagen, de verloftelling rekent er meteen mee.']));
+    await waitFor(() => expect(teBewerken()).toBe(true));
+    expect(rijen()).toEqual(['Brugdag', 'Sluiting', 'Kerstavond']);
+    schrijf = null;
+    voegToe('31/12/2027', 'Oudejaar');
+    await bewaar(2);
+    expect(opServer()).toEqual(['2027-05-07 Brugdag', '2027-07-12 Sluiting', '2027-12-24 Kerstavond', '2027-12-31 Oudejaar']);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
 

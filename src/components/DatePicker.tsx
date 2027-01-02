@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { forwardRef, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '../lib/ui';
 import { DUR, EASE, EASE_SPRING, scrimTransitie } from '../lib/motion';
@@ -189,6 +189,17 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     return true;
   };
   const { getypt, bijVerlaten } = useGetypt(open, bevestig, veldRef, dialoogRef);
+
+  // Schoof de andere datum van een periode mee op, dan geldt een fout over de oude grens misschien niet meer: lees de
+  // tekst opnieuw (02-01). In de commit zelf, dus vóór de klik op Opslaan. Nooit terwijl iemand hier typt, en niet als
+  // het scherm zelf een andere waarde zette: dan vervalt de tekst (hierboven).
+  const vorigeWaarde = useRef(value);
+  useLayoutEffect(() => {
+    const zelfde = vorigeWaarde.current === value;
+    vorigeWaarde.current = value;
+    if (zelfde && fout && document.activeElement !== veldRef.current) bevestig();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [min, max, value]);
 
   // Focus na het sluiten (a11y-rest, 24-09): een keuze of Wissen zet hem in
   // het veld (daar staat nu de waarde); Escape of de knop zelf geeft hem terug

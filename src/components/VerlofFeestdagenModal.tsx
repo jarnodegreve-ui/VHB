@@ -8,9 +8,11 @@ import { Card } from './Card';
 import { DateInput, Field, Input } from './Field';
 import { useCollectieStaat } from '../app/collectieStaat';
 import { apiFetch, apiJson } from '../lib/api';
+import { verminderdeBeweging } from '../lib/motion';
 import { notify } from '../lib/ui';
 import { useVeldfouten, useVuil } from '../lib/formulier';
 import { meldSchrijffout } from '../lib/fouten';
+import { useOnline } from '../lib/useOnline';
 import { formatShortDay } from '../lib/format';
 import { feestdagenVanJaar } from '../lib/typedag';
 import { sorteerExtraFeestdagen, verlofFeestdagenSchema } from '../../shared/schemas/verlofFeestdagen';
@@ -40,6 +42,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   const [nieuwNaam, setNieuwNaam] = useState('');
   const fouten = useVeldfouten();
   const [bezig, setBezig] = useState(false);
+  const online = useOnline();
   const laadstaat = useCollectieStaat('feestdagen');
   // De lezing van dit openen. Lukte ze, dan blijft het formulier vrij tot het
   // sluiten: een latere verversing die mislukt, haalt niet weg wat er al staat.
@@ -48,7 +51,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   const opSlot = lezing !== 'gelukt' || bezig;
 
   /** De lijst van de server met de eigen wijzigingen erop. Koos een ander dezelfde dag, dan blijft die staan. */
-  const metEigen = (server: ExtraFeestdag[]) => sorteerExtraFeestdagen([...server.filter((d) => !eraf.includes(d.id)), ...erbij]);
+  const metEigen = (server: ExtraFeestdag[], mijn = erbij) => sorteerExtraFeestdagen([...server.filter((d) => !eraf.includes(d.id)), ...mijn]);
   const lijst = metEigen(extra);
 
   // Onbewaarde invoer (tranche 3A). De waarden worden pas ná het openen
@@ -72,18 +75,21 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
   const nieuweId = () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   // Toevoegen is geen submit (Enter in Naam voegt toe, Opslaan bewaart de
-  // lijst); de fouten staan wel bij het veld waar ze over gaan.
+  // lijst); de fouten staan wel bij het veld waar ze over gaan. Geeft de dag
+  // terug, of null als ze niet mag.
   const toevoegRef = useRef<HTMLElement | null>(null);
-  const voegToe = () => {
-    if (focusDatumFout(toevoegRef.current)) return;
+  const voegToe = (): ExtraFeestdag | null => {
+    if (focusDatumFout(toevoegRef.current)) return null;
     const f: Record<string, string> = {};
     if (!nieuwDatum) f.nieuwDatum = 'Kies een datum.';
     if (!nieuwNaam.trim()) f.nieuwNaam = 'Geef de dag een naam.';
     if (nieuwDatum && feestdagenVanJaar(Number(nieuwDatum.slice(0, 4)))[nieuwDatum]) f.nieuwDatum = 'Die dag is al een wettelijke feestdag.';
     else if (nieuwDatum && lijst.some((d) => d.datum === nieuwDatum)) f.nieuwDatum = 'Die dag staat al in de lijst.';
-    if (Object.keys(f).length > 0) { fouten.zet(f); return; }
-    setErbij((cur) => [...cur, { id: nieuweId(), datum: nieuwDatum, naam: nieuwNaam.trim() }]);
+    if (Object.keys(f).length > 0) { fouten.zet(f); return null; }
+    const dag = { id: nieuweId(), datum: nieuwDatum, naam: nieuwNaam.trim() };
+    setErbij((cur) => [...cur, dag]);
     setNieuwDatum(''); setNieuwNaam(''); fouten.wis();
+    return dag;
   };
   const verwijder = (id: string) => { setErbij((cur) => cur.filter((d) => d.id !== id)); setEraf((cur) => [...cur, id]); fouten.wis(); };
   // De lijst zelf heeft geen invoervelden: fouten daarover (van zod of de
@@ -92,16 +98,23 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
 
   // "Opnieuw proberen" in de melding bewaart wat er dán in dit venster staat.
   // Ging het intussen dicht en weer open, dan doet die knop niets meer: hij zou
-  // "opgeslagen" zeggen over een dag die er niet meer in staat.
+  // "opgeslagen" zeggen over een dag die er niet meer in staat. En een opslag
+  // van daarvoor sluit dan het nieuwe venster niet.
   const nuRef = useRef({ geladen, opslaan: async () => {} });
   const opnieuw = () => { if (nuRef.current.geladen === geladen) void nuRef.current.opslaan(); };
   const opslaan = async () => {
     if (opSlot) return;
+    // Wat er nog in de velden staat, gaat mee alsof er op Toevoegen gedrukt is (02-01): zonder die
+    // knop verdween de dag, met "opgeslagen" in beeld. Mag ze niet, dan bewaart er niets.
+    if (focusDatumFout(toevoegRef.current)) return;
+    const getypt = nieuwDatum || nieuwNaam.trim() ? voegToe() : undefined;
+    if (getypt === null) return;
+    const mijn = getypt ? [...erbij, getypt] : erbij;
     setBezig(true);
     try {
       const nu = await apiJson<{ extra?: ExtraFeestdag[] } | null>('/api/verlof/feestdagen');
       if (!Array.isArray(nu?.extra)) throw new Error('De extra vrije dagen konden niet geladen worden.');
-      const data = fouten.controleer(verlofFeestdagenSchema, { extra: metEigen(nu.extra) });
+      const data = fouten.controleer(verlofFeestdagenSchema, { extra: metEigen(nu.extra, mijn) });
       if (!data) return;
       const res = await apiFetch('/api/verlof/feestdagen', { method: 'PUT', body: JSON.stringify(data) });
       const antwoord: unknown = await res.json().catch(() => null);
@@ -113,7 +126,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
       }
       onSaved((antwoord as { extra: ExtraFeestdag[] }).extra);
       notify('Extra vrije dagen opgeslagen, de verloftelling rekent er meteen mee.', 'success');
-      onClose();
+      if (nuRef.current.geladen === geladen) onClose();
     } catch (err) {
       meldSchrijffout('Opslaan', err, opnieuw);
     } finally {
@@ -132,7 +145,7 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
       {lezing === 'klaar' || (lezing === 'loopt' && !laadstaat.geslaagd) ? (
         <div className="p-8">
           {laadstaat.fout
-            ? <Foutkaart boodschap="De extra vrije dagen konden niet laden. Je kan ze pas aanpassen als ze er staan." onOpnieuw={laadstaat.opnieuw} bezig={laadstaat.bezig} />
+            ? <Foutkaart boodschap="De extra vrije dagen konden niet laden. Je kan ze pas aanpassen als ze er staan." offline={!online} onOpnieuw={laadstaat.opnieuw} bezig={laadstaat.bezig} />
             : <p role="status" className="text-sm text-slate-500">De extra vrije dagen laden nog.</p>}
         </div>
       ) : <Formulier onVerstuur={opslaan} noValidate className="flex-1 space-y-6 overflow-y-auto p-8">
@@ -158,7 +171,11 @@ export function VerlofFeestdagenModal({ open, onClose, extra, onSaved }: {
         </div>
 
         <div className="space-y-3">
-          <MicroLabel className="text-slate-500">Extra vrije dagen {jaar}</MicroLabel>
+          <div className="flex items-center justify-between gap-3">
+            <MicroLabel className="text-slate-500">Extra vrije dagen {jaar}</MicroLabel>
+            {/* Pas na een seconde, dan is een gewone lezing al klaar en flitst er niets. Bij verminderde beweging wacht die klasse niet: dan staat er niets. */}
+            {lezing === 'loopt' && !verminderdeBeweging() && <span className="fade-in-traag text-xs text-slate-500" style={{ animationDelay: '1s' }}>Laden…</span>}
+          </div>
           {extraDitJaar.length === 0 ? (
             <Card tone="muted" padding="sm" className="text-sm text-slate-500">Nog geen extra vrije dagen in {jaar}.</Card>
           ) : (
