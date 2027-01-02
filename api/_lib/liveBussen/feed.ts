@@ -126,10 +126,11 @@ const inDeStreek = (lat: number, lon: number): boolean => lat > 48 && lat < 53 &
  * De eigen bussen uit de feed. Eigen = het nummer staat in `eigenNummers`
  * (alleen de cijfers tellen), of de rit draagt onze code. Staat een bus er meer
  * dan één keer in, dan wint de nieuwste plaats, en op hetzelfde moment op twee
- * ritten is ze op geen van beide. Gooit als het antwoord de vorm
- * van een feed niet heeft: dat is een storing, geen lege weg.
+ * ritten is ze op geen van beide. Een plaats ouder dan `hoogstensMs` telt niet.
+ * Gooit als het antwoord de vorm van een feed niet heeft: dat is een storing,
+ * geen lege weg.
  */
-export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>, nuMs: number): FeedBus[] {
+export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>, nuMs: number, hoogstensMs = PLAATS_WEG_MS): FeedBus[] {
   const entiteiten = los(antwoord)?.entity;
   if (!Array.isArray(entiteiten)) throw new Error("onleesbaar antwoord");
 
@@ -146,7 +147,7 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
     const code = leesRitcode(trip?.tripId);
     if (!eigenNummers.has(bus) && code?.code !== EIGEN_CODE) continue;
     const gemetenMs = Math.min(gemeten * 1000, nuMs);
-    if (nuMs - gemetenMs > PLAATS_WEG_MS) continue;
+    if (nuMs - gemetenMs > hoogstensMs) continue;
     const vorige = perBus.get(bus);
     if (vorige && vorige.gemetenMs === gemetenMs && ritSleutel(vorige.tripId ?? "", vorige.startDate) !== ritSleutel(trip?.tripId ?? "", trip?.startDate)) {
       perBus.set(bus, { ...vorige, tripId: null, startDate: undefined, dag: null, code: null });
@@ -184,4 +185,14 @@ export function eigenBussen(antwoord: unknown, eigenNummers: ReadonlySet<string>
     const nieuwste = eigen.sort((a, b) => b.op - a.op)[0];
     return nieuwste ? { ...bus, ...leesRitstand(nieuwste.update, nuMs) } : { ...bus, vanAndere: alle.length > 0 };
   });
+}
+
+/** Een toestel zonder klok zegt 1970 of 1980. Ouder dan een jaar is dus geen uur. */
+const GEEN_UUR_MS = 366 * DAG_S * 1000;
+
+/** Van wanneer de jongste plaats van onze bussen is, hoe oud ook, of null als er
+ *  geen bus van ons in de feed staat. */
+export function jongstePlaats(antwoord: unknown, eigenNummers: ReadonlySet<string>, nuMs: number): number | null {
+  const momenten = eigenBussen(antwoord, eigenNummers, nuMs, GEEN_UUR_MS).map((b) => b.gemetenMs);
+  return momenten.length > 0 ? Math.max(...momenten) : null;
 }

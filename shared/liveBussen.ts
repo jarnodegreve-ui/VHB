@@ -79,6 +79,10 @@ export type LiveBussenAntwoord = {
   /** Wanneer deze stand bij De Lijn opgehaald is. */
   opgehaald: string | null;
   bussen: LiveBus[];
+  /** Alleen als er geen enkele bus staat en De Lijn wel nog een oude plaats van een van
+   *  ons doorgeeft: het moment van de jongste (ISO), nooit van welke bus. Ontbreekt het,
+   *  dan staat er geen bus van ons in de lijst, of antwoordt nog de vorige server. */
+  laatstGemeten?: string;
   /** Altijd leeg, het scherm leest het niet meer. Een tabblad dat nog met de vorige
    *  versie openstaat loopt zonder dit veld vast; bij een latere wijziging mag het weg. */
   zonderPlaats: [];
